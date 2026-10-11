@@ -15,7 +15,7 @@ func TestAdmitRemovalFencesTheBindingAndReplays(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_remove_admit")
-	control, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions)
+	control, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions, nil)
 	if err != nil || replay || control.State != "pending" || control.CoreRetired {
 		t.Fatalf("admit = %+v replay=%v err=%v", control, replay, err)
 	}
@@ -26,10 +26,10 @@ func TestAdmitRemovalFencesTheBindingAndReplays(t *testing.T) {
 	if _, _, _, err := s.Reserve(ctx, MutationRequest{CommandID: "cmd_after_fence", InputDigest: digest("after"), BindingID: b.ID, Operation: "controller.release", ExpectedRevision: fenced.Revision}); !errors.Is(err, ErrWorkerRemoving) {
 		t.Fatalf("ordinary operation after the fence: %v", err)
 	}
-	if again, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions); err != nil || !replay || again.ControlID != control.ControlID {
+	if again, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions, nil); err != nil || !replay || again.ControlID != control.ControlID {
 		t.Fatalf("replay = %+v %v %v", again, replay, err)
 	}
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "operator", keepOptions); !errors.Is(err, ErrCommandConflict) {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "operator", keepOptions, nil); !errors.Is(err, ErrCommandConflict) {
 		t.Fatalf("conflicting replay: %v", err)
 	}
 	if after, _ := s.Get(ctx, b.ID); after.Revision != fenced.Revision {
@@ -50,7 +50,7 @@ func TestCompletionAfterRemovalKeepsTheFence(t *testing.T) {
 	if err := s.SetNativeIdentity(ctx, "cmd_remove_inflight", "codex", "thread-inflight"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_inflight", b.ID, "dismissal", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_inflight", b.ID, "dismissal", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	member := "member-inflight"
@@ -76,7 +76,7 @@ func TestFinishRemovalNeedsBothFencesAndTombstones(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_remove_finish")
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_finish", b.ID, "operator", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_finish", b.ID, "operator", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	result := json.RawMessage(`{"controller_process":"proved","native_session":"retained","deletion":"not_requested","creators":{"resolved":0}}`)
@@ -128,7 +128,7 @@ func TestFinishRemovalWaitsForAnInFlightOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_wait", b.ID, "dismissal", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_wait", b.ID, "dismissal", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkControlCoreRetired(ctx, "ctl_wait"); err != nil {
@@ -143,7 +143,7 @@ func TestFinishRemovalWaitsForAnInFlightOperation(t *testing.T) {
 func TestRemovalOfAnUnknownBinding(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_unknown", "bnd_unknown", "dismissal", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_unknown", "bnd_unknown", "dismissal", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkControlCoreRetired(ctx, "ctl_unknown"); err != nil {
@@ -163,7 +163,7 @@ func TestRemovalRefusesNewLaunches(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_cutoff")
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_cutoff", b.ID, "operator", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_cutoff", b.ID, "operator", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.BeginWorkerLaunch(ctx, b.ID, "cmd_cutoff", "inspection"); !errors.Is(err, ErrWorkerRemoving) {
@@ -187,7 +187,7 @@ func TestFinishRemovalRefusesAnOpenCreator(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_late_creator")
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_late_creator", b.ID, "operator", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_late_creator", b.ID, "operator", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkControlCoreRetired(ctx, "ctl_late_creator"); err != nil {
@@ -213,7 +213,7 @@ func TestRemovalPendingReason(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_reason")
-	if _, _, err := s.AdmitRemoval(ctx, "ctl_reason", b.ID, "operator", keepOptions); err != nil {
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_reason", b.ID, "operator", keepOptions, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordRemovalPending(ctx, "ctl_reason", "waiting for the controller"); err != nil {
@@ -229,5 +229,31 @@ func TestRemovalPendingReason(t *testing.T) {
 	control, err := s.FinishRemoval(ctx, "ctl_reason", []byte(`{}`))
 	if err != nil || control.PendingReason != "" {
 		t.Fatalf("proved control = %+v, %v", control, err)
+	}
+}
+
+// An operator admission compares the expected revision in its own
+// transaction; a stale one admits nothing, and an exact replay comes first.
+func TestOperatorAdmissionComparesRevision(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_revision")
+	stale := b.Revision - 1
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_revision", b.ID, "operator", keepOptions, &stale); !errors.Is(err, ErrRevision) {
+		t.Fatalf("stale admission = %v", err)
+	}
+	if _, found, err := s.BindingControl(ctx, "ctl_revision"); err != nil || found {
+		t.Fatalf("stale admission recorded a control: %v %v", found, err)
+	}
+	if current, err := s.Get(ctx, b.ID); err != nil || current.BindingState != b.BindingState || current.Revision != b.Revision {
+		t.Fatalf("stale admission changed the binding: %+v %v", current, err)
+	}
+	expected := b.Revision
+	if _, replayed, err := s.AdmitRemoval(ctx, "ctl_revision", b.ID, "operator", keepOptions, &expected); err != nil || replayed {
+		t.Fatalf("admission = %v %v", replayed, err)
+	}
+	// The fence moved the revision; the same control still replays.
+	if _, replayed, err := s.AdmitRemoval(ctx, "ctl_revision", b.ID, "operator", keepOptions, &expected); err != nil || !replayed {
+		t.Fatalf("replay = %v %v", replayed, err)
 	}
 }

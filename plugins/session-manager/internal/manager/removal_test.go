@@ -252,7 +252,7 @@ func TestRestartRestoresRemovalHolds(t *testing.T) {
 	ctx := context.Background()
 	manager, state, holds, _ := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_restart_hold")
-	if _, _, err := state.AdmitRemoval(ctx, "ctl_restart", b.ID, "dismissal", keepRemoval); err != nil {
+	if _, _, err := state.AdmitRemoval(ctx, "ctl_restart", b.ID, "dismissal", keepRemoval, nil); err != nil {
 		t.Fatal(err)
 	}
 	if holds.isOpen(controlHoldID("ctl_restart")) {
@@ -442,7 +442,7 @@ func TestRemovalReconcilesAGapClaimFromTheRetirementSnapshot(t *testing.T) {
 				snapshot.BindingID = "bnd_some_other_binding"
 			}
 			manager.controlCore = &retiringCore{fakeControlCore: core, owner: &snapshot}
-			if _, _, err := state.AdmitRemoval(ctx, "ctl_gap", binding.ID, "dismissal", keepRemoval); err != nil {
+			if _, _, err := state.AdmitRemoval(ctx, "ctl_gap", binding.ID, "dismissal", keepRemoval, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := manager.RunRemovalPass(ctx); err != nil {
@@ -534,5 +534,37 @@ func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
 	control, _, err := state.BindingControl(ctx, controlID)
 	if err != nil || control.State != "reported" || control.PendingReason != "" {
 		t.Fatalf("control = %+v, %v", control, err)
+	}
+}
+
+// A binding change that lands while the operator remove opens its hold makes
+// the remove stale: no obligation is admitted and the hold is released.
+func TestOperatorRemoveRefusesARevisionChangedDuringTheHold(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, _ := removalManager(t)
+	b := managedRemovalBinding(t, state, "cmd_raced_remove")
+	const controlID = "ctl_0123456789abcdefghjkmnpqrv"
+	holds.onOpen = func(id string) {
+		if id != controlHoldID(controlID) {
+			return
+		}
+		if _, err := state.RecordControllerCleanupFailure(ctx, b.ID, b.Revision, "", "a concurrent operation changed the binding"); err != nil {
+			t.Errorf("concurrent change: %v", err)
+		}
+	}
+	outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrv", b, b.Revision)
+	if outcome.Terminal == "succeeded" {
+		t.Fatalf("stale remove succeeded: %+v", outcome)
+	}
+	if _, found, err := state.BindingControl(ctx, controlID); err != nil || found {
+		t.Fatalf("stale remove admitted a control: %v %v", found, err)
+	}
+	if current, err := state.Get(ctx, b.ID); err != nil || current.BindingState == "removing" {
+		t.Fatalf("stale remove fenced the binding: %+v %v", current, err)
+	}
+	holds.mu.Lock()
+	defer holds.mu.Unlock()
+	if holds.open[controlHoldID(controlID)] || !holds.released[controlHoldID(controlID)] {
+		t.Fatalf("refused remove left its hold: open=%v released=%v", holds.open, holds.released)
 	}
 }

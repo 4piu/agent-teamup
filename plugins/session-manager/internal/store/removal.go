@@ -31,8 +31,10 @@ var errInvalidControl = errors.New("invalid binding control")
 // transaction: the first, manager-side boundary. From then on no ordinary
 // operation, claim, recovery or completion makes the binding managed again.
 // A replay of the same control returns the recorded row; a different binding,
-// source or options under the same control ID is a conflict.
-func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source string, options json.RawMessage) (BindingControl, bool, error) {
+// source or options under the same control ID is a conflict. An operator
+// remove passes its expected binding revision, compared here, in the same
+// transaction as the fence; a dismissal passes nil and needs none.
+func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source string, options json.RawMessage, expectedRevision *int64) (BindingControl, bool, error) {
 	if !validText(controlID, 128) || !validText(bindingID, 128) || (source != "dismissal" && source != "operator") || !json.Valid(options) {
 		return BindingControl{}, false, errInvalidControl
 	}
@@ -50,6 +52,15 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 			return BindingControl{}, false, ErrCommandConflict
 		}
 		return existing, true, nil
+	}
+	if expectedRevision != nil {
+		b, err := getBindingTx(ctx, tx, bindingID)
+		if err != nil {
+			return BindingControl{}, false, err
+		}
+		if b.Revision != *expectedRevision {
+			return BindingControl{}, false, ErrRevision
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO binding_controls(control_id,binding_id,source,options_json,received_at,state,updated_at) VALUES(?,?,?,?,?,'pending',?)`,

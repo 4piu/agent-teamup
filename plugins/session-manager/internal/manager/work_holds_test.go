@@ -26,6 +26,8 @@ type fakeHolds struct {
 	released map[string]bool
 	events   []string
 	failOpen error
+	// onOpen runs inside OpenWorkHold, to model work racing the hold PUT.
+	onOpen func(string)
 }
 
 func newFakeHolds() *fakeHolds {
@@ -36,6 +38,9 @@ func (f *fakeHolds) OpenWorkHold(_ context.Context, id string) (teamup.WorkHold,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, "open "+id)
+	if f.onOpen != nil {
+		f.onOpen(id)
+	}
 	if f.failOpen != nil {
 		return teamup.WorkHold{}, false, f.failOpen
 	}

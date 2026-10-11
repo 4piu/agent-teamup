@@ -112,7 +112,7 @@ func (manager *NativeManager) admitCoreControls(ctx context.Context) error {
 			return fmt.Errorf("list service controls: %w", err)
 		}
 		for _, control := range controls {
-			if err := manager.admitRemoval(ctx, control.ControlID, control.BindingID, "dismissal", control.Options); err != nil {
+			if err := manager.admitRemoval(ctx, control.ControlID, control.BindingID, "dismissal", control.Options, nil); err != nil {
 				return err
 			}
 			if err := manager.controlCore.ConsumeServiceControl(ctx, control.ControlID); err != nil {
@@ -128,12 +128,20 @@ func (manager *NativeManager) admitCoreControls(ctx context.Context) error {
 }
 
 // admitRemoval opens the control's hold before its local obligation, so the
-// server never loses the work between the two stores.
-func (manager *NativeManager) admitRemoval(ctx context.Context, controlID, bindingID, source string, options json.RawMessage) error {
+// server never loses the work between the two stores. A definite refusal
+// records no obligation, so its hold is released rather than kept unknown.
+func (manager *NativeManager) admitRemoval(ctx context.Context, controlID, bindingID, source string, options json.RawMessage, expectedRevision *int64) error {
 	if err := manager.openHold(ctx, controlHoldID(controlID)); err != nil {
 		return err
 	}
-	if _, _, err := manager.store.AdmitRemoval(ctx, controlID, bindingID, source, options); err != nil {
+	if _, _, err := manager.store.AdmitRemoval(ctx, controlID, bindingID, source, options, expectedRevision); err != nil {
+		if errors.Is(err, store.ErrRevision) || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrCommandConflict) {
+			if client := manager.holdClient(); client != nil {
+				if _, releaseErr := client.ReleaseWorkHold(ctx, controlHoldID(controlID)); releaseErr != nil {
+					err = errors.Join(err, fmt.Errorf("release refused removal hold: %w", releaseErr))
+				}
+			}
+		}
 		return fmt.Errorf("admit removal %s: %w", controlID, err)
 	}
 	return nil
@@ -435,6 +443,8 @@ func (manager *NativeManager) removeWorker(ctx context.Context, request Mutation
 		}
 		return manager.removalAdmission(ctx, existing.BindingID)
 	}
+	// This early check refuses a stale remove without opening a hold; the
+	// authoritative compare is inside AdmitRemoval, after the hold opens.
 	binding, err := manager.store.Get(ctx, request.Input.BindingID)
 	if err != nil {
 		return storeFailure(err)
@@ -442,9 +452,12 @@ func (manager *NativeManager) removeWorker(ctx context.Context, request Mutation
 	if binding.Revision != request.Input.ExpectedRevision {
 		return storeFailure(store.ErrRevision)
 	}
-	if err := manager.admitRemoval(ctx, controlID, binding.ID, "operator", json.RawMessage(`{"delete_native_session":false}`)); err != nil {
-		if errors.Is(err, store.ErrCommandConflict) {
-			return storeFailure(store.ErrCommandConflict)
+	expected := request.Input.ExpectedRevision
+	if err := manager.admitRemoval(ctx, controlID, binding.ID, "operator", json.RawMessage(`{"delete_native_session":false}`), &expected); err != nil {
+		for _, refusal := range []error{store.ErrCommandConflict, store.ErrRevision, store.ErrNotFound} {
+			if errors.Is(err, refusal) {
+				return storeFailure(refusal)
+			}
 		}
 		return failure("state_unknown", "the remove could not be admitted")
 	}
