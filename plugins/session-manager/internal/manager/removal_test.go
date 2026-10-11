@@ -568,3 +568,24 @@ func TestOperatorRemoveRefusesARevisionChangedDuringTheHold(t *testing.T) {
 		t.Fatalf("refused remove left its hold: open=%v released=%v", holds.open, holds.released)
 	}
 }
+
+// During a server drain hold listing is refused but hold release is not, so
+// a reported removal releases its own hold by ID.
+func TestReportedRemovalReleasesItsHoldWithoutListing(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	b := managedRemovalBinding(t, state, "cmd_drain_release")
+	core.controls = []ServiceControl{{ControlID: "ctl_drain_release", BindingID: b.ID, Options: keepRemoval}}
+	holds.mu.Lock()
+	holds.failList = errors.New("server is stopping")
+	holds.mu.Unlock()
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, reported := core.result("ctl_drain_release"); !reported {
+		t.Fatal("the removal was not reported")
+	}
+	if holds.isOpen(controlHoldID("ctl_drain_release")) {
+		t.Fatal("a reported removal kept its hold while listing was refused")
+	}
+}

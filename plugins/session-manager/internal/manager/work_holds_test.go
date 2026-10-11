@@ -28,6 +28,8 @@ type fakeHolds struct {
 	failOpen error
 	// onOpen runs inside OpenWorkHold, to model work racing the hold PUT.
 	onOpen func(string)
+	// failList models a server drain, which refuses hold listing.
+	failList error
 }
 
 func newFakeHolds() *fakeHolds {
@@ -65,6 +67,9 @@ func (f *fakeHolds) ReleaseWorkHold(_ context.Context, id string) (teamup.WorkHo
 func (f *fakeHolds) ListOpenWorkHolds(context.Context) ([]teamup.WorkHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failList != nil {
+		return nil, f.failList
+	}
 	ids := make([]string, 0, len(f.open))
 	for id := range f.open {
 		ids = append(ids, id)

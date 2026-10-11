@@ -181,6 +181,12 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 			return err
 		}
 	}
+	// A reported control's hold is released by its exact ID, not only by the
+	// sweep: hold DELETE stays allowed during server drain, and listing does
+	// not. A failure leaves the release to the next sweep.
+	if client := manager.holdClient(); client != nil {
+		_, _ = client.ReleaseWorkHold(ctx, controlHoldID(control.ControlID))
+	}
 	manager.sweepQuietly()
 	return nil
 }
