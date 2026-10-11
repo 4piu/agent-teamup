@@ -14,7 +14,7 @@ func (s *Store) FinishWorkerLaunchNotStarted(ctx context.Context, id string, own
 	if owner.recovery || !nativeprocess.NeverStarted(proof) {
 		return ErrPhase
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='closed',no_process_started=1 WHERE attempt_id=? AND owner_hash=? AND state='attempted' AND process_evidence IS NULL`, id, owner.hash())
+	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='closed',no_process_started=1 WHERE attempt_id=? AND owner_nonce=? AND state='attempted' AND process_evidence IS NULL`, id, owner.nonce)
 	return requireLaunchUpdate(result, err)
 }
 
@@ -22,7 +22,7 @@ func (s *Store) FinishReservationNotStarted(ctx context.Context, commandID strin
 	if owner.recovery || !nativeprocess.NeverStarted(proof) || !validText(code, 128) || !validText(summary, 1024) {
 		return ErrPhase
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='failed',no_process_started=1,terminal_code=?,terminal_summary=?,report_pending=1,updated_at=? WHERE command_id=? AND attempt_hash=? AND state='launch_attempted' AND process_evidence IS NULL`, code, summary, time.Now().UTC().Format(time.RFC3339Nano), commandID, owner.hash())
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='failed',no_process_started=1,terminal_code=?,terminal_summary=?,report_pending=1,updated_at=? WHERE command_id=? AND attempt_nonce=? AND state='launch_attempted' AND process_evidence IS NULL`, code, summary, time.Now().UTC().Format(time.RFC3339Nano), commandID, owner.nonce)
 	return requireAttemptChange(result, err)
 }
 

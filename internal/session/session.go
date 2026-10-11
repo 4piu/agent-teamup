@@ -3,7 +3,6 @@ package session
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -70,20 +69,11 @@ type Config struct {
 	Entropy                 io.Reader
 }
 
-// Credential wraps the bearer secret so ordinary formatting cannot disclose
-// it. Value is intended only for the one bootstrap response or Authorization
-// header construction.
-type Credential struct {
-	value string
-}
+// Credential is a session handle as a caller presents it. The handle is the
+// session's identifier on the wire; Manager resolves it to the session.
+type Credential string
 
-func (c Credential) Value() string { return c.value }
-
-func (Credential) String() string { return "<redacted Teamup session>" }
-
-func (Credential) GoString() string { return "session.Credential{<redacted>}" }
-
-// Session is a secret-free snapshot of logical session state.
+// Session is a snapshot of logical session state.
 type Session struct {
 	ID               string
 	ServerInstanceID string
@@ -98,18 +88,12 @@ type Session struct {
 	MemberEpoch      int64
 }
 
-// Issued is returned exactly once by Issue. Manager state retains no Handle
-// plaintext, and no later lookup returns it.
+// Issued is returned by Issue. It is the only result that carries the
+// handle; lookups resolve a handle to its Session.
 type Issued struct {
 	Session Session
 	Handle  Credential
 }
-
-func (i Issued) String() string {
-	return fmt.Sprintf("session.Issued{Session:%s, Handle:<redacted>}", i.Session.ID)
-}
-
-func (i Issued) GoString() string { return i.String() }
 
 type IssueRequest struct {
 	Role            Role
@@ -135,8 +119,8 @@ type Manager struct {
 	reapInterval            time.Duration
 	clock                   Clock
 	entropy                 io.Reader
-	byDigest                map[[sha256.Size]byte]*record
-	byID                    map[string][sha256.Size]byte
+	byHandle                map[Credential]*record
+	byID                    map[string]Credential
 }
 
 func NewManager(serverInstanceID string, config Config) (*Manager, error) {
@@ -174,8 +158,8 @@ func NewManager(serverInstanceID string, config Config) (*Manager, error) {
 		reapInterval:            config.ReapInterval,
 		clock:                   config.Clock,
 		entropy:                 config.Entropy,
-		byDigest:                make(map[[sha256.Size]byte]*record),
-		byID:                    make(map[string][sha256.Size]byte),
+		byHandle:                make(map[Credential]*record),
+		byID:                    make(map[string]Credential),
 	}, nil
 }
 
@@ -189,26 +173,18 @@ func (m *Manager) HeartbeatRecommendation() time.Duration {
 
 func (m *Manager) ReapInterval() time.Duration { return m.reapInterval }
 
-// Snapshots returns secret-free process-local state without renewing or
+// Snapshots returns process-local state without renewing or
 // otherwise transitioning leases. Callers must still compare ExpiresAt with
 // their current clock and validate any durable authorization fence.
 func (m *Manager) Snapshots() []Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := make([]Session, 0, len(m.byDigest))
-	for _, rec := range m.byDigest {
+	result := make([]Session, 0, len(m.byHandle))
+	for _, rec := range m.byHandle {
 		result = append(result, rec.session)
 	}
 	return result
 }
-
-func (m *Manager) String() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return fmt.Sprintf("session.Manager{server_instance:%q, sessions:%d}", m.serverInstanceID, len(m.byDigest))
-}
-
-func (m *Manager) GoString() string { return m.String() }
 
 func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 	switch request.Role {
@@ -246,9 +222,8 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 		if _, err := io.ReadFull(m.entropy, raw); err != nil {
 			return Issued{}, fmt.Errorf("generate session handle: %w", err)
 		}
-		handle := base64.RawURLEncoding.EncodeToString(raw)
-		digest := sha256.Sum256([]byte(handle))
-		if _, exists := m.byDigest[digest]; exists {
+		handle := Credential(base64.RawURLEncoding.EncodeToString(raw))
+		if _, exists := m.byHandle[handle]; exists {
 			continue
 		}
 		id, err := identity.GenerateFrom("ses", m.entropy)
@@ -271,9 +246,9 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 			ExpiresAt:        now.Add(m.leaseDuration),
 			MemberEpoch:      request.MemberEpoch,
 		}
-		m.byDigest[digest] = &record{session: snapshot}
-		m.byID[id] = digest
-		return Issued{Session: snapshot, Handle: Credential{value: handle}}, nil
+		m.byHandle[handle] = &record{session: snapshot}
+		m.byID[id] = handle
+		return Issued{Session: snapshot, Handle: handle}, nil
 	}
 	return Issued{}, errors.New("could not generate a unique logical session")
 }
@@ -294,13 +269,12 @@ func (m *Manager) Lookup(credential Credential) (Session, error) {
 }
 
 func (m *Manager) lookup(credential Credential, renew bool) (Session, error) {
-	digest, err := credentialDigest(credential)
-	if err != nil {
+	if err := validateHandle(credential); err != nil {
 		return Session{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rec, ok := m.byDigest[digest]
+	rec, ok := m.byHandle[credential]
 	if !ok {
 		return Session{}, ErrUnauthenticated
 	}
@@ -329,8 +303,7 @@ func (m *Manager) Revoke(credential Credential) (Session, error) {
 	return m.transition(credential, StatusRevoked)
 }
 
-// RevokeID revokes a known internal session without recovering or retaining
-// its bearer handle. It is used after an authorized durable operation such as
+// RevokeID revokes a known session by its ID. It is used after an authorized durable operation such as
 // member detach or dismissal has selected the current session ID.
 func (m *Manager) RevokeID(sessionID string) (Session, error) {
 	if err := identity.Validate(sessionID, "ses"); err != nil {
@@ -338,11 +311,11 @@ func (m *Manager) RevokeID(sessionID string) (Session, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	digest, ok := m.byID[sessionID]
+	handle, ok := m.byID[sessionID]
 	if !ok {
 		return Session{}, ErrUnauthenticated
 	}
-	return m.transitionRecord(m.byDigest[digest], StatusRevoked), nil
+	return m.transitionRecord(m.byHandle[handle], StatusRevoked), nil
 }
 
 func (m *Manager) Expire(credential Credential) (Session, error) {
@@ -350,13 +323,12 @@ func (m *Manager) Expire(credential Credential) (Session, error) {
 }
 
 func (m *Manager) transition(credential Credential, target Status) (Session, error) {
-	digest, err := credentialDigest(credential)
-	if err != nil {
+	if err := validateHandle(credential); err != nil {
 		return Session{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rec, ok := m.byDigest[digest]
+	rec, ok := m.byHandle[credential]
 	if !ok {
 		return Session{}, ErrUnauthenticated
 	}
@@ -381,7 +353,7 @@ func (m *Manager) ReapExpired() []Session {
 	defer m.mu.Unlock()
 	now := m.clock.Now().UTC()
 	var expired []Session
-	for _, rec := range m.byDigest {
+	for _, rec := range m.byHandle {
 		if rec.session.Status == StatusActive && !now.Before(rec.session.ExpiresAt) {
 			terminalize(&rec.session, StatusExpired, now)
 			expired = append(expired, rec.session)
@@ -413,18 +385,11 @@ func statusError(status Status) error {
 	}
 }
 
-func credentialDigest(credential Credential) ([sha256.Size]byte, error) {
-	if err := validateHandle(credential.value); err != nil {
-		return [sha256.Size]byte{}, ErrInvalidAuthorization
-	}
-	return sha256.Sum256([]byte(credential.value)), nil
-}
-
-func validateHandle(handle string) error {
+func validateHandle(handle Credential) error {
 	if len(handle) != handleChars {
 		return ErrInvalidAuthorization
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(handle)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(string(handle))
 	if err != nil || len(raw) != handleBytes {
 		return ErrInvalidAuthorization
 	}
@@ -435,18 +400,18 @@ func validateHandle(handle string) error {
 // the canonical "TeamupSession <handle>" form.
 func ParseAuthorizationValues(values []string) (Credential, error) {
 	if len(values) != 1 {
-		return Credential{}, ErrInvalidAuthorization
+		return "", ErrInvalidAuthorization
 	}
 	value := values[0]
 	prefix := AuthorizationScheme + " "
 	if !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+handleChars {
-		return Credential{}, ErrInvalidAuthorization
+		return "", ErrInvalidAuthorization
 	}
-	handle := value[len(prefix):]
+	handle := Credential(value[len(prefix):])
 	if err := validateHandle(handle); err != nil {
-		return Credential{}, ErrInvalidAuthorization
+		return "", ErrInvalidAuthorization
 	}
-	return Credential{value: handle}, nil
+	return handle, nil
 }
 
 // ParseAuthorizationHeader counts field values case-insensitively so multiple

@@ -56,7 +56,7 @@ func (s *Store) BeginWorkerLaunch(ctx context.Context, bindingID, commandID, pur
 		return WorkerLaunchAttempt{}, ReservationAttempt{}, err
 	}
 	a := WorkerLaunchAttempt{ID: "wla_" + hex.EncodeToString(entropy[:]), BindingID: bindingID, CommandID: commandID, Purpose: purpose, State: "attempted"}
-	_, err = tx.ExecContext(ctx, `INSERT INTO worker_launch_attempts(attempt_id,binding_id,command_id,purpose,owner_hash,state,started_at) VALUES(?,?,?,?,?,'attempted',?)`, a.ID, bindingID, commandID, purpose, owner.hash(), time.Now().UTC().Format(time.RFC3339Nano))
+	_, err = tx.ExecContext(ctx, `INSERT INTO worker_launch_attempts(attempt_id,binding_id,command_id,purpose,owner_nonce,state,started_at) VALUES(?,?,?,?,?,'attempted',?)`, a.ID, bindingID, commandID, purpose, owner.nonce, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return WorkerLaunchAttempt{}, ReservationAttempt{}, err
 	}
@@ -74,7 +74,7 @@ func (s *Store) RecordWorkerLaunchProcess(ctx context.Context, id string, owner 
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET process_evidence=? WHERE attempt_id=? AND owner_hash=? AND state='attempted' AND (process_evidence IS NULL OR process_evidence=?)`, encoded, id, owner.hash(), encoded)
+	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET process_evidence=? WHERE attempt_id=? AND owner_nonce=? AND state='attempted' AND (process_evidence IS NULL OR process_evidence=?)`, encoded, id, owner.nonce, encoded)
 	return requireLaunchUpdate(result, err)
 }
 
@@ -95,7 +95,7 @@ func requireLaunchUpdate(result sql.Result, err error) error {
 // Finishing never proves a native operation result: closed proves only exact
 // process/group absence. Startup observation has its own evidence-only method.
 func (s *Store) FinishWorkerLaunch(ctx context.Context, id string, owner ReservationAttempt, absent *nativeprocess.Identity) error {
-	return s.finishWorkerLaunch(ctx, id, owner.hash(), absent)
+	return s.finishWorkerLaunch(ctx, id, owner.nonce, absent)
 }
 
 type WorkerLaunchRecovery struct {
@@ -123,7 +123,7 @@ func (s *Store) ClaimWorkerLaunchRecovery(ctx context.Context) ([]WorkerLaunchRe
 				return
 			}
 			owner.recovery = true
-			_, err = s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET owner_hash=? WHERE attempt_id=? AND state='attempted'`, owner.hash(), a.ID)
+			_, err = s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET owner_nonce=? WHERE attempt_id=? AND state='attempted'`, owner.nonce, a.ID)
 			if err != nil {
 				s.workerLaunchRecoveryErr = err
 				return
@@ -134,7 +134,7 @@ func (s *Store) ClaimWorkerLaunchRecovery(ctx context.Context) ([]WorkerLaunchRe
 	return result, s.workerLaunchRecoveryErr
 }
 
-func (s *Store) finishWorkerLaunch(ctx context.Context, id, ownerHash string, absent *nativeprocess.Identity) error {
+func (s *Store) finishWorkerLaunch(ctx context.Context, id, ownerNonce string, absent *nativeprocess.Identity) error {
 	state := "unresolved"
 	var encoded []byte
 	var err error
@@ -148,10 +148,10 @@ func (s *Store) finishWorkerLaunch(ctx context.Context, id, ownerHash string, ab
 			return err
 		}
 	}
-	if ownerHash == "" {
+	if ownerNonce == "" {
 		return ErrPhase
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state=? WHERE attempt_id=? AND state='attempted' AND owner_hash=? AND (? IS NULL OR process_evidence=?)`, state, id, ownerHash, encoded, encoded)
+	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state=? WHERE attempt_id=? AND state='attempted' AND owner_nonce=? AND (? IS NULL OR process_evidence=?)`, state, id, ownerNonce, encoded, encoded)
 	return requireLaunchUpdate(result, err)
 }
 
@@ -163,7 +163,7 @@ func transferWorkerLaunchTx(ctx context.Context, tx *sql.Tx, id string, owner Re
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='transferred' WHERE attempt_id=? AND owner_hash=? AND binding_id=? AND command_id=? AND purpose='worker' AND state IN ('attempted','transferred') AND process_evidence=?`, id, owner.hash(), bindingID, commandID, encoded)
+	result, err := tx.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='transferred' WHERE attempt_id=? AND owner_nonce=? AND binding_id=? AND command_id=? AND purpose='worker' AND state IN ('attempted','transferred') AND process_evidence=?`, id, owner.nonce, bindingID, commandID, encoded)
 	return requireLaunchUpdate(result, err)
 }
 

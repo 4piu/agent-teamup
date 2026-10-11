@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -28,18 +27,17 @@ type BindingReservation struct {
 	TerminalCode, TerminalSummary                         string
 	ReportPending                                         bool
 	CreatedAt, UpdatedAt                                  time.Time
-	attemptHash                                           string
+	attemptNonce                                          string
 }
 
-// ReservationAttempt is an opaque capability given only to the winning
-// launcher. Inventory reads never disclose it; startup recovery rotates it.
+// ReservationAttempt identifies the launcher that won an attempt; only that
+// launcher holds it, and every owner-checked mutation compares it. Inventory
+// reads do not return it, so reading a record never confers ownership.
+// Startup recovery rotates it, fencing launchers of the previous process.
 type ReservationAttempt struct {
 	nonce    string
 	recovery bool
 }
-
-func (ReservationAttempt) String() string   { return "[reservation attempt]" }
-func (ReservationAttempt) GoString() string { return "[reservation attempt]" }
 
 func newReservationAttempt() (ReservationAttempt, error) {
 	var nonce [32]byte
@@ -49,15 +47,7 @@ func newReservationAttempt() (ReservationAttempt, error) {
 	return ReservationAttempt{nonce: hex.EncodeToString(nonce[:])}, nil
 }
 
-func (a ReservationAttempt) hash() string {
-	if a.nonce == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(a.nonce))
-	return hex.EncodeToString(sum[:])
-}
-
-func (r BindingReservation) owns(a ReservationAttempt) bool { return r.attemptHash == a.hash() }
+func (r BindingReservation) owns(a ReservationAttempt) bool { return r.attemptNonce == a.nonce }
 
 type BindingReservationRequest struct {
 	CommandID, InputDigest, Operation                     string
@@ -247,7 +237,7 @@ func (s *Store) AttemptReservation(ctx context.Context, commandID string) (Reser
 		return ReservationAttempt{}, err
 	}
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='launch_attempted',attempt_hash=?,attempt_started_at=?,updated_at=? WHERE command_id=? AND state='registered'`, attempt.hash(), stamp, stamp, commandID)
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='launch_attempted',attempt_nonce=?,attempt_started_at=?,updated_at=? WHERE command_id=? AND state='registered'`, attempt.nonce, stamp, stamp, commandID)
 	if err := requireAttemptChange(result, err); err != nil {
 		return ReservationAttempt{}, err
 	}
@@ -409,7 +399,7 @@ func (s *Store) claimReservationRecovery(ctx context.Context) ([]ReservationReco
 		return nil, err
 	}
 	for _, item := range result {
-		if _, err := tx.ExecContext(ctx, `UPDATE binding_reservations SET attempt_hash=? WHERE command_id=?`, item.Attempt.hash(), item.Reservation.CommandID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE binding_reservations SET attempt_nonce=? WHERE command_id=?`, item.Attempt.nonce, item.Reservation.CommandID); err != nil {
 			return nil, err
 		}
 	}
@@ -457,7 +447,7 @@ func reservationTx(ctx context.Context, tx *sql.Tx, commandID string) (BindingRe
 	return scanReservation(tx.QueryRowContext(ctx, reservationSelect+` WHERE command_id=?`, commandID))
 }
 
-const reservationSelect = `SELECT binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,coalesce(native_locator,''),state,coalesce(registered_member_id,''),coalesce(registered_member_epoch,0),attempt_started_at,process_evidence,terminal_code,terminal_summary,report_pending,created_at,updated_at,coalesce(attempt_hash,'') FROM binding_reservations`
+const reservationSelect = `SELECT binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,coalesce(native_locator,''),state,coalesce(registered_member_id,''),coalesce(registered_member_epoch,0),attempt_started_at,process_evidence,terminal_code,terminal_summary,report_pending,created_at,updated_at,coalesce(attempt_nonce,'') FROM binding_reservations`
 
 func scanReservation(row scanner) (BindingReservation, bool, error) {
 	var r BindingReservation
@@ -465,7 +455,7 @@ func scanReservation(row scanner) (BindingReservation, bool, error) {
 	var encoded []byte
 	var created, updated string
 	err := row.Scan(&r.BindingID, &r.CommandID, &r.InputDigest, &r.Operation, &r.ProfileID, &r.AdapterID, &r.SubjectNamespace, &r.NativeLocator,
-		&r.State, &r.RegisteredMemberID, &r.RegisteredMemberEpoch, &started, &encoded, &r.TerminalCode, &r.TerminalSummary, &r.ReportPending, &created, &updated, &r.attemptHash)
+		&r.State, &r.RegisteredMemberID, &r.RegisteredMemberEpoch, &started, &encoded, &r.TerminalCode, &r.TerminalSummary, &r.ReportPending, &created, &updated, &r.attemptNonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BindingReservation{}, false, nil
 	}

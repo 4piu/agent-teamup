@@ -12,6 +12,9 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
+// managedServicePluginID names the plugin that owns the managed-worker
+// protocol. Managed fence routes serve that protocol, so only that plugin's
+// current service session uses them.
 const managedServicePluginID = "teamup.session-manager"
 
 var managedFenceTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)

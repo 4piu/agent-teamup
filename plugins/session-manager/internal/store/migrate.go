@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 11
+const managerSchemaVersion = 12
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -111,6 +111,13 @@ CREATE TABLE binding_registrations (
 INSERT INTO binding_registrations(binding_id,origin,registered,member_id)
  SELECT id,'legacy',0,member_id FROM bindings;`
 
+// upgradeV12 renames the attempt-owner columns: they hold the attempt nonce
+// itself, not a hash of it. Rows written before v12 keep their old value,
+// which no current attempt can match; startup recovery rotates every open
+// attempt to a fresh nonce before command admission.
+const upgradeV12 = `ALTER TABLE binding_reservations RENAME COLUMN attempt_hash TO attempt_nonce;
+ALTER TABLE worker_launch_attempts RENAME COLUMN owner_hash TO owner_nonce;`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -155,7 +162,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v11, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV12); err != nil {
+		return nil, err
+	}
+	v12, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -232,7 +246,7 @@ func validateManagerStore(ctx context.Context, q migrationQuery, projectID strin
 	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return 0, err
 	}
-	if version != 0 && version != 9 && version != 10 && version != managerSchemaVersion {
+	if version != 0 && version != 9 && version != 10 && version != 11 && version != managerSchemaVersion {
 		return 0, errors.New("state database schema is incompatible with this manager")
 	}
 	rows, err := q.QueryContext(ctx, `PRAGMA integrity_check`)
@@ -306,6 +320,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {10, 11, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV11)
+		return err
+	}}, {11, 12, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV12)
 		return err
 	}}}
 }

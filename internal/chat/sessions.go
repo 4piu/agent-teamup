@@ -112,7 +112,7 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 		return err
 	})
 	if err != nil {
-		if issued.Handle.Value() != "" {
+		if issued.Handle != "" {
 			_, _ = r.sessions.Revoke(issued.Handle)
 		}
 		return AgentAttachment{}, err

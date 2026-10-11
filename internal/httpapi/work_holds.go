@@ -37,24 +37,24 @@ func newWorkHoldDocument(hold plugins.WorkHold) workHoldDocument {
 func (server *Server) workHoldCredential(writer http.ResponseWriter, request *http.Request, query bool) (session.Credential, bool) {
 	writer.Header().Set("Cache-Control", "no-store")
 	if !server.requireReady(writer) {
-		return session.Credential{}, false
+		return "", false
 	}
 	if !query && request.URL.RawQuery != "" {
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
-		return session.Credential{}, false
+		return "", false
 	}
 	if err := requireEmptyBody(request); err != nil {
 		writeError(writer, invalidRequest(err))
-		return session.Credential{}, false
+		return "", false
 	}
 	if server.workHolds == nil {
 		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "service_unavailable", Message: "work holds are unavailable"})
-		return session.Credential{}, false
+		return "", false
 	}
 	credential, err := session.ParseAuthorizationHeader(request.Header)
 	if err != nil {
 		writeError(writer, mapError(err))
-		return session.Credential{}, false
+		return "", false
 	}
 	return credential, true
 }

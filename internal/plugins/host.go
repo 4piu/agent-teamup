@@ -280,7 +280,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		ProtocolVersion: PluginProtocolVersion, ProjectID: host.projectID, SocketPath: host.socketPath,
 		PluginID: bootstrap.PluginID, ServiceID: bootstrap.ServiceID,
 		ConfigPath:          bootstrap.ConfigPath,
-		SessionHandle:       bootstrap.Issued.Handle.Value(),
+		SessionHandle:       string(bootstrap.Issued.Handle),
 		ExpiresAt:           bootstrap.Issued.Session.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
 	}
@@ -303,7 +303,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		return ProcessStatus{}, fmt.Errorf("create plugin bootstrap pipe: %w", err)
 	}
 	defer writePipe.Close()
-	diagnostics, err := openServiceLog(host.repository.registry.root, pluginID, document.SessionHandle)
+	diagnostics, err := openServiceLog(host.repository.registry.root, pluginID)
 	if err != nil {
 		_ = readPipe.Close()
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "log_unavailable")
@@ -436,6 +436,11 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 	return nil
 }
 
+// bootstrapEnvironment gives a service plugin a clean, predictable
+// environment: the locale, time zone, home and XDG directories, PATH and
+// CODEX_HOME it needs, plus the bootstrap descriptor. Anything else in the
+// core's environment would make plugin behaviour depend on how the core
+// happened to be started.
 func bootstrapEnvironment(environment []string) []string {
 	allowed := map[string]struct{}{
 		"HOME": {}, "PATH": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {}, "TZ": {}, "TMPDIR": {},

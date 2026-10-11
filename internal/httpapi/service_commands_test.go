@@ -47,7 +47,7 @@ func (fixture *fixtureServiceCommands) SubmitServiceCommand(
 }
 
 func (fixture *fixtureServiceCommands) ClaimServiceCommand(_ context.Context, credential session.Credential) (*plugins.ServiceCommand, error) {
-	if credential.Value() != fixture.handle {
+	if string(credential) != fixture.handle {
 		return nil, session.ErrUnauthenticated
 	}
 	if fixture.claimEmpty {
@@ -75,7 +75,7 @@ func (fixture *fixtureServiceCommands) ReportServiceCommandResult(
 	_ string,
 	request plugins.ReportServiceCommandRequest,
 ) (plugins.ServiceCommand, error) {
-	if credential.Value() != fixture.handle {
+	if string(credential) != fixture.handle {
 		return plugins.ServiceCommand{}, session.ErrUnauthenticated
 	}
 	fixture.report = request

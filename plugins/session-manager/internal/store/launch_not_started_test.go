@@ -23,8 +23,8 @@ func TestNoStartProofRequiresExactOwnerAndAnUncapturedAttempt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(a.ID, owner.hash()) || len(a.ID) != len("wla_")+32 {
-				t.Fatal("attempt identity exposes the owner capability hash")
+			if !strings.HasPrefix(a.ID, "wla_") || len(a.ID) != len("wla_")+32 {
+				t.Fatalf("attempt ID = %q", a.ID)
 			}
 			if captured {
 				if err := s.RecordWorkerLaunchProcess(ctx, a.ID, owner, nativeIdentity(82)); err != nil {

@@ -129,6 +129,8 @@ func validatePublishedOperations(request ServicePublicationRequest, declared []O
 		for _, role := range operation.AllowedCallers {
 			allowed[role] = struct{}{}
 		}
+		// The manifest is the authority on an operation's callers. A
+		// publication may name a subset, never a caller it does not declare.
 		callers := append([]CallerRole(nil), published.AllowedCallers...)
 		sort.Slice(callers, func(left, right int) bool { return callers[left] < callers[right] })
 		for index, role := range callers {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,6 +87,56 @@ func TestManagerMigrationV10ToV11ConvergesWithFresh(t *testing.T) {
 	want, err := managerSchemaObjects(ctx, testStore(t, testProjectID).db)
 	if err != nil || !reflect.DeepEqual(want, actual) {
 		t.Fatalf("v10 upgrade/fresh schema differs: %v", err)
+	}
+}
+
+// upgradeV11 is part of the released migration chain and validates v11
+// stores, so it is used as is for the v11 fixture.
+func TestManagerMigrationV11ToV12RenamesAttemptOwnerColumns(t *testing.T) {
+	ctx := context.Background()
+	path, old := legacyManager(t)
+	binding, journal := legacyEnroll(t, old, "cmd_v11", "v11-native-thread")
+	if _, err := old.db.Exec(releasedUpgradeV10 + upgradeV11 + ` PRAGMA user_version=11;`); err != nil {
+		t.Fatal(err)
+	}
+	stored := strings.Repeat("c", 64)
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := old.db.Exec(`INSERT INTO binding_reservations(binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,state,attempt_started_at,attempt_hash,terminal_code,terminal_summary,created_at,updated_at)
+VALUES('bnd_v11_reservation','cmd_v11_reservation',?,'worker.spawn','profile','adapter','namespace','launch_unresolved',?,?,'code','summary',?,?)`,
+		strings.Repeat("d", 64), stamp, stored, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO worker_launch_attempts(attempt_id,binding_id,command_id,purpose,owner_hash,state,started_at)
+VALUES('wla_v11',?,?,'worker',?,'unresolved',?)`, binding.ID, journal.CommandID, stored, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var attempt, owner string
+	if err := upgraded.db.QueryRow(`SELECT attempt_nonce FROM binding_reservations WHERE command_id='cmd_v11_reservation'`).Scan(&attempt); err != nil || attempt != stored {
+		t.Fatalf("attempt_nonce=%q err=%v", attempt, err)
+	}
+	if err := upgraded.db.QueryRow(`SELECT owner_nonce FROM worker_launch_attempts WHERE attempt_id='wla_v11'`).Scan(&owner); err != nil || owner != stored {
+		t.Fatalf("owner_nonce=%q err=%v", owner, err)
+	}
+	actual, err := managerSchemaObjects(ctx, upgraded.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := managerSchemaObjects(ctx, testStore(t, testProjectID).db)
+	if err != nil || !reflect.DeepEqual(want, actual) {
+		t.Fatalf("v11 upgrade/fresh schema differs: %v", err)
+	}
+	for _, object := range actual {
+		if strings.Contains(object.SQL, "attempt_hash") || strings.Contains(object.SQL, "owner_hash") {
+			t.Fatalf("%s still names a hash column: %s", object.Name, object.SQL)
+		}
 	}
 }
 
@@ -217,13 +268,14 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 		truncate  bool
 	}{
 		{"older", `PRAGMA user_version=8`, false},
-		{"newer", `PRAGMA user_version=12`, false},
+		{"newer", `PRAGMA user_version=13`, false},
 		{"nonempty_zero", `PRAGMA user_version=0`, false},
 		{"nonempty_zero_near_reserved", `DROP TABLE native_processes; DROP TABLE journals; DROP TABLE bindings; DROP TABLE manager_meta; CREATE TABLE sqliteXhidden(x); PRAGMA user_version=0`, false},
 		{"wrong_project", `UPDATE manager_meta SET project_id='prj_another'`, false},
 		{"spoofed_v9", `DROP TABLE native_processes`, false},
 		{"spoofed_v10", `PRAGMA user_version=10`, false},
 		{"spoofed_v11", `PRAGMA user_version=11`, false},
+		{"spoofed_v12", `PRAGMA user_version=12`, false},
 		{"extra_object", `CREATE TABLE surprise(x)`, false},
 		{"near_reserved_object", `CREATE TABLE sqliteXhidden(x)`, false},
 		{"foreign_key", `INSERT INTO native_processes VALUES('missing','missing','missing',X'7B7D',0)`, false},

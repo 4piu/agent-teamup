@@ -89,7 +89,7 @@ issued_at_us, last_renewed_at_us, expires_at_us)
 VALUES(?, ?, 1, 'instance-http-test', 'active', ?, ?, ?)`, issued.Session.ID, fixtureServiceID,
 		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro())
 	mustExec("INSERT INTO plugin_service_current_sessions(service_id, session_id) VALUES(?, ?)", fixtureServiceID, issued.Session.ID)
-	return issued.Handle.Value(), auth
+	return string(issued.Handle), auth
 }
 
 func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {

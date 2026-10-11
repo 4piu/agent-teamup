@@ -22,16 +22,14 @@ func IsServiceLogFile(name string) bool {
 }
 
 type serviceLog struct {
-	mu      sync.Mutex
-	path    string
-	file    *os.File
-	size    int64
-	secret  string
-	pending string
-	closed  bool
+	mu     sync.Mutex
+	path   string
+	file   *os.File
+	size   int64
+	closed bool
 }
 
-func openServiceLog(root, pluginID, secret string) (*serviceLog, error) {
+func openServiceLog(root, pluginID string) (*serviceLog, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return nil, err
 	}
@@ -51,7 +49,7 @@ func openServiceLog(root, pluginID, secret string) (*serviceLog, error) {
 			return nil, fmt.Errorf("unsafe service log directory %s", path)
 		}
 	}
-	log := &serviceLog{path: filepath.Join(directory, pluginID+".stderr.log"), secret: secret}
+	log := &serviceLog{path: filepath.Join(directory, pluginID+".stderr.log")}
 	for _, path := range []string{log.path, log.path + ".1"} {
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -96,51 +94,27 @@ func (log *serviceLog) Write(value []byte) (int, error) {
 		return 0, os.ErrClosed
 	}
 	written := 0
-	for len(value) != 0 {
-		count := min(len(value), serviceLogBytes)
-		text := log.pending + string(value[:count])
-		log.pending = ""
-		if log.secret != "" {
-			text = strings.ReplaceAll(text, log.secret, "[redacted]")
-			// Hold only a possible token prefix, so split writes never leak it.
-			for hold := min(len(text), len(log.secret)-1); hold > 0; hold-- {
-				if strings.HasPrefix(log.secret, text[len(text)-hold:]) {
-					log.pending, text = text[len(text)-hold:], text[:len(text)-hold]
-					break
-				}
-			}
-		}
-		if err := log.write(text); err != nil {
-			return written, err
-		}
-		written += count
-		value = value[count:]
-	}
-	return written, nil
-}
-
-func (log *serviceLog) write(text string) error {
-	for text != "" {
+	for written < len(value) {
 		if log.size == serviceLogBytes {
 			if err := log.file.Close(); err != nil {
-				return err
+				return written, err
 			}
 			if err := os.Rename(log.path, log.path+".1"); err != nil {
-				return err
+				return written, err
 			}
 			if err := log.open(); err != nil {
-				return err
+				return written, err
 			}
 		}
-		count := min(len(text), serviceLogBytes-int(log.size))
-		written, err := log.file.WriteString(text[:count])
-		log.size += int64(written)
+		count := min(len(value)-written, serviceLogBytes-int(log.size))
+		n, err := log.file.Write(value[written : written+count])
+		log.size += int64(n)
+		written += n
 		if err != nil {
-			return err
+			return written, err
 		}
-		text = text[written:]
 	}
-	return nil
+	return written, nil
 }
 
 func (log *serviceLog) Close() error {
@@ -150,11 +124,5 @@ func (log *serviceLog) Close() error {
 		return nil
 	}
 	log.closed = true
-	// A final incomplete credential prefix is not useful diagnostic text.
-	var flushErr error
-	if log.pending != "" {
-		flushErr = log.write("[redacted]")
-		log.pending = ""
-	}
-	return errors.Join(flushErr, log.file.Close())
+	return log.file.Close()
 }

@@ -233,7 +233,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
 	mux.HandleFunc("POST /v1/session:leave", server.authenticatedNoQuery(server.leaveRoom))
-	mux.HandleFunc("POST /v1/evidence", server.postEvidence)
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
 	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
 	mux.HandleFunc("GET /v1/members/{member_id}/dismissal", server.roomReadAuthenticatedNoQuery(server.getDismissal))
@@ -630,7 +629,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		return
 	}
 	response := operatorBootstrapResponse{
-		SessionHandle: issued.Handle.Value(), Session: sessionToDocument(issued.Session),
+		SessionHandle: string(issued.Handle), Session: sessionToDocument(issued.Session),
 	}
 	if issued.Session.ActingMemberID != "" {
 		member, err := server.repository.GetMember(request.Context(), issued.Session.ActingMemberID)
@@ -713,7 +712,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		return
 	}
 	response := agentBootstrapResponse{
-		SessionHandle: attachment.Issued.Handle.Value(),
+		SessionHandle: string(attachment.Issued.Handle),
 		Session:       sessionToDocument(attachment.Issued.Session),
 		Member:        memberToDocument(attachment.Member),
 		ChannelIDs:    nonNilStrings(attachment.ChannelIDs),

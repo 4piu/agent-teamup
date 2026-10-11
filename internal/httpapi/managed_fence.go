@@ -36,6 +36,8 @@ func (server *Server) managedFenceActor(writer http.ResponseWriter, request *htt
 		writeError(writer, mapPluginError(err))
 		return chat.ManagedServiceActor{}, session.Session{}, false
 	}
+	// These routes are the session-manager's protocol; another plugin's
+	// service has no state they could act on.
 	if authenticated.PluginID != "teamup.session-manager" {
 		writeError(writer, apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"})
 		return chat.ManagedServiceActor{}, session.Session{}, false

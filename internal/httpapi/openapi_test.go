@@ -62,7 +62,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/managed/control-owners:release": {"post"},
 		"/v1/managed/bindings:register":      {"post"},
 		"/v1/sessions/operator":              {"post"}, "/v1/sessions/agent": {"post"}, "/v1/sessions/agent:join": {"post"},
-		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/evidence": {"post"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/room/settings": {"get", "patch"},
+		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/room/settings": {"get", "patch"},
 		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
 		"/v1/members/{member_id}:dismiss":                {"post"},
 		"/v1/members/{member_id}:detach-current-session": {"post"}, "/v1/members/{member_id}/profile": {"put"},

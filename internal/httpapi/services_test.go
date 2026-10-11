@@ -38,7 +38,7 @@ func (fixture *fixtureServiceDirectory) PublishService(
 	serviceID string,
 	request plugins.ServicePublicationRequest,
 ) (plugins.ServicePublication, error) {
-	if credential.Value() != fixture.handle {
+	if string(credential) != fixture.handle {
 		return plugins.ServicePublication{}, session.ErrUnauthenticated
 	}
 	if request.Ready == nil || request.Operations == nil {

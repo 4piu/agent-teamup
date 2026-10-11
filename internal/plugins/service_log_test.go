@@ -13,13 +13,13 @@ import (
 	"time"
 )
 
-func serviceLogFixture(t *testing.T, secret string) *serviceLog {
+func serviceLogFixture(t *testing.T) *serviceLog {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".teamup"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	log, err := openServiceLog(root, "teamup.fixture", secret)
+	log, err := openServiceLog(root, "teamup.fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func serviceLogFixture(t *testing.T, secret string) *serviceLog {
 }
 
 func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
-	log := serviceLogFixture(t, "private-handle")
+	log := serviceLogFixture(t)
 	if n, err := log.Write([]byte(strings.Repeat("x", 3*serviceLogBytes) + "recent diagnostic\n")); err != nil || n != 3*serviceLogBytes+len("recent diagnostic\n") {
 		t.Fatalf("write=%d %v", n, err)
 	}
@@ -36,7 +36,7 @@ func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(log.path))))
-	next, err := openServiceLog(root, "teamup.fixture", "next-handle")
+	next, err := openServiceLog(root, "teamup.fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +45,9 @@ func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 	}
 	if err := next.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := next.Write([]byte("closed")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("closed write=%v", err)
 	}
 	current, err := os.ReadFile(log.path)
 	if err != nil || !strings.Contains(string(current), "recent diagnostic\nnext generation\n") {
@@ -64,39 +67,10 @@ func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 	}
 }
 
-func TestServiceLogRedactsBootstrapHandleAcrossChunksAndRotation(t *testing.T) {
-	secret := "srv-private-fixture-session-handle"
-	for split := 1; split < len(secret); split++ {
-		log := serviceLogFixture(t, secret)
-		for _, value := range []string{strings.Repeat("x", serviceLogBytes-4), secret[:split], secret[split:], " after\n", secret[:split]} {
-			if _, err := log.Write([]byte(value)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := log.Close(); err != nil {
-			t.Fatal(err)
-		}
-		var combined string
-		for _, path := range []string{log.path + ".1", log.path} {
-			value, err := os.ReadFile(path)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				t.Fatal(err)
-			}
-			combined += string(value)
-		}
-		if strings.Contains(combined, secret) || !strings.HasSuffix(combined, "[redacted] after\n[redacted]") {
-			t.Fatalf("split %d leaked or lost redaction; suffix=%q", split, combined[max(0, len(combined)-100):])
-		}
-		if _, err := log.Write([]byte("closed")); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("closed write=%v", err)
-		}
-	}
-}
-
 func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
 	for _, name := range []string{"current symlink", "rotated symlink", "public file", "directory", "oversized"} {
 		t.Run(name, func(t *testing.T) {
-			log := serviceLogFixture(t, "handle")
+			log := serviceLogFixture(t)
 			if err := log.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -125,7 +99,7 @@ func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
 				}
 			}
 			root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(log.path))))
-			if next, err := openServiceLog(root, "teamup.fixture", "handle"); err == nil {
+			if next, err := openServiceLog(root, "teamup.fixture"); err == nil {
 				_ = next.Close()
 				t.Fatal("accepted unsafe log path")
 			}

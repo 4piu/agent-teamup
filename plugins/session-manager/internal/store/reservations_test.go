@@ -425,7 +425,7 @@ func TestReservationSchemaRejectsInvalidStatesAndLinkedSpawn(t *testing.T) {
 	}
 	for _, sql := range []string{
 		`UPDATE binding_reservations SET registered_member_id='` + reservedMember + `',registered_member_epoch=1`,
-		`UPDATE binding_reservations SET state='consumed',attempt_started_at='now',attempt_hash='` + strings.Repeat("a", 64) + `'`,
+		`UPDATE binding_reservations SET state='consumed',attempt_started_at='now',attempt_nonce='` + strings.Repeat("a", 64) + `'`,
 		`UPDATE binding_reservations SET report_pending=1`,
 	} {
 		if _, err := state.db.Exec(sql); err == nil {
