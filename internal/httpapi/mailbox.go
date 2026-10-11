@@ -11,30 +11,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
-type readStateDocument struct {
-	MemberID       string  `json:"member_id"`
-	State          string  `json:"state"`
-	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
-	ClosedReason   *string `json:"closed_reason,omitempty"`
-	ClosedAt       *string `json:"closed_at,omitempty"`
-}
-
-func readStateToDocuments(values []chat.ReadState) []readStateDocument {
-	if values == nil {
-		return nil
-	}
-	documents := make([]readStateDocument, 0, len(values))
-	for _, value := range values {
-		document := readStateDocument{MemberID: value.MemberID, State: value.State,
-			AcknowledgedAt: formatOptionalTimePointer(value.AcknowledgedAt), ClosedAt: formatOptionalTimePointer(value.ClosedAt)}
-		if value.ClosedReason != "" {
-			document.ClosedReason = &value.ClosedReason
-		}
-		documents = append(documents, document)
-	}
-	return documents
-}
-
 func formatOptionalTimePointer(value *time.Time) *string {
 	if value == nil {
 		return nil

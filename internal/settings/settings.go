@@ -3,7 +3,11 @@
 // consumed by jobs, recovery or delivery.
 package settings
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/4piu/agent-teamup/internal/messagewire"
+)
 
 type Settings struct {
 	WatchInlineObservationMS int64 `json:"watch_inline_observation_ms"`
@@ -44,10 +48,6 @@ const MaxMessageBytesCeiling = 1 << 20
 // configuration may select; transports that carry model-facing results size
 // their frames from it.
 const MaxToolResultBytesCeiling = 16 << 20
-
-// ToolResultReserveBytes is the room a result keeps beside one maximal
-// message for its envelope; max_tool_result_bytes must allow it.
-const ToolResultReserveBytes = 4096
 
 func Defaults() Settings {
 	return Settings{
@@ -105,8 +105,8 @@ func (s Settings) Validate() error {
 	if s.JobsRunningPerRoom < s.JobsRunningPerOwner {
 		return fmt.Errorf("jobs_running_per_room must be at least jobs_running_per_owner")
 	}
-	if s.MaxToolResultBytes < s.MaxMessageBytes+ToolResultReserveBytes {
-		return fmt.Errorf("max_tool_result_bytes must be at least max_message_bytes + %d", ToolResultReserveBytes)
+	if minimum := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes); s.MaxToolResultBytes < minimum {
+		return fmt.Errorf("max_tool_result_bytes must be at least %d to hold max_message_bytes and one message receipt", minimum)
 	}
 	if s.RecoveryBackoffMinMS > s.RecoveryBackoffMaxMS {
 		return fmt.Errorf("recovery_backoff_min_ms must not exceed recovery_backoff_max_ms")

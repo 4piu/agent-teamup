@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/messagewire"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -152,7 +153,7 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 
 func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared preparedMessageRequest, admission messageAdmission) (SendMessageResult, error) {
 	request := prepared.request
-	if err := r.checkMessageSize(request.ContentText, prepared.recipients); err != nil {
+	if err := r.checkMessageSize(request.ContentText); err != nil {
 		return SendMessageResult{}, err
 	}
 	var channelStatus string
@@ -183,9 +184,6 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 		if status != string(MemberActive) {
 			return SendMessageResult{}, ErrMemberDismissed
 		}
-	}
-	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
-		return SendMessageResult{}, err
 	}
 	now := r.now()
 	messageID, err := r.generateID("msg")
@@ -238,7 +236,22 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		admission.sender.ID, sequence, messageID, request, admission.digest, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	return loadSendMessageResultTx(ctx, tx, messageID)
+	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
+	encoded, err := messagewire.SendReceiptBytes(result.Message.Document(), request.IdempotencyKey)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
+	if encoded > r.settings.MaxToolResultBytes {
+		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.MaxToolResultBytes, Size: encoded}
+	}
+	// A size refusal rolls back the entire admission and charges no rate use.
+	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
+		return SendMessageResult{}, err
+	}
+	return result, nil
 }
 
 func recordBridgeEventAttributionForEntity(
@@ -671,25 +684,11 @@ func (e *ErrMessageTooLarge) Error() string {
 
 func (e *ErrMessageTooLarge) Unwrap() error { return ErrInvalidRequest }
 
-// checkMessageSize applies the configured limits to a new message: its text
-// in UTF-8 bytes against max_message_bytes, and its encoded text and
-// recipient list, plus the fixed envelope reserve, against
-// max_tool_result_bytes, so one message always fits one result.
-func (r *Repository) checkMessageSize(text string, recipients []string) error {
+// checkMessageSize applies the UTF-8 text limit to a new message. The full
+// encoded receipt is checked inside admission, after its document is built.
+func (r *Repository) checkMessageSize(text string) error {
 	if size := int64(len(text)); size > r.settings.MaxMessageBytes {
 		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
-	}
-	encodedText, err := json.Marshal(text)
-	if err != nil {
-		return err
-	}
-	encodedRecipients, err := json.Marshal(recipients)
-	if err != nil {
-		return err
-	}
-	encoded := int64(len(encodedText)+len(encodedRecipients)) + settings.ToolResultReserveBytes
-	if encoded > r.settings.MaxToolResultBytes {
-		return &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.MaxToolResultBytes, Size: encoded}
 	}
 	return nil
 }

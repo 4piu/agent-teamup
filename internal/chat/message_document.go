@@ -1,0 +1,48 @@
+package chat
+
+import (
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/messagewire"
+)
+
+// Document is the same complete message projection returned by HTTP and
+// measured by admission. A pre-cutover message keeps a null read_state.
+func (value Message) Document() messagewire.Message {
+	recipients := append([]string{}, value.RecipientIDs...)
+	var reply *string
+	if value.ReplyToMessageID != "" {
+		reply = &value.ReplyToMessageID
+	}
+	var source *messagewire.Source
+	if value.Source != nil {
+		converted := messagewire.Source(*value.Source)
+		source = &converted
+	}
+	var states []messagewire.ReadState
+	if value.ReadState != nil {
+		states = make([]messagewire.ReadState, 0, len(value.ReadState))
+		for _, state := range value.ReadState {
+			entry := messagewire.ReadState{MemberID: state.MemberID, State: state.State,
+				AcknowledgedAt: documentTime(state.AcknowledgedAt), ClosedAt: documentTime(state.ClosedAt)}
+			if state.ClosedReason != "" {
+				reason := state.ClosedReason
+				entry.ClosedReason = &reason
+			}
+			states = append(states, entry)
+		}
+	}
+	return messagewire.Message{ID: value.ID, AcceptedSequence: value.AcceptedSequence,
+		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
+		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,
+		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,
+		CreatedAt: value.CreatedAt.UTC().Format(time.RFC3339Nano), Source: source, ReadState: states}
+}
+
+func documentTime(value *time.Time) *string {
+	if value == nil {
+		return nil
+	}
+	formatted := value.UTC().Format(time.RFC3339Nano)
+	return &formatted
+}

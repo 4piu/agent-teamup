@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"github.com/4piu/agent-teamup/internal/messagewire"
 	"reflect"
 	"strings"
 	"testing"
@@ -78,7 +79,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"watch_decision_deadline_ms", func(s *Settings) { s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 999 }},
 		{"jobs_running_per_room", func(s *Settings) { s.JobsRunningPerRoom = s.JobsRunningPerOwner - 1 }},
 		{"recovery_backoff_min_ms", func(s *Settings) { s.RecoveryBackoffMinMS = s.RecoveryBackoffMaxMS + 1 }},
-		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = s.MaxMessageBytes + ToolResultReserveBytes - 1 }},
+		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes) - 1 }},
 	} {
 		s := Defaults()
 		tc.change(&s)
@@ -90,7 +91,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 1000
 	s.JobsRunningPerRoom = s.JobsRunningPerOwner
 	s.RecoveryBackoffMaxMS = s.RecoveryBackoffMinMS
-	s.MaxToolResultBytes = s.MaxMessageBytes + ToolResultReserveBytes
+	s.MaxToolResultBytes = messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes)
 	if err := s.Validate(); err != nil {
 		t.Fatalf("equality boundaries: %v", err)
 	}

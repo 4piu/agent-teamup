@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/messagewire"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -497,47 +498,10 @@ type bridgeMessageCreateRequest struct {
 	ExternalActor      externalActorRequest `json:"external_actor"`
 }
 
-type bridgeSourceDocument struct {
-	Kind             string `json:"kind"`
-	ServiceID        string `json:"service_id"`
-	PluginID         string `json:"plugin_id"`
-	ExternalSystem   string `json:"external_system"`
-	ExternalActorRef string `json:"external_actor_ref"`
-}
-
-type messageDocument struct {
-	ID                 string                `json:"id"`
-	AcceptedSequence   int64                 `json:"accepted_sequence"`
-	SenderMemberID     string                `json:"sender_member_id"`
-	ChannelID          string                `json:"channel_id"`
-	RecipientMemberIDs []string              `json:"recipient_member_ids"`
-	Content            contentRequest        `json:"content"`
-	Priority           string                `json:"priority"`
-	ReplyToMessageID   *string               `json:"reply_to_message_id"`
-	SelectorProvenance json.RawMessage       `json:"selector_provenance"`
-	CreatedAt          string                `json:"created_at"`
-	Source             *bridgeSourceDocument `json:"source"`
-	// ReadState is null for a message admitted before read tracking began.
-	ReadState []readStateDocument `json:"read_state"`
-}
+type messageDocument = messagewire.Message
 
 func messageToDocument(value chat.Message) messageDocument {
-	return messageDocument{ID: value.ID, AcceptedSequence: value.AcceptedSequence,
-		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID,
-		RecipientMemberIDs: nonNilStrings(value.RecipientIDs),
-		Content:            contentRequest{Format: value.ContentFormat, Text: value.ContentText},
-		Priority:           value.Priority, ReplyToMessageID: optionalString(value.ReplyToMessageID),
-		SelectorProvenance: value.SelectorProvenance,
-		CreatedAt:          formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source),
-		ReadState: readStateToDocuments(value.ReadState)}
-}
-
-func bridgeSourceToDocument(value *chat.BridgeSource) *bridgeSourceDocument {
-	if value == nil {
-		return nil
-	}
-	return &bridgeSourceDocument{Kind: value.Kind, ServiceID: value.ServiceID, PluginID: value.PluginID,
-		ExternalSystem: value.ExternalSystem, ExternalActorRef: value.ExternalActorRef}
+	return value.Document()
 }
 
 func (server *Server) createMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {

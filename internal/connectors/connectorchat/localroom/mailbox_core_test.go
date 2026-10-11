@@ -16,12 +16,14 @@ import (
 	sessioncore "github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Exercise the shared client against the actual mailbox repository and HTTP
 // handler, on a test-owned Unix endpoint and through the public constructor.
 // No native harness, model, real room or production discovery override is used.
-func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testing.T) {
+func mailboxCoreClient(t *testing.T) (*Room, *chat.Repository, *atomic.Bool) {
+	t.Helper()
 	ctx := context.Background()
 	mux := http.NewServeMux()
 	endpoint := roomtest.NewServer(t, mux)
@@ -63,6 +65,12 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = room.Close(context.Background()) })
+	return room, repository, &ready
+}
+
+func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testing.T) {
+	ctx := context.Background()
+	room, repository, ready := mailboxCoreClient(t)
 	channels, err := repository.ListChannels(ctx)
 	if err != nil || len(channels) != 1 {
 		t.Fatalf("channels = %+v, %v", channels, err)
@@ -217,5 +225,37 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	}
 	if err := json.Unmarshal([]byte(rendered.Text), &ack); err != nil || len(ack.Items) != 1 || ack.Items[0].ID != normal || ack.Items[0].State != "acknowledged" {
 		t.Fatalf("passive tool ack receipt = %s, %v", rendered.Text, err)
+	}
+}
+
+func TestNewSendReceiptFitsMCPNearEncodedLimit(t *testing.T) {
+	ctx := context.Background()
+	room, repository, _ := mailboxCoreClient(t)
+	channels, err := repository.ListChannels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Meta: mcp.Meta{mcp.MetaKeyProtocolVersion: "2026-07-28"}}}
+	policy := settings.Defaults()
+	p := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"})}
+	// This HTML-heavy body was well below the old text-plus-reserve check.
+	// The actual receipt is near 64 KiB after the SDK escapes its text string.
+	send := connectorchat.SendRequest{IdempotencyKey: "html-near-limit", ChannelID: channels[0].ID, RecipientMemberIDs: []string{room.Attachment().MemberID}, Text: strings.Repeat("<&>", 3500)}
+	value, err := room.Send(ctx, send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := connectorchat.RenderMailboxReceipt(value, p)
+	if err != nil || rendered.Oversized || rendered.EncodedBytes < int(policy.MaxToolResultBytes)-4096 {
+		t.Fatalf("near-limit actual receipt bytes=%d oversized=%t err=%v", rendered.EncodedBytes, rendered.Oversized, err)
+	}
+	send.IdempotencyKey = "html-over-limit"
+	send.Text = strings.Repeat("<&>", 4000)
+	if _, err := room.Send(ctx, send); err == nil || !strings.Contains(err.Error(), "max_tool_result_bytes") {
+		t.Fatalf("encoded overflow = %v", err)
+	}
+	page, err := room.Mailbox(ctx, connectorchat.MailboxRequest{})
+	if err != nil || len(page.Messages) != 1 {
+		t.Fatalf("refusal created mail: %+v %v", page, err)
 	}
 }
