@@ -42,9 +42,6 @@ type Room struct {
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
 	runtime connectorchat.RuntimePatch
-	// runtimeVersion counts cache changes, so a rejected update restores the
-	// previous cache only when no later update replaced it.
-	runtimeVersion uint64
 	// closed is permanent: once set by Close or a terminal attachment outcome,
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool
@@ -518,6 +515,11 @@ func (room *Room) UpdateStatus(ctx context.Context, status AgentStatus) error {
 func (room *Room) putStatus(ctx context.Context) error {
 	room.statusMu.Lock()
 	defer room.statusMu.Unlock()
+	return room.sendStatus(ctx)
+}
+
+// sendStatus sends the stored status; the caller holds statusMu.
+func (room *Room) sendStatus(ctx context.Context) error {
 	return room.do(ctx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
 }
 

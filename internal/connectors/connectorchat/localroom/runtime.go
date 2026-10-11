@@ -48,12 +48,16 @@ func maxActivityBytes() int {
 // error or ErrRuntimeBudget leaves the cache unchanged. Once accepted, items
 // stay cached if the publication fails in transport, so heartbeats retry
 // them; a definite server rejection (such as an observation too far in the
-// future) restores the previous cache, unless a later update replaced it.
+// future) restores the previous cache. The whole update holds the
+// publication lock, so a later patch never merges onto a candidate that is
+// still in flight and may be rejected.
 func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.RuntimePatch) error {
 	if err := patch.Validate(); err != nil {
 		return err
 	}
 	patch = patch.Clone()
+	room.statusMu.Lock()
+	defer room.statusMu.Unlock()
 	room.mu.Lock()
 	merged, changed := room.runtime.Merge(patch)
 	if !changed {
@@ -67,16 +71,11 @@ func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.Runtime
 	}
 	previous := room.runtime
 	room.runtime = merged
-	room.runtimeVersion++
-	version := room.runtimeVersion
 	room.mu.Unlock()
-	err = room.putStatus(connectorchat.Passive(ctx))
+	err = room.sendStatus(connectorchat.Passive(ctx))
 	if definiteRejection(err) {
 		room.mu.Lock()
-		if room.runtimeVersion == version {
-			room.runtime = previous
-			room.runtimeVersion++
-		}
+		room.runtime = previous
 		room.mu.Unlock()
 	}
 	return err

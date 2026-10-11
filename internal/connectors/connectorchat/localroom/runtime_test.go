@@ -170,44 +170,40 @@ func TestRejectedRuntimeRestoresThePreviousCache(t *testing.T) {
 	}
 }
 
-// A later update accepted while a rejected publication is in flight is not
-// undone by that rejection.
-func TestRejectionKeepsAConcurrentLaterUpdate(t *testing.T) {
+// Concurrent independent updates: one carries an item the server rejects on
+// every request. The other must publish on its own and never inherit it.
+func TestConcurrentUpdateNeverInheritsARejectedItem(t *testing.T) {
+	now := time.Now().UTC()
+	entered := make(chan struct{}, 4)
 	release := make(chan struct{})
-	first := true
-	var mu sync.Mutex
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		mu.Lock()
-		reject := first
-		first = false
-		mu.Unlock()
-		if reject {
-			<-release
-			return responseWith(http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"rejected"}}`), nil
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(request.Body)
+		entered <- struct{}{}
+		<-release
+		if strings.Contains(string(body), "rejected-future") {
+			return responseWith(http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"observation is too far in the future"}}`), nil
 		}
 		return responseWith(http.StatusOK, `{}`), nil
 	})}
 	room := testRoom(client)
-	done := make(chan error, 1)
+	results := make(chan error, 2)
 	go func() {
-		done <- room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Model: runtimeModel("rejected", runtimeObserved)})
+		results <- room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Model: runtimeModel("rejected-future", now.Add(24*time.Hour))})
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && !strings.Contains(string(room.statusBody()), "rejected") {
-		time.Sleep(5 * time.Millisecond)
-	}
-	// The later update is cached before the first publication's response.
-	later := connectorchat.RuntimePatch{Branch: &connectorchat.RuntimeBranch{Name: "main", ObservedAt: runtimeObserved, Source: "codex.rollout.session_meta"}}
-	go func() { _ = room.UpdateRuntime(context.Background(), later) }()
-	for time.Now().Before(deadline) && !strings.Contains(string(room.statusBody()), `"main"`) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	<-entered
+	go func() {
+		results <- room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Branch: &connectorchat.RuntimeBranch{Name: "main", ObservedAt: now, Source: "codex.rollout.session_meta"}})
+	}()
 	close(release)
-	if err := <-done; err == nil {
-		t.Fatal("the rejected publication returned no error")
+	var failures int
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			failures++
+		}
 	}
-	if !strings.Contains(string(room.statusBody()), `"main"`) {
-		t.Fatalf("a rejection undid a later update: %s", room.statusBody())
+	body := string(room.statusBody())
+	if failures != 1 || strings.Contains(body, "rejected-future") || !strings.Contains(body, `"main"`) {
+		t.Fatalf("failures=%d body=%s", failures, body)
 	}
 }
 
