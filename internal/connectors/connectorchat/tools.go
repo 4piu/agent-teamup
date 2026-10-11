@@ -11,9 +11,10 @@ type EmptyInput struct{}
 // SnapshotCursor identifies a position in the model-facing projection, not a
 // server snapshot reservation. Each page reports whether its room changed.
 type SnapshotCursor struct {
-	Kind            string `json:"kind" jsonschema:"member or channel; the kind of the last presented item"`
-	AfterID         string `json:"after_id" jsonschema:"full ID of the last presented item"`
-	ThroughSequence int64  `json:"through_sequence" jsonschema:"room sequence of the first page"`
+	Kind                string `json:"kind" jsonschema:"member or channel; the kind of the last presented item"`
+	AfterID             string `json:"after_id" jsonschema:"full ID of the last presented item"`
+	ThroughSequence     int64  `json:"through_sequence" jsonschema:"room sequence of the first page"`
+	AfterCohortMemberID string `json:"after_cohort_member_id,omitempty" jsonschema:"continue the cohort within after_id; valid only with kind channel"`
 }
 
 type SnapshotRequest struct {

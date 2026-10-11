@@ -91,6 +91,20 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	snapshotResult, err := connectorchat.ExecuteMailboxSnapshotTool(ctx, room, []byte(`{}`), presentation)
+	if err != nil || snapshotResult.HasMore || snapshotResult.Oversized {
+		t.Fatalf("model-facing snapshot = %+v, %v", snapshotResult, err)
+	}
+	var snapshotProjection struct {
+		Members  []map[string]any `json:"members"`
+		Channels []map[string]any `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(snapshotResult.Text), &snapshotProjection); err != nil || len(snapshotProjection.Members) != 2 || len(snapshotProjection.Channels) != 1 {
+		t.Fatalf("snapshot projection = %s, %v", snapshotResult.Text, err)
+	}
+	if cohort, ok := snapshotProjection.Channels[0]["cohort_member_ids"].([]any); !ok || len(cohort) == 0 {
+		t.Fatalf("model-facing snapshot lost cohort addressing: %s", snapshotResult.Text)
+	}
 	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, "inbox", []byte(`{}`), presentation)
 	if err != nil || !strings.Contains(rendered.Text, normal) || !strings.Contains(rendered.Text, priority) {
 		t.Fatalf("model-facing mailbox = %+v, %v", rendered, err)
