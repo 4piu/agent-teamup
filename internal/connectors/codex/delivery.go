@@ -31,6 +31,9 @@ type codexWakeSource interface {
 type pendingCodexWake struct {
 	wake       connectorchat.MailboxWake
 	steerTried bool
+	// atIdle is set when the hint was submitted as idle-time work (a BYOC
+	// queue or a managed start), which renders the whole current mailbox.
+	atIdle bool
 }
 
 func (room *localRoom) wakes(ctx context.Context) {
@@ -84,9 +87,14 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			pending = normal
 		}
 		if pending != nil && room.submitMailboxWake(ctx, pending) {
-			// A submitted line rendered the whole mailbox as it was then, so
-			// it also covers the other waiting hint.
-			normal, priority = nil, nil
+			// An idle-time line rendered the whole mailbox, so it covers the
+			// other waiting hint. A steer into a busy turn does not: the
+			// normal hint still waits for idle and re-reads the mailbox then.
+			if pending.atIdle || pending == normal {
+				normal, priority = nil, nil
+			} else {
+				priority = nil
+			}
 			continue
 		}
 		select {
@@ -127,6 +135,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		}
 		text, current := room.currentMailboxLine(ctx, wake)
 		if current {
+			pending.atIdle = true
 			_ = runNativeQueue(ctx, room.codexBinary, room.subject, text)
 		}
 		return true
@@ -155,6 +164,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 	if err != nil {
 		return true
 	}
+	pending.atIdle = true
 	_ = runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
 	return true
 }

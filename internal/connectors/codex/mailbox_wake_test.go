@@ -286,8 +286,9 @@ func receiveCodexWakeCall(t *testing.T, calls <-chan codexWakeCall) codexWakeCal
 	}
 }
 
-// Priority steers a busy turn ahead of the waiting normal hint. The steered
-// line renders the whole current mailbox, so it covers the normal hint too.
+// Priority steers a busy turn ahead of the waiting normal hint. The steer
+// does not cover the normal hint: it still starts on idle with the mailbox
+// as it is then.
 func TestCodexMailboxWorkerPriorityOvertakesPendingNormal(t *testing.T) {
 	calls := make(chan codexWakeCall, 2)
 	var room *localRoom
@@ -319,13 +320,10 @@ func TestCodexMailboxWorkerPriorityOvertakesPendingNormal(t *testing.T) {
 	sendCodexWake(t, source, codexTestWake(room.SessionGeneration(), "normal").wake)
 	sendCodexWake(t, source, codexTestWake(room.SessionGeneration(), "priority").wake)
 	priority := receiveCodexWakeCall(t, calls)
-	if priority.method != SteerMethodID || priority.text != "Teamup: 2 unread (1 priority); priority IDs: msg_priority. Read inbox." {
-		t.Fatalf("native call = %+v", priority)
-	}
-	select {
-	case extra := <-calls:
-		t.Fatalf("covered normal hint entered native: %+v", extra)
-	case <-time.After(100 * time.Millisecond):
+	normal := receiveCodexWakeCall(t, calls)
+	if priority.method != SteerMethodID || normal.method != StartTurnMethodID || priority.id == normal.id ||
+		priority.text != "Teamup: 2 unread (1 priority); priority IDs: msg_priority. Read inbox." {
+		t.Fatalf("native call order = %+v, %+v", priority, normal)
 	}
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
