@@ -36,7 +36,7 @@ copilot	supported	extended	excluded:test-hardcodes-model-auto	no	2	auto	plugins/
 copilot	supported	smoke	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/manager	TestLiveCopilotManagedRoundTrip	TEAMUP_RUN_COPILOT_MANAGER_LIVE=1
 opencode	supported	smoke	runnable	no	3	opencode/big-pickle	.	./cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation	TEAMUP_RUN_OPENCODE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
 opencode	supported	smoke	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession	TEAMUP_OPENCODE_LIVE=1
-opencode	supported	extended	runnable	no	4	opencode/big-pickle	.	./cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityDelivery	TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
+opencode	supported	extended	runnable	no	4	opencode/big-pickle	.	./cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox	TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
 opencode	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveExactSessionAfterWorkspaceMove	TEAMUP_OPENCODE_LIVE=1
 amp	candidate	smoke	runnable	no	0	none	.	./internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree	TEAMUP_RUN_AMP_PLUGIN_LIVE=1
 antigravity	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/antigravity	TestLiveAntigravityModelFreeSurface	TEAMUP_RUN_ANTIGRAVITY_LIVE=1
