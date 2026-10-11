@@ -83,8 +83,6 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	}
 
 	snapshot := runOpenCodeTool(t, harness, projectPath, firstSubject, "room_snapshot", `{}`)
-	caller := snapshot["caller"].(map[string]any)
-	callerID, _ := caller["member_id"].(string)
 	ownerID := ""
 	for _, raw := range snapshot["members"].([]any) {
 		member := raw.(map[string]any)
@@ -94,11 +92,11 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		}
 	}
 	channels := make([]any, 0, 1)
-	for _, raw := range snapshot["cohorts"].([]any) {
+	for _, raw := range snapshot["channels"].([]any) {
 		cohort := raw.(map[string]any)
-		for _, memberID := range cohort["member_ids"].([]any) {
-			if memberID == callerID {
-				channels = append(channels, cohort["channel_id"])
+		for _, memberID := range cohort["cohort_member_ids"].([]any) {
+			if memberID == firstMember {
+				channels = append(channels, cohort["id"])
 				break
 			}
 		}
@@ -111,7 +109,8 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		"recipient_member_ids": []string{ownerID}, "text": "OPENCODE_PULL_ON_CALL_REPLY",
 	})
 	sent := runOpenCodeTool(t, harness, projectPath, firstSubject, "send", string(sendInput))
-	if sent["message_id"] == "" {
+	message, ok := sent["message"].(map[string]any)
+	if !ok || message["id"] == "" {
 		t.Fatalf("send = %#v", sent)
 	}
 	history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json")
@@ -146,9 +145,16 @@ func runOpenCodeTool(t *testing.T, harness *runtimeHarness, projectPath, subject
 	if err := command.Run(); err != nil {
 		t.Fatalf("OpenCode tool %s: %v\nstderr=%s", method, err, stderr.String())
 	}
-	var result map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	// Isolated tools emit one JSON string, presented verbatim by the plugin.
+	// Snapshot and mutation receipts keep their complete JSON on its first line;
+	// any selectively presented instruction changes follow that line.
+	var text string
+	if err := json.Unmarshal(stdout.Bytes(), &text); err != nil {
 		t.Fatalf("decode OpenCode tool %s: %v; stdout=%s stderr=%s", method, err, stdout.String(), stderr.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(strings.SplitN(text, "\n", 2)[0]), &result); err != nil {
+		t.Fatalf("decode rendered OpenCode receipt %s: %v; text=%s", method, err, text)
 	}
 	return result
 }
