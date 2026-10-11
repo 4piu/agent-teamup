@@ -34,6 +34,29 @@ func TestWorkHoldAcquisitionIDFixture(t *testing.T) {
 	}
 }
 
+func TestWorkHoldControlIDIsExactAndReleasesNormally(t *testing.T) {
+	const id = "ctl:ctl_00000000000000000000000000"
+	if !workHoldIDPattern.MatchString(id) {
+		t.Fatal("control hold refused")
+	}
+	for _, bad := range []string{"ctl:ctl_x", "ctl:cmd_00000000000000000000000000", "ctl:ctl_0000000000000000000000000o", id + "0", id + "/x"} {
+		if workHoldIDPattern.MatchString(bad) {
+			t.Fatalf("bad control hold accepted: %q", bad)
+		}
+	}
+	fixture, _, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	if _, created, err := fixture.repository.PutWorkHold(ctx, bootstrap.Issued.Handle, bootstrap.ServiceID, id); err != nil || !created {
+		t.Fatalf("open: %v %v", created, err)
+	}
+	if _, err := fixture.repository.DeleteWorkHold(ctx, bootstrap.Issued.Handle, bootstrap.ServiceID, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.repository.PutWorkHold(ctx, bootstrap.Issued.Handle, bootstrap.ServiceID, id); !errors.Is(err, ErrWorkHoldReleased) {
+		t.Fatalf("reopened: %v", err)
+	}
+}
+
 func TestWorkHoldOpenReleaseTombstone(t *testing.T) {
 	fixture, _, bootstrap := newServiceCommandFixture(t)
 	ctx := context.Background()

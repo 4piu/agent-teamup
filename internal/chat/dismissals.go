@@ -25,6 +25,8 @@ const (
 // Cleanup states reported for a dismissal.
 const (
 	CleanupPending     = "pending"
+	CleanupProved      = "proved"
+	CleanupPartial     = "partial"
 	CleanupNone        = "none"
 	CleanupNotRecorded = "not_recorded"
 )
@@ -527,14 +529,29 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 	if err := rows.Err(); err != nil {
 		return DismissalRecord{}, fmt.Errorf("read dismissal controls: %w", err)
 	}
-	// A consumed control means the manager holds the obligation durably, not
-	// that cleanup was proved. Until P3 records a proved disposition, any
-	// remove control keeps cleanup pending; none means no control was owed.
+	// Consumption transfers the obligation, not proof. Only final summaries
+	// advance this current view; recorded mutation receipts remain frozen.
 	switch {
 	case record.Kind == "legacy":
 		record.Cleanup = CleanupNotRecorded
 	case len(record.Controls) > 0:
-		record.Cleanup = CleanupPending
+		record.Cleanup = CleanupProved
+		for _, control := range record.Controls {
+			if control.Result == nil {
+				record.Cleanup = CleanupPending
+				break
+			}
+			var summary ServiceControlSummary
+			if err := json.Unmarshal(control.Result, &summary); err != nil {
+				return DismissalRecord{}, fmt.Errorf("%w: control result: %v", ErrInvariant, err)
+			}
+			if err := summary.validate(); err != nil {
+				return DismissalRecord{}, fmt.Errorf("%w: invalid final control result", ErrInvariant)
+			}
+			if summary.Deletion == "unsupported" {
+				record.Cleanup = CleanupPartial
+			}
+		}
 	default:
 		record.Cleanup = CleanupNone
 	}

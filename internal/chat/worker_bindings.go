@@ -127,6 +127,9 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
+		if err := requireUnretiredBindingTx(ctx, tx, actor.ServiceID, request.BindingID); err != nil {
+			return err
+		}
 		existing, err := loadWorkerBindingTx(ctx, tx, request.BindingID)
 		if err != nil && !errors.Is(err, ErrBindingNotRegistered) {
 			return err

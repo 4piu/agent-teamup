@@ -124,16 +124,14 @@ AND member_epoch_captured = 1 AND kind = 'remove' AND options_json = '{"delete_n
 		t.Fatalf("dismissal record = %#v, %v", record, err)
 	}
 
-	// Acknowledgement alone never implies cleanup completion: a consumed
-	// control with a pending or unknown result still reports pending.
-	for _, result := range []string{`{"state":"pending"}`, `{"state":"unknown"}`} {
-		if _, err := room.store.DB().Exec("UPDATE control_outbox SET consumed_at_us = created_at_us, result_json = ? WHERE dismissal_id = ?", result, outcome.DismissalID); err != nil {
-			t.Fatal(err)
-		}
-		consumed, err := room.repo.GetDismissal(room.ctx, managed.Member.ID)
-		if err != nil || consumed.Cleanup != CleanupPending || consumed.Controls[0].ConsumedAt == nil {
-			t.Fatalf("consumed control with result %s = %#v, %v", result, consumed, err)
-		}
+	// Consumption alone never implies cleanup completion. Only a typed final
+	// summary can be reported; pending/unknown are manager obligation states.
+	if _, err := room.store.DB().Exec("UPDATE control_outbox SET consumed_at_us = created_at_us WHERE dismissal_id = ?", outcome.DismissalID); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := room.repo.GetDismissal(room.ctx, managed.Member.ID)
+	if err != nil || consumed.Cleanup != CleanupPending || consumed.Controls[0].ConsumedAt == nil {
+		t.Fatalf("consumed control without a final result = %#v, %v", consumed, err)
 	}
 
 	byoc := mustAttachAgent(t, room, "no-binding")

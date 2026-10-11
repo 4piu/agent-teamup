@@ -28,7 +28,7 @@ var (
 
 // workHoldIDPattern is the frozen wire form: one kind prefix per episode kind,
 // and acquisitions as the SHA-256 of their store ID because that ID has a '/'.
-var workHoldIDPattern = regexp.MustCompile(`^(res:cmd_[A-Za-z0-9_-]{1,128}|(probe|launch):[A-Za-z0-9._~-]{1,200}|acq:[0-9a-f]{64})$`)
+var workHoldIDPattern = regexp.MustCompile(`^(res:cmd_[A-Za-z0-9_-]{1,128}|(probe|launch):[A-Za-z0-9._~-]{1,200}|acq:[0-9a-f]{64}|ctl:ctl_[0123456789abcdefghjkmnpqrstvwxyz]{26})$`)
 
 // WorkHold is one manager ownership episode. ReleasedAt is nil while open.
 type WorkHold struct {

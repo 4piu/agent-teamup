@@ -68,7 +68,7 @@ func (r *Repository) InspectManagedControl(ctx context.Context, actor ManagedSer
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var result ManagedControlResult
-	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		if actor.Actor.Role != "" {
 			return ErrForbidden
 		}
@@ -110,6 +110,9 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		// The binding must be registered by this service before any claim. A
 		// linked binding claims exactly its member; it never looks the subject
 		// up again, and the supplied conversation must be that member's.
+		if err := requireUnretiredBindingTx(ctx, tx, actor.ServiceID, request.BindingID); err != nil {
+			return err
+		}
 		binding, err := loadWorkerBindingTx(ctx, tx, request.BindingID)
 		if err != nil {
 			return err
@@ -206,7 +209,7 @@ func (r *Repository) ReleaseManagedControl(ctx context.Context, actor ManagedSer
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	result := ManagedControlResult{MemberID: request.MemberID}
-	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		if actor.Actor.Role != "" {
 			return ErrForbidden
 		}
@@ -253,6 +256,9 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 		return ErrForbidden
 	}
 	if err := r.authorizeManagedServiceTx(ctx, tx, *owner); err != nil {
+		return err
+	}
+	if err := requireUnretiredBindingTx(ctx, tx, owner.ServiceID, owner.BindingID); err != nil {
 		return err
 	}
 	if current == nil || current.ControlMode != "managed" || current.ServiceID != owner.ServiceID || current.EnablementRevision != owner.EnablementRevision || current.BindingID != owner.BindingID || current.AcquisitionID != owner.AcquisitionID || current.Revision != owner.OwnershipRevision {
