@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
 	"sync"
+	"syscall"
 	"testing"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -343,5 +346,105 @@ func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
 	control, _, err := state.BindingControl(ctx, "ctl_0123456789abcdefghjkmnpqrt")
 	if err != nil || control.State != "reported" {
 		t.Fatalf("control = %+v, %v", control, err)
+	}
+}
+
+// A recorded process group with no live controller (as after a manager
+// crash) is terminated by its verified identity and proved absent.
+func TestRemovalTerminatesARecordedProcessWithoutAController(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, core := removalManager(t)
+	manager.processObserver = nativeprocess.LocalObserver()
+	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_orphan_process"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("/bin/sh", "-c", "sleep 300 & wait")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = command.Wait(); close(done) }()
+	t.Cleanup(func() { _ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL); <-done })
+	identity, err := manager.processObserver.Capture(command.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordNativeProcess(ctx, binding.ID, journal.CommandID, identity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, journal.CommandID, "failed", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	core.controls = []ServiceControl{{ControlID: "ctl_orphan", BindingID: binding.ID, Options: keepRemoval}}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if absent, err := manager.processObserver.Absent(identity); err != nil || !absent {
+		t.Fatalf("recorded process group absent=%v err=%v", absent, err)
+	}
+	record, _, err := state.NativeProcess(ctx, binding.ID)
+	if err != nil || !record.Exited {
+		t.Fatalf("process record = %+v, %v", record, err)
+	}
+	if _, reported := core.result("ctl_orphan"); !reported {
+		t.Fatal("the removal was not reported after termination")
+	}
+}
+
+// retiringCore returns a current owner snapshot from retirement.
+type retiringCore struct {
+	*fakeControlCore
+	owner *teamup.ControlOwner
+}
+
+func (core *retiringCore) RetireServiceBinding(ctx context.Context, bindingID string) (BindingRetirement, error) {
+	if _, err := core.fakeControlCore.RetireServiceBinding(ctx, bindingID); err != nil {
+		return BindingRetirement{}, err
+	}
+	return BindingRetirement{MemberID: "mem_00000000000000000000000004", ControlOwner: core.owner}, nil
+}
+
+// A control claim whose reply was lost is resolved from the retirement's
+// owner snapshot: committed exactly for our acquisition, it is recorded;
+// otherwise it is forgotten. A snapshot naming another binding is never used.
+func TestRemovalReconcilesAGapClaimFromTheRetirementSnapshot(t *testing.T) {
+	for _, committed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "committed", false: "not committed"}[committed], func(t *testing.T) {
+			ctx := context.Background()
+			manager, state, _, core := removalManager(t)
+			binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_gap_claim"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			acquisition := store.AcquisitionID(journal)
+			claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+				BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
+			if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := state.Complete(ctx, journal.CommandID, "failed", store.Patch{}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: binding.ID, AcquisitionID: acquisition, Revision: binding.Revision + 1}
+			if !committed {
+				snapshot.BindingID = "bnd_some_other_binding"
+			}
+			manager.controlCore = &retiringCore{fakeControlCore: core, owner: &snapshot}
+			if _, _, err := state.AdmitRemoval(ctx, "ctl_gap", binding.ID, "dismissal", keepRemoval); err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.RunRemovalPass(ctx); err != nil {
+				t.Fatal(err)
+			}
+			after, err := state.Get(ctx, binding.ID)
+			if err != nil || after.PendingControlClaim != nil {
+				t.Fatalf("pending claim after retirement = %+v, %v", after.PendingControlClaim, err)
+			}
+			if committed != (after.ControlOwner != nil && after.ControlOwner.AcquisitionID == acquisition) {
+				t.Fatalf("committed=%v owner=%+v", committed, after.ControlOwner)
+			}
+		})
 	}
 }

@@ -189,10 +189,14 @@ func (manager *NativeManager) retireRemovedBinding(ctx context.Context, control 
 		claim := binding.PendingControlClaim
 		owner := retirement.ControlOwner
 		committed := owner != nil && owner.ControlMode == "managed" && owner.BindingID == claim.BindingID && owner.AcquisitionID == claim.AcquisitionID
-		if committed && binding.MemberID != "" {
+		member := binding.MemberID
+		if member == "" {
+			member = retirement.MemberID
+		}
+		if committed && member != "" {
 			// The claim committed before retirement: record the exact owner,
 			// so cleanup accounts for it (and an operator remove hands it back).
-			if _, err := manager.store.RecordControlOwner(ctx, binding.ID, claim.AcquisitionID, binding.MemberID, storeOwner(*owner)); err != nil {
+			if _, err := manager.store.RecordControlOwner(ctx, binding.ID, claim.AcquisitionID, member, storeOwner(*owner)); err != nil {
 				return err
 			}
 		} else if err := manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID); err != nil {

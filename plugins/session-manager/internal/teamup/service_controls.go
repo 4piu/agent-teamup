@@ -26,6 +26,8 @@ type ServiceControl struct {
 // BindingRetirement is the core's answer to a binding retirement. The owner
 // is the linked member's current exact control owner, not a frozen receipt.
 type BindingRetirement struct {
+	// MemberID is the binding's linked member, or empty when unlinked.
+	MemberID     string
 	ControlOwner *ControlOwner
 }
 
@@ -109,9 +111,10 @@ func (client *Client) ConsumeServiceControl(ctx context.Context, controlID strin
 func (client *Client) RetireServiceBinding(ctx context.Context, bindingID string) (BindingRetirement, error) {
 	var result struct {
 		Binding struct {
-			BindingID        string `json:"binding_id"`
-			RetiredAt        string `json:"retired_at"`
-			RetirementReason string `json:"retirement_reason"`
+			BindingID        string  `json:"binding_id"`
+			MemberID         *string `json:"member_id"`
+			RetiredAt        string  `json:"retired_at"`
+			RetirementReason string  `json:"retirement_reason"`
 		} `json:"binding"`
 		ControlOwner *ControlOwner `json:"control_owner"`
 	}
@@ -121,7 +124,14 @@ func (client *Client) RetireServiceBinding(ctx context.Context, bindingID string
 	if result.Binding.BindingID != bindingID || result.Binding.RetiredAt == "" || result.Binding.RetirementReason != "remove" {
 		return BindingRetirement{}, errors.New("Teamup returned an invalid binding retirement")
 	}
-	return BindingRetirement{ControlOwner: result.ControlOwner}, nil
+	retirement := BindingRetirement{ControlOwner: result.ControlOwner}
+	if result.Binding.MemberID != nil {
+		retirement.MemberID = *result.Binding.MemberID
+	}
+	if retirement.ControlOwner != nil && retirement.MemberID == "" {
+		return BindingRetirement{}, errors.New("Teamup returned a control owner for an unlinked binding")
+	}
+	return retirement, nil
 }
 
 // ReportServiceControlResult reports a control's final summary once. An
