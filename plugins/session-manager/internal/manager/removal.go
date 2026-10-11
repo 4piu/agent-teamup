@@ -12,40 +12,14 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// ServiceControl is one unconsumed remove control the core lists for this
-// service (a member dismissal's control outbox row).
-type ServiceControl struct {
-	ControlID, BindingID, MemberID string
-	Options                        json.RawMessage
-}
-
-// BindingRetirement is the core's answer to a binding retirement: the
-// linked member's current exact control owner, or nil.
-type BindingRetirement struct {
-	ControlOwner *teamup.ControlOwner
-}
-
-// RemovalNativeSession is the native conversation part of a removal result.
-type RemovalNativeSession struct {
-	State            string  `json:"state"`
-	SubjectNamespace *string `json:"subject_namespace"`
-	SubjectValue     *string `json:"subject_value"`
-}
-
-// RemovalCreators summarizes creator accounting; per-creator detail stays in
-// this manager's records.
-type RemovalCreators struct {
-	State string `json:"state"`
-	Count int    `json:"count"`
-}
-
-// RemovalResult is the final, bounded cleanup summary.
-type RemovalResult struct {
-	ControllerProcess string               `json:"controller_process"`
-	NativeSession     RemovalNativeSession `json:"native_session"`
-	Deletion          string               `json:"deletion"`
-	Creators          RemovalCreators      `json:"creators"`
-}
+// The removal loop uses the core's service-control types directly.
+type (
+	ServiceControl       = teamup.ServiceControl
+	BindingRetirement    = teamup.BindingRetirement
+	RemovalNativeSession = teamup.RemovalNativeSession
+	RemovalCreators      = teamup.RemovalCreators
+	RemovalResult        = teamup.RemovalResult
+)
 
 // ControlCoreClient is the core's service-control surface.
 type ControlCoreClient interface {
@@ -61,9 +35,33 @@ const (
 	// group that has no live controller handle.
 	removalTerminateGrace = 10 * time.Second
 	maxControlPages       = 1000
+	// removalInterval paces the control path; each pass lists the core's
+	// unconsumed controls and retries every unprovable removal.
+	removalInterval = 2 * time.Second
 )
 
+// RunRemovalReconciler runs the control path on its own loop, independent of
+// ordinary work and automatic recovery, until ctx ends. An unprovable
+// removal keeps its obligation and hold and is retried on the next pass.
+func (manager *NativeManager) RunRemovalReconciler(ctx context.Context) {
+	ticker := time.NewTicker(removalInterval)
+	defer ticker.Stop()
+	for {
+		_ = manager.RunRemovalPass(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func controlHoldID(controlID string) string { return holdPrefixControl + controlID }
+
+// SetControlCoreClient enables the dismissal control path.
+func (manager *NativeManager) SetControlCoreClient(client ControlCoreClient) {
+	manager.controlCore = client
+}
 
 // errRemovalPending means the removal cannot be proved yet; its obligation
 // and hold stay, and a later pass retries. The wrapped reason is recorded.
