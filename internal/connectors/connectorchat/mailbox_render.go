@@ -1,0 +1,418 @@
+package connectorchat
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// MailboxPresentation supplies names separately from immutable message
+// documents. EncodedSize must measure the complete model-facing output using
+// its actual encoder, including the result or bridge frame around Text.
+type MailboxPresentation struct {
+	SelfMemberID string
+	Members      []Member
+	ChannelNames map[string]string
+	ExcerptBytes int
+	MaxBytes     int
+	EncodedSize  func(text string) (int, error)
+}
+
+// RenderedMailbox keeps selection metadata for the adapter. Only Text is
+// presented to the model: it already carries the continuation and read hints.
+// PresentedIDs is not an acknowledgment and must never be used as one.
+type RenderedMailbox struct {
+	Text              string
+	NextAfterSequence int64
+	HasMore           bool
+	PresentedIDs      []string
+	Oversized         bool
+	EncodedBytes      int
+}
+
+type renderedEntry struct {
+	id       string
+	sequence int64
+	created  time.Time
+	message  *renderMessage
+	notice   *renderNotice
+}
+
+type renderMessage struct {
+	ID           string    `json:"id"`
+	Sequence     int64     `json:"accepted_sequence"`
+	SenderID     string    `json:"sender_member_id"`
+	ChannelID    string    `json:"channel_id"`
+	RecipientIDs []string  `json:"recipient_member_ids"`
+	Priority     string    `json:"priority"`
+	ReplyID      string    `json:"reply_to_message_id"`
+	Created      time.Time `json:"created_at"`
+	Content      struct {
+		Text string `json:"text"`
+	} `json:"content"`
+	ReadState []struct {
+		MemberID string `json:"member_id"`
+		State    string `json:"state"`
+		Reason   string `json:"closed_reason"`
+	} `json:"read_state"`
+}
+
+type renderNotice struct {
+	ID       string    `json:"id"`
+	Sequence int64     `json:"sequence"`
+	Kind     string    `json:"kind"`
+	Created  time.Time `json:"created_at"`
+	Body     struct {
+		MessageID      string `json:"message_id"`
+		ChannelID      string `json:"channel_id"`
+		ChannelName    string `json:"channel_name"`
+		RecipientID    string `json:"recipient_member_id"`
+		RecipientLabel string `json:"recipient_label"`
+		Reason         string `json:"closed_reason"`
+		Excerpt        string `json:"excerpt"`
+		FullBytes      int    `json:"excerpt_of_bytes"`
+	} `json:"body"`
+}
+
+// RenderMailboxPage selects an in-order prefix of the mixed HTTP page. Each
+// candidate includes its own identity legend and continuation before measuring
+// it, so a withheld item never advances the model's cursor.
+//
+// Decision: the adapter supplies its real encoder's byte measurement. Serves:
+// one exact result budget across text tools and differently framed bridges.
+// Evidence: those transports wrap text differently, and JSON expands quotes
+// and control characters. Alternative: a fixed reserve cannot measure them.
+// Cost: one pure size callback; selection and formatting remain shared.
+func RenderMailboxPage(page MailboxPage, query MailboxRequest, presentation MailboxPresentation) (RenderedMailbox, error) {
+	return renderMailbox(page, query, presentation, false)
+}
+
+// RenderFullMessage never substitutes an excerpt when the current budget was
+// lowered. A whole result above that budget is marked oversized and measured
+// so the adapter can derive a transport capacity for it.
+func RenderFullMessage(document map[string]any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	return renderMailbox(MailboxPage{Messages: []map[string]any{document}}, MailboxRequest{}, presentation, true)
+}
+
+// RenderFullNotice presents the entire self-contained notice, including after
+// the original message was purged. Its stored excerpt is part of the notice,
+// not a substitute for the original message's full-content read.
+func RenderFullNotice(document map[string]any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	return renderMailbox(MailboxPage{Notices: []map[string]any{document}}, MailboxRequest{}, presentation, true)
+}
+
+func renderMailbox(page MailboxPage, query MailboxRequest, p MailboxPresentation, full bool) (RenderedMailbox, error) {
+	if p.MaxBytes <= 0 || p.EncodedSize == nil || (!full && p.ExcerptBytes <= 0) {
+		return RenderedMailbox{}, errors.New("mailbox rendering requires a positive byte budget, an output encoder and an excerpt size")
+	}
+	if _, err := MailboxQuery(query); err != nil {
+		return RenderedMailbox{}, err
+	}
+	entries, err := decodeRenderEntries(page, query.AfterSequence)
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
+	var best RenderedMailbox
+	found := false
+	// Footer size can shrink on the last item, so evaluate every prefix rather
+	// than assuming that encoded sizes are monotonically increasing.
+	start := 1
+	if len(entries) == 0 {
+		start = 0
+	}
+	for count := start; count <= len(entries); count++ {
+		candidate, err := renderMailboxPrefix(entries[:count], query, p, full, page.HasMore || count < len(entries), false)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		if candidate.EncodedBytes <= p.MaxBytes {
+			best, found = candidate, true
+		}
+	}
+	if found {
+		return best, nil
+	}
+	count := 1
+	if len(entries) == 0 {
+		count = 0
+	}
+	return renderMailboxPrefix(entries[:count], query, p, full, page.HasMore || count < len(entries), true)
+}
+
+func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error) {
+	entries := make([]renderedEntry, 0, len(page.Messages)+len(page.Notices))
+	for _, document := range page.Messages {
+		var message renderMessage
+		if err := decodeRenderDocument(document, &message); err != nil {
+			return nil, err
+		}
+		if message.ID == "" || message.SenderID == "" || message.ChannelID == "" || len(message.RecipientIDs) == 0 || message.Created.IsZero() || !utf8.ValidString(message.Content.Text) {
+			return nil, errors.New("Teamup message omitted its presentation identity, timestamp or recipients")
+		}
+		if message.Priority != "normal" && message.Priority != "priority" {
+			return nil, errors.New("Teamup message has an unsupported priority")
+		}
+		for _, state := range message.ReadState {
+			if state.MemberID == "" || (state.State != "unread" && state.State != "acknowledged" && state.State != "closed") {
+				return nil, errors.New("Teamup message has invalid read state")
+			}
+		}
+		entries = append(entries, renderedEntry{id: message.ID, sequence: message.Sequence, created: message.Created.UTC(), message: &message})
+	}
+	for _, document := range page.Notices {
+		var notice renderNotice
+		if err := decodeRenderDocument(document, &notice); err != nil {
+			return nil, err
+		}
+		if notice.ID == "" || notice.Kind != "delivery_closed" || notice.Created.IsZero() || notice.Body.MessageID == "" || notice.Body.ChannelID == "" || notice.Body.RecipientID == "" || notice.Body.FullBytes < len(notice.Body.Excerpt) {
+			return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
+		}
+		if notice.Body.Reason != "recipient_dismissed" && notice.Body.Reason != "channel_deleted" {
+			return nil, errors.New("Teamup notice has an unsupported closing reason")
+		}
+		entries = append(entries, renderedEntry{id: notice.ID, sequence: notice.Sequence, created: notice.Created.UTC(), notice: &notice})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].sequence < entries[j].sequence })
+	seen := make(map[string]bool, len(entries))
+	prior := after
+	for _, entry := range entries {
+		if entry.sequence <= prior || seen[entry.id] {
+			return nil, errors.New("Teamup mailbox has duplicate or non-forward entries")
+		}
+		seen[entry.id], prior = true, entry.sequence
+	}
+	return entries, nil
+}
+
+func decodeRenderDocument(document map[string]any, target any) error {
+	data, err := json.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("encode Teamup presentation document: %w", err)
+	}
+	if err := json.Unmarshal(data, target); err != nil {
+		return fmt.Errorf("decode Teamup presentation document: %w", err)
+	}
+	return nil
+}
+
+func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool) (RenderedMailbox, error) {
+	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized}
+	labels, ids := mailboxLabels(entries, p)
+	var text strings.Builder
+	if oversized {
+		text.WriteString("[oversized result: exceeds max_tool_result_bytes; returned alone]\n")
+	}
+	if len(ids) > 0 {
+		text.WriteString("Members: ")
+		for index, id := range ids {
+			if index > 0 {
+				text.WriteString("; ")
+			}
+			fmt.Fprintf(&text, "%s = %s", labels[id], id)
+		}
+		text.WriteString("\n")
+	}
+	date, channel := "", ""
+	for _, entry := range entries {
+		if nextDate := entry.created.Format("2006-01-02"); nextDate != date {
+			fmt.Fprintf(&text, "\n%s UTC\n", nextDate)
+			date = nextDate
+		}
+		if entry.message != nil {
+			message := entry.message
+			if message.ChannelID != channel {
+				fmt.Fprintf(&text, "\n#%s %s\n", singleLine(p.ChannelNames[message.ChannelID]), message.ChannelID)
+				channel = message.ChannelID
+			}
+			fmt.Fprintf(&text, "[%s] %s %s", message.ID, entry.created.Format("15:04"), labels[message.SenderID])
+			var recipients []string
+			if containsString(message.RecipientIDs, p.SelfMemberID) {
+				recipients = append(recipients, "you")
+			}
+			for _, id := range message.RecipientIDs {
+				if id != p.SelfMemberID {
+					recipients = append(recipients, labels[id])
+				}
+			}
+			if len(recipients) != 1 || recipients[0] != "you" {
+				fmt.Fprintf(&text, " → %s", strings.Join(recipients, ", "))
+			}
+			if message.Priority == "priority" {
+				text.WriteString(" · PRIORITY")
+			}
+			if message.ReplyID != "" {
+				fmt.Fprintf(&text, " · re %s", message.ReplyID)
+			}
+			text.WriteString("\n")
+			body := message.Content.Text
+			if !full {
+				body = utf8Excerpt(body, p.ExcerptBytes)
+			}
+			text.WriteString(body)
+			text.WriteString("\n")
+			if len(body) < len(message.Content.Text) {
+				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
+			}
+			writeRenderedReadState(&text, message, labels)
+		} else {
+			notice := entry.notice
+			if channel != "notices" {
+				text.WriteString("\n# Notices\n")
+				channel = "notices"
+			}
+			fmt.Fprintf(&text, "[%s] %s Notice · re %s\n", notice.ID, entry.created.Format("15:04"), notice.Body.MessageID)
+			fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], strings.ReplaceAll(notice.Body.Reason, "_", " "))
+			text.WriteString(notice.Body.Excerpt)
+			text.WriteString("\n")
+			if len(notice.Body.Excerpt) < notice.Body.FullBytes {
+				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; original message %s]\n", notice.Body.FullBytes, notice.Body.MessageID)
+			}
+		}
+		text.WriteString("\n")
+		result.NextAfterSequence = entry.sequence
+		result.PresentedIDs = append(result.PresentedIDs, entry.id)
+	}
+	if len(entries) == 0 {
+		text.WriteString("No unread entries in this page.\n")
+	}
+	if more {
+		fmt.Fprintf(&text, "More unread: call inbox with after_sequence=%d", result.NextAfterSequence)
+		if query.ChannelID != "" {
+			fmt.Fprintf(&text, ", channel_id=%s", query.ChannelID)
+		}
+		text.WriteString(".\n")
+	}
+	text.WriteString("Acknowledge only the IDs you have handled.")
+	result.Text = text.String()
+	var err error
+	result.EncodedBytes, err = p.EncodedSize(result.Text)
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
+	if result.EncodedBytes < 0 {
+		return RenderedMailbox{}, errors.New("model output encoder returned a negative size")
+	}
+	return result, nil
+}
+
+func mailboxLabels(entries []renderedEntry, p MailboxPresentation) (map[string]string, []string) {
+	names := make(map[string]string, len(p.Members))
+	for _, member := range p.Members {
+		names[member.ID] = singleLine(member.DisplayName)
+	}
+	used := map[string]bool{}
+	for _, entry := range entries {
+		if entry.message != nil {
+			used[entry.message.SenderID] = true
+			for _, id := range entry.message.RecipientIDs {
+				used[id] = true
+			}
+			for _, state := range entry.message.ReadState {
+				used[state.MemberID] = true
+			}
+		} else {
+			used[entry.notice.Body.RecipientID] = true
+			if names[entry.notice.Body.RecipientID] == "" {
+				names[entry.notice.Body.RecipientID] = singleLine(entry.notice.Body.RecipientLabel)
+			}
+		}
+	}
+	ids := make([]string, 0, len(used))
+	groups := map[string][]string{}
+	for id := range used {
+		ids = append(ids, id)
+		if names[id] == "" {
+			names[id] = id
+		}
+		groups[names[id]] = append(groups[names[id]], id)
+	}
+	sort.Strings(ids)
+	labels := make(map[string]string, len(ids))
+	for _, id := range ids {
+		name := names[id]
+		if len(groups[name]) > 1 || name == "you" {
+			// Grow the suffix until it distinguishes every equal-name member.
+			width := 8
+			for width < len(id) && !uniqueSuffix(id, groups[name], width) {
+				width++
+			}
+			if width > len(id) {
+				width = len(id)
+			}
+			name += " [" + id[len(id)-width:] + "]"
+		}
+		labels[id] = name
+	}
+	// A natural display name can equal another member's generated short label.
+	// In that rare case use full IDs for every suffix: canonical member IDs have
+	// a fixed width, so the final suffix distinguishes them regardless of names.
+	seenLabels := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seenLabels[labels[id]] {
+			for _, memberID := range ids {
+				labels[memberID] = names[memberID] + " [" + memberID + "]"
+			}
+			break
+		}
+		seenLabels[labels[id]] = true
+	}
+	return labels, ids
+}
+
+func uniqueSuffix(id string, group []string, width int) bool {
+	suffix := id[len(id)-width:]
+	for _, other := range group {
+		if other != id && strings.HasSuffix(other, suffix) {
+			return false
+		}
+	}
+	return true
+}
+
+func writeRenderedReadState(text *strings.Builder, message *renderMessage, labels map[string]string) {
+	if message.ReadState == nil {
+		text.WriteString("[read state: not tracked]\n")
+		return
+	}
+	var readers, closed []string
+	for _, state := range message.ReadState {
+		switch state.State {
+		case "acknowledged":
+			readers = append(readers, labels[state.MemberID])
+		case "closed":
+			closed = append(closed, labels[state.MemberID]+" ("+state.Reason+")")
+		}
+	}
+	if len(readers) > 0 {
+		fmt.Fprintf(text, "Read: %s.\n", strings.Join(readers, ", "))
+	}
+	if len(closed) > 0 {
+		fmt.Fprintf(text, "Closed: %s.\n", strings.Join(closed, ", "))
+	}
+}
+
+func singleLine(value string) string { return strings.Join(strings.Fields(value), " ") }
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func utf8Excerpt(text string, maximum int) string {
+	if len(text) <= maximum {
+		return text
+	}
+	end := maximum
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
+}
