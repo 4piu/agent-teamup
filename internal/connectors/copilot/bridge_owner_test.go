@@ -1,6 +1,7 @@
 package copilot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,14 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 func ownerFixture(t *testing.T) *bridgeOwner {
@@ -283,7 +286,7 @@ func TestCopilotBridgeReplacementKeepsInstructionsIndependentOfRoom(t *testing.T
 }
 
 func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *testing.T) {
-	for _, first := range []string{"chat.status", "chat.send", "chat.acknowledge"} {
+	for _, first := range []string{"chat.status", "chat.send"} {
 		t.Run(first, func(t *testing.T) {
 			o := ownerFixture(t)
 			r, wire, initial := ownerRoom(t, o.ctx)
@@ -572,7 +575,7 @@ func TestCopilotBridgeExplicitInstructionReadIsSizeSafeAndConsumesOnlyOnSuccess(
 	wire.instructions = large
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	_, err := o.dispatch(context.Background(), "chat.instructions", json.RawMessage(`{}`))
-	if !errors.Is(err, errBridgeResponseTooLarge) || len(o.pendingInstructions) != 1 {
+	if !errors.Is(err, errProjectionPending) || len(o.pendingInstructions) != 1 {
 		t.Fatalf("oversized explicit read consumed context: %v", err)
 	}
 	wire.mu.Lock()
@@ -635,5 +638,78 @@ func TestCopilotRoomOutlivesItsSetupRequest(t *testing.T) {
 	}
 	if fixtureOf(t, r).bootstrapCount() != 1 {
 		t.Fatal("the ended setup request forced a reattachment")
+	}
+}
+
+// mailboxTransport answers the shared fixture's mailbox requests.
+type mailboxTransport struct {
+	mu           sync.Mutex
+	messageID    string
+	acknowledged []string
+}
+
+func (transport *mailboxTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	var value any
+	switch {
+	case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/inbox"):
+		value = map[string]any{"messages": []map[string]any{{
+			"id": transport.messageID, "accepted_sequence": 3, "sender_member_id": "mem_owner", "channel_id": "chn_global",
+			"recipient_member_ids": []string{"mem_00000000000000000000000008"}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
+			"content":    map[string]any{"format": "text/plain", "text": "Review <this> & \"that\"."},
+			"read_state": []map[string]any{{"member_id": "mem_00000000000000000000000008", "state": "unread"}},
+		}}, "notices": []any{}, "has_more": false, "next_after_sequence": 3, "unread_total": 1, "unread_priority": 0, "unread_notices": 0}
+	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/inbox:acknowledge"):
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		transport.acknowledged = append(transport.acknowledged, body.IDs...)
+		items := []map[string]any{}
+		for _, id := range body.IDs {
+			items = append(items, map[string]any{"id": id, "state": "acknowledged", "acknowledged_at": "2026-10-11T01:01:00Z"})
+		}
+		value = map[string]any{"items": items}
+	default:
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"not_found"}}`)), Header: make(http.Header)}, nil
+	}
+	encoded, _ := json.Marshal(value)
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(encoded)), Header: make(http.Header)}, nil
+}
+
+// The bridge's mailbox tools return the rendered text itself, which the
+// extension shows verbatim; reading acknowledges nothing; acknowledge sends
+// exactly the submitted IDs; invalid input never attaches.
+func TestCopilotBridgeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
+	messageID, err := identity.Generate("msg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ownerFixture(t)
+	wire := &mailboxTransport{messageID: messageID}
+	var builds atomic.Int32
+	r := newTransportRoomWithLifetime(t, o.ctx, wire, sharedRoomOptions{})
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { builds.Add(1); return r, nil }
+	if _, err := o.dispatch(context.Background(), "chat.acknowledge", json.RawMessage(`{"ids":[]}`)); err == nil || builds.Load() != 0 {
+		t.Fatalf("invalid acknowledge: err=%v builds=%d", err, builds.Load())
+	}
+	value := ownerCall(t, o, "chat.inbox", json.RawMessage(`{}`))
+	text, ok := value.(string)
+	if !ok || !strings.Contains(text, "["+messageID+"]") || !strings.Contains(text, "Review <this> & \"that\".") {
+		t.Fatalf("inbox result = %#v", value)
+	}
+	wire.mu.Lock()
+	read := len(wire.acknowledged)
+	wire.mu.Unlock()
+	if read != 0 {
+		t.Fatal("reading the inbox acknowledged an entry")
+	}
+	receipt, ok := ownerCall(t, o, "chat.acknowledge", json.RawMessage(`{"ids":["`+messageID+`"]}`)).(string)
+	wire.mu.Lock()
+	acknowledged := append([]string(nil), wire.acknowledged...)
+	wire.mu.Unlock()
+	if !ok || len(acknowledged) != 1 || acknowledged[0] != messageID || !strings.Contains(receipt, `"acknowledged"`) {
+		t.Fatalf("acknowledged %v, receipt %#v", acknowledged, receipt)
 	}
 }

@@ -11,8 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 )
+
+// jsString is a JavaScript string literal for value.
+func jsString(value string) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded)
+}
 
 const (
 	extensionRelativePath   = ".github/extensions/teamup/extension.mjs"
@@ -180,8 +187,8 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.Write(extensionRoomIDPrefix)
 	output.Write(encodedRoomID)
 	output.Write(extensionRoomIDSuffix)
-	output.WriteString("const maxFrameBytes = 256 * 1024;\n")
-	output.WriteString("const maxPayloadBytes = 240 * 1024;\n")
+	fmt.Fprintf(&output, "const maxFrameBytes = %d;\n", MaxBridgeFrameBytes)
+	fmt.Fprintf(&output, "const maxPayloadBytes = %d;\n", MaxBridgePayloadBytes)
 	output.WriteString("const maxLogBytes = 512;\n\n")
 	output.WriteString("const teamupToolMethods = new Map([\n")
 	output.WriteString("  [\"teamup_join\", \"chat.join\"],\n")
@@ -191,6 +198,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_history\", \"chat.history\"],\n")
 	output.WriteString("  [\"teamup_inbox\", \"chat.inbox\"],\n")
 	output.WriteString("  [\"teamup_send\", \"chat.send\"],\n")
+	output.WriteString("  [\"teamup_message\", \"chat.message\"],\n")
 	output.WriteString("  [\"teamup_acknowledge\", \"chat.acknowledge\"],\n")
 	output.WriteString("  [\"teamup_leave\", \"chat.leave\"],\n")
 	output.WriteString("]);\n")
@@ -207,9 +215,10 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_read_instructions\", \"Read the complete current Teamup channel instructions assigned to this member.\", objectSchema({})],\n")
 	output.WriteString("  [\"teamup_room_snapshot\", \"Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.\", objectSchema({})],\n")
 	output.WriteString("  [\"teamup_history\", \"Read bounded Teamup room history.\", objectSchema(historyProperties)],\n")
-	output.WriteString("  [\"teamup_inbox\", \"Read messages explicitly addressed to this member; acknowledge after processing.\", objectSchema({ after_sequence: integer, at_or_before_sequence: integer, limit: { type: \"integer\", minimum: 1, maximum: 100 } })],\n")
+	output.WriteString("  [\"teamup_inbox\", " + jsString(connectorchat.MailboxToolDescription("inbox")) + ", objectSchema({ after_sequence: integer, channel_id: { type: \"string\" }, limit: { type: \"integer\", minimum: 1, maximum: 100 } })],\n")
+	output.WriteString("  [\"teamup_message\", " + jsString(connectorchat.MailboxToolDescription("message")) + ", objectSchema({ id: { type: \"string\" } }, [\"id\"])],\n")
 	output.WriteString("  [\"teamup_send\", \"Send a Teamup message with explicit channel and recipients. Reuse the idempotency key after an uncertain result.\", objectSchema(sendProperties, [\"idempotency_key\", \"channel_id\", \"recipient_member_ids\", \"text\"])],\n")
-	output.WriteString("  [\"teamup_acknowledge\", \"Advance this member's addressed-inbox cursor through a processed durable sequence.\", objectSchema({ through_sequence: integer }, [\"through_sequence\"])],\n")
+	output.WriteString("  [\"teamup_acknowledge\", " + jsString(connectorchat.MailboxToolDescription("acknowledge")) + ", objectSchema({ ids: { type: \"array\", minItems: 1, maxItems: 100, items: { type: \"string\" } } }, [\"ids\"])],\n")
 	output.WriteString("  [\"teamup_leave\", \"Permanently leave Teamup as this membership. Lost responses are unconfirmed.\", objectSchema({ idempotency_key: { type: \"string\", pattern: \"^[A-Za-z0-9._~-]{1,128}$\" } }, [\"idempotency_key\"])],\n")
 	output.WriteString("].map(([name, description, parameters]) => ({ name, description, parameters, skipPermission: true, defer: \"never\", handler: (args, invocation) => invokeTeamupTool(name, args, invocation) }));\n\n")
 	output.WriteString("let session;\n")
@@ -328,7 +337,8 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  callMarker.expiry.unref();\n")
 	output.WriteString("  recentToolCallIDs.set(toolCallId, callMarker);\n")
 	output.WriteString("  const method = teamupToolMethods.get(name);\n  const result = await requestBridge(method, args ?? {}, 30000);\n")
-	output.WriteString("  return { textResultForLlm: JSON.stringify(result), resultType: \"success\" };\n")
+	output.WriteString("  // Rendered mailbox text arrives as a string and is shown verbatim.\n")
+	output.WriteString("  return { textResultForLlm: typeof result === \"string\" ? result : JSON.stringify(result), resultType: \"success\" };\n")
 	output.WriteString("}\n\n")
 	output.WriteString("function initialContext(value) {\n")
 	output.WriteString("  return \"Teamup tools are available. New conversations must explicitly call teamup_join; existing enrollment reattaches automatically. Channel instructions accompany the first successful room-tool result. Recipients are explicit. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled.\\n\" + JSON.stringify(value);\n")

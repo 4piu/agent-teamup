@@ -298,7 +298,8 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 	var operatorMessage struct {
 		Message struct {
-			AcceptedSequence int64 `json:"accepted_sequence"`
+			ID               string `json:"id"`
+			AcceptedSequence int64  `json:"accepted_sequence"`
 		} `json:"message"`
 	}
 	if err := json.Unmarshal(body, &operatorMessage); err != nil || operatorMessage.Message.AcceptedSequence == 0 {
@@ -313,9 +314,9 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if inbox.Error != nil || !bytes.Contains(inbox.Payload, []byte("for Copilot inbox")) {
 		t.Fatalf("inbox=%s error=%+v", inbox.Payload, inbox.Error)
 	}
-	ack := resumed.request(t, "chat.acknowledge", map[string]any{"through_sequence": operatorMessage.Message.AcceptedSequence})
-	if ack.Error != nil {
-		t.Fatalf("acknowledge failed: %+v", ack.Error)
+	ack := resumed.request(t, "chat.acknowledge", map[string]any{"ids": []string{operatorMessage.Message.ID}})
+	if ack.Error != nil || !bytes.Contains(ack.Payload, []byte(`\"acknowledged\"`)) {
+		t.Fatalf("acknowledge = %s, %+v", ack.Payload, ack.Error)
 	}
 
 	code, currentBody := api.request(t, http.MethodGet, "/v1/channels/"+channelID+"/instructions", "", operator, nil)
@@ -505,7 +506,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_send', 'teamup_acknowledge', 'teamup_leave'].sort();",
+		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_message', 'teamup_send', 'teamup_acknowledge', 'teamup_leave'].sort();",
 		"  if (!Array.isArray(options.tools) || JSON.stringify(options.tools.map((tool) => tool.name).sort()) !== JSON.stringify(expectedTools)) throw new Error('missing or unexpected Teamup tools');",
 		"  const listeners = new Map();",
 		"  const session = {",

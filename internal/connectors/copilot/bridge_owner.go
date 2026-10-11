@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -424,9 +425,16 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		return dispatchBridgeOperation(ctx, a.room, method, payload)
 	}
 	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.send", "chat.acknowledge", "chat.leave":
+	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.acknowledge", "chat.leave":
 	default:
 		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	mailbox := method == "chat.inbox" || method == "chat.message" || method == "chat.acknowledge"
+	if mailbox {
+		// Invalid mailbox input never attaches.
+		if err := connectorchat.ValidateMailboxEntryTool(strings.TrimPrefix(method, "chat."), payload); err != nil {
+			return nil, err
+		}
 	}
 	if method == "chat.leave" {
 		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
@@ -450,7 +458,7 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			return nil, err
 		}
 		result := modelAttachment(value)
-		if err := checkBridgeResponseSize(result); err != nil {
+		if err := a.room.boundUnprojected(ctx, result); err != nil {
 			return nil, err
 		}
 		o.mu.Lock()
@@ -464,7 +472,14 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		o.mu.Unlock()
 		return result, nil
 	}
+	if mailbox {
+		// Rendered text carries no instruction updates; they stay pending.
+		return dispatchBridgeOperation(ctx, a.room, method, payload)
+	}
 	value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
+	if err == nil && (method == "chat.snapshot" || method == "chat.history") {
+		err = a.room.boundUnprojected(ctx, value)
+	}
 	if err == nil {
 		o.mu.Lock()
 		if o.active == a {

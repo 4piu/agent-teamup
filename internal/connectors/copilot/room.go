@@ -13,6 +13,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
@@ -30,7 +32,8 @@ type attachment = connectorchat.Attachment
 // dormant recovery, events and cleanup have one owner: localroom.Room.
 type copilotRoom struct {
 	*localroom.Room
-	subject string
+	subject     string
+	projectRoot string
 
 	mu                  sync.Mutex
 	status              nativeStatus
@@ -73,7 +76,7 @@ func newCopilotRoomWithSetup(parent, setup context.Context, projectRoot, subject
 	if err != nil {
 		return nil, err
 	}
-	room := &copilotRoom{Room: shared, subject: subject, statusWake: make(chan struct{}, 1),
+	room := &copilotRoom{Room: shared, subject: subject, projectRoot: projectRoot, statusWake: make(chan struct{}, 1),
 		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()}}
 	if err := shared.StartWorker(room.decayStatus); err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
@@ -349,11 +352,71 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	return response, nil
 }
 
-func (room *copilotRoom) acknowledge(ctx context.Context, through int64) (map[string]any, error) {
-	if through < 0 {
-		return nil, errors.New("through_sequence cannot be negative")
+// copilotProjectSettings reads the bound project's effective settings.
+var copilotProjectSettings = func(ctx context.Context, projectRoot string) (settings.Settings, error) {
+	return runtime.ProjectSettings(ctx, projectRoot)
+}
+
+// longestFrameID is the longest bridge frame ID, so a response measured with
+// it is never smaller than the real one.
+var longestFrameID = strings.Repeat("x", 128)
+
+// bridgeResultSize measures the bridge response frame that carries result.
+func bridgeResultSize(result any) (int, error) {
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return 0, err
 	}
-	return room.Acknowledge(ctx, through)
+	frame, err := json.Marshal(Frame{Version: BridgeProtocolVersion, Kind: "response", ID: longestFrameID, Payload: payload})
+	return len(frame) + 1, err
+}
+
+// mailboxTool runs inbox, message and acknowledge through the shared
+// renderer. The result is the rendered text, which the extension presents
+// verbatim, measured in the bridge response frame carrying it.
+func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload json.RawMessage) (string, error) {
+	if err := connectorchat.ValidateMailboxEntryTool(method, payload); err != nil {
+		return "", err
+	}
+	policy, err := copilotProjectSettings(ctx, room.projectRoot)
+	if err != nil {
+		return "", err
+	}
+	// Acknowledging renders only its receipt, so it reads no names.
+	snapshot := map[string]any{}
+	if method != "acknowledge" {
+		if snapshot, err = room.Snapshot(ctx); err != nil {
+			return "", err
+		}
+	}
+	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy,
+		func(text string) (int, error) { return bridgeResultSize(text) })
+	if err != nil {
+		return "", err
+	}
+	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, method, payload, presentation)
+	return rendered.Text, err
+}
+
+// errProjectionPending refuses unprojected reads that would not fit one
+// result; their paged projections are not in this build.
+var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes")
+
+// boundUnprojected refuses a snapshot, history or instruction read whose
+// response would exceed the configured result budget.
+func (room *copilotRoom) boundUnprojected(ctx context.Context, value any) error {
+	policy, err := copilotProjectSettings(ctx, room.projectRoot)
+	if err != nil {
+		return err
+	}
+	size, err := bridgeResultSize(value)
+	if err != nil {
+		return err
+	}
+	if int64(size) > policy.MaxToolResultBytes {
+		return errProjectionPending
+	}
+	return nil
 }
 
 func validIdempotencyKey(value string) bool {

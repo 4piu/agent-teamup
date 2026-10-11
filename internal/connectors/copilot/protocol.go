@@ -17,6 +17,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/uuid"
 )
 
@@ -27,8 +28,10 @@ const (
 	EnqueueMethodID  = "copilot/enqueue-message"
 
 	BridgeProtocolVersion = 1
-	MaxBridgeFrameBytes   = 256 << 10
-	MaxBridgePayloadBytes = 240 << 10
+	// The bridge carries whole model-facing results, so its frames are sized
+	// from the largest configurable result, not a separate fixed limit.
+	MaxBridgeFrameBytes   = settings.MaxToolResultBytesCeiling + 64<<10
+	MaxBridgePayloadBytes = settings.MaxToolResultBytesCeiling + 48<<10
 )
 
 var (
@@ -555,16 +558,8 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		}
 		value, err := room.history(requestCtx, input, false)
 		return value, err
-	case "chat.inbox":
-		var input historyInput
-		if err := DecodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		if input.ChannelID != "" || input.SenderMemberID != "" || input.RecipientMemberID != "" || input.ReplyToMessageID != "" || input.Priority != "" {
-			return nil, errors.New("inbox accepts only sequence and limit filters")
-		}
-		value, err := room.history(requestCtx, input, true)
-		return value, err
+	case "chat.inbox", "chat.message", "chat.acknowledge":
+		return room.mailboxTool(requestCtx, strings.TrimPrefix(method, "chat."), payload)
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
@@ -576,14 +571,6 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 			return nil, err
 		}
 		return room.send(requestCtx, input)
-	case "chat.acknowledge":
-		var input struct {
-			ThroughSequence int64 `json:"through_sequence"`
-		}
-		if err := DecodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		return room.acknowledge(requestCtx, input.ThroughSequence)
 	case "chat.leave":
 		var input connectorchat.LeaveInput
 		if err := DecodePayload(payload, &input); err != nil {

@@ -40,6 +40,11 @@ type Settings struct {
 // replay lookup, so lowering the setting never breaks a valid replay.
 const MaxMessageBytesCeiling = 1 << 20
 
+// MaxToolResultBytesCeiling is the largest max_tool_result_bytes a
+// configuration may select; transports that carry model-facing results size
+// their frames from it.
+const MaxToolResultBytesCeiling = 16 << 20
+
 // ToolResultReserveBytes is the room a result keeps beside one maximal
 // message for its envelope; max_tool_result_bytes must allow it.
 const ToolResultReserveBytes = 4096
@@ -84,7 +89,7 @@ func (s Settings) Validate() error {
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
-		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, 16 << 20},
+		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
 	} {
 		if field.value < field.min || field.value > field.max {

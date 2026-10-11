@@ -64,8 +64,6 @@ func instructionPayload(method string) json.RawMessage {
 	switch method {
 	case "chat.send":
 		return json.RawMessage(`{"idempotency_key":"first-send","channel_id":"chn_global","recipient_member_ids":["mem_human"],"text":"hello"}`)
-	case "chat.acknowledge":
-		return json.RawMessage(`{"through_sequence":0}`)
 	default:
 		return json.RawMessage(`{}`)
 	}
@@ -87,7 +85,7 @@ func decodedInstructionUpdates(t *testing.T, value any) []instruction {
 }
 
 func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
-	for _, first := range []string{"chat.status", "chat.send", "chat.acknowledge"} {
+	for _, first := range []string{"chat.status", "chat.send"} {
 		t.Run(first, func(t *testing.T) {
 			room, transport, initial := instructionRoom(t)
 			// Hook onboarding and the extension's hidden budget call are not
@@ -176,7 +174,7 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			results <- handleBridgeRequest(context.Background(), room, Frame{ID: "first", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
+			results <- handleBridgeRequest(context.Background(), room, Frame{ID: "first", Method: "chat.status", Payload: instructionPayload("chat.status")})
 		}()
 	}
 	close(start)
@@ -211,7 +209,7 @@ func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
 	transport.mu.Lock()
 	calls := transport.calls
 	transport.mu.Unlock()
-	for _, method := range []string{"chat.send", "chat.acknowledge", "chat.status"} {
+	for _, method := range []string{"chat.send", "chat.status"} {
 		if _, err := dispatchBridgeRequest(context.Background(), room, method, instructionPayload(method)); err == nil {
 			t.Fatalf("%s reopened a closed room", method)
 		}
@@ -279,7 +277,7 @@ func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
 	if !reflect.DeepEqual(pending, initial) {
 		t.Fatalf("context lost: %+v", pending)
 	}
-	frame = handleBridgeRequest(context.Background(), room, Frame{ID: "ack", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
+	frame = handleBridgeRequest(context.Background(), room, Frame{ID: "ack", Method: "chat.status", Payload: instructionPayload("chat.status")})
 	if frame.Error != nil {
 		t.Fatalf("small successor failed: %+v", frame.Error)
 	}
