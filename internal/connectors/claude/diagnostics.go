@@ -28,7 +28,7 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.288", Platform: "linux/amd64",
-	Surface:        "managed stream-JSON conversations (queue) and project MCP BYOC conversations (native session messaging when available, pull-only fallback, opt-in tmux compatibility submit), each submitting content-free mailbox wake-ups",
+	Surface:        "managed stream-JSON conversations (queue) and project MCP BYOC conversations (native session messaging when available, pull-only fallback, opt-in tmux compatibility submit); native routes submit content-free mailbox wake-ups, and the pull-only fallback submits nothing",
 	EvidenceStatus: "unit-tested wake routes; hook unread context observed live (no live wake-up run)", EvidenceDate: "2026-10-11",
 	NativeRoutes: []NativeRoute{
 		{Route: QueueMethodID, SuccessBoundary: QueueSuccessBoundary},
