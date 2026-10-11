@@ -41,6 +41,44 @@ func testWake(generation uint64, unread int64) connectorchat.MailboxWake {
 		MailboxSummary: connectorchat.MailboxSummary{UnreadTotal: unread, Senders: []connectorchat.MailboxSender{{MemberID: "mem_owner", Label: "Owner"}}}}
 }
 
+// summaryWakeRoom answers the passive summary a wake-up re-reads.
+type summaryWakeRoom struct {
+	*deliveryRoom
+	mu      sync.Mutex
+	summary connectorchat.MailboxSummary
+}
+
+func (room *summaryWakeRoom) MailboxSummary(context.Context) (connectorchat.MailboxSummary, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return room.summary, nil
+}
+
+func (room *summaryWakeRoom) setUnread(unread int64) {
+	room.mu.Lock()
+	room.summary = connectorchat.MailboxSummary{UnreadTotal: unread}
+	room.mu.Unlock()
+}
+
+// A wake-up renders the mailbox as it is when submitted and is dropped once
+// the agent has read everything it announced.
+func TestWakeLoopSubmitsTheCurrentSummaryAndDropsReadMail(t *testing.T) {
+	room := &summaryWakeRoom{deliveryRoom: newDeliveryRoomFor(testSessionID, "mem_claude")}
+	driver := &fakeNativeDriver{woke: make(chan string, 4)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); runWakes(ctx, room, driver) }()
+	room.wakes <- testWake(1, 1)
+	expectNoWake(t, driver.woke)
+	room.setUnread(3)
+	room.wakes <- testWake(1, 1)
+	if text := expectWake(t, driver.woke); text != "Teamup: 3 unread. Read inbox." {
+		t.Fatalf("wake text = %q", text)
+	}
+	cancel()
+	<-done
+}
+
 // fakeNativeDriver records wake-up lines.
 type fakeNativeDriver struct {
 	mu    sync.Mutex

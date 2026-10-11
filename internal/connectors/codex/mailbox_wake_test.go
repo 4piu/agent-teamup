@@ -35,6 +35,14 @@ func codexTestWake(generation uint64, kind string) *pendingCodexWake {
 	return &pendingCodexWake{wake: wake}
 }
 
+// setCodexUnread answers the passive summary each hint re-reads before it
+// enters native.
+func setCodexUnread(wire *roomtest.Wire, body string) {
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Reply{Status: http.StatusOK, Body: body})
+}
+
+const codexOneUnread = `{"unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[{"member_id":"mem_sender","label":"Sender"}],"priority_ids":[],"more":false}`
+
 func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 	var calls []codexWakeCall
 	refuseSteer, uncertainSteer := false, false
@@ -54,6 +62,7 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 			NativeThreadID: testThreadID, ActiveTurnID: testTurnID}, nil
 	}}
 	wire := newCodexWire()
+	setCodexUnread(wire, codexOneUnread)
 	room := testSharedCodexRoom(t, wire, driver)
 	generation := room.SessionGeneration()
 	ctx := connectorchat.Passive(context.Background())
@@ -99,7 +108,7 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 		t.Fatal("uncertain steer retained a recovery obligation")
 	}
 	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || strings.Contains(request.Path, "inbox") || request.Path == "/v1/evidence" {
+		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) || request.Path == "/v1/evidence" {
 			t.Fatalf("native hint fetched, claimed or acknowledged content: %+v", request)
 		}
 	}
@@ -149,6 +158,7 @@ func TestCodexBYOCQueuesOnlyTheMailboxSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire := newCodexWire()
+	setCodexUnread(wire, codexOneUnread)
 	room := testSharedCodexRoom(t, wire, nil)
 	room.codexBinary = binary
 	for _, kind := range []string{"normal", "priority"} {
@@ -161,18 +171,53 @@ func TestCodexBYOCQueuesOnlyTheMailboxSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ""
-	for _, kind := range []string{"normal", "priority"} {
-		wake := codexTestWake(room.SessionGeneration(), kind).wake
-		want += "queue\n--thread\n" + testThreadID + "\n--message\n" + connectorchat.FormatMailboxSummary(wake.MailboxSummary) + "\n"
-	}
-	if string(arguments) != want {
-		t.Fatalf("native arguments = %q, want %q", arguments, want)
+	// Both lines render the current summary, not the admission-time hint.
+	line := "queue\n--thread\n" + testThreadID + "\n--message\nTeamup: 1 unread; from Sender. Read inbox.\n"
+	if string(arguments) != line+line {
+		t.Fatalf("native arguments = %q, want %q", arguments, line+line)
 	}
 	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || strings.Contains(request.Path, "inbox") {
+		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) {
 			t.Fatalf("queue hint touched content: %+v", request)
 		}
+	}
+}
+
+// A BYOC queue submission runs only after the active turn, so hints wait for
+// the turn to end and are dropped when that turn read the mail.
+func TestCodexBYOCWakeWaitsForTurnAndDropsReadMail(t *testing.T) {
+	root := t.TempDir()
+	log := filepath.Join(root, "native-arguments")
+	binary := filepath.Join(root, "codex")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$5\" >> '" + log + "'\nprintf 'Queued message test-submission for thread %s.\\n' \"$3\"\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wire := newCodexWire()
+	setCodexUnread(wire, codexOneUnread)
+	room := testSharedCodexRoom(t, wire, nil)
+	room.codexBinary = binary
+	pending := codexTestWake(room.SessionGeneration(), "normal")
+	room.nativeActivity.Status = "busy"
+	if room.submitMailboxWake(context.Background(), pending) {
+		t.Fatal("busy BYOC thread queued a hint behind its turn")
+	}
+	room.nativeActivity.Status = "idle"
+	setCodexUnread(wire, `{"unread_total":0,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`)
+	if !room.submitMailboxWake(context.Background(), pending) {
+		t.Fatal("idle BYOC thread kept a hint for read mail")
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("a hint for read mail entered native: %v", err)
+	}
+	// An unknown activity (no rollout observed) does not withhold hints.
+	room.nativeActivity.Status = "unknown"
+	setCodexUnread(wire, codexOneUnread)
+	if !room.submitMailboxWake(context.Background(), codexTestWake(room.SessionGeneration(), "normal")) {
+		t.Fatal("unknown activity withheld a hint")
+	}
+	if text, err := os.ReadFile(log); err != nil || string(text) != "Teamup: 1 unread; from Sender. Read inbox.\n" {
+		t.Fatalf("queued = %q %v", text, err)
 	}
 }
 
@@ -189,6 +234,7 @@ func TestCodexSSEWakeWaitsForPushAdmission(t *testing.T) {
 	// the client has processed the wake. It must still be buffered, not sent.
 	reply.Body += "event: durable.event\ndata: {\"event_type\":\"channel.updated\"}\n\n"
 	wire.Set("room", "GET", "/v1/events", reply)
+	setCodexUnread(wire, `{"unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`)
 	room := testSharedCodexRoom(t, wire, nil)
 	room.codexBinary = binary
 	waitCodex(t, func() bool { return wire.Count("room", "GET", "/v1/snapshot") > 1 }, "wake stream barrier")
@@ -203,7 +249,7 @@ func TestCodexSSEWakeWaitsForPushAdmission(t *testing.T) {
 		return err == nil && string(text) == "Teamup: 1 unread. Read inbox."
 	}, "buffered SSE wake did not enter queue after promotion")
 	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || strings.Contains(request.Path, "inbox") {
+		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) {
 			t.Fatalf("wake pump fetched or acknowledged content: %+v", request)
 		}
 	}
@@ -240,6 +286,8 @@ func receiveCodexWakeCall(t *testing.T, calls <-chan codexWakeCall) codexWakeCal
 	}
 }
 
+// Priority steers a busy turn ahead of the waiting normal hint. The steered
+// line renders the whole current mailbox, so it covers the normal hint too.
 func TestCodexMailboxWorkerPriorityOvertakesPendingNormal(t *testing.T) {
 	calls := make(chan codexWakeCall, 2)
 	var room *localRoom
@@ -255,7 +303,9 @@ func TestCodexMailboxWorkerPriorityOvertakesPendingNormal(t *testing.T) {
 		return ManagedDriverResponse{Outcome: "succeeded", ReceiptState: state,
 			NativeThreadID: testThreadID, ActiveTurnID: testTurnID}, nil
 	}}
-	room = testSharedCodexRoom(t, newCodexWire(), driver)
+	wire := newCodexWire()
+	setCodexUnread(wire, `{"unread_total":2,"unread_priority":1,"unread_notices":0,"senders":[],"priority_ids":["msg_priority"],"more":false}`)
+	room = testSharedCodexRoom(t, wire, driver)
 	room.nativeActivity.Status = "busy"
 	room.lastStatusRefresh = time.Now()
 	source := make(codexChannelWakes)
@@ -269,10 +319,13 @@ func TestCodexMailboxWorkerPriorityOvertakesPendingNormal(t *testing.T) {
 	sendCodexWake(t, source, codexTestWake(room.SessionGeneration(), "normal").wake)
 	sendCodexWake(t, source, codexTestWake(room.SessionGeneration(), "priority").wake)
 	priority := receiveCodexWakeCall(t, calls)
-	normal := receiveCodexWakeCall(t, calls)
-	if priority.method != SteerMethodID || normal.method != StartTurnMethodID ||
-		!strings.Contains(priority.text, "priority IDs: msg_priority") || strings.Contains(normal.text, "priority IDs:") || priority.id == normal.id {
-		t.Fatalf("native call order = %+v, %+v", priority, normal)
+	if priority.method != SteerMethodID || priority.text != "Teamup: 2 unread (1 priority); priority IDs: msg_priority. Read inbox." {
+		t.Fatalf("native call = %+v", priority)
+	}
+	select {
+	case extra := <-calls:
+		t.Fatalf("covered normal hint entered native: %+v", extra)
+	case <-time.After(100 * time.Millisecond):
 	}
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
@@ -289,7 +342,9 @@ func TestCodexMailboxWorkerCloseCancelsCallAndJoinsReader(t *testing.T) {
 		<-ctx.Done()
 		return ManagedDriverResponse{}, ctx.Err()
 	}}
-	room := testSharedCodexRoom(t, newCodexWire(), driver)
+	wire := newCodexWire()
+	setCodexUnread(wire, codexOneUnread)
+	room := testSharedCodexRoom(t, wire, driver)
 	room.nativeActivity.Status = "idle"
 	room.lastStatusRefresh = time.Now()
 	source := make(codexChannelWakes)

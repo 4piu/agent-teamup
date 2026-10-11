@@ -84,11 +84,9 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			pending = normal
 		}
 		if pending != nil && room.submitMailboxWake(ctx, pending) {
-			if pending == priority {
-				priority = nil
-			} else {
-				normal = nil
-			}
+			// A submitted line rendered the whole mailbox as it was then, so
+			// it also covers the other waiting hint.
+			normal, priority = nil, nil
 			continue
 		}
 		select {
@@ -120,14 +118,25 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
 		return true
 	}
-	text := connectorchat.FormatMailboxSummary(wake.MailboxSummary)
+	activity := room.nativeActivity.Status
 	if room.managedDriver == nil {
-		_ = runNativeQueue(ctx, room.codexBinary, room.subject, text)
+		// A queued submission runs only after the active turn, so a hint
+		// queued now would announce mail the agent may have read by then.
+		if activity == "busy" {
+			return false
+		}
+		text, current := room.currentMailboxLine(ctx, wake)
+		if current {
+			_ = runNativeQueue(ctx, room.codexBinary, room.subject, text)
+		}
 		return true
 	}
-	activity := room.nativeActivity.Status
 	if activity == "busy" && wake.Kind == "priority" && !pending.steerTried {
 		pending.steerTried = true
+		text, current := room.currentMailboxLine(ctx, wake)
+		if !current {
+			return true
+		}
 		inputID, err := identity.Generate("inp")
 		if err != nil {
 			return true
@@ -138,12 +147,37 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 	if activity != "idle" {
 		return false
 	}
+	text, current := room.currentMailboxLine(ctx, wake)
+	if !current {
+		return true
+	}
 	inputID, err := identity.Generate("inp")
 	if err != nil {
 		return true
 	}
 	_ = runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
 	return true
+}
+
+// currentMailboxLine renders the mailbox as it is now, not as it was when the
+// hint was admitted, and reports false when nothing is left unread. A failed
+// observation keeps the hint's own summary.
+//
+// Decision: re-read the passive summary at the native boundary. Serves: a
+// hint that waited behind a turn neither announces mail the agent already
+// read nor a stale count. Evidence: Codex reported "a notification but no new
+// mail" after queued hints ran behind turns that had read the inbox.
+// Alternative: trust the admission-time summary. Cost: one passive summary GET
+// per submitted hint; it does not mark the inbox read or acknowledge anything.
+func (room *localRoom) currentMailboxLine(ctx context.Context, wake connectorchat.MailboxWake) (string, bool) {
+	summary := wake.MailboxSummary
+	if fresh, err := room.MailboxSummary(ctx); err == nil {
+		summary = fresh
+	}
+	if summary.UnreadTotal == 0 {
+		return "", false
+	}
+	return connectorchat.FormatMailboxSummary(summary), true
 }
 
 func (room *localRoom) refreshNativeActivity(ctx context.Context) {
@@ -178,6 +212,7 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 		room.rollout = newRolloutObserver(room.subject)
 	}
 	status, changed := room.rollout.poll(time.Now())
+	room.nativeActivity = status
 	if !changed {
 		return
 	}

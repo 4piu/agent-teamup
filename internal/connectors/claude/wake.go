@@ -34,8 +34,35 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget) {
 		if !source.IsCurrentSession(wake.Generation) {
 			continue
 		}
-		_ = target.Wake(ctx, connectorchat.FormatMailboxSummary(wake.MailboxSummary))
+		if text, current := currentMailboxLine(ctx, source, wake); current {
+			_ = target.Wake(ctx, text)
+		}
 	}
+}
+
+// currentMailboxLine renders the mailbox as it is at submission and reports
+// false when nothing is left unread. A room without a summary reader, or a
+// failed read, keeps the hint's own summary.
+//
+// Decision: re-read the passive summary before each wake-up. Serves: a hint
+// that waited behind earlier ones neither announces mail the agent already
+// read nor a stale count. Evidence: agents saw "1 unread", "2 unread", ...
+// lines after reading the inbox, and "a notification but no new mail".
+// Alternative: trust the admission-time summary. Cost: one passive summary
+// GET per wake-up; it does not mark the inbox read or acknowledge anything.
+func currentMailboxLine(ctx context.Context, source any, wake connectorchat.MailboxWake) (string, bool) {
+	summary := wake.MailboxSummary
+	if reader, ok := source.(interface {
+		MailboxSummary(context.Context) (connectorchat.MailboxSummary, error)
+	}); ok {
+		if fresh, err := reader.MailboxSummary(ctx); err == nil {
+			summary = fresh
+		}
+	}
+	if summary.UnreadTotal == 0 {
+		return "", false
+	}
+	return connectorchat.FormatMailboxSummary(summary), true
 }
 
 // Wake queues the line in the managed Claude conversation. The driver protocol
