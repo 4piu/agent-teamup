@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -475,7 +476,7 @@ func TestRouterPushFollowsTheCurrentConversationWithoutOverlap(t *testing.T) {
 func TestSessionContextHookOutput(t *testing.T) {
 	var output bytes.Buffer
 	input := `{"session_id":"` + testSessionID + `","hook_event_name":"SessionStart","source":"resume"}`
-	if err := RunSessionContext(strings.NewReader(input), &output); err != nil {
+	if err := RunSessionContext(strings.NewReader(input), &output, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var decoded struct {
@@ -490,7 +491,7 @@ func TestSessionContextHookOutput(t *testing.T) {
 	}
 	for _, bad := range []string{``, `not json`, `{"session_id":"x","hook_event_name":"SessionStart"}`, `{"session_id":"` + testSessionID + `","hook_event_name":"Stop"}`} {
 		output.Reset()
-		if err := RunSessionContext(strings.NewReader(bad), &output); err != nil || output.Len() != 0 {
+		if err := RunSessionContext(strings.NewReader(bad), &output, io.Discard); err != nil || output.Len() != 0 {
 			t.Fatalf("malformed %q produced %q, %v", bad, output.String(), err)
 		}
 	}

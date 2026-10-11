@@ -38,7 +38,7 @@ type Router struct {
 	enroll  EnrollFunc
 	push    PushConnectorFunc // nil: no native route; the current conversation is pull-only
 	// recordRoot is the Teamup project whose Claude event records each BYOC
-	// connector follows for display; empty disables following (S1b B1).
+	// connector follows for display; empty disables following.
 	recordRoot string
 	// stopping reports a definite "server is stopping" refusal, which wrote
 	// nothing: join retries it briefly with the same intent key.

@@ -419,7 +419,7 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 	}
 	// Teamup's command hook: on SessionStart it tells the agent its session
 	// ID (P6); on each listed event it records the session's last lifecycle
-	// observation, which command hooks can do at launch (S1b B1). An empty
+	// observation, which command hooks can do at launch. An empty
 	// executable (inspection) keeps an existing owned hook as is.
 	for _, event := range commandHookEvents {
 		entries, _ := hooks[event].([]any)

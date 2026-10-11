@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -18,7 +19,7 @@ import (
 // no connector is attached, unlike mcp_tool hooks, so a connector that starts
 // later recovers the last state from this record. It serves the displayed
 // activity only; native routing gates use live hooks received by a running
-// connector (S1b B0).
+// connector.
 type eventRecord struct {
 	Status     string                `json:"status"`
 	Reason     *connectorchat.Reason `json:"reason"`
@@ -59,7 +60,13 @@ func writeEventRecord(projectRoot, sessionID string, record eventRecord) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	if current, found, err := readEventRecord(projectRoot, sessionID); err == nil && found && !record.ObservedAt.After(current.ObservedAt) {
+	// An existing record that cannot be read is kept as it is: replacing it
+	// would discard an observation this writer cannot order against.
+	current, found, err := readEventRecord(projectRoot, sessionID)
+	if err != nil {
+		return err
+	}
+	if found && !record.ObservedAt.After(current.ObservedAt) {
 		return nil
 	}
 	encoded, err := json.Marshal(record)
@@ -109,7 +116,7 @@ func hookEventRecord(event, source, failure string, observed time.Time) (eventRe
 	switch event {
 	case "SessionStart":
 		// A session that just started, resumed or was cleared waits for input.
-		// This is a display-only, best-effort observation (S1b B1).
+		// This is a display-only, best-effort observation.
 		if source != "startup" && source != "resume" && source != "clear" {
 			return eventRecord{}, false
 		}
@@ -138,7 +145,7 @@ const eventRecordPollInterval = time.Second
 
 // followEventRecord publishes the session's recorded lifecycle observation to
 // the bound room for display, until the connector ends. It never sets a
-// routing gate: the compatibility idle gate follows live hooks only (B0).
+// routing gate: the compatibility idle gate follows live hooks only.
 func (connector *Connector) followEventRecord(projectRoot string) {
 	if projectRoot == "" {
 		return
@@ -178,10 +185,27 @@ func (connector *Connector) publishEventRecord(projectRoot string) {
 		return
 	}
 	record, found, err := readEventRecord(projectRoot, connector.expectedSubject)
+	connector.reportRecordError(err)
 	if err != nil || !found {
 		return
 	}
 	_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
+}
+
+// reportRecordError writes an unusable record's error to diagnostics once,
+// until the record is readable again.
+func (connector *Connector) reportRecordError(err error) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	connector.statusMu.Lock()
+	changed := message != connector.recordError
+	connector.recordError = message
+	connector.statusMu.Unlock()
+	if changed && message != "" && connector.diagnostics != nil {
+		fmt.Fprintf(connector.diagnostics, "teamup: Claude lifecycle record unusable: %s\n", message)
+	}
 }
 
 // publishNewerStatus publishes a status to the room only when its observation

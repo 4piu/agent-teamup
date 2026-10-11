@@ -121,10 +121,12 @@ type Connector struct {
 	diagnostics io.Writer
 
 	// statusMu orders status publications; statusRoom and statusAt are the
-	// room and observation time of the last one (S1b B1).
+	// room and observation time of the last one.
 	statusMu   sync.Mutex
 	statusRoom Room
 	statusAt   time.Time
+	// recordError is the last reported unusable-record error, if any.
+	recordError string
 	// followStop ends the event-record follower; teardown closes it before
 	// waiting for watchWG.
 	followStop chan struct{}

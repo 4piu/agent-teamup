@@ -206,7 +206,7 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return runClaudeAuthorization(install, dryRun, compatibility, stdout, stderr)
 	}
 	if len(args) == 1 && args[0] == "session-context" {
-		_ = claude.RunSessionContext(stdin, stdout)
+		_ = claude.RunSessionContext(stdin, stdout, stderr)
 		return ExitOK
 	}
 	if len(args) == 1 && args[0] == "mcp" {

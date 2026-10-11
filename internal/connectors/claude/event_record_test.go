@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,7 @@ func TestSessionContextHookRecordsTheLifecycle(t *testing.T) {
 	run := func(input string) string {
 		t.Helper()
 		var output bytes.Buffer
-		if err := RunSessionContext(strings.NewReader(input), &output); err != nil {
+		if err := RunSessionContext(strings.NewReader(input), &output, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		return output.String()
@@ -172,4 +173,95 @@ func TestConnectorFollowsTheEventRecord(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("teardown waited on the event-record follower")
 	}
+}
+
+// An existing record that cannot be read is never replaced: the write
+// reports the error and the file keeps its exact content. The command hook
+// reports it on diagnostics and still succeeds.
+func TestUnusableEventRecordIsKept(t *testing.T) {
+	later := time.Date(2026, 10, 11, 23, 0, 0, 0, time.UTC)
+	for name, content := range map[string]string{
+		"malformed JSON": "{",
+		"invalid status": `{"status":"future_status","reason":null,"observed_at":"2026-10-11T21:00:00Z","event":"x"}`,
+	} {
+		root := t.TempDir()
+		path := eventRecordPath(root, testSessionID)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeEventRecord(root, testSessionID, eventRecord{Status: "busy", ObservedAt: later, Event: "user_prompt_submit"}); err == nil {
+			t.Errorf("%s: an unusable record was replaced without an error", name)
+		}
+		if got, _ := os.ReadFile(path); string(got) != content {
+			t.Errorf("%s: record content changed to %q", name, got)
+		}
+	}
+	// A read failure (the record path is a directory) is reported and kept.
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(eventRecordPath(root, testSessionID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var output, diagnostics bytes.Buffer
+	input := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + root + `"}`
+	if err := RunSessionContext(strings.NewReader(input), &output, &diagnostics); err != nil || output.Len() != 0 {
+		t.Fatalf("hook = %v, output %q", err, output.String())
+	}
+	if !strings.Contains(diagnostics.String(), "lifecycle record not written") {
+		t.Fatalf("the failed record was not reported: %q", diagnostics.String())
+	}
+	if info, err := os.Stat(eventRecordPath(root, testSessionID)); err != nil || !info.IsDir() {
+		t.Fatalf("the unreadable record path was replaced: %v %v", info, err)
+	}
+}
+
+// A restored idle record is display evidence only: it publishes idle but
+// never opens the compatibility gate, which waits for a live idle hook.
+func TestRestoredIdleRecordDoesNotOpenTheCompatibilityGate(t *testing.T) {
+	root := t.TempDir()
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewCompatibilityDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector.mu.Lock()
+	connector.room = room
+	connector.mu.Unlock()
+	if err := writeEventRecord(root, testSessionID, eventRecord{Status: "idle", ObservedAt: time.Now().UTC(), Event: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	connector.followEventRecord(root)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		room.mu.Lock()
+		published := len(room.statuses)
+		room.mu.Unlock()
+		if published > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	room.mu.Lock()
+	statuses := append([]localroom.AgentStatus(nil), room.statuses...)
+	room.mu.Unlock()
+	if len(statuses) != 1 || statuses[0].Status != "idle" {
+		t.Fatalf("published = %+v", statuses)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := driver.waitUntilIdle(ctx); err == nil {
+		t.Fatal("a restored idle record opened the compatibility gate")
+	}
+	_ = connector.Close(context.Background())
 }

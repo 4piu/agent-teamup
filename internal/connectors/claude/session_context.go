@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -16,9 +17,10 @@ const maxHookInputBytes = 1 << 20
 // the agent its current Claude session ID, which every Teamup tool call
 // carries (P6, temporary until Claude supplies conversation identity per
 // call). On every installed lifecycle event it also records the session's
-// last turn-level observation for the connector (S1b B1). It never blocks
-// Claude: malformed input or a failed record prints nothing and succeeds.
-func RunSessionContext(input io.Reader, output io.Writer) error {
+// last turn-level observation for the connector. It never blocks
+// Claude: malformed input prints nothing and succeeds, and a record that
+// cannot be written is reported on diagnostics while the hook still succeeds.
+func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 	// The observation time is the hook's entry, before any lock wait.
 	observed := time.Now().UTC()
 	data, err := io.ReadAll(io.LimitReader(input, maxHookInputBytes))
@@ -42,7 +44,9 @@ func RunSessionContext(input io.Reader, output io.Writer) error {
 	// Subagent events describe a subagent's turn, not the session's.
 	if hook.AgentID == "" {
 		if record, ok := hookEventRecord(hook.HookEventName, hook.Source, hook.Error, observed); ok {
-			recordHookEvent(hook.CWD, hook.SessionID, record)
+			if err := recordHookEvent(hook.CWD, hook.SessionID, record); err != nil {
+				fmt.Fprintf(diagnostics, "teamup: Claude lifecycle record not written: %v\n", err)
+			}
 		}
 	}
 	if hook.HookEventName != "SessionStart" {
@@ -57,18 +61,18 @@ func RunSessionContext(input io.Reader, output io.Writer) error {
 }
 
 // recordHookEvent writes the record in the Teamup project that contains the
-// hook's working directory. Outside a project, or on any failure, it records
-// nothing: the record is best-effort display evidence.
-func recordHookEvent(directory, sessionID string, record eventRecord) {
+// hook's working directory. Outside a project it records nothing, which is
+// not an error.
+func recordHookEvent(directory, sessionID string, record eventRecord) error {
 	if directory == "" {
 		var err error
 		if directory, err = os.Getwd(); err != nil {
-			return
+			return err
 		}
 	}
 	selected, err := project.Discover(context.Background(), directory)
 	if err != nil {
-		return
+		return nil
 	}
-	_ = writeEventRecord(selected.Root, sessionID, record)
+	return writeEventRecord(selected.Root, sessionID, record)
 }
