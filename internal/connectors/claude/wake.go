@@ -34,7 +34,9 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget) {
 		if !source.IsCurrentSession(wake.Generation) {
 			continue
 		}
-		if text, current := currentMailboxLine(ctx, source, wake); current {
+		// The session can retire during the summary read, so currency is
+		// checked again right before the wake-up enters Claude.
+		if text, current := currentMailboxLine(ctx, source, wake); current && ctx.Err() == nil && source.IsCurrentSession(wake.Generation) {
 			_ = target.Wake(ctx, text)
 		}
 	}

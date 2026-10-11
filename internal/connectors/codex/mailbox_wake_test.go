@@ -370,3 +370,29 @@ func TestCodexMailboxWorkerCloseCancelsCallAndJoinsReader(t *testing.T) {
 		t.Fatalf("close admitted another native call: %d", len(calls))
 	}
 }
+
+// A room fenced while the summary read is in flight never enters native.
+func TestCodexWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
+	calls := make(chan string, 1)
+	driver := codexWakeDriver{execute: func(_ context.Context, _, _, text string) (ManagedDriverResponse, error) {
+		calls <- text
+		return ManagedDriverResponse{}, nil
+	}}
+	wire := newCodexWire()
+	gate := wire.Gate()
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Reply{Status: http.StatusOK, Body: codexOneUnread, Gate: gate})
+	room := testSharedCodexRoom(t, wire, driver)
+	room.nativeActivity.Status = "idle"
+	pending := codexTestWake(room.SessionGeneration(), "normal")
+	done := make(chan struct{})
+	go func() { defer close(done); room.submitMailboxWake(context.Background(), pending) }()
+	roomtest.Await(t, gate.Entered, "summary requested")
+	room.Fence()
+	gate.Release()
+	roomtest.Await(t, done, "submit returned")
+	select {
+	case text := <-calls:
+		t.Fatalf("retired room submitted a wake-up: %q", text)
+	default:
+	}
+}

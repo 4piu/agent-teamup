@@ -219,3 +219,31 @@ func seededWakes() chan connectorchat.MailboxWake {
 	wakes <- testWake(1, 1)
 	return wakes
 }
+
+// retiringWakeSource retires its session while the summary read is in flight.
+type retiringWakeSource struct {
+	current, delivered bool
+}
+
+func (source *retiringWakeSource) NextMailboxWake(context.Context) (connectorchat.MailboxWake, error) {
+	if source.delivered {
+		return connectorchat.MailboxWake{}, context.Canceled
+	}
+	source.delivered = true
+	return testWake(1, 1), nil
+}
+
+func (source *retiringWakeSource) IsCurrentSession(uint64) bool { return source.current }
+
+func (source *retiringWakeSource) MailboxSummary(context.Context) (connectorchat.MailboxSummary, error) {
+	source.current = false
+	return connectorchat.MailboxSummary{UnreadTotal: 1}, nil
+}
+
+func TestWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
+	driver := &fakeNativeDriver{}
+	runWakes(context.Background(), &retiringWakeSource{current: true}, driver)
+	if len(driver.texts) != 0 {
+		t.Fatalf("retired session submitted a wake-up: %q", driver.texts)
+	}
+}

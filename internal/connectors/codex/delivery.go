@@ -160,8 +160,8 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 }
 
 // currentMailboxLine renders the mailbox as it is now, not as it was when the
-// hint was admitted, and reports false when nothing is left unread. A failed
-// observation keeps the hint's own summary.
+// hint was admitted, and reports false when nothing is left unread or the
+// session retired meanwhile. A failed observation keeps the hint's summary.
 //
 // Decision: re-read the passive summary at the native boundary. Serves: a
 // hint that waited behind a turn neither announces mail the agent already
@@ -174,7 +174,8 @@ func (room *localRoom) currentMailboxLine(ctx context.Context, wake connectorcha
 	if fresh, err := room.MailboxSummary(ctx); err == nil {
 		summary = fresh
 	}
-	if summary.UnreadTotal == 0 {
+	// The session can retire during the read; only a current one wakes.
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) || summary.UnreadTotal == 0 {
 		return "", false
 	}
 	return connectorchat.FormatMailboxSummary(summary), true
