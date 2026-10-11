@@ -551,14 +551,7 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		}
 		value, err := room.snapshot(requestCtx)
 		return value, err
-	case "chat.history":
-		var input historyInput
-		if err := DecodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		value, err := room.history(requestCtx, input, false)
-		return value, err
-	case "chat.inbox", "chat.message", "chat.acknowledge":
+	case "chat.inbox", "chat.message", "chat.acknowledge", "chat.history":
 		return room.mailboxTool(requestCtx, strings.TrimPrefix(method, "chat."), payload)
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {

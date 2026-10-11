@@ -299,7 +299,6 @@ func (room *copilotRoom) presentInstructions(ctx context.Context) (attachment, e
 	return value, nil
 }
 
-type historyInput = connectorchat.HistoryRequest
 type sendInput = connectorchat.SendRequest
 
 // Chat: Copilot keeps its own input validation and messages, then uses the
@@ -307,19 +306,6 @@ type sendInput = connectorchat.SendRequest
 
 func (room *copilotRoom) snapshot(ctx context.Context) (map[string]any, error) {
 	return room.Snapshot(ctx)
-}
-
-func (room *copilotRoom) history(ctx context.Context, input historyInput, inbox bool) (map[string]any, error) {
-	if input.AfterSequence != nil && input.AtOrBeforeSequence != nil {
-		return nil, errors.New("after_sequence and at_or_before_sequence are mutually exclusive")
-	}
-	if input.AfterSequence != nil && *input.AfterSequence < 0 || input.AtOrBeforeSequence != nil && *input.AtOrBeforeSequence < 0 {
-		return nil, errors.New("message sequence cannot be negative")
-	}
-	if input.Limit < 0 || input.Limit > 100 {
-		return nil, errors.New("limit must be between 1 and 100 when set")
-	}
-	return room.History(ctx, input, inbox)
 }
 
 func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]any, error) {
@@ -375,7 +361,7 @@ func bridgeResultSize(result any) (int, error) {
 // renderer. The result is the rendered text, which the extension presents
 // verbatim, measured in the bridge response frame carrying it.
 func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload json.RawMessage) (string, error) {
-	if err := connectorchat.ValidateMailboxEntryTool(method, payload); err != nil {
+	if err := validateRenderedTool(method, payload); err != nil {
 		return "", err
 	}
 	policy, err := copilotProjectSettings(ctx, room.projectRoot)
@@ -394,12 +380,24 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	if err != nil {
 		return "", err
 	}
-	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, method, payload, presentation)
+	var rendered connectorchat.RenderedMailbox
+	if method == "history" {
+		rendered, err = connectorchat.ExecuteMailboxHistoryTool(ctx, room, payload, presentation)
+	} else {
+		rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, method, payload, presentation)
+	}
 	return rendered.Text, err
 }
 
-// errProjectionPending refuses unprojected reads that would not fit one
-// result; their paged projections are not in this build.
+func validateRenderedTool(method string, raw []byte) error {
+	if method == "history" {
+		return connectorchat.ValidateMailboxHistoryTool(raw)
+	}
+	return connectorchat.ValidateMailboxEntryTool(method, raw)
+}
+
+// errProjectionPending refuses unprojected snapshot and instruction reads that
+// would not fit one result; their paged projections are not in this build.
 var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes")
 
 // boundUnprojected refuses a snapshot, history or instruction read whose

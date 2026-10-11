@@ -599,7 +599,7 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 // mailboxTool runs a mailbox entry tool on the current attachment. Invalid
 // input is refused before attaching.
 func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if err := connectorchat.ValidateMailboxEntryTool(method, raw); err != nil {
+	if err := validateRenderedTool(method, raw); err != nil {
 		return nil, err
 	}
 	ctx, done, err := o.admit(parent)

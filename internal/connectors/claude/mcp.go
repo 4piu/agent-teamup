@@ -580,8 +580,8 @@ func (connector *Connector) retireFenced(room Room, cause error) {
 	connector.finishRetire(room, deliver)
 }
 
-// errProjectionPending refuses room_snapshot, read_instructions and history
-// forms that need the shared paged projections, which this build lacks. A
+// errProjectionPending refuses room_snapshot and read_instructions forms that
+// need the shared paged projections, which this build lacks. A
 // first page is served only when its whole result fits the result budget.
 var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes or needs cursor, channel_id, revision or after_channel_id")
 
@@ -645,12 +645,7 @@ func (connector *Connector) readInstructions(ctx context.Context, _ *mcp.CallToo
 }
 
 func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool()
-	if err != nil {
-		return nil, nil, err
-	}
-	value, err := room.History(ctx, input, false)
-	return connector.boundedUnprojected(ctx, room, value, err)
+	return connector.mailboxEntry(ctx, "history", input)
 }
 
 func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.MailboxRequest) (*mcp.CallToolResult, any, error) {
@@ -675,15 +670,15 @@ func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequ
 	return connector.mailboxEntry(ctx, "acknowledge", input)
 }
 
-// mailboxEntry runs inbox, message and acknowledge through the shared
-// renderer. Invalid input is refused before the room is acquired. The result
-// is one text block measured as the MCP result that carries it.
+// mailboxEntry runs inbox, message, acknowledge and history through the
+// shared renderers. Invalid input is refused before the room is acquired.
+// The result is one text block measured as the MCP result that carries it.
 func (connector *Connector) mailboxEntry(ctx context.Context, method string, input any) (*mcp.CallToolResult, any, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := connectorchat.ValidateMailboxEntryTool(method, raw); err != nil {
+	if err := validateRenderedTool(method, raw); err != nil {
 		return nil, nil, err
 	}
 	room, err := connector.roomForTool()
@@ -706,11 +701,23 @@ func (connector *Connector) mailboxEntry(ctx context.Context, method string, inp
 	if err != nil {
 		return nil, nil, err
 	}
-	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, method, raw, presentation)
+	var rendered connectorchat.RenderedMailbox
+	if method == "history" {
+		rendered, err = connectorchat.ExecuteMailboxHistoryTool(ctx, room, raw, presentation)
+	} else {
+		rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, method, raw, presentation)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	return connectorchat.MailboxMCPText(rendered.Text)
+}
+
+func validateRenderedTool(method string, raw []byte) error {
+	if method == "history" {
+		return connectorchat.ValidateMailboxHistoryTool(raw)
+	}
+	return connectorchat.ValidateMailboxEntryTool(method, raw)
 }
 
 func (connector *Connector) projectSettings(ctx context.Context) (settings.Settings, error) {

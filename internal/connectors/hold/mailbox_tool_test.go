@@ -107,3 +107,19 @@ func TestHoldUnprojectedReadAboveTheBudgetFails(t *testing.T) {
 		t.Fatalf("a mutation receipt was bounded: %v", err)
 	}
 }
+
+// History is rendered by the shared history renderer and returned as text.
+func TestHoldHistoryIsRenderedText(t *testing.T) {
+	owner, _ := newHoldFixture(t, true, true)
+	raw, err := owner.mailboxTool(context.Background(), 3, "history", json.RawMessage(`{"channel_id":"chn_global"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil || !strings.Contains(text, "No messages in this history page.") {
+		t.Fatalf("history result = %s", raw)
+	}
+	if _, err := owner.mailboxTool(context.Background(), 4, "history", json.RawMessage(`{"after_sequence":1,"at_or_before_sequence":2}`)); err == nil {
+		t.Fatal("conflicting history cursors were accepted")
+	}
+}

@@ -429,10 +429,10 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	default:
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
-	mailbox := method == "chat.inbox" || method == "chat.message" || method == "chat.acknowledge"
+	mailbox := method == "chat.inbox" || method == "chat.message" || method == "chat.acknowledge" || method == "chat.history"
 	if mailbox {
-		// Invalid mailbox input never attaches.
-		if err := connectorchat.ValidateMailboxEntryTool(strings.TrimPrefix(method, "chat."), payload); err != nil {
+		// Invalid mailbox or history input never attaches.
+		if err := validateRenderedTool(strings.TrimPrefix(method, "chat."), payload); err != nil {
 			return nil, err
 		}
 	}
@@ -477,7 +477,7 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		return dispatchBridgeOperation(ctx, a.room, method, payload)
 	}
 	value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
-	if err == nil && (method == "chat.snapshot" || method == "chat.history") {
+	if err == nil && method == "chat.snapshot" {
 		err = a.room.boundUnprojected(ctx, value)
 	}
 	if err == nil {

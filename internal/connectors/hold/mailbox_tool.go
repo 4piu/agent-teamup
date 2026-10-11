@@ -14,6 +14,7 @@ import (
 // mailboxToolRoom is what the hold's mailbox tools need from a room.
 type mailboxToolRoom interface {
 	connectorchat.MailboxEntryRoom
+	connectorchat.MailboxHistoryRoom
 	Attachment() connectorchat.Attachment
 	Snapshot(context.Context) (map[string]any, error)
 }
@@ -28,13 +29,21 @@ var holdProjectSettings = func(ctx context.Context) (settings.Settings, error) {
 // result; their paged projections are not in this build.
 var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes")
 
+// mailboxEntryMethod names the tools rendered as text by the shared renderers.
 func mailboxEntryMethod(method string) bool {
-	return method == "inbox" || method == "message" || method == "acknowledge"
+	return method == "inbox" || method == "message" || method == "acknowledge" || method == "history"
 }
 
 // unprojectedRead names the structured reads that are not yet paged.
 func unprojectedRead(method string) bool {
-	return method == "room_snapshot" || method == "history" || method == "read_instructions"
+	return method == "room_snapshot" || method == "read_instructions"
+}
+
+func validateRenderedTool(method string, raw []byte) error {
+	if method == "history" {
+		return connectorchat.ValidateMailboxHistoryTool(raw)
+	}
+	return connectorchat.ValidateMailboxEntryTool(method, raw)
 }
 
 // encodeHoldJSON encodes like the hold stream: JSON without HTML escaping.
@@ -58,11 +67,11 @@ func toolResponseSize(id uint64, result any) (int, error) {
 	return len(frame) + 1, err
 }
 
-// executeMailboxTool runs inbox, message and acknowledge through the shared
-// renderer. The result is the rendered text as a JSON string, which plugins
+// executeMailboxTool runs inbox, message, acknowledge and history through the
+// shared renderers. The result is the rendered text as a JSON string, which plugins
 // present verbatim, measured in the exact tool_response frame carrying it.
 func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, method string, raw []byte) (json.RawMessage, error) {
-	if err := connectorchat.ValidateMailboxEntryTool(method, raw); err != nil {
+	if err := validateRenderedTool(method, raw); err != nil {
 		return nil, err
 	}
 	policy, err := holdProjectSettings(ctx)
@@ -81,7 +90,12 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, me
 	if err != nil {
 		return nil, err
 	}
-	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, method, raw, presentation)
+	var rendered connectorchat.RenderedMailbox
+	if method == "history" {
+		rendered, err = connectorchat.ExecuteMailboxHistoryTool(ctx, room, raw, presentation)
+	} else {
+		rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, method, raw, presentation)
+	}
 	if err != nil {
 		return nil, err
 	}
