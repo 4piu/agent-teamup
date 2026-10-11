@@ -72,15 +72,6 @@ func bridgeResultSize(result any) (int, error) {
 
 func frameTextSize(text string) (int, error) { return bridgeResultSize(text) }
 
-// resultPresentation is the budget and measurement for one bridge result.
-func resultPresentation(ctx context.Context, projectRoot string) (connectorchat.MailboxPresentation, error) {
-	policy, err := opencodeProjectSettings(ctx, projectRoot)
-	if err != nil {
-		return connectorchat.MailboxPresentation{}, err
-	}
-	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize}, nil
-}
-
 // validateModelTool checks a model-facing tool's input before any room is
 // attached, so invalid input never attaches or starts a server.
 func validateModelTool(tool string, payload json.RawMessage) error {
@@ -105,11 +96,16 @@ func validateModelTool(tool string, payload json.RawMessage) error {
 // results (status, send, leave) are presented whole as one receipt. receipt,
 // when set, may add bridge diagnostics to a structured result first.
 func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, tool string, payload json.RawMessage, receipt func(map[string]any)) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
+	// Policy is read before any effect, so a configuration failure never
+	// reports failure for a send or leave that committed.
+	policy, err := opencodeProjectSettings(ctx, projectRoot)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+	}
 	if connectorchat.RenderedToolMethod(tool) {
-		return mailboxTool(ctx, room, projectRoot, tool, payload)
+		return mailboxTool(ctx, room, policy, tool, payload)
 	}
 	var value map[string]any
-	var err error
 	switch tool {
 	case "status":
 		value, err = statusResult(ctx, room)
@@ -135,10 +131,7 @@ func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, too
 	if receipt != nil {
 		receipt(value)
 	}
-	presentation, err := resultPresentation(ctx, projectRoot)
-	if err != nil {
-		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
-	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize}
 	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
 	return rendered, presentation, err
 }
@@ -146,17 +139,18 @@ func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, too
 // mailboxTool runs a rendered tool through the shared renderers, measured in
 // the bridge response frame carrying its text, which the plugin presents
 // verbatim.
-func mailboxTool(ctx context.Context, room persistentRoom, projectRoot, tool string, payload json.RawMessage) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
-	policy, err := opencodeProjectSettings(ctx, projectRoot)
+func mailboxTool(ctx context.Context, room persistentRoom, policy settings.Settings, tool string, payload json.RawMessage) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
+	// Acknowledging renders only its receipt, so it reads no names. Its POST
+	// is passive, so the agent's explicit handling registers use first.
+	snapshot := map[string]any{}
+	var err error
+	if tool == "acknowledge" {
+		err = room.EnsureConnected(ctx)
+	} else {
+		snapshot, err = room.Snapshot(ctx)
+	}
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
-	}
-	// Acknowledging renders only its receipt, so it reads no names.
-	snapshot := map[string]any{}
-	if tool != "acknowledge" {
-		if snapshot, err = room.Snapshot(ctx); err != nil {
-			return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
-		}
 	}
 	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, frameTextSize)
 	if err != nil {

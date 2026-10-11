@@ -15,6 +15,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // persistentFakeRoom adds the mailbox, status and wake surfaces to fakeRoom.
@@ -344,5 +345,59 @@ func TestBridgeFrameCarriesTheLargestConfigurableResult(t *testing.T) {
 	var out bytes.Buffer
 	if err := newBridgeEncoder(&out).encode(bridgeFrame{Version: 1, Kind: "response", ID: "r", Payload: json.RawMessage(`"` + strings.Repeat("x", maximumFrameBytes) + `"`)}); !errors.Is(err, errFrameTooLarge) {
 		t.Fatalf("frame bound bypassed=%v", err)
+	}
+}
+
+// foregroundCountingRoom counts foreground connection checks.
+type foregroundCountingRoom struct {
+	*persistentFakeRoom
+	foreground int
+}
+
+func (room *foregroundCountingRoom) EnsureConnected(ctx context.Context) error {
+	if connectorchat.IntentOf(ctx) != connectorchat.IntentUse {
+		return errors.New("connection check was not foreground use")
+	}
+	room.foreground++
+	return nil
+}
+
+// The acknowledge POST is passive, so the agent's explicit handling
+// registers foreground use before it.
+func TestAcknowledgeRegistersForegroundUse(t *testing.T) {
+	room := &foregroundCountingRoom{persistentFakeRoom: newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID})}
+	bridge := &managedBridge{room: room}
+	if _, err := bridge.dispatch(context.Background(), "chat.acknowledge", json.RawMessage(`{"ids":["msg_00000000000000000000000040"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if room.foreground != 1 {
+		t.Fatalf("foreground checks = %d, want 1", room.foreground)
+	}
+}
+
+// sendCountingRoom counts committed sends.
+type sendCountingRoom struct {
+	*persistentFakeRoom
+	sends int
+}
+
+func (room *sendCountingRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
+	room.sends++
+	return map[string]any{"message": map[string]any{"id": "msg_00000000000000000000000040"}}, nil
+}
+
+// A configuration failure is reported before the send, never after it
+// committed.
+func TestPolicyFailurePrecedesSend(t *testing.T) {
+	saved := opencodeProjectSettings
+	defer func() { opencodeProjectSettings = saved }()
+	opencodeProjectSettings = func(context.Context, string) (settings.Settings, error) {
+		return settings.Settings{}, errors.New("config unavailable")
+	}
+	room := &sendCountingRoom{persistentFakeRoom: newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID})}
+	bridge := &managedBridge{room: room}
+	_, err := bridge.dispatch(context.Background(), "chat.send", json.RawMessage(`{"idempotency_key":"policy-first","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000004"],"text":"hello"}`))
+	if err == nil || room.sends != 0 {
+		t.Fatalf("err = %v, sends = %d; want a failure before any send", err, room.sends)
 	}
 }
