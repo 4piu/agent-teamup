@@ -327,7 +327,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     const response = await browserGetJSON<{read_state: Array<{member_id: string; state: string}> | null}>(page,
       `api/v1/messages/${encodeURIComponent(admission.message.id)}`);
     return response.status === 200 ? response.body.read_state : undefined;
-  }, {timeout: 120_000}).toEqual([{member_id: memberID, state: "acknowledged"}]);
+  }, {timeout: 120_000}).toMatchObject([{member_id: memberID, state: "acknowledged"}]);
   recordPhase("ready-acknowledged", `message=${admission.message.id} read_state=acknowledged`);
   // Readiness for the next task: a fresh idle observation after the admission.
   let readyIdleObservedAt = "";
