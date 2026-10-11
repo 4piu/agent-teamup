@@ -16,6 +16,8 @@ func (room *Room) Instruction(ctx context.Context, channelID string) (*connector
 	if err := identity.Validate(channelID, "chn"); err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
 	var instruction connectorchat.Instruction
 	err := room.do(ctx, http.MethodGet, "/v1/channels/"+url.PathEscape(channelID)+"/instructions", nil, nil, &instruction)
 	var failure *apiError

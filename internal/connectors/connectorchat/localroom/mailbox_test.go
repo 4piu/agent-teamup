@@ -182,6 +182,10 @@ func TestMailboxOperationsHaveBoundedExchanges(t *testing.T) {
 		},
 		"message": func(room *Room) error { _, err := room.Message(context.Background(), mailboxMessageID); return err },
 		"notice":  func(room *Room) error { _, err := room.Notice(context.Background(), mailboxNoticeID); return err },
+		"instruction": func(room *Room) error {
+			_, err := room.Instruction(context.Background(), "chn_00000000000000000000000000")
+			return err
+		},
 	}
 	for name, operation := range operations {
 		t.Run(name, func(t *testing.T) {
