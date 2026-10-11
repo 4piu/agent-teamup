@@ -156,3 +156,78 @@ func TestRemovalOfAnUnknownBinding(t *testing.T) {
 		t.Fatal("unknown binding was not tombstoned")
 	}
 }
+
+// Removal admission is the creator cutoff: no new launch or inspection is
+// admitted while removing or after removal.
+func TestRemovalRefusesNewLaunches(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_cutoff")
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_cutoff", b.ID, "operator", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.BeginWorkerLaunch(ctx, b.ID, "cmd_cutoff", "inspection"); !errors.Is(err, ErrWorkerRemoving) {
+		t.Fatalf("launch while removing = %v", err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_cutoff"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_cutoff", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.BeginWorkerLaunch(ctx, b.ID, "cmd_cutoff", "inspection"); !errors.Is(err, ErrWorkerRemoving) {
+		t.Fatalf("launch after removal = %v", err)
+	}
+}
+
+// FinishRemoval rechecks creators in its own transaction, so a creator the
+// proof's snapshot missed blocks it. The late creator is inserted directly,
+// because the admission cutoff refuses it through the API.
+func TestFinishRemovalRefusesAnOpenCreator(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_late_creator")
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_late_creator", b.ID, "operator", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_late_creator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO worker_launch_attempts(attempt_id,binding_id,command_id,purpose,owner_nonce,state,started_at) VALUES('wla_late',?,'cmd_late_creator','inspection',printf('%064d',0),'attempted','2026-10-11T00:00:00Z')`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_late_creator", []byte(`{}`)); !errors.Is(err, ErrReserved) {
+		t.Fatalf("finish with an open creator = %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='closed',no_process_started=1 WHERE attempt_id='wla_late'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_late_creator", []byte(`{}`)); err != nil {
+		t.Fatalf("finish after the creator closed = %v", err)
+	}
+}
+
+// A pending reason is recorded, kept when unchanged, shown, and cleared by
+// the proof.
+func TestRemovalPendingReason(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_reason")
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_reason", b.ID, "operator", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRemovalPending(ctx, "ctl_reason", "waiting for the controller"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.BindingRemoval(ctx, b.ID)
+	if err != nil || view.Controls[0].PendingReason == nil || *view.Controls[0].PendingReason != "waiting for the controller" {
+		t.Fatalf("view = %+v, %v", view, err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_reason"); err != nil {
+		t.Fatal(err)
+	}
+	control, err := s.FinishRemoval(ctx, "ctl_reason", []byte(`{}`))
+	if err != nil || control.PendingReason != "" {
+		t.Fatalf("proved control = %+v, %v", control, err)
+	}
+}

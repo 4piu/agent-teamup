@@ -65,7 +65,8 @@ func (manager *NativeManager) SetControlCoreClient(client ControlCoreClient) {
 }
 
 // errRemovalPending means the removal cannot be proved yet; its obligation
-// and hold stay, and a later pass retries. The wrapped reason is recorded.
+// and hold stay, and a later pass retries. RunRemovalPass records the reason
+// on the control, where worker.inspect shows it.
 var errRemovalPending = errors.New("removal is not yet provable")
 
 func pending(reason string) error { return fmt.Errorf("%w: %s", errRemovalPending, reason) }
@@ -86,7 +87,14 @@ func (manager *NativeManager) RunRemovalPass(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return errors.Join(joined, ctx.Err())
 		}
-		if err := manager.advanceRemoval(ctx, control); err != nil && !errors.Is(err, errRemovalPending) {
+		err := manager.advanceRemoval(ctx, control)
+		if err != nil && ctx.Err() == nil {
+			// No hold stays without a recorded reason, whatever the failure.
+			if recordErr := manager.store.RecordRemovalPending(ctx, control.ControlID, err.Error()); recordErr != nil {
+				joined = errors.Join(joined, recordErr)
+			}
+		}
+		if err != nil && !errors.Is(err, errRemovalPending) {
 			joined = errors.Join(joined, fmt.Errorf("removal %s: %w", control.ControlID, err))
 		}
 	}
@@ -217,9 +225,8 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	if known && binding.ActiveCommandID != "" {
 		return RemovalResult{}, pending("an operation admitted before the cutoff is still in flight")
 	}
-	handback := control.Source == "operator"
 	if known {
-		if err := manager.closeBindingControls(ctx, binding.ID, handback); err != nil {
+		if err := manager.closeBindingControls(ctx, binding.ID); err != nil {
 			return RemovalResult{}, pending("stopping the controller: " + err.Error())
 		}
 		record, recorded, err := manager.store.NativeProcess(ctx, binding.ID)
@@ -274,6 +281,14 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 		}
 		processCreated = processCreated || reservation.ProcessEvidence != nil
 	}
+	// An operator removal hands the exact owner back only now, after the
+	// controller, its recorded process group and every creator are proved
+	// gone. A dismissal keeps the retired owner row as history.
+	if known && control.Source == "operator" {
+		if err := manager.handBackRetiredOwner(ctx, binding.ID); err != nil {
+			return RemovalResult{}, pending("handing back control: " + err.Error())
+		}
+	}
 	result := RemovalResult{ControllerProcess: "proved", Deletion: "not_requested",
 		Creators: RemovalCreators{State: "resolved", Count: len(attempts) + len(reservations)}}
 	var options struct {
@@ -317,10 +332,9 @@ func (manager *NativeManager) terminateRecorded(identity nativeprocess.Identity)
 }
 
 // closeBindingControls stops the binding's live controller, whatever its
-// harness, without draining: a removed member's turn is not finished. With
-// handback, the exact owner is released after the process is proved gone;
-// without it (dismissal), the retired owner row stays as history.
-func (manager *NativeManager) closeBindingControls(ctx context.Context, bindingID string, handback bool) error {
+// harness, without draining: a removed member's turn is not finished. It
+// never releases the owner; proveRemoval hands it back after full proof.
+func (manager *NativeManager) closeBindingControls(ctx context.Context, bindingID string) error {
 	manager.mu.Lock()
 	codexControl := manager.controls[bindingID]
 	delete(manager.controls, bindingID)
@@ -335,25 +349,19 @@ func (manager *NativeManager) closeBindingControls(ctx context.Context, bindingI
 	openCodeControl := manager.openCodeControls[bindingID]
 	delete(manager.openCodeControls, bindingID)
 	manager.mu.Unlock()
-	owner := func(captured *store.ControlRelease) *store.ControlRelease {
-		if handback {
-			return captured
-		}
-		return nil
-	}
 	var joined error
 	if codexControl != nil {
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, codexControl.controller, owner(codexControl.owner), codexControl.exit), codexControl.plane.Close())
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, codexControl.controller, nil, codexControl.exit), codexControl.plane.Close())
 	}
 	if claudeControl != nil {
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, claudeControl.controller, owner(claudeControl.owner), claudeControl.exit), claudeControl.plane.Close())
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, claudeControl.controller, nil, claudeControl.exit), claudeControl.plane.Close())
 	}
 	if copilotControl != nil {
 		if copilotControl.bridge != nil {
 			joined = errors.Join(joined, copilotControl.bridge.Close(ctx))
 		}
 		if copilotControl.controller != nil {
-			joined = errors.Join(joined, manager.closeCapturedNative(ctx, copilotControl.controller, owner(copilotControl.owner), copilotControl.exit))
+			joined = errors.Join(joined, manager.closeCapturedNative(ctx, copilotControl.controller, nil, copilotControl.exit))
 		}
 	}
 	if cursorControl != nil {
@@ -361,7 +369,7 @@ func (manager *NativeManager) closeBindingControls(ctx context.Context, bindingI
 			joined = errors.Join(joined, cursorControl.bridge.Close(ctx))
 		}
 		if cursorControl.controller != nil {
-			joined = errors.Join(joined, manager.closeCapturedNative(ctx, cursorControl.controller, owner(cursorControl.owner), cursorControl.exit))
+			joined = errors.Join(joined, manager.closeCapturedNative(ctx, cursorControl.controller, nil, cursorControl.exit))
 		}
 	}
 	if candidateControl != nil {
@@ -369,16 +377,11 @@ func (manager *NativeManager) closeBindingControls(ctx context.Context, bindingI
 			joined = errors.Join(joined, candidateControl.bridge.Close(ctx))
 		}
 		if candidateControl.controller != nil {
-			joined = errors.Join(joined, manager.closeCapturedNative(ctx, candidateControl.controller, owner(candidateControl.owner), candidateControl.exit))
+			joined = errors.Join(joined, manager.closeCapturedNative(ctx, candidateControl.controller, nil, candidateControl.exit))
 		}
 	}
 	if openCodeControl != nil {
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, openCodeControl.controller, owner(openCodeControl.owner), openCodeControl.exit))
-	}
-	if handback {
-		if err := manager.handBackRetiredOwner(ctx, bindingID); err != nil {
-			joined = errors.Join(joined, err)
-		}
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, openCodeControl.controller, nil, openCodeControl.exit))
 	}
 	return joined
 }

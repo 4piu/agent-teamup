@@ -458,3 +458,81 @@ func TestRemovalReconcilesAGapClaimFromTheRetirementSnapshot(t *testing.T) {
 		})
 	}
 }
+
+// An operator removal hands the owner back only after the recorded process
+// group is proved gone. A failed termination keeps the owner and records why.
+func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, _ := removalManager(t)
+	owners := newFakeControlOwnerClient()
+	manager.owners = owners
+	manager.processObserver = nativeprocess.LocalObserver()
+	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_handback_live"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquisition := store.AcquisitionID(journal)
+	claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+		BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
+	if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	member := "mem_00000000000000000000000004"
+	owner := store.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: binding.ID, AcquisitionID: acquisition, Revision: binding.Revision + 1}
+	if _, err := state.RecordControlOwner(ctx, binding.ID, acquisition, member, owner); err != nil {
+		t.Fatal(err)
+	}
+	wire := wireOwner(owner)
+	owners.owners["handback_live"] = teamup.ControlOwnerResult{MemberID: member, Owner: &wire}
+	command := exec.Command("/bin/sleep", "300")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Reap promptly, as a real parent would, so termination can prove absence.
+	done := make(chan struct{})
+	go func() { _ = command.Wait(); close(done) }()
+	t.Cleanup(func() { _ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL); <-done })
+	identity, err := manager.processObserver.Capture(command.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordNativeProcess(ctx, binding.ID, journal.CommandID, identity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, journal.CommandID, "failed", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	manager.processObserver.SignalGroup = func(int, syscall.Signal) error { return syscall.EPERM }
+	current, err := state.Get(ctx, binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const controlID = "ctl_0123456789abcdefghjkmnpqrs"
+	if outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrs", current, current.Revision); outcome.Terminal != "succeeded" {
+		t.Fatalf("remove = %+v", outcome)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if owners.releaseCalls != 0 {
+		t.Fatalf("owner handed back %d times while the process group survived", owners.releaseCalls)
+	}
+	view, err := state.BindingRemoval(ctx, binding.ID)
+	if err != nil || view == nil || len(view.Controls) != 1 || view.Controls[0].State != "pending" ||
+		view.Controls[0].PendingReason == nil || !strings.Contains(*view.Controls[0].PendingReason, "terminating the recorded process group") {
+		t.Fatalf("removal view = %+v, %v", view, err)
+	}
+	// Once termination works, the proof completes and only then hands back.
+	manager.processObserver = nativeprocess.LocalObserver()
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if owners.releaseCalls != 1 {
+		t.Fatalf("release calls after proof = %d", owners.releaseCalls)
+	}
+	control, _, err := state.BindingControl(ctx, controlID)
+	if err != nil || control.State != "reported" || control.PendingReason != "" {
+		t.Fatalf("control = %+v, %v", control, err)
+	}
+}

@@ -37,6 +37,16 @@ func (s *Store) BeginWorkerLaunch(ctx context.Context, bindingID, commandID, pur
 	if err != nil {
 		return WorkerLaunchAttempt{}, ReservationAttempt{}, err
 	}
+	// Removal admission is the creator cutoff: creators captured before it
+	// stay evidence obligations, and no new one starts after it.
+	if removalFenced(b) {
+		return WorkerLaunchAttempt{}, ReservationAttempt{}, ErrWorkerRemoving
+	}
+	if tombstoned, err := bindingTombstonedTx(ctx, tx, bindingID); err != nil {
+		return WorkerLaunchAttempt{}, ReservationAttempt{}, err
+	} else if tombstoned {
+		return WorkerLaunchAttempt{}, ReservationAttempt{}, ErrWorkerRemoving
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return WorkerLaunchAttempt{}, ReservationAttempt{}, err

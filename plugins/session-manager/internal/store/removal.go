@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
@@ -19,7 +20,9 @@ type BindingControl struct {
 	CoreRetired                  bool
 	State                        string // pending, proved or reported
 	Result                       json.RawMessage
-	ReceivedAt, UpdatedAt        time.Time
+	// PendingReason says why a pending control cannot advance yet.
+	PendingReason         string
+	ReceivedAt, UpdatedAt time.Time
 }
 
 var errInvalidControl = errors.New("invalid binding control")
@@ -124,6 +127,17 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	case b.ActiveCommandID != "":
 		return BindingControl{}, ErrReserved
 	default:
+		// The proof's creator snapshot is rechecked under this transaction:
+		// a creator that is still open was not accounted for.
+		var open int
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM worker_launch_attempts WHERE binding_id=? AND state IN ('attempted','unresolved'))
+ + (SELECT count(*) FROM binding_reservations WHERE binding_id=? AND state IN ('reserved','registered','launch_attempted','launch_unresolved'))`,
+			control.BindingID, control.BindingID).Scan(&open); err != nil {
+			return BindingControl{}, err
+		}
+		if open != 0 {
+			return BindingControl{}, ErrReserved
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET binding_state='removed',desired_running=0,desired_source_acquisition_id=NULL,revision=revision+1,updated_at=? WHERE id=?`, now, control.BindingID); err != nil {
 			return BindingControl{}, err
 		}
@@ -131,7 +145,7 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, control.BindingID, now); err != nil {
 		return BindingControl{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET state='proved',result_json=?,updated_at=? WHERE control_id=?`, string(result), now, controlID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET state='proved',result_json=?,pending_reason=NULL,updated_at=? WHERE control_id=?`, string(result), now, controlID); err != nil {
 		return BindingControl{}, err
 	}
 	control, _, err = bindingControlTx(ctx, tx, controlID)
@@ -141,9 +155,32 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	return control, tx.Commit()
 }
 
+// maxPendingReason is the published worker.inspect bound for pending_reason.
+const maxPendingReason = 1024
+
+// RecordRemovalPending records why an open control cannot advance yet. An
+// unchanged reason is not rewritten; an empty reason clears it. A longer
+// reason is cut to the published bound on a UTF-8 boundary.
+func (s *Store) RecordRemovalPending(ctx context.Context, controlID, reason string) error {
+	if len(reason) > maxPendingReason {
+		cut := maxPendingReason
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut]
+	}
+	var value any
+	if reason != "" {
+		value = reason
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET pending_reason=?,updated_at=? WHERE control_id=? AND state!='reported' AND pending_reason IS NOT ?`,
+		value, time.Now().UTC().Format(time.RFC3339Nano), controlID, value)
+	return err
+}
+
 // MarkControlReported records that the core accepted the control's result.
 func (s *Store) MarkControlReported(ctx context.Context, controlID string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET state='reported',updated_at=? WHERE control_id=? AND state IN ('proved','reported')`,
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET state='reported',pending_reason=NULL,updated_at=? WHERE control_id=? AND state IN ('proved','reported')`,
 		time.Now().UTC().Format(time.RFC3339Nano), controlID)
 	if err != nil {
 		return err
@@ -193,7 +230,7 @@ func bindingTombstonedTx(ctx context.Context, q interface {
 	return err == nil, err
 }
 
-const bindingControlSelect = `SELECT control_id,binding_id,source,options_json,core_retired,state,result_json,received_at,updated_at FROM binding_controls`
+const bindingControlSelect = `SELECT control_id,binding_id,source,options_json,core_retired,state,result_json,pending_reason,received_at,updated_at FROM binding_controls`
 
 func bindingControlTx(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -208,11 +245,12 @@ func bindingControlTx(ctx context.Context, q interface {
 func scanBindingControl(row interface{ Scan(...any) error }) (BindingControl, error) {
 	var c BindingControl
 	var options string
-	var result sql.NullString
+	var result, reason sql.NullString
 	var received, updated string
-	if err := row.Scan(&c.ControlID, &c.BindingID, &c.Source, &options, &c.CoreRetired, &c.State, &result, &received, &updated); err != nil {
+	if err := row.Scan(&c.ControlID, &c.BindingID, &c.Source, &options, &c.CoreRetired, &c.State, &result, &reason, &received, &updated); err != nil {
 		return BindingControl{}, err
 	}
+	c.PendingReason = reason.String
 	c.Options = json.RawMessage(options)
 	if result.Valid {
 		c.Result = bytes.Clone([]byte(result.String))
@@ -318,6 +356,8 @@ type RemovalControlView struct {
 	State       string          `json:"state"`
 	CoreRetired bool            `json:"core_retired"`
 	Result      json.RawMessage `json:"result"`
+	// PendingReason is null unless a pending control is waiting on something.
+	PendingReason *string `json:"pending_reason"`
 }
 
 type RemovalCreatorView struct {
@@ -345,7 +385,12 @@ func (s *Store) BindingRemoval(ctx context.Context, bindingID string) (*RemovalV
 		if len(result) == 0 {
 			result = json.RawMessage("null")
 		}
-		view.Controls = append(view.Controls, RemovalControlView{ControlID: control.ControlID, Source: control.Source, State: control.State, CoreRetired: control.CoreRetired, Result: result})
+		entry := RemovalControlView{ControlID: control.ControlID, Source: control.Source, State: control.State, CoreRetired: control.CoreRetired, Result: result}
+		if control.PendingReason != "" {
+			reason := control.PendingReason
+			entry.PendingReason = &reason
+		}
+		view.Controls = append(view.Controls, entry)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
