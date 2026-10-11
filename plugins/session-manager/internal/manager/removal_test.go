@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -632,5 +634,83 @@ func TestRemovalHoldReleaseIsRetriedAndNeverReopened(t *testing.T) {
 	}
 	if holds.isOpen(controlHoldID("ctl_release_retry")) {
 		t.Fatal("the removal hold stayed open after the retried release")
+	}
+}
+
+// committedLostRelease commits the first hold release and then loses its
+// response, as a dropped connection would.
+type committedLostRelease struct {
+	*fakeHolds
+	failed bool
+}
+
+func (f *committedLostRelease) ReleaseWorkHold(ctx context.Context, id string) (teamup.WorkHold, error) {
+	hold, err := f.fakeHolds.ReleaseWorkHold(ctx, id)
+	if err != nil {
+		return hold, err
+	}
+	if !f.failed {
+		f.failed = true
+		return teamup.WorkHold{}, errors.New("DELETE committed, response lost")
+	}
+	return hold, nil
+}
+
+// A release that committed but lost its response survives a store reopen
+// as reported with a reason; restore does not reopen the released hold, and
+// the retry closes the control.
+func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
+	ctx := context.Background()
+	manager, _, holds, core := removalManager(t)
+	path := filepath.Join(t.TempDir(), "restart.sqlite3")
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Open(ctx, path, "prj_0123456789abcdefghjkmnpqrs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+	manager.store = state
+	binding := managedRemovalBinding(t, state, "cmd_committed_release")
+	const controlID = "ctl_committed_release"
+	core.controls = []ServiceControl{{ControlID: controlID, BindingID: binding.ID, Options: keepRemoval}}
+	holds.failList = errors.New("server is stopping")
+	manager.holds.client = &committedLostRelease{fakeHolds: holds}
+	if err := manager.RunRemovalPass(ctx); err == nil {
+		t.Fatal("the lost release response was not surfaced")
+	}
+	if holds.isOpen(controlHoldID(controlID)) {
+		t.Fatal("the release did not commit")
+	}
+	if err := state.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if state, err = store.Open(ctx, path, "prj_0123456789abcdefghjkmnpqrs"); err != nil {
+		t.Fatal(err)
+	}
+	manager.store = state
+	control, found, err := state.BindingControl(ctx, controlID)
+	if err != nil || !found || control.State != "reported" || control.PendingReason == "" {
+		t.Fatalf("reopened control = %+v %v %v", control, found, err)
+	}
+	holds.mu.Lock()
+	before := len(holds.events)
+	holds.mu.Unlock()
+	if err := manager.restoreWorkHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	holds.mu.Lock()
+	for _, event := range holds.events[before:] {
+		if event == "open "+controlHoldID(controlID) {
+			t.Errorf("restore reopened the released hold: %v", holds.events[before:])
+		}
+	}
+	holds.mu.Unlock()
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if control, _, err = state.BindingControl(ctx, controlID); err != nil || control.State != "released" || control.PendingReason != "" {
+		t.Fatalf("control after the retry = %+v %v", control, err)
 	}
 }
