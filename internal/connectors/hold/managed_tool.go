@@ -131,15 +131,14 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 			if frame.ID == 0 || len(frame.Input) == 0 {
 				return errors.New("invalid managed Copilot tool request")
 			}
-			result, callErr := connectorchat.ExecuteTool(runCtx, room, frame.Method, frame.Input)
-			reply := managedFrame{Kind: "tool_response", ID: frame.ID}
+			result, callErr := executeManagedTool(runCtx, room, frame.ID, frame.Method, frame.Input)
+			reply := managedFrame{Kind: "tool_response", ID: frame.ID, Result: result}
 			if callErr != nil {
+				reply.Result = nil
 				reply.Error = strings.TrimSpace(callErr.Error())
 				if reply.Error == "" || len(reply.Error) > 512 {
 					reply.Error = "Teamup connector tool failed"
 				}
-			} else if reply.Result, err = json.Marshal(result); err != nil {
-				return err
 			}
 			if err = stream.write(reply); err != nil {
 				return err
@@ -157,6 +156,32 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	}
 	return io.EOF
 }
+
+// executeManagedTool runs one managed tool call and encodes its result.
+// Unprojected reads present no instruction updates, so a refused oversized
+// read consumes none; the updates stay pending for the next result.
+func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte) (json.RawMessage, error) {
+	if mailboxEntryMethod(method) {
+		return executeMailboxTool(ctx, room, id, method, raw)
+	}
+	var target connectorchat.ToolRoom = room
+	if unprojectedRead(method) {
+		target = withheldUpdatesRoom{room}
+	}
+	value, err := connectorchat.ExecuteTool(ctx, target, method, raw)
+	if err == nil {
+		err = boundUnprojected(ctx, id, method, value)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return encodeHoldJSON(value)
+}
+
+// withheldUpdatesRoom leaves instruction updates pending.
+type withheldUpdatesRoom struct{ connectorchat.ToolRoom }
+
+func (withheldUpdatesRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
 
 // canonicalUUID returns the canonical text form of a UUID session ID.
 func canonicalUUID(value string) (string, error) {

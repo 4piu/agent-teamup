@@ -141,9 +141,12 @@ type historyInput struct {
 	ReplyToMessageID   string `json:"reply_to_message_id,omitempty"`
 }
 type inboxInput struct {
-	AfterSequence      *int64 `json:"after_sequence,omitempty"`
-	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty"`
-	Limit              int    `json:"limit,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty" jsonschema:"read unread entries after this project sequence; omit to start at the oldest unread entry"`
+	ChannelID     string `json:"channel_id,omitempty" jsonschema:"optional full channel ID; excludes private notices"`
+	Limit         int    `json:"limit,omitempty" jsonschema:"maximum raw entries from 1 through 100; the result may contain fewer to fit its byte budget"`
+}
+type messageInput struct {
+	ID string `json:"id" jsonschema:"full msg_ or private ntc_ ID; read this one item whole, including its read state"`
 }
 type sendInput struct {
 	IdempotencyKey     string   `json:"idempotency_key"`
@@ -155,7 +158,7 @@ type sendInput struct {
 	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty"`
 }
 type acknowledgeInput struct {
-	ThroughSequence int64 `json:"through_sequence"`
+	IDs []string `json:"ids" jsonschema:"1 to 100 msg_ or ntc_ IDs actually handled; never a page cursor or a sequence range"`
 }
 
 func Listen(parent context.Context, options Options) (*Bridge, error) {
@@ -700,10 +703,11 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[emptyInput](bridge, server, "status", "Attach this exact managed "+bridge.displayName+" conversation and report its Teamup identity and context.")
 	addTool[emptyInput](bridge, server, "read_instructions", "Read current Teamup channel instructions.")
 	addTool[emptyInput](bridge, server, "room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.")
-	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history.")
-	addTool[inboxInput](bridge, server, "inbox", "Read messages explicitly addressed to this member.")
-	addTool[sendInput](bridge, server, "send", "Send a Teamup message with explicit channel and recipients.")
-	addTool[acknowledgeInput](bridge, server, "acknowledge", "Advance this member's addressed-inbox cursor.")
+	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history. Reading history never acknowledges an inbox entry.")
+	addTool[inboxInput](bridge, server, "inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.")
+	addTool[messageInput](bridge, server, "message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.")
+	addTool[sendInput](bridge, server, "send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.")
+	addTool[acknowledgeInput](bridge, server, "acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.")
 	addTool[leaveInput](bridge, server, "leave", leaveDescription)
 }
 
@@ -716,8 +720,18 @@ func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description 
 		if err != nil {
 			return nil, nil, err
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(output)}}}, nil, nil
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: toolText(output)}}}, nil, nil
 	})
+}
+
+// toolText presents a rendered text result (a JSON string) verbatim and any
+// structured result as its JSON.
+func toolText(output []byte) string {
+	var text string
+	if len(output) > 0 && output[0] == '"' && json.Unmarshal(output, &text) == nil {
+		return text
+	}
+	return string(output)
 }
 
 func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]byte, error) {

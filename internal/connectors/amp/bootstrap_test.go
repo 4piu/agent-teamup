@@ -102,7 +102,10 @@ while IFS= read -r frame; do
     *'"kind":"tool_request"'*)
       printf '%s\n' "$frame" >> "$TEAMUP_TEST_TOOL_FRAMES"
       id=$(printf '%s' "$frame" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-      printf '{"kind":"tool_response","id":%s,"result":{"attached":true,"native_subject":"%s"}}\n' "$id" "$thread_id"
+      case "$frame" in
+        *'"method":"inbox"'*) printf '{"kind":"tool_response","id":%s,"result":"Members: Owner = mem_owner\\n[msg_a] \\"hi\\""}\n' "$id" ;;
+        *) printf '{"kind":"tool_response","id":%s,"result":{"attached":true,"native_subject":"%s"}}\n' "$id" "$thread_id" ;;
+      esac
       ;;
     *) exit 9 ;;
   esac
@@ -141,8 +144,11 @@ await handlers.get("session.start")({ thread: { id: notRoot.id } }, { thread: no
 const joined = await tools.get("teamup_join").execute({ idempotency_key: "join-1" }, { thread })
 if (!JSON.parse(joined).attached) throw new Error("join result was not passed through")
 const status = await tools.get("teamup_status").execute({}, { thread })
-if (tools.size !== 9 || tools.has("teamup_reply") || tools.get("teamup_join").inputSchema.required.join() !== "idempotency_key") throw new Error("unexpected tool surface")
-for (const name of ["status", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave"]) if (!tools.has("teamup_" + name)) throw new Error("missing common tool " + name)
+const inbox = await tools.get("teamup_inbox").execute({}, { thread })
+if (inbox !== "Members: Owner = mem_owner\n[msg_a] \"hi\"") throw new Error("rendered inbox text was not shown verbatim: " + inbox)
+if (tools.size !== 10 || tools.has("teamup_reply") || tools.get("teamup_join").inputSchema.required.join() !== "idempotency_key") throw new Error("unexpected tool surface")
+if (tools.get("teamup_acknowledge").inputSchema.required.join() !== "ids") throw new Error("acknowledge does not take explicit IDs")
+for (const name of ["status", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has("teamup_" + name)) throw new Error("missing common tool " + name)
 const send = tools.get("teamup_send")
 if (!send.inputSchema.properties.reply_to_message_id || send.inputSchema.required.includes("reply_to_message_id")) throw new Error("optional reply target missing")
 for (const target of ["", "msg_parent"]) {

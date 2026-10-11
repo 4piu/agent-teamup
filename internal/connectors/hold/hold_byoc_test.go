@@ -25,6 +25,8 @@ type holdFakeRoom struct {
 	snapshotHook func(*holdFakeRoom)
 	ensure       func() error
 	wakes        chan connectorchat.MailboxWake
+	mailbox      connectorchat.MailboxPage
+	acknowledged []string
 	fence        chan struct{}
 	fenceOnce    sync.Once
 	cause        error
@@ -118,6 +120,27 @@ func (r *holdFakeRoom) IsCurrentSession(generation uint64) bool {
 	return generation == r.generation
 }
 func (r *holdFakeRoom) UpdateStatus(context.Context, localroom.AgentStatus) error { return nil }
+func (r *holdFakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mailbox, nil
+}
+func (r *holdFakeRoom) Message(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("fake room has no messages")
+}
+func (r *holdFakeRoom) Notice(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("fake room has no notices")
+}
+func (r *holdFakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.acknowledged = append(r.acknowledged, ids...)
+	receipt := connectorchat.MailboxAcknowledgment{}
+	for _, id := range ids {
+		receipt.Items = append(receipt.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "not_found"})
+	}
+	return receipt, nil
+}
 
 type holdFixture struct {
 	mu       sync.Mutex

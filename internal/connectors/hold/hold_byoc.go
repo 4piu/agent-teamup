@@ -31,6 +31,7 @@ const (
 
 type holdRoom interface {
 	connectorchat.ToolRoom
+	connectorchat.MailboxEntryRoom
 	managedWakeStore
 	EnsureConnected(context.Context) error
 	Fenced() <-chan struct{}
@@ -568,6 +569,9 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	}
 	defer a.operations.Done()
 	value, err := connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
+	if err == nil {
+		err = boundUnprojected(ctx, largestFrameID, method, value)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +594,25 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	o.mu.Unlock()
 	o.presentCleanup(value)
 	return value, nil
+}
+
+// mailboxTool runs a mailbox entry tool on the current attachment. Invalid
+// input is refused before attaching.
+func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if err := connectorchat.ValidateMailboxEntryTool(method, raw); err != nil {
+		return nil, err
+	}
+	ctx, done, err := o.admit(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	a, err := o.borrow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer a.operations.Done()
+	return executeMailboxTool(ctx, a.room, id, method, raw)
 }
 
 func holdFits(value map[string]any) bool {
@@ -797,14 +820,21 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 			go func(frame managedFrame) {
 				defer tools.Done()
 				reply := managedFrame{Kind: "tool_response", ID: frame.ID}
-				result, err := owner.tool(ctx, frame.Method, frame.Input)
+				var err error
+				if mailboxEntryMethod(frame.Method) {
+					reply.Result, err = owner.mailboxTool(ctx, frame.ID, frame.Method, frame.Input)
+				} else {
+					var result map[string]any
+					if result, err = owner.tool(ctx, frame.Method, frame.Input); err == nil {
+						reply.Result, err = encodeHoldJSON(result)
+					}
+				}
 				if err != nil {
+					reply.Result = nil
 					reply.Error = strings.TrimSpace(err.Error())
 					if reply.Error == "" || len(reply.Error) > 512 {
 						reply.Error = "Teamup connector tool failed"
 					}
-				} else if reply.Result, err = json.Marshal(result); err != nil {
-					reply.Error = "Teamup connector tool result could not be encoded"
 				}
 				_ = owner.stream.write(reply)
 			}(frame)

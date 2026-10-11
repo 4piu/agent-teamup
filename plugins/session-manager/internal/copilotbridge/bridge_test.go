@@ -53,10 +53,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 8 {
+	if err != nil || len(listed.Tools) != 9 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave")
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
@@ -443,5 +443,16 @@ func assertToolSurface(t *testing.T, tools []*mcp.Tool, names ...string) {
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing Teamup tools: %v", want)
+	}
+}
+
+// A rendered mailbox result arrives as a JSON string and is presented
+// verbatim; a structured result stays its JSON.
+func TestToolTextPresentsRenderedStringsVerbatim(t *testing.T) {
+	if got := toolText([]byte(`"Members: Owner = mem_x\n[msg_y] \"hi\" <b>"`)); got != "Members: Owner = mem_x\n[msg_y] \"hi\" <b>" {
+		t.Fatalf("rendered text = %q", got)
+	}
+	if got := toolText([]byte(`{"message":{"id":"msg_y"}}`)); got != `{"message":{"id":"msg_y"}}` {
+		t.Fatalf("structured text = %q", got)
 	}
 }
