@@ -48,6 +48,9 @@ type Plan struct {
 	ProjectID    string   `json:"project_id"`
 	RequiresStop bool     `json:"requires_stop"`
 	Targets      []Target `json:"targets"`
+	// Retained lists entries under .teamup that Teamup does not recognize.
+	// Destroy keeps them, and the directories that hold them, and reports them.
+	Retained []string `json:"retained"`
 
 	snapshots         []snapshot
 	connector         connectorPlans
@@ -297,7 +300,8 @@ func sameStateInventory(before, after Plan) bool {
 		}
 		return out
 	}
-	return reflect.DeepEqual(before.acquisitionStages, after.acquisitionStages) &&
+	return reflect.DeepEqual(before.Retained, after.Retained) &&
+		reflect.DeepEqual(before.acquisitionStages, after.acquisitionStages) &&
 		reflect.DeepEqual(filter(before.snapshots), filter(after.snapshots)) &&
 		reflect.DeepEqual(filterTargets(before.Targets), filterTargets(after.Targets))
 }
@@ -521,14 +525,27 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// Decision: keep an unrecognized entry and report it instead of
+		// refusing to destroy. Serves: destroy never deletes what Teamup does
+		// not own, and a stray file (such as a manual backup) no longer
+		// blocks it. Evidence: the owner's backup folders under .teamup
+		// stopped even the preview. Alternative: delete everything under
+		// .teamup, which removes files Teamup never wrote. Cost: .teamup
+		// survives with the kept entries and its ignore file. Recognized
+		// names that are unsafe (symlinks, wrong owner) still stop destroy.
 		if entry.IsDir() {
 			if !allowedDirs[rel] {
-				return fmt.Errorf("unrecognized directory %s", path)
+				plan.Retained = append(plan.Retained, path)
+				return fs.SkipDir
 			}
 			if err := ownedDirectory(path); err != nil {
 				return fmt.Errorf("unsafe directory %s: %w", path, err)
 			}
 			dirs = append(dirs, path)
+			return nil
+		}
+		if !allowedFiles[rel] && !(filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))) {
+			plan.Retained = append(plan.Retained, path)
 			return nil
 		}
 		info, err := entry.Info()
@@ -539,16 +556,14 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("unsafe file %s: %w", path, err)
 		}
-		if !allowedFiles[rel] && !(filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))) {
-			return fmt.Errorf("unrecognized file %s", path)
-		}
 		if rel == ".gitignore" {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
 			if !bytes.Equal(data, []byte("*\n")) {
-				return fmt.Errorf("unrecognized Teamup ignore file %s", path)
+				plan.Retained = append(plan.Retained, path)
+				return nil
 			}
 		}
 		if rel == "run/runtime.json" {
@@ -587,6 +602,20 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		}
 		return dirs[i] < dirs[j]
 	})
+	// A kept entry keeps every directory above it, and the ignore file keeps
+	// it out of version control.
+	kept := map[string]bool{}
+	for _, path := range plan.Retained {
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			kept[dir] = true
+			if dir == state {
+				break
+			}
+		}
+	}
+	if len(plan.Retained) > 0 {
+		kept[filepath.Join(state, ".gitignore")] = true
+	}
 	bindingPath := filepath.Join(state, "project.json")
 	toolchainPath := filepath.Join(state, "toolchain.json")
 	toolchainLockPath := filepath.Join(state, "toolchain.lock")
@@ -594,13 +623,13 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	lockPath := filepath.Join(state, "run", "lifecycle.lock")
 	acquisitionLockPath := filepath.Join(state, "run", "acquisition.lock")
 	for _, path := range files {
-		if path != bindingPath && path != toolchainPath && path != toolchainLockPath && path != ledgerPath && path != lockPath && path != acquisitionLockPath {
+		if path != bindingPath && path != toolchainPath && path != toolchainLockPath && path != ledgerPath && path != lockPath && path != acquisitionLockPath && !kept[path] {
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "remove", Kind: "project_state"})
 		}
 	}
 	runPath := filepath.Join(state, "run")
 	for _, path := range dirs {
-		if path != state && path != runPath {
+		if path != state && path != runPath && !kept[path] {
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "remove", Kind: "project_state"})
 		}
 	}
@@ -621,12 +650,16 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		plan.Targets = append(plan.Targets, Target{Path: acquisitionLockPath, Action: "remove", Kind: "project_state"})
 	}
 	for _, path := range dirs {
-		if path == runPath {
+		if path == runPath && !kept[path] {
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "remove", Kind: "project_state"})
 		}
 	}
 	plan.Targets = append(plan.Targets, Target{Path: bindingPath, Action: "remove", Kind: "project_state"})
-	plan.Targets = append(plan.Targets, Target{Path: state, Action: "remove", Kind: "project_state"})
+	if len(plan.Retained) > 0 {
+		plan.Targets = append(plan.Targets, Target{Path: state, Action: "keep", Kind: "project_state"})
+	} else {
+		plan.Targets = append(plan.Targets, Target{Path: state, Action: "remove", Kind: "project_state"})
+	}
 	return nil
 }
 
@@ -684,7 +717,7 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 			staged = true
 			continue
 		}
-		if target.Kind != "project_state" {
+		if target.Kind != "project_state" || target.Action == "keep" {
 			continue
 		}
 		rel, err := filepath.Rel(state, target.Path)
@@ -728,6 +761,13 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 	}
 	if !staged {
 		return errors.New("destroy: state directory was not staged")
+	}
+	if len(plan.Retained) > 0 {
+		// Only the kept entries remain; they return to .teamup.
+		if err := unix.Renameat2(unix.AT_FDCWD, tombstone, unix.AT_FDCWD, state, unix.RENAME_NOREPLACE); err != nil {
+			return fmt.Errorf("destroy: return kept entries to %s: %w", state, err)
+		}
+		return nil
 	}
 	if _, err := os.Lstat(tombstone); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("destroy: staged state directory remains")

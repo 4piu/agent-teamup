@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/destroy"
@@ -51,6 +52,9 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, target := range plan.Targets {
 		_, _ = fmt.Fprintf(stdout, "  %s %s (%s)\n", target.Action, target.Path, target.Kind)
 	}
+	for _, path := range plan.Retained {
+		_, _ = fmt.Fprintf(stderr, "teamup: warning: %s is not Teamup state; destroy keeps it\n", path)
+	}
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no processes stopped or files changed. Native harness conversations are preserved.")
 		return ExitOK
@@ -76,5 +80,8 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return commandError(stderr, "destroy project", err)
 	}
 	_, _ = fmt.Fprintln(stdout, "Teamup project destroyed. Native harness conversations were preserved.")
+	if len(plan.Retained) > 0 {
+		_, _ = fmt.Fprintf(stdout, "Kept unrecognized entries under %s (%d); remove them yourself when no longer needed.\n", filepath.Join(plan.Root, ".teamup"), len(plan.Retained))
+	}
 	return ExitOK
 }

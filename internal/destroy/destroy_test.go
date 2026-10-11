@@ -113,27 +113,27 @@ func TestPreviewAndExecuteInitOnlyProject(t *testing.T) {
 	}
 }
 
-func TestDestroyRemovesOwnedStartupDiagnosticButRejectsOtherLogFiles(t *testing.T) {
+func TestDestroyRemovesOwnedStartupDiagnosticButKeepsOtherLogFiles(t *testing.T) {
 	root := testRoot(t)
 	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
 	writeTestFile(t, logPath, `{"room_id":"test"}`)
-	plan, err := Preview(context.Background(), root)
-	if err != nil {
-		t.Fatalf("owned startup diagnostic blocked destroy: %v", err)
-	}
 	foreign := filepath.Join(root, ".teamup", "logs", "personal.txt")
 	writeTestFile(t, foreign, "keep")
-	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unrecognized file") {
-		t.Fatalf("unknown log was treated as owned: %v", err)
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("unknown log blocked destroy: %v", err)
 	}
-	if err := os.Remove(foreign); err != nil {
-		t.Fatal(err)
+	if len(plan.Retained) != 1 || plan.Retained[0] != foreign {
+		t.Fatalf("retained = %v", plan.Retained)
 	}
 	if err := Execute(context.Background(), plan); err != nil {
-		t.Fatalf("owned startup diagnostic was not removed: %v", err)
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("state remains after destroy: %v", err)
+	if contents, err := os.ReadFile(foreign); err != nil || string(contents) != "keep" {
+		t.Fatalf("unknown log was not kept: %q, %v", contents, err)
+	}
+	if _, err := os.Lstat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("owned startup diagnostic remains: %v", err)
 	}
 }
 
@@ -148,8 +148,8 @@ func TestDestroyRemovesServiceLogsButRejectsForeignFilesAndSymlinks(t *testing.T
 	}
 	foreign := filepath.Join(directory, "personal.txt")
 	writeTestFile(t, foreign, "keep")
-	if _, err := Preview(context.Background(), root); err == nil {
-		t.Fatal("accepted unknown log")
+	if plan, err := Preview(context.Background(), root); err != nil || len(plan.Retained) != 1 {
+		t.Fatalf("unknown log: retained %v, %v", plan.Retained, err)
 	}
 	if err := os.Remove(foreign); err != nil {
 		t.Fatal(err)
@@ -176,15 +176,57 @@ func TestDestroyRemovesServiceLogsButRejectsForeignFilesAndSymlinks(t *testing.T
 	}
 }
 
-func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
+// Unrecognized entries are kept and reported; everything Teamup owns is
+// removed, and .teamup survives only to hold them.
+func TestUnknownStateIsKeptAndReported(t *testing.T) {
 	root := testRoot(t)
-	unknown := filepath.Join(root, ".teamup", "personal.txt")
-	writeTestFile(t, unknown, "keep")
-	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unrecognized file") {
-		t.Fatalf("unknown state accepted: %v", err)
+	state := filepath.Join(root, ".teamup")
+	unknownFile := filepath.Join(state, "personal.txt")
+	unknownDir := filepath.Join(state, "backups-2026-10-09")
+	writeTestFile(t, unknownFile, "keep")
+	writeTestFile(t, filepath.Join(unknownDir, "room.sqlite3"), "backup")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("unknown state blocked the preview: %v", err)
 	}
-	if _, err := os.Stat(unknown); err != nil {
+	if len(plan.Retained) != 2 || plan.Retained[0] != unknownDir || plan.Retained[1] != unknownFile {
+		t.Fatalf("retained = %v", plan.Retained)
+	}
+	writeTestFile(t, filepath.Join(state, "later.txt"), "new")
+	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
+		t.Fatalf("a new unknown entry after preview was accepted: %v", err)
+	}
+	if err := os.Remove(filepath.Join(state, "later.txt")); err != nil {
 		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(unknownFile); err != nil || string(contents) != "keep" {
+		t.Fatalf("unknown file: %q, %v", contents, err)
+	}
+	if contents, err := os.ReadFile(filepath.Join(unknownDir, "room.sqlite3")); err != nil || string(contents) != "backup" {
+		t.Fatalf("unknown directory: %q, %v", contents, err)
+	}
+	if contents, err := os.ReadFile(filepath.Join(state, ".gitignore")); err != nil || string(contents) != "*\n" {
+		t.Fatalf("ignore file was not kept: %q, %v", contents, err)
+	}
+	entries, err := os.ReadDir(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if strings.Join(names, ",") != ".gitignore,backups-2026-10-09,personal.txt" {
+		t.Fatalf("state after destroy = %v", names)
+	}
+	if _, err := os.Lstat(tombstonePath(root, plan.ProjectID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging directory remains: %v", err)
+	}
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatalf("init after destroy with kept entries: %v", err)
 	}
 }
 
