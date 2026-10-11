@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -141,7 +142,7 @@ func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first.MemberID != agent.Member.ID || first.Status != "idle" ||
-		!first.PublishedAt.Equal(room.clock.Now()) || !first.FreshUntil.Equal(room.clock.Now().Add(DefaultAgentStatusFreshness)) {
+		!first.PublishedAt.Equal(room.clock.Now()) {
 		t.Fatalf("derived status fields = %#v", first)
 	}
 	retry := room.clock.Now().Add(-time.Second).In(time.FixedZone("fixture", -4*60*60))
@@ -277,71 +278,95 @@ func TestAgentStatusAuthenticationAndReplacedSessionCallbacks(t *testing.T) {
 	if reattached.Member.ID != old.Member.ID {
 		t.Fatal("logical session replacement changed identity")
 	}
+	// The new session starts without the old session's observation.
+	if current := currentAgentStatus(t, room, old.Member.ID); current != nil {
+		t.Fatalf("new session inherited the old status: %#v", current)
+	}
+	if member, err := room.repo.GetMember(room.ctx, old.Member.ID); err != nil || member.Status != "unknown" {
+		t.Fatalf("new session member status = %#v, %v", member, err)
+	}
 	request.Status = "busy"
 	request.NativeSupport = NativeSupport{Steer: true}
 	if _, err := room.repo.PublishAgentStatus(room.ctx, reattached.Issued.Handle, request); err != nil {
 		t.Fatal(err)
 	}
-	scheduler.Fire(0)
+	if scheduler.Count() != 0 {
+		t.Fatalf("status publication scheduled %d timers", scheduler.Count())
+	}
 	current := currentAgentStatus(t, room, old.Member.ID)
 	if current == nil || current.Status != "busy" || current.NativeSupport != request.NativeSupport {
-		t.Fatalf("old attachment callback changed current evidence: %#v", current)
+		t.Fatalf("current evidence = %#v", current)
 	}
 }
 
-func TestAgentStatusFreshnessStaleTimerAndProjectByteCap(t *testing.T) {
+// A published status is the last observation: it stays, unchanged and
+// without live events, until the same session publishes again or goes
+// offline. The session is kept alive so that the 90-second lease is not what
+// the test observes.
+func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 	scheduler := &fakeLiveScheduler{}
 	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
-	firstAgent := mustAttachAgent(t, room, "status-freshness")
+	agent := mustAttachAgent(t, room, "status-persistence")
 	observer, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer room.repo.UnregisterLive(observer)
-	request := validAgentStatus(room.clock.Now())
-	if _, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, request); err != nil {
-		t.Fatal(err)
+	if status := currentAgentStatus(t, room, agent.Member.ID); status != nil {
+		t.Fatalf("status before any publication = %#v", status)
 	}
-	room.clock.Advance(30 * time.Second)
-	replacement := validAgentStatus(room.clock.Now())
-	replacement.Status = "busy"
-	if _, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, replacement); err != nil {
-		t.Fatal(err)
+	if member, err := room.repo.GetMember(room.ctx, agent.Member.ID); err != nil || member.Status != "unknown" {
+		t.Fatalf("member before any publication = %#v, %v", member, err)
 	}
-	if _, err := room.repo.DrainLive(observer); err != nil {
-		t.Fatal(err)
-	}
-	room.clock.Advance(31 * time.Second)
-	scheduler.Fire(0)
-	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Status != "busy" {
-		t.Fatalf("stale timer overwrote replacement: %#v", status)
-	}
-	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 0 {
-		t.Fatalf("stale timer published a replacement: %#v, %v", events, err)
-	}
-	if _, err := room.repo.Heartbeat(room.ctx, firstAgent.Issued.Handle); err != nil {
-		t.Fatal(err)
-	}
-	room.clock.Advance(30 * time.Second)
-	scheduler.Fire(1)
-	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Status != "unknown" || status.Reason != nil {
-		t.Fatalf("freshness did not decay: %#v", status)
-	}
-	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 1 || events[0].Member.Member.Status != "unknown" || !events[0].Member.Online {
-		t.Fatalf("freshness live projection: %#v, %v", events, err)
-	}
-	if member, err := room.repo.GetMember(room.ctx, firstAgent.Member.ID); err != nil || member.Status != "unknown" || !member.Online {
-		t.Fatalf("stale native evidence changed connectivity: %#v, %v", member, err)
+	retry := room.clock.Now().Add(time.Hour)
+	observed := room.clock.Now()
+	unavailable := AgentStatusRequest{Status: "unavailable", ObservedAt: &observed, Reason: &Reason{Code: "rate_limited", Summary: "Rate limited.", RetryAt: &retry}}
+	for _, request := range []AgentStatusRequest{validAgentStatus(room.clock.Now()), func() AgentStatusRequest {
+		busy := validAgentStatus(room.clock.Now())
+		busy.Status = "busy"
+		return busy
+	}(), unavailable} {
+		published, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.repo.DrainLive(observer); err != nil {
+			t.Fatal(err)
+		}
+		timers := scheduler.Count()
+		for step := 0; step < 5; step++ {
+			room.clock.Advance(45 * time.Second)
+			if _, err := room.repo.Heartbeat(room.ctx, agent.Issued.Handle); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if scheduler.Count() != timers {
+			t.Fatalf("%s publication scheduled a status timer", request.Status)
+		}
+		status := currentAgentStatus(t, room, agent.Member.ID)
+		if status == nil || status.Status != published.Status || !reflect.DeepEqual(status.Reason, published.Reason) ||
+			!reflect.DeepEqual(status.ObservedAt, published.ObservedAt) {
+			t.Fatalf("%s status changed without a publication: %#v", request.Status, status)
+		}
+		member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+		if err != nil || member.Status != request.Status || !member.Online || !reflect.DeepEqual(member.Reason, published.Reason) {
+			t.Fatalf("%s member projection = %#v, %v", request.Status, member, err)
+		}
+		if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 0 {
+			t.Fatalf("%s status emitted events without a publication: %#v, %v", request.Status, events, err)
+		}
 	}
 
-	beforeTimers := scheduler.Count()
-	oldEvidence := validAgentStatus(room.clock.Now().Add(-DefaultAgentStatusFreshness - time.Second))
-	if status, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, oldEvidence); err != nil ||
-		status.Status != "unknown" {
-		t.Fatalf("already stale publication = %#v, %v", status, err)
+	// An observer that loses trust publishes unknown, which replaces the
+	// known state; old evidence is kept as published, not decayed.
+	lost := AgentStatusRequest{Status: "unknown"}
+	if status, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, lost); err != nil || status.Status != "unknown" {
+		t.Fatalf("observer loss = %#v, %v", status, err)
 	}
-	if scheduler.Count() != beforeTimers {
-		t.Fatal("already stale publication scheduled a freshness timer")
+	old := validAgentStatus(room.clock.Now().Add(-10 * time.Minute))
+	if status, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, old); err != nil ||
+		status.Status != "idle" || !status.ObservedAt.Equal(*old.ObservedAt) {
+		t.Fatalf("old observation = %#v, %v", status, err)
 	}
 
 	secondAgent := mustAttachAgent(t, room, "status-byte-cap")

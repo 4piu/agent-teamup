@@ -91,17 +91,16 @@ func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
 func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
 const (
-	DefaultAgentStatusFreshness = 60 * time.Second
-	DefaultAgentEvidenceSkew    = 5 * time.Second
-	DefaultMaxAgentStatusBytes  = 4 << 20
-	DefaultMaxLiveSubscribers   = 64
-	DefaultMaxSessionStreams    = 4
-	DefaultMaxLiveBufferEvents  = 256
-	DefaultMaxLiveBufferBytes   = 1 << 20
+	DefaultAgentEvidenceSkew   = 5 * time.Second
+	DefaultMaxAgentStatusBytes = 4 << 20
+	DefaultMaxLiveSubscribers  = 64
+	DefaultMaxSessionStreams   = 4
+	DefaultMaxLiveBufferEvents = 256
+	DefaultMaxLiveBufferBytes  = 1 << 20
 )
 
-// LiveTimer and LiveAfterFunc make freshness scheduling deterministic in
-// tests while production uses time.AfterFunc.
+// LiveTimer and LiveAfterFunc make timer scheduling (mailbox wake-up
+// reminders) deterministic in tests while production uses time.AfterFunc.
 type LiveTimer interface {
 	Stop() bool
 }
@@ -109,7 +108,6 @@ type LiveTimer interface {
 type LiveAfterFunc func(time.Duration, func()) LiveTimer
 
 type LiveConfig struct {
-	StatusFreshness      time.Duration
 	EvidenceFutureSkew   time.Duration
 	MaxStatusBytes       int
 	MaxSubscribers       int
@@ -380,7 +378,6 @@ type CurrentAgentStatus struct {
 	NativeSupport NativeSupport `json:"native_support"`
 	MemberID      string        `json:"member_id"`
 	PublishedAt   time.Time     `json:"published_at"`
-	FreshUntil    time.Time     `json:"fresh_until"`
 }
 
 type LiveMember struct {

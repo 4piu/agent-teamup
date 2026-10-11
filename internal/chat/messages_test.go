@@ -144,8 +144,8 @@ BEGIN SELECT RAISE(ABORT, 'injected second-entry failure'); END;`); err != nil {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", 0)
 }
 
-func TestEvidenceFreshnessUsesPostContentionFrozenTime(t *testing.T) {
-	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{StatusFreshness: 10 * time.Second}})
+func TestAdmissionUnderContentionKeepsLastObservedStatus(t *testing.T) {
+	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "freshness-contention")
 	mustPublishReadyAgent(t, room, agent)
 	request := basicMessageRequest(room, "freshness-contention", []string{agent.Member.ID})
@@ -173,12 +173,12 @@ func TestEvidenceFreshnessUsesPostContentionFrozenTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := <-result; err != nil {
-		t.Fatalf("stale evidence must retain admitted input: %v", err)
+		t.Fatalf("admission under contention failed: %v", err)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", 1)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Status != "unknown" {
-		t.Fatalf("stale condition=%#v err=%v", member, err)
+	if err != nil || member.Status != "idle" {
+		t.Fatalf("last observed status = %#v, %v", member, err)
 	}
 }
 

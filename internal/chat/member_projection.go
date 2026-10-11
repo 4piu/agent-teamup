@@ -13,9 +13,6 @@ func (hub *liveHub) currentStatus(memberID, sessionID string) *CurrentAgentStatu
 		return nil
 	}
 	status := cloneCurrentAgentStatus(record.current)
-	if !hub.clock.Now().UTC().Before(status.FreshUntil) {
-		decayAgentStatus(&status)
-	}
 	return &status
 }
 

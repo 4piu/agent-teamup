@@ -59,7 +59,14 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 	if (request.Status == "idle" || request.Status == "busy") && (request.ObservedAt == nil || request.ObservedAt.IsZero()) {
 		return preparedAgentStatus{}, fmt.Errorf("%w: idle or busy status requires evidence time", ErrInvalidRequest)
 	}
-	freshUntil := nowUTC.Add(config.StatusFreshness)
+	// Decision: a published status is the last observed native state and
+	// stays current until the same session publishes again or goes offline;
+	// it does not expire with time. Serves: readers see the last observation
+	// and its time instead of unknown. Evidence: most connectors publish only
+	// on native lifecycle events, so a time limit expired unchanged states.
+	// Alternatives: a TTL (arbitrary), re-stamping old observations (fake
+	// evidence). Cost: a missed transition stays shown until the next
+	// observation; observed_at tells its age, not a duration in the state.
 	var observed *time.Time
 	if request.ObservedAt != nil {
 		t := request.ObservedAt.UTC()
@@ -67,13 +74,12 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 		if t.After(nowUTC.Add(config.EvidenceFutureSkew)) {
 			return preparedAgentStatus{}, fmt.Errorf("%w: observation is too far in the future", ErrInvalidRequest)
 		}
-		if end := t.Add(config.StatusFreshness); end.Before(freshUntil) {
-			freshUntil = end
-		}
 	} else {
-		freshUntil = nowUTC
+		// A state without an observation time carries no evidence: it is
+		// recorded as unknown, without its reason.
+		request.Status, request.Reason = "unknown", nil
 	}
-	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, FreshUntil: freshUntil}
+	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC}
 	canonical, err := json.Marshal(status)
 	return preparedAgentStatus{status: status, canonical: canonical}, err
 }

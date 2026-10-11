@@ -51,7 +51,6 @@ type agentStatusRecord struct {
 	publication uint64
 	current     CurrentAgentStatus
 	canonical   []byte
-	timer       LiveTimer
 }
 
 type bufferedLiveEvent struct {
@@ -74,9 +73,6 @@ type liveSubscriber struct {
 }
 
 func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
-	if config.StatusFreshness == 0 {
-		config.StatusFreshness = DefaultAgentStatusFreshness
-	}
 	if config.EvidenceFutureSkew == 0 {
 		config.EvidenceFutureSkew = DefaultAgentEvidenceSkew
 	}
@@ -100,7 +96,7 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 			return time.AfterFunc(delay, callback)
 		}
 	}
-	if clock == nil || config.StatusFreshness <= 0 || config.EvidenceFutureSkew < 0 ||
+	if clock == nil || config.EvidenceFutureSkew < 0 ||
 		config.MaxStatusBytes < 1 || config.MaxSubscribers < 1 || config.MaxStreamsPerSession < 1 ||
 		config.MaxBufferEvents < 1 || config.MaxBufferBytes < 1 {
 		return nil, errors.New("invalid live-state configuration")
@@ -154,9 +150,6 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	if hub.statusBytes-oldBytes+newBytes > hub.config.MaxStatusBytes {
 		return CurrentAgentStatus{}, fmt.Errorf("%w: project agent-status bytes exceed %d", ErrResourceLimit, hub.config.MaxStatusBytes)
 	}
-	if current != nil && current.timer != nil {
-		current.timer.Stop()
-	}
 	hub.nextSequence++
 	publication := hub.nextSequence
 	record := &agentStatusRecord{
@@ -165,49 +158,13 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	}
 	hub.statuses[memberID] = record
 	hub.statusBytes = hub.statusBytes - oldBytes + newBytes
-	if !hub.clock.Now().UTC().Before(record.current.FreshUntil) {
-		decayAgentStatus(&record.current)
-	} else {
-		delay := record.current.FreshUntil.Sub(hub.clock.Now().UTC())
-		record.timer = hub.config.AfterFunc(delay, func() { hub.expireStatus(memberID, sessionID, publication) })
-	}
 	projection := hub.memberProjectionLocked(memberID)
 	hub.emitLocked(LiveEvent{Kind: "live.member", Member: &projection})
 	return cloneCurrentAgentStatus(record.current), nil
 }
 
-func (hub *liveHub) expireStatus(memberID, sessionID string, publication uint64) {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	record := hub.statuses[memberID]
-	member := hub.members[memberID]
-	if record == nil || record.publication != publication || record.sessionID != sessionID ||
-		!member.active || !member.online || member.sessionID != sessionID {
-		return
-	}
-	if now := hub.clock.Now().UTC(); now.Before(record.current.FreshUntil) {
-		record.timer = hub.config.AfterFunc(record.current.FreshUntil.Sub(now),
-			func() { hub.expireStatus(memberID, sessionID, publication) })
-		return
-	}
-	if record.current.Status == "unknown" {
-		return
-	}
-	decayAgentStatus(&record.current)
-	projection := hub.memberProjectionLocked(memberID)
-	hub.emitLocked(LiveEvent{Kind: "live.member", Member: &projection})
-}
-
-func decayAgentStatus(status *CurrentAgentStatus) {
-	status.Status = "unknown"
-	status.Reason = nil
-}
-
 func (hub *liveHub) removeStatusLocked(memberID string) {
 	if record := hub.statuses[memberID]; record != nil {
-		if record.timer != nil {
-			record.timer.Stop()
-		}
 		hub.statusBytes -= len(record.canonical)
 		delete(hub.statuses, memberID)
 	}
@@ -253,9 +210,6 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && record.sessionID == state.sessionID {
 		status := cloneCurrentAgentStatus(record.current)
-		if !hub.clock.Now().UTC().Before(status.FreshUntil) {
-			decayAgentStatus(&status)
-		}
 		member.AgentStatus = &status
 		member.Member.Status = status.Status
 		member.Member.Reason = cloneReason(status.Reason)
