@@ -312,14 +312,6 @@ ORDER BY session_id`,
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("close shutdown session rows: %w", err)
 		}
-		_, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_shutdown", Actor{},
-			`SELECT d.delivery_id, d.revision FROM deliveries d
-JOIN logical_sessions s ON s.session_id = d.executing_session_id
-WHERE d.state = 'executing' AND s.status = 'active' AND s.server_instance_id = ?
-ORDER BY d.delivery_id`, r.sessions.ServerInstanceID())
-		if err != nil {
-			return err
-		}
 		for _, item := range active {
 			if item.role == string(session.RoleAgent) && item.memberID.Valid {
 				if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL
@@ -368,20 +360,13 @@ func (r *Repository) flushPendingTerminals(ctx context.Context) error {
 	}
 	sort.Strings(ids)
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
-		resolutions := make(map[string]sessionDeliveryResolution, len(ids))
 		for _, id := range ids {
 			snapshot := r.pendingTerminals[id]
-			terminalAt, changed, err := r.persistTerminalSessionTx(ctx, tx, snapshot, terminalCode(snapshot.Status))
-			if err != nil {
+			if _, _, err := r.persistTerminalSessionTx(ctx, tx, snapshot, terminalCode(snapshot.Status)); err != nil {
 				return err
 			}
-			if changed && snapshot.Role == session.RoleAgent {
-				resolutions[id] = sessionDeliveryResolution{at: terminalAt, code: terminalCode(snapshot.Status)}
-			}
 		}
-		var err error
-		_, err = r.resolveExecutingDeliveriesForSessions(ctx, tx, resolutions, Actor{})
-		return err
+		return nil
 	})
 	if err != nil {
 		return err

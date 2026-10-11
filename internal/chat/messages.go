@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
@@ -47,10 +47,6 @@ type canonicalMessageRequest struct {
 	ReplyToMessageID string          `json:"reply_to_message_id"`
 	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
 	CorrelationID    string          `json:"correlation_id"`
-}
-
-type onlineAgentRecipient struct {
-	memberID string
 }
 
 type messageAdmission struct {
@@ -177,10 +173,9 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 			return SendMessageResult{}, fmt.Errorf("validate reply target: %w", err)
 		}
 	}
-	onlineAgents := make([]onlineAgentRecipient, 0, len(prepared.recipients))
 	for _, recipientID := range prepared.recipients {
-		var kind, status string
-		err := tx.QueryRowContext(ctx, `SELECT kind, status FROM members WHERE member_id = ?`, recipientID).Scan(&kind, &status)
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM members WHERE member_id = ?`, recipientID).Scan(&status)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SendMessageResult{}, ErrNotFound
 		}
@@ -190,13 +185,6 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 		if status != string(MemberActive) {
 			return SendMessageResult{}, ErrMemberDismissed
 		}
-		if kind != string(MemberAgent) {
-			continue
-		}
-		onlineAgents = append(onlineAgents, onlineAgentRecipient{memberID: recipientID})
-	}
-	if err := r.enforcePendingDeliveryLimits(ctx, tx, onlineAgents); err != nil {
-		return SendMessageResult{}, err
 	}
 	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
 		return SendMessageResult{}, err
@@ -234,43 +222,8 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			return SendMessageResult{}, fmt.Errorf("insert message recipient: %w", err)
 		}
 	}
-	for _, recipient := range onlineAgents {
-		dispatch, why, err := r.admissionConditionTx(ctx, tx, recipient.memberID, request.Priority)
-		if err != nil {
-			return SendMessageResult{}, err
-		}
-		var reasonJSON any
-		if why != nil {
-			data, err := json.Marshal(why)
-			if err != nil {
-				return SendMessageResult{}, err
-			}
-			reasonJSON = string(data)
-		}
-		deliveryID, err := r.generateID("del")
-		if err != nil {
-			return SendMessageResult{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, priority, state, dispatch_mode, pending_reason_json, created_at_us, updated_at_us)
-VALUES(?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-			deliveryID, messageID, recipient.memberID, request.Priority, dispatch,
-			reasonJSON, now.UnixMicro(), now.UnixMicro()); err != nil {
-			return SendMessageResult{}, fmt.Errorf("insert initial delivery: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO delivery_creation_sequences(delivery_id) VALUES(?)", deliveryID); err != nil {
-			return SendMessageResult{}, fmt.Errorf("insert delivery creation sequence: %w", err)
-		}
-		revision := int64(1)
-		if err := r.appendEvent(ctx, tx, admission.actor, "delivery.created", "delivery", deliveryID, &revision, nil); err != nil {
-			return SendMessageResult{}, err
-		}
-		if admission.bridge != nil {
-			if err := recordBridgeEventAttributionForEntity(ctx, tx, "delivery.created", deliveryID,
-				admission.bridge.ServiceID, admission.sender.ID); err != nil {
-				return SendMessageResult{}, err
-			}
-		}
+	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
+		return SendMessageResult{}, err
 	}
 	if admission.bridge == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(
@@ -284,11 +237,7 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		admission.sender.ID, sequence, messageID, request, admission.digest, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	result, err := loadSendMessageResultTx(ctx, tx, messageID)
-	if err == nil {
-		err = r.projectSendResultTx(ctx, tx, &result)
-	}
-	return result, err
+	return loadSendMessageResultTx(ctx, tx, messageID)
 }
 
 func recordBridgeEventAttributionForEntity(
@@ -304,33 +253,6 @@ WHERE event_type = ? AND affected_entity_id = ? ORDER BY sequence DESC LIMIT 1`,
 event_sequence, service_id, represented_member_id) VALUES(?, ?, ?)`,
 		sequence, serviceID, representedMemberID); err != nil {
 		return fmt.Errorf("record bridge event attribution: %w", err)
-	}
-	return nil
-}
-
-func (r *Repository) enforcePendingDeliveryLimits(
-	ctx context.Context,
-	tx *sql.Tx,
-	recipients []onlineAgentRecipient,
-) error {
-	var projectPending int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM deliveries WHERE state = 'pending'").Scan(&projectPending); err != nil {
-		return fmt.Errorf("count project pending deliveries: %w", err)
-	}
-	if projectPending > r.limits.MaxPendingDeliveriesPerProject-len(recipients) {
-		return fmt.Errorf("%w: maximum project pending deliveries is %d",
-			ErrResourceLimit, r.limits.MaxPendingDeliveriesPerProject)
-	}
-	for _, recipient := range recipients {
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deliveries
-WHERE recipient_member_id = ? AND state = 'pending'`, recipient.memberID).Scan(&pending); err != nil {
-			return fmt.Errorf("count recipient pending deliveries: %w", err)
-		}
-		if pending >= r.limits.MaxPendingDeliveriesPerRecipient {
-			return fmt.Errorf("%w: member %s has the maximum %d pending deliveries",
-				ErrResourceLimit, recipient.memberID, r.limits.MaxPendingDeliveriesPerRecipient)
-		}
 	}
 	return nil
 }
@@ -588,9 +510,6 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'message.create' AND id
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, messageID)
-	if err == nil {
-		err = r.projectSendResultTx(ctx, tx, &result)
-	}
 	return result, true, err
 }
 
@@ -657,9 +576,6 @@ WHERE project_id = ? AND service_id = ? AND idempotency_key = ?`,
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, messageID)
-	if err == nil {
-		err = r.projectSendResultTx(ctx, tx, &result)
-	}
 	return result, true, err
 }
 

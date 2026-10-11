@@ -85,8 +85,9 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 	}
 	var document snapshotDocument
 	decodeResponse(t, snapshot, &document)
-	if document.SendWaitTimeoutMS != 1 || document.Project["project_id"] != apiTestProjectID || document.Caller.MemberID != humanID ||
-		document.Caller.InboxCursor == nil || len(document.Live.Members) < 2 {
+	if document.Project["project_id"] != apiTestProjectID || document.Caller.MemberID != humanID ||
+		len(document.Live.Members) < 2 || bytes.Contains(snapshot.Body.Bytes(), []byte("send_wait_timeout_ms")) ||
+		bytes.Contains(snapshot.Body.Bytes(), []byte("inbox_cursor")) {
 		t.Fatalf("snapshot document=%#v", document)
 	}
 }
@@ -118,17 +119,9 @@ func TestPhaseBBackwardPaginationAndCursorErrors(t *testing.T) {
 	if response.Code != http.StatusOK || len(page.Messages) != 2 || page.Messages[0].AcceptedSequence >= page.Messages[1].AcceptedSequence || page.NextAtOrBeforeSequence == nil {
 		t.Fatalf("backward page status=%d body=%s", response.Code, response.Body.String())
 	}
-	inbox := fixture.request(http.MethodGet, fmt.Sprintf("/v1/members/%s/inbox?at_or_before_sequence=%d&limit=2", humanID, last), "", handle, nil)
-	if inbox.Code != http.StatusOK || !bytes.Contains(inbox.Body.Bytes(), []byte("next_at_or_before_sequence")) {
-		t.Fatalf("backward inbox status=%d body=%s", inbox.Code, inbox.Body.String())
-	}
 	conflict := fixture.request(http.MethodGet, "/v1/messages?after_sequence=0&at_or_before_sequence=0", "", handle, nil)
 	if conflict.Code != http.StatusBadRequest {
 		t.Fatalf("cursor conflict status=%d body=%s", conflict.Code, conflict.Body.String())
-	}
-	beyond := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor", `{"through_sequence":9223372036854775807}`, handle, nil)
-	if beyond.Code != http.StatusBadRequest || !bytes.Contains(beyond.Body.Bytes(), []byte(`"code":"invalid_request"`)) {
-		t.Fatalf("beyond cursor status=%d body=%s", beyond.Code, beyond.Body.String())
 	}
 }
 

@@ -79,14 +79,6 @@ func invalidRequest(err error) apiError {
 
 func mapError(err error) apiError {
 	switch {
-	case errors.Is(err, chat.ErrInputConsumed):
-		return apiError{Status: http.StatusConflict, Code: "input_consumed", Message: "input was consumed by channel deletion and cannot execute again", Details: map[string]any{"reason": "channel_deleted"}}
-	case errors.Is(err, chat.ErrInputBusy):
-		return apiError{Status: http.StatusConflict, Code: "input_busy", Message: "recipient already has an unfinished input"}
-	case errors.Is(err, chat.ErrInputNotReady):
-		return apiError{Status: http.StatusConflict, Code: "input_not_ready", Message: "recipient is not ready for this input"}
-	case errors.Is(err, chat.ErrInputClosed):
-		return apiError{Status: http.StatusConflict, Code: "input_not_executable", Message: "input is finished and cannot execute again"}
 	case errors.Is(err, chat.ErrServerStopping):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	case errors.Is(err, chat.ErrInvalidRequest):
@@ -104,18 +96,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier request"}
 	case errors.Is(err, chat.ErrStaleRevision):
 		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "resource revision is stale"}
-	case errors.Is(err, chat.ErrDeliveryNotLatest):
-		value := apiError{Status: http.StatusConflict, Code: "delivery_not_latest", Message: "delivery is not the latest attempt"}
-		var detail *chat.DeliveryNotLatestError
-		if errors.As(err, &detail) {
-			value.Details = map[string]any{"latest_delivery_id": detail.LatestID,
-				"latest_state": detail.LatestState, "latest_revision": detail.LatestRevision}
-		}
-		return value
-	case errors.Is(err, chat.ErrDeliveryNotRedeliverable):
-		return apiError{Status: http.StatusConflict, Code: "delivery_not_redeliverable", Message: "delivery cannot be redelivered"}
-	case errors.Is(err, chat.ErrDeliveryAlreadyStarted):
-		return apiError{Status: http.StatusConflict, Code: "delivery_already_started", Message: "delivery is no longer startable"}
 	case errors.Is(err, chat.ErrMemberAlreadyOnline):
 		return apiError{Status: http.StatusConflict, Code: "member_already_online", Message: "member already has a current session"}
 	case errors.Is(err, chat.ErrNotEnrolled):

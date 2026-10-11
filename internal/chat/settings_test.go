@@ -2,7 +2,6 @@ package chat
 
 import (
 	"testing"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -21,9 +20,6 @@ func TestRepositorySettingsAreValidatedCopiedAndInert(t *testing.T) {
 	got.OperationQueueCapacity = 2
 	if room.repo.Settings() != want {
 		t.Fatal("repository settings alias mutable caller/reader memory")
-	}
-	if room.repo.SendWaitTimeout() != 20*time.Second {
-		t.Fatal("inert watch setting changed existing send wait")
 	}
 	invalid := settings.Defaults()
 	invalid.JobsRunningPerRoom = 1

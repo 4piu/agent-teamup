@@ -517,6 +517,8 @@ type messageDocument struct {
 	SelectorProvenance json.RawMessage       `json:"selector_provenance"`
 	CreatedAt          string                `json:"created_at"`
 	Source             *bridgeSourceDocument `json:"source"`
+	// ReadState is null for a message admitted before read tracking began.
+	ReadState []readStateDocument `json:"read_state"`
 }
 
 func messageToDocument(value chat.Message) messageDocument {
@@ -526,7 +528,8 @@ func messageToDocument(value chat.Message) messageDocument {
 		Content:            contentRequest{Format: value.ContentFormat, Text: value.ContentText},
 		Priority:           value.Priority, ReplyToMessageID: optionalString(value.ReplyToMessageID),
 		SelectorProvenance: value.SelectorProvenance,
-		CreatedAt:          formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source)}
+		CreatedAt:          formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source),
+		ReadState: readStateToDocuments(value.ReadState)}
 }
 
 func bridgeSourceToDocument(value *chat.BridgeSource) *bridgeSourceDocument {
@@ -565,12 +568,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	result, err = server.repository.WaitSendMessage(request.Context(), actor, result, server.repository.SendWaitTimeout())
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "recipient_results": recipientResultsToDocuments(result.RecipientResults), "idempotency_replayed": result.Replayed})
+	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
 }
 
 func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *http.Request) {
@@ -628,12 +626,7 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	result, err = server.repository.WaitSendMessage(request.Context(), chat.Actor{}, result, server.repository.SendWaitTimeout())
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "recipient_results": recipientResultsToDocuments(result.RecipientResults), "idempotency_replayed": result.Replayed})
+	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
 }
 
 func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
@@ -657,70 +650,6 @@ func (server *Server) listMessages(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	writeMessagePage(writer, page, filter.AtOrBeforeSequence != nil)
-}
-
-func (server *Server) listInbox(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
-	memberID := request.PathValue("member_id")
-	if snapshot.ActingMemberID == "" || memberID != snapshot.ActingMemberID {
-		writeError(writer, mapError(chat.ErrForbidden))
-		return
-	}
-	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit"); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	filter, err := paginationFilter(request)
-	if err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	page, err := server.repository.ListInboxPage(request.Context(), memberID, filter)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeMessagePage(writer, page, filter.AtOrBeforeSequence != nil)
-}
-
-func (server *Server) getInboxCursor(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
-	memberID := request.PathValue("member_id")
-	if snapshot.ActingMemberID == "" || memberID != snapshot.ActingMemberID {
-		writeError(writer, mapError(chat.ErrForbidden))
-		return
-	}
-	cursor, err := server.repository.GetInboxCursor(request.Context(), memberID)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]int64{"through_sequence": cursor})
-}
-
-type cursorUpdateRequest struct {
-	ThroughSequence *int64 `json:"through_sequence"`
-}
-
-func (server *Server) putInboxCursor(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
-	memberID := request.PathValue("member_id")
-	if snapshot.ActingMemberID == "" || memberID != snapshot.ActingMemberID {
-		writeError(writer, mapError(chat.ErrForbidden))
-		return
-	}
-	var body cursorUpdateRequest
-	if err := decodeStrict(request, &body); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	if body.ThroughSequence == nil || *body.ThroughSequence < 0 {
-		writeError(writer, invalidRequest(errors.New("through_sequence is required and cannot be negative")))
-		return
-	}
-	cursor, err := server.repository.AdvanceInboxCursor(request.Context(), actor, *body.ThroughSequence)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]int64{"through_sequence": cursor})
 }
 
 func writeMessagePage(writer http.ResponseWriter, page chat.MessagePage, backward bool) {

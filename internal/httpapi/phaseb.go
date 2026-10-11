@@ -23,23 +23,21 @@ type cohortDocument struct {
 }
 
 type callerDocument struct {
-	Role        string `json:"role"`
-	MemberID    string `json:"member_id,omitempty"`
-	ServiceID   string `json:"service_id,omitempty"`
-	InboxCursor *int64 `json:"inbox_cursor,omitempty"`
+	Role      string `json:"role"`
+	MemberID  string `json:"member_id,omitempty"`
+	ServiceID string `json:"service_id,omitempty"`
 }
 
 type snapshotDocument struct {
-	Project           map[string]string        `json:"project"`
-	ThroughSequence   int64                    `json:"through_sequence"`
-	SendWaitTimeoutMS int64                    `json:"send_wait_timeout_ms"`
-	Members           []memberDocument         `json:"members"`
-	Channels          []channelDocument        `json:"channels"`
-	Cohorts           []cohortDocument         `json:"cohorts"`
-	Instructions      []instructionDocument    `json:"instructions"`
-	EnabledServices   []enabledServiceDocument `json:"enabled_services"`
-	Caller            callerDocument           `json:"caller"`
-	Live              chat.LiveSnapshot        `json:"live"`
+	Project         map[string]string        `json:"project"`
+	ThroughSequence int64                    `json:"through_sequence"`
+	Members         []memberDocument         `json:"members"`
+	Channels        []channelDocument        `json:"channels"`
+	Cohorts         []cohortDocument         `json:"cohorts"`
+	Instructions    []instructionDocument    `json:"instructions"`
+	EnabledServices []enabledServiceDocument `json:"enabled_services"`
+	Caller          callerDocument           `json:"caller"`
+	Live            chat.LiveSnapshot        `json:"live"`
 }
 
 type enabledServiceDocument struct {
@@ -65,8 +63,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 	}
 	document := snapshotDocument{
 		Project: map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
-		SendWaitTimeoutMS: server.repository.SendWaitTimeout().Milliseconds(),
-		Members:           make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
+		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
 		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live,
@@ -85,10 +82,6 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 			ServiceID: service.ServiceID, PluginID: service.PluginID,
 			Revision: service.Revision,
 		})
-	}
-	if caller.ActingMemberID != "" {
-		cursor := durable.InboxCursors[caller.ActingMemberID]
-		document.Caller.InboxCursor = &cursor
 	}
 	encoded, err := json.Marshal(document)
 	if err != nil {

@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8, 600000, 2000, 16384, 65536}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 512}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -40,12 +40,12 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"JobRetentionHours", "job_retention_hours", 1, 87600},
 		{"RecoveryBackoffMinMS", "recovery_backoff_min_ms", 100, 3600000},
 		{"RecoveryBackoffMaxMS", "recovery_backoff_max_ms", 100, 3600000},
-		{"SteerPromotionObservationMS", "steer_promotion_observation_ms", 1000, 86400000},
 		{"OperationQueueCapacity", "operation_queue_capacity", 1, 1000},
 		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
 		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
 		{"MaxMessageBytes", "max_message_bytes", 1024, 1 << 20},
 		{"MaxToolResultBytes", "max_tool_result_bytes", 8192, 16 << 20},
+		{"ExcerptBytes", "excerpt_bytes", 64, 16384},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {

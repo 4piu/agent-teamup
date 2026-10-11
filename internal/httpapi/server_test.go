@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -43,7 +42,7 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := chat.New(context.Background(), store, manager, chat.Config{SendWaitTimeout: time.Millisecond})
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +328,7 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if reused.Code != http.StatusConflict {
 		t.Fatalf("reuse status=%d body=%s", reused.Code, reused.Body.String())
 	}
-	for _, path := range []string{"/v1/messages?limit=1", "/v1/members/" + humanID + "/inbox", "/v1/members/" + humanID + "/inbox-cursor"} {
+	for _, path := range []string{"/v1/messages?limit=1", "/v1/members/" + humanID + "/inbox", "/v1/members/" + humanID + "/inbox/summary"} {
 		response := fixture.request(http.MethodGet, path, "", handle, nil)
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET %s status=%d body=%s", path, response.Code, response.Body.String())
@@ -353,13 +352,9 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid message status=%d body=%s", invalid.Code, invalid.Body.String())
 	}
-	missingCursor := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor", `{}`, handle, nil)
-	if missingCursor.Code != http.StatusBadRequest {
-		t.Fatalf("missing cursor status=%d body=%s", missingCursor.Code, missingCursor.Body.String())
-	}
-	zeroCursor := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor", `{"through_sequence":0}`, handle, nil)
-	if zeroCursor.Code != http.StatusOK {
-		t.Fatalf("zero cursor status=%d body=%s", zeroCursor.Code, zeroCursor.Body.String())
+	missingIDs := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:acknowledge", `{}`, handle, nil)
+	if missingIDs.Code != http.StatusBadRequest {
+		t.Fatalf("missing acknowledge IDs status=%d body=%s", missingIDs.Code, missingIDs.Body.String())
 	}
 }
 
@@ -615,10 +610,10 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if response := fixture.request(http.MethodGet, "/v1/messages/"+message.Message.ID, "", operator, nil); response.Code != http.StatusOK {
 		t.Fatalf("message get status=%d body=%s", response.Code, response.Body.String())
 	}
-	advance := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor",
-		fmt.Sprintf(`{"through_sequence":%d}`, message.Message.AcceptedSequence), operator, nil)
-	if advance.Code != http.StatusOK {
-		t.Fatalf("cursor advance status=%d body=%s", advance.Code, advance.Body.String())
+	acknowledged := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:acknowledge",
+		`{"ids":["`+message.Message.ID+`"]}`, operator, nil)
+	if acknowledged.Code != http.StatusOK {
+		t.Fatalf("acknowledge status=%d body=%s", acknowledged.Code, acknowledged.Body.String())
 	}
 
 	detach := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":detach-current-session",

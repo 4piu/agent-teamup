@@ -112,17 +112,8 @@ func TestStaleEpochIsRejectedAtEverySessionSite(t *testing.T) {
 		check func() error
 		stale error // nil: any rejection
 	}{
-		{"delivery agent", func() error {
-			return inTx(func(tx *sql.Tx) error { return room.repo.authorizeDeliveryAgentTx(room.ctx, tx, snapshot) })
-		}, nil},
 		{"message sender", func() error {
 			return inTx(func(tx *sql.Tx) error { _, err := room.repo.authorizeMessageSender(room.ctx, tx, actor); return err })
-		}, ErrMemberDismissed},
-		{"redelivery actor", func() error {
-			return inTx(func(tx *sql.Tx) error {
-				_, err := room.repo.authorizeRedeliveryActorTx(room.ctx, tx, actor)
-				return err
-			})
 		}, ErrMemberDismissed},
 		{"room admin", func() error {
 			return inTx(func(tx *sql.Tx) error { return room.repo.authorizeRoomAdmin(room.ctx, tx, actor, false) })

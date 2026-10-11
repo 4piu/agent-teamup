@@ -1,40 +1,35 @@
 package chat
 
 import (
-	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 )
 
-func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t *testing.T) {
+func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsAcknowledge(t *testing.T) {
 	room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
 		CreateActorBurst: 3, CreateActorPerMinute: 3, CreateProjectBurst: 3, CreateProjectPerMinute: 3,
-		CommandAgentBurst: 2, CommandAgentPerMinute: 2, CommandProjectBurst: 2, CommandProjectPerMinute: 2,
 	}})
-	fixture := newPendingDeliveryFixture(t, room, "drain-gate", nil)
-	queued := sendPendingToAttachedAgent(t, room, fixture.agent, "drain-gate-queued")
-	input := simplifiedStart(t, room, fixture.agent, "drain-start", "live", fixture.delivery.ID)
-	before, err := room.repo.LookupSession(room.ctx, fixture.agent.Issued.Handle)
+	agent := mustAttachAgent(t, room, "drain-gate")
+	sent := simplifiedSend(t, room, agent.Member.ID, "drain-gate-unread", "normal", "")
+	before, err := room.repo.LookupSession(room.ctx, agent.Issued.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforeMessages := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages")
-	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 	if !room.repo.BeginDrain() || room.repo.BeginDrain() || !room.repo.IsDraining() {
 		t.Fatal("BeginDrain was not idempotent")
 	}
-	if _, err := room.repo.Heartbeat(room.ctx, fixture.agent.Issued.Handle); !errors.Is(err, ErrServerStopping) {
+	if _, err := room.repo.Heartbeat(room.ctx, agent.Issued.Handle); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("heartbeat during drain = %v", err)
 	}
-	if _, err := room.repo.CloseSession(room.ctx, fixture.agent.Issued.Handle); !errors.Is(err, ErrServerStopping) {
+	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("close during drain = %v", err)
 	}
 	if _, err := room.repo.IssueOperatorSession(room.ctx, false); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("operator issue during drain = %v", err)
 	}
-	after, err := room.repo.LookupSession(room.ctx, fixture.agent.Issued.Handle)
+	after, err := room.repo.LookupSession(room.ctx, agent.Issued.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,42 +45,21 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t 
 	if got := room.repo.rates.createActors[rateScope]; got != rateBefore {
 		t.Fatalf("rejected message changed create-rate bucket: before=%#v after=%#v", rateBefore, got)
 	}
-	commandBefore := room.repo.rates.commandAgents[fixture.agent.Member.ID]
-	if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), StartDeliveryInputRequest{IdempotencyKey: "drain-queued", Kind: "live", DeliveryID: queued.ID, ExpectedRevision: 1}); !errors.Is(err, ErrServerStopping) {
-		t.Fatalf("start during drain = %v", err)
-	}
-	if got := room.repo.rates.commandAgents[fixture.agent.Member.ID]; got != commandBefore {
-		t.Fatalf("rejected start changed command-rate bucket: before=%#v after=%#v", commandBefore, got)
-	}
-	queuedAfter, err := room.repo.GetDelivery(room.ctx, queued.ID)
-	if err != nil || queuedAfter.State != DeliveryPending || queuedAfter.Revision != 1 {
-		t.Fatalf("rejected start changed delivery = %#v, %v", queuedAfter, err)
-	}
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages"); got != beforeMessages {
 		t.Fatalf("rejected message count = %d, want %d", got, beforeMessages)
 	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); got != beforeEvents {
-		t.Fatalf("rejected mutation event count = %d, want %d", got, beforeEvents)
-	}
 
-	waitResult := make(chan error, 1)
-	waitContext, cancelWait := context.WithTimeout(room.ctx, time.Second)
-	defer cancelWait()
-	go func() { waitResult <- room.repo.WaitForNoExecuting(waitContext) }()
-	finish := FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"}
-	finished, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, finish)
-	if err != nil || finished.Input.Receipt.Outcome != "succeeded" {
-		t.Fatalf("finish during drain = %#v, %v", finished, err)
-	}
-	if err := <-waitResult; err != nil {
-		t.Fatalf("wait for executing = %v", err)
+	// Acknowledgment is a drain finalizer: content already read can still
+	// be acknowledged while the server drains (M1 wire §10).
+	items, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID, []string{sent.Message.ID})
+	if err != nil || len(items) != 1 || items[0].State != EntryAcknowledged {
+		t.Fatalf("acknowledge during drain = %#v, %v", items, err)
 	}
 	if err := room.repo.ShutdownSessions(room.ctx); err != nil {
 		t.Fatal(err)
 	}
-	stable, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)
-	if err != nil || stable.State != DeliverySucceeded || stable.TerminalCode != "accepted" {
-		t.Fatalf("shutdown changed winning finish = %#v, %v", stable, err)
+	if state := entryState(t, room, sent.Message.ID, agent.Member.ID); state != EntryAcknowledged {
+		t.Fatalf("shutdown changed the acknowledgment: %s", state)
 	}
 }
 
@@ -155,38 +129,5 @@ func TestDrainIntentRejectsMutationOnlyQueuedForRepositorySerialization(t *testi
 	}
 	if !<-drained {
 		t.Fatal("drain did not become active")
-	}
-}
-
-func TestFinishAndDrainDeadlineHaveOneDurableWinner(t *testing.T) {
-	for attempt := 0; attempt < 20; attempt++ {
-		room := newRoomFixture(t)
-		fixture := newPendingDeliveryFixture(t, room, "drain-race", nil)
-		input := simplifiedStart(t, room, fixture.agent, "drain-race-input", "live", fixture.delivery.ID)
-		room.repo.BeginDrain()
-		start := make(chan struct{})
-		var wait sync.WaitGroup
-		wait.Add(2)
-		go func() {
-			defer wait.Done()
-			<-start
-			_, _ = room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"})
-		}()
-		go func() {
-			defer wait.Done()
-			<-start
-			_ = room.repo.ShutdownSessions(room.ctx)
-		}()
-		close(start)
-		wait.Wait()
-		delivery, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if delivery.Revision != 3 || delivery.State != DeliverySucceeded && delivery.State != DeliveryOutcomeUnknown {
-			t.Fatalf("race result = %#v", delivery)
-		}
-		assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events
-WHERE affected_entity_id = ? AND event_type IN ('delivery.succeeded','delivery.outcome_unknown')`, 1, delivery.ID)
 	}
 }

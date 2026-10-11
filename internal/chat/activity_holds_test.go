@@ -23,9 +23,6 @@ func drainedGate(t *testing.T) *activity.Gate {
 func TestHoldCreatorsAreRefusedAfterGateDrain(t *testing.T) {
 	room := newRoomFixture(t)
 	room.repo.gate = drainedGate(t)
-	if _, err := room.repo.StartDeliveryInput(room.ctx, room.actor, StartDeliveryInputRequest{Kind: "backlog", IdempotencyKey: "after-drain"}); !errors.Is(err, ErrServerStopping) {
-		t.Fatalf("input start after drain = %v", err)
-	}
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, DismissRequest{IdempotencyKey: "after-drain", ExpectedRevision: 1}); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("dismissal after drain = %v", err)
 	}

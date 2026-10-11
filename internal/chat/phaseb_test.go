@@ -222,8 +222,8 @@ NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
 		!page.HasMore || page.NextAtOrBeforeSequence == nil || *page.NextAtOrBeforeSequence != second.Message.AcceptedSequence-1 {
 		t.Fatalf("backward page = %#v", page)
 	}
-	older, err := room.repo.ListInboxPage(room.ctx, room.boot.Human.ID,
-		MessageFilter{AtOrBeforeSequence: page.NextAtOrBeforeSequence, Limit: 2})
+	older, err := room.repo.ListMessages(room.ctx,
+		MessageFilter{RecipientMemberID: room.boot.Human.ID, AtOrBeforeSequence: page.NextAtOrBeforeSequence, Limit: 2})
 	if err != nil || len(older.Messages) != 1 || older.Messages[0].ID != first.Message.ID || older.HasMore || older.NextAtOrBeforeSequence != nil {
 		t.Fatalf("older inbox page = %#v, %v", older, err)
 	}

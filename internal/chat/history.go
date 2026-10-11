@@ -174,6 +174,9 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 			return MessagePage{}, err
 		}
 		messages[index].RecipientIDs = recipients
+		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
 	}
 	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
 	if filter.AtOrBeforeSequence != nil {
@@ -185,82 +188,6 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 		page.NextAfterSequence = messages[len(messages)-1].AcceptedSequence
 	}
 	return page, nil
-}
-
-func (r *Repository) ListInbox(ctx context.Context, memberID string, afterSequence int64, limit int) (MessagePage, error) {
-	return r.ListInboxPage(ctx, memberID, MessageFilter{AfterSequence: afterSequence, Limit: limit})
-}
-
-// ListInboxPage applies the same forward or inclusive-backward pagination as
-// ListMessages while forcing the immutable recipient filter to memberID.
-func (r *Repository) ListInboxPage(ctx context.Context, memberID string, filter MessageFilter) (MessagePage, error) {
-	if err := identity.Validate(memberID, "mem"); err != nil {
-		return MessagePage{}, fmt.Errorf("%w: invalid inbox member ID", ErrInvalidRequest)
-	}
-	if filter.RecipientMemberID != "" && filter.RecipientMemberID != memberID {
-		return MessagePage{}, fmt.Errorf("%w: inbox recipient filter cannot be overridden", ErrInvalidRequest)
-	}
-	filter.RecipientMemberID = memberID
-	return r.ListMessages(ctx, filter)
-}
-
-func (r *Repository) GetInboxCursor(ctx context.Context, memberID string) (int64, error) {
-	if err := identity.Validate(memberID, "mem"); err != nil {
-		return 0, fmt.Errorf("%w: invalid inbox member ID", ErrInvalidRequest)
-	}
-	var cursor int64
-	err := r.store.DB().QueryRowContext(ctx,
-		"SELECT through_sequence FROM inbox_cursors WHERE member_id = ?", memberID,
-	).Scan(&cursor)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, fmt.Errorf("read inbox cursor: %w", err)
-	}
-	return cursor, nil
-}
-
-func (r *Repository) AdvanceInboxCursor(ctx context.Context, actor Actor, throughSequence int64) (int64, error) {
-	if throughSequence < 0 {
-		return 0, fmt.Errorf("%w: inbox cursor cannot be negative", ErrInvalidRequest)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var cursor int64
-	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		member, err := r.authorizeMessageSender(ctx, tx, actor)
-		if err != nil {
-			return err
-		}
-		var watermark int64
-		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&watermark); err != nil {
-			return fmt.Errorf("read durable watermark: %w", err)
-		}
-		if throughSequence > watermark {
-			return ErrCursorBeyondWatermark
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE inbox_cursors SET
-through_sequence = max(through_sequence, ?), updated_at_us = max(updated_at_us, ?)
-WHERE member_id = ?`, throughSequence, r.now().UnixMicro(), member.ID)
-		if err != nil {
-			return fmt.Errorf("advance inbox cursor: %w", err)
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count != 1 {
-			return fmt.Errorf("%w: member has no inbox cursor", ErrInvariant)
-		}
-		if err := tx.QueryRowContext(ctx,
-			"SELECT through_sequence FROM inbox_cursors WHERE member_id = ?", member.ID,
-		).Scan(&cursor); err != nil {
-			return fmt.Errorf("read advanced inbox cursor: %w", err)
-		}
-		return nil
-	})
-	return cursor, err
 }
 
 const messageSelect = `SELECT
@@ -314,7 +241,10 @@ func loadMessage(ctx context.Context, database queryer, messageID string, afterE
 			hook()
 		}
 	}
-	message.RecipientIDs, err = loadMessageRecipients(ctx, database, messageID)
+	if message.RecipientIDs, err = loadMessageRecipients(ctx, database, messageID); err != nil {
+		return Message{}, err
+	}
+	message.ReadState, err = loadReadState(ctx, database, messageID)
 	return message, err
 }
 
@@ -344,29 +274,7 @@ func loadSendMessageResultTx(ctx context.Context, tx *sql.Tx, messageID string) 
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT d.delivery_id, cs.sequence,
-d.recipient_member_id
-FROM deliveries d
-JOIN delivery_creation_sequences cs ON cs.delivery_id = d.delivery_id
-WHERE d.message_id = ? AND d.predecessor_delivery_id IS NULL
-ORDER BY d.recipient_member_id, d.delivery_id`, messageID)
-	if err != nil {
-		return SendMessageResult{}, fmt.Errorf("load initial deliveries: %w", err)
-	}
-	defer rows.Close()
-	var deliveries []InitialDelivery
-	for rows.Next() {
-		var delivery InitialDelivery
-		if err := rows.Scan(&delivery.ID, &delivery.CreationSequence, &delivery.RecipientMemberID); err != nil {
-			return SendMessageResult{}, fmt.Errorf("scan initial delivery: %w", err)
-		}
-		delivery.InitialState = "pending"
-		deliveries = append(deliveries, delivery)
-	}
-	if err := rows.Err(); err != nil {
-		return SendMessageResult{}, fmt.Errorf("load initial deliveries: %w", err)
-	}
-	return SendMessageResult{Message: message, Deliveries: deliveries}, nil
+	return SendMessageResult{Message: message}, nil
 }
 
 func validateOptionalID(value, prefix string) error {

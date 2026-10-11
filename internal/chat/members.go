@@ -51,10 +51,6 @@ member_id, kind, display_name, description, status, created_at_us, updated_at_us
 			humanID, humanDisplayName, nullableText(humanDescription), now.UnixMicro(), now.UnixMicro()); err != nil {
 			return fmt.Errorf("create human member: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox_cursors(member_id, updated_at_us)
-VALUES(?, ?)`, humanID, now.UnixMicro()); err != nil {
-			return fmt.Errorf("create human inbox cursor: %w", err)
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO channels(
 channel_id, name, is_global, status, created_at_us, updated_at_us
 ) VALUES(?, 'global', 1, 'active', ?, ?)`, channelID, now.UnixMicro(), now.UnixMicro()); err != nil {
@@ -200,10 +196,6 @@ member_id, kind, display_name, description, status, created_at_us, updated_at_us
 member_id, connector_namespace, connector_subject_value
 ) VALUES(?, ?, ?)`, memberID, subject.Namespace, subject.Value); err != nil {
 		return Member{}, false, fmt.Errorf("create agent subject: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox_cursors(member_id, updated_at_us)
-VALUES(?, ?)`, memberID, now.UnixMicro()); err != nil {
-		return Member{}, false, fmt.Errorf("create agent inbox cursor: %w", err)
 	}
 	var globalID string
 	if err := tx.QueryRowContext(ctx, "SELECT channel_id FROM channels WHERE is_global = 1").Scan(&globalID); errors.Is(err, sql.ErrNoRows) {

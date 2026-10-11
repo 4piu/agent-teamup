@@ -3,10 +3,8 @@ package chat
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestCanonicalJSONObjectPreservesExactNumbersAndEquivalentReplay(t *testing.T) {
@@ -48,71 +46,5 @@ func TestCanonicalJSONObjectRejectsMalformedNonObjectAndOversizedEvidence(t *tes
 	}
 	if got, err := canonicalJSONObject(json.RawMessage(" {} \n"), 64, false); err != nil || string(got) != "{}" {
 		t.Fatalf("empty object canonicalization = %s, %v", got, err)
-	}
-}
-
-func TestInputFinishAssertionValidatesOutcomeBoundaryAndPriorityProof(t *testing.T) {
-	reason := &Reason{Code: "native_busy", Summary: "Native input was not applied"}
-	valid := []FinishDeliveryInputRequest{
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue"},
-		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: reason},
-		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason},
-		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "unknown", Reason: reason},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "steered", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "interrupted_and_accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason, PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "unknown", Reason: reason, PriorityResult: &PriorityResult{Action: "steer", Outcome: "unknown"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "none", Outcome: "not_attempted"}},
-	}
-	for _, request := range valid {
-		if _, err := prepareInputFinish(request); err != nil {
-			t.Errorf("valid receipt %#v: %v", request, err)
-		}
-	}
-	invalid := []FinishDeliveryInputRequest{
-		{Outcome: "succeeded", Boundary: "accepted"},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "no_input_effect"},
-		{ExpectedRevision: 1, Outcome: "failed", Boundary: "accepted", Reason: reason},
-		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect"},
-		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "no_input_effect", Reason: reason},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "steered"},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "interrupted_and_accepted", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "unknown"}},
-		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "none", Outcome: "applied"}},
-		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: &Reason{Code: "invalid code", Summary: "Bad code"}},
-		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: &Reason{Code: "native_failed", Summary: strings.Repeat("x", 513)}},
-	}
-	empty, oversized := "", strings.Repeat("x", 513)
-	invalid = append(invalid,
-		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &empty},
-		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &oversized})
-	for _, request := range invalid {
-		if _, err := prepareInputFinish(request); !errors.Is(err, ErrInvalidRequest) {
-			t.Errorf("invalid receipt %#v: %v", request, err)
-		}
-	}
-}
-
-func TestInputFinishAssertionCanonicalizesRetryTimeWithoutMutatingCaller(t *testing.T) {
-	local := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("offset", 3600))
-	utc := local.UTC()
-	reason := &Reason{Code: "native_busy", Summary: "Try again", RetryAt: &local}
-	first := FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason}
-	second := first
-	second.Reason = &Reason{Code: reason.Code, Summary: reason.Summary, RetryAt: &utc}
-	a, err := prepareInputFinish(first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := prepareInputFinish(second)
-	if err != nil || !bytes.Equal(a, b) {
-		t.Fatalf("equivalent retry assertion differs: %s, %s, %v", a, b, err)
-	}
-	if first.Reason != reason || reason.RetryAt != &local || reason.RetryAt.Location() != local.Location() {
-		t.Fatal("canonicalization mutated caller receipt")
 	}
 }

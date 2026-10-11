@@ -35,7 +35,7 @@ func TestDismissalCutoffIsAtomic(t *testing.T) {
 		t.Run(step, func(t *testing.T) {
 			room := newRoomFixture(t)
 			agent, _ := attachManagedForDismissal(t, room, "atomic-"+step)
-			pendingID := insertDeliveryFixture(t, room, agent, "pending")
+			unread := simplifiedSend(t, room, agent.Member.ID, "atomic-unread-"+step, "normal", "")
 			injected := fmt.Errorf("injected fault after %s", step)
 			room.repo.cutoffFault = func(at string) error {
 				if at == step {
@@ -51,8 +51,8 @@ func TestDismissalCutoffIsAtomic(t *testing.T) {
 			assertCountArgs(t, db, "SELECT count(*) FROM agent_members WHERE member_id = ? AND retired_at_us IS NULL AND current_session_id = ?", 1, agent.Member.ID, agent.Issued.Session.ID)
 			assertCountArgs(t, db, "SELECT count(*) FROM logical_sessions WHERE session_id = ? AND status = 'active'", 1, agent.Issued.Session.ID)
 			assertCountArgs(t, db, "SELECT count(*) FROM channel_cohort_members WHERE member_id = ?", 1, agent.Member.ID)
-			assertString(t, db, "SELECT state FROM deliveries WHERE delivery_id = ?", "pending", pendingID)
-			for _, table := range []string{"member_dismissals", "member_control_requests", "control_outbox", "dismissal_affected_deliveries"} {
+			assertString(t, db, "SELECT state FROM mailbox_entries WHERE message_id = ?", EntryUnread, unread.Message.ID)
+			for _, table := range []string{"member_dismissals", "member_control_requests", "control_outbox", "mailbox_notices"} {
 				assertCount(t, db, "SELECT count(*) FROM "+table, 0)
 			}
 			if _, err := room.sessions.Authenticate(agent.Issued.Handle); err != nil {
@@ -120,7 +120,7 @@ AND member_epoch_captured = 1 AND kind = 'remove' AND options_json = '{"delete_n
 	record, err := room.repo.GetDismissal(room.ctx, managed.Member.ID)
 	if err != nil || record.Cleanup != CleanupPending || len(record.Controls) != 1 || record.Controls[0].BindingID != owner.BindingID ||
 		record.Kind != "dismiss" || record.DeleteNativeSession == nil || !*record.DeleteNativeSession ||
-		record.DeliveryDisposition != "p1_cancel_or_unknown" || record.NoticeDisposition != "pending" {
+		record.DeliveryDisposition != "entries_closed" || record.NoticeDisposition != "created" {
 		t.Fatalf("dismissal record = %#v, %v", record, err)
 	}
 

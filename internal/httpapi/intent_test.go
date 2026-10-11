@@ -185,18 +185,17 @@ func drainGate(t *testing.T, gate *activity.Gate) {
 	}
 }
 
-// The five drain-finalizing route classes are never a use: with no header or
-// a use header they move no last use, and a drained gate never refuses them.
+// The drain-finalizing route classes are never a use: with no header or a
+// use header they move no last use, and a drained gate never refuses them.
 // Ordinary authentication and validation still apply, and malformed headers
 // are still rejected.
 func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
 	for _, header := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
-		f := newDeliveryAPIFixture(t)
+		f := newMailboxAPIFixture(t)
 		gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 		gate.SetReady()
 		f.api.server.gate = gate
-		admitDeliveryMessage(t, f, "finalize")
-		input := startBacklog(t, f, "finalize-input")
+		sent := admitMailboxMessage(t, f, "finalize")
 		before := gate.Snapshot().LastUse
 		evidence := time.Now().UTC().Format(time.RFC3339Nano)
 		status := `{"status":"busy","reason":null,"observed_at":"` + evidence + `","native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
@@ -219,18 +218,19 @@ func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
 		if started.Code != http.StatusServiceUnavailable || errorCode(t, started) != "not_admitted_draining" {
 			t.Fatalf("ordinary use during drain: %d %s", started.Code, started.Body)
 		}
-		malformed := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle,
-			map[string]string{activity.IntentHeader: "Use"})
+		ackPath := "/v1/members/" + f.agentMember + "/inbox:acknowledge"
+		ack := `{"ids":["` + sent.Message.ID + `"]}`
+		malformed := f.api.request(http.MethodPost, ackPath, ack, f.agentHandle, map[string]string{activity.IntentHeader: "Use"})
 		if malformed.Code != http.StatusBadRequest {
-			t.Fatalf("malformed header on finish: %d", malformed.Code)
+			t.Fatalf("malformed header on acknowledge: %d", malformed.Code)
 		}
-		// The real finish commits during repository drain.
-		finished := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle, header)
-		if finished.Code != http.StatusOK {
-			t.Fatalf("header=%v: finish during drain: %d %s", header, finished.Code, finished.Body)
+		// The acknowledgment commits during repository drain (M1 wire §10).
+		acknowledged := f.api.request(http.MethodPost, ackPath, ack, f.agentHandle, header)
+		if acknowledged.Code != http.StatusOK || !strings.Contains(acknowledged.Body.String(), `"state":"acknowledged"`) {
+			t.Fatalf("header=%v: acknowledge during drain: %d %s", header, acknowledged.Code, acknowledged.Body)
 		}
-		if state := queryString(t, f.api.store, "SELECT state FROM delivery_inputs WHERE input_id = ?", input.ID); state != "finished" {
-			t.Fatalf("finish did not commit: state=%s", state)
+		if state := queryString(t, f.api.store, "SELECT state FROM mailbox_entries WHERE message_id = ?", sent.Message.ID); state != "acknowledged" {
+			t.Fatalf("acknowledge did not commit: state=%s", state)
 		}
 		closed := f.api.request(http.MethodDelete, "/v1/session", "", f.agentHandle, header)
 		if closed.Code == http.StatusServiceUnavailable && errorCode(t, closed) == "not_admitted_draining" {

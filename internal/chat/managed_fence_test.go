@@ -30,27 +30,22 @@ VALUES(?, ?, 1, 'instance-a', 'active', ?, ?, ?)`, []any{sessionID, serviceID, n
 		ServiceID: serviceID, PluginID: managedServicePluginID, EnablementRevision: 1}
 }
 
-func TestManagedFenceCancelsPendingAndKeepsExecuting(t *testing.T) {
+func TestManagedFenceLeavesEntriesUnreadAndAttributesEvent(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)
-	fixture := newPendingDeliveryFixture(t, room, "managed-fence", nil)
-	agent := fixture.agent
-	second := sendPendingToAttachedAgent(t, room, agent, "managed-second")
-	input := simplifiedStart(t, room, agent, "managed-start", "live", fixture.delivery.ID)
+	agent := mustAttachAgent(t, room, "managed-fence")
+	sent := simplifiedSend(t, room, agent.Member.ID, "managed-before-pause", "normal", "")
 	result, err := room.repo.ManagedFence(room.ctx, actor, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-1"})
-	if err != nil || result.Fence.State != "fenced" || result.Fence.Revision != 1 || result.CancelledDeliveries != 1 {
+	if err != nil || result.Fence.State != "fenced" || result.Fence.Revision != 1 {
 		t.Fatalf("fence = %#v, %v", result, err)
 	}
-	if pending, err := room.repo.GetDelivery(room.ctx, second.ID); err != nil || pending.State != DeliveryCancelled || pending.TerminalCode != "worker_paused" {
-		t.Fatalf("cancelled pending = %#v, %v", pending, err)
+	// Pause gates wake-ups only; it cancels nothing (P-6).
+	if state := entryState(t, room, sent.Message.ID, agent.Member.ID); state != EntryUnread {
+		t.Fatalf("entry after pause = %s", state)
 	}
-	if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(agent.Issued.Session), StartDeliveryInputRequest{IdempotencyKey: "cancelled", Kind: "live", DeliveryID: second.ID, ExpectedRevision: 1}); !errors.Is(err, ErrManagedDeliveryFenced) {
-		t.Fatalf("cancelled start = %v", err)
-	}
-	finished, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(agent.Issued.Session), input.ID,
-		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"})
-	if err != nil || finished.Input.Receipt.Outcome != "succeeded" {
-		t.Fatalf("executing finish = %#v, %v", finished, err)
+	paused := simplifiedSend(t, room, agent.Member.ID, "managed-during-pause", "normal", "")
+	if state := entryState(t, room, paused.Message.ID, agent.Member.ID); state != EntryUnread {
+		t.Fatalf("entry admitted during pause = %s", state)
 	}
 	if got, err := room.repo.ManagedFenceStatus(room.ctx, actor, agent.Member.ID); err != nil || got.State != "fenced" || got.Revision != 1 {
 		t.Fatalf("status = %#v, %v", got, err)
@@ -59,34 +54,28 @@ func TestManagedFenceCancelsPendingAndKeepsExecuting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawFence, sawCancellation bool
+	var sawFence bool
 	for _, event := range events.Events {
-		if event.EventType != "member.delivery_fence.updated" &&
-			!(event.EventType == "delivery.cancelled" && event.ResourceID == second.ID) {
+		if event.EventType != "member.delivery_fence.updated" {
 			continue
 		}
 		if event.ActorRole != "service" || event.ActorServiceID != actor.ServiceID ||
 			event.ActorMemberID != "" || event.RepresentedMemberID != "" {
 			t.Fatalf("manager event attribution = %#v", event)
 		}
-		if event.EventType == "member.delivery_fence.updated" {
-			sawFence = true
-		} else {
-			sawCancellation = true
-		}
+		sawFence = true
 	}
-	if !sawFence || !sawCancellation {
-		t.Fatalf("missing attributed fence/cancellation events: %#v", events.Events)
+	if !sawFence {
+		t.Fatalf("missing attributed fence event: %#v", events.Events)
 	}
 }
-
-func TestManagedFenceGuardsAdmissionRedeliveryAndStaleCycles(t *testing.T) {
+func TestManagedFenceAdmitsMessagesAndGuardsStaleCycles(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)
-	failed := newFailedDeliveryFixture(t, room, "managed-redelivery")
+	paused := mustAttachAgent(t, room, "managed-paused")
 	other := mustAttachAgent(t, room, "managed-other")
 	mustPublishReadyAgent(t, room, other)
-	memberID := failed.agent.Member.ID
+	memberID := paused.Member.ID
 	pause := ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-1"}
 	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, pause); err != nil {
 		t.Fatal(err)
@@ -97,12 +86,8 @@ func TestManagedFenceGuardsAdmissionRedeliveryAndStaleCycles(t *testing.T) {
 	req := SendMessageRequest{IdempotencyKey: "managed-mixed", ChannelID: room.boot.Global.ID,
 		RecipientIDs: []string{memberID, other.Member.ID}, ContentFormat: "text/plain", ContentText: "work",
 		Priority: "normal"}
-	if result, err := room.repo.SendMessage(room.ctx, room.actor, req); err != nil || len(result.Deliveries) != 2 {
-		t.Fatalf("mixed queued admission = %#v, %v", result, err)
-	}
-	if _, err := room.repo.RedeliverDelivery(room.ctx, room.actor, failed.message.ID,
-		redeliveryRequest(failed, "managed-redeliver")); err != nil {
-		t.Fatalf("redelivery = %v", err)
+	if result, err := room.repo.SendMessage(room.ctx, room.actor, req); err != nil || len(result.Message.ReadState) != 2 {
+		t.Fatalf("mixed admission while paused = %#v, %v", result, err)
 	}
 	release := ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-1"}
 	if result, err := room.repo.ManagedRelease(room.ctx, actor, memberID, release); err != nil || result.Fence.State != "released" || result.Fence.Revision != 2 {
@@ -125,7 +110,6 @@ func TestManagedFenceGuardsAdmissionRedeliveryAndStaleCycles(t *testing.T) {
 		t.Fatalf("overlap pause = %v", err)
 	}
 }
-
 func TestManagedRecoverFenceInvalidatesDelayedRelease(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)
@@ -166,7 +150,7 @@ func TestManagedRecoverFenceInvalidatesDelayedRelease(t *testing.T) {
 	}
 }
 
-func TestManagedRecoverFenceAfterReleaseRetainsPending(t *testing.T) {
+func TestManagedRecoverFenceAfterReleaseKeepsEntriesUnread(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)
 	agent := mustAttachAgent(t, room, "managed-recovery-after-release")
@@ -178,25 +162,19 @@ func TestManagedRecoverFenceAfterReleaseRetainsPending(t *testing.T) {
 	if _, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-original"}); err != nil {
 		t.Fatal(err)
 	}
-	executing := sendPendingToAttachedAgent(t, room, agent, "managed-recovery-executing")
-	simplifiedStart(t, room, agent, "managed-recovery-start", "live", executing.ID)
-	pending := sendPendingToAttachedAgent(t, room, agent, "managed-recovery-pending")
+	sent := simplifiedSend(t, room, memberID, "managed-recovery-unread", "normal", "")
 	recovery := ManagedFenceRecoveryRequest{ExpectedRevision: 1, OperationToken: "pause-original", RecoveryToken: "pause-recovery"}
 	got, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery)
-	if err != nil || got.Fence.State != "fenced" || got.Fence.Revision != 3 || got.Fence.OperationToken != recovery.RecoveryToken || got.CancelledDeliveries != 0 {
+	if err != nil || got.Fence.State != "fenced" || got.Fence.Revision != 3 || got.Fence.OperationToken != recovery.RecoveryToken {
 		t.Fatalf("recover released fence = %#v, %v", got, err)
 	}
-	if cancelled, err := room.repo.GetDelivery(room.ctx, pending.ID); err != nil || cancelled.State != DeliveryPending {
-		t.Fatalf("pending after recovery = %#v, %v", cancelled, err)
+	if state := entryState(t, room, sent.Message.ID, memberID); state != EntryUnread {
+		t.Fatalf("entry after recovery = %s", state)
 	}
-	if stillExecuting, err := room.repo.GetDelivery(room.ctx, executing.ID); err != nil || stillExecuting.State != DeliveryExecuting {
-		t.Fatalf("executing after recovery = %#v, %v", stillExecuting, err)
-	}
-	if replay, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery); err != nil || !replay.Replayed || replay.CancelledDeliveries != 0 {
+	if replay, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery); err != nil || !replay.Replayed {
 		t.Fatalf("recovery replay = %#v, %v", replay, err)
 	}
 }
-
 func TestManagedReleaseAndRecoverCommitOrder(t *testing.T) {
 	for iteration := 0; iteration < 20; iteration++ {
 		room := newRoomFixture(t)
@@ -276,49 +254,6 @@ WHERE session_id = ?`, room.clock.Now().UnixMicro(), actor.SessionID); err != ni
 	if released, err := room.repo.ManagedRelease(room.ctx, newActor, agent.Member.ID,
 		ManagedFenceRequest{ExpectedRevision: 1, OperationToken: pause.OperationToken}); err != nil || released.Fence.State != "released" {
 		t.Fatalf("replacement service release = %#v, %v", released, err)
-	}
-}
-
-func TestManagedFenceAndStartCommitOrder(t *testing.T) {
-	for iteration := 0; iteration < 12; iteration++ {
-		room := newRoomFixture(t)
-		actor := installManagedServiceFixture(t, room)
-		fixture := newPendingDeliveryFixture(t, room, "managed-race", nil)
-		start := make(chan error, 1)
-		pause := make(chan error, 1)
-		gate := make(chan struct{})
-		go func() {
-			<-gate
-			_, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), StartDeliveryInputRequest{IdempotencyKey: "managed-start-race", Kind: "live", DeliveryID: fixture.delivery.ID, ExpectedRevision: 1})
-			start <- err
-		}()
-		go func() {
-			<-gate
-			_, err := room.repo.ManagedFence(room.ctx, actor, fixture.agent.Member.ID,
-				ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-race"})
-			pause <- err
-		}()
-		close(gate)
-		startErr, pauseErr := <-start, <-pause
-		if pauseErr != nil {
-			t.Fatal(pauseErr)
-		}
-		delivery, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch delivery.State {
-		case DeliveryExecuting:
-			if startErr != nil {
-				t.Fatalf("executing without start success: %v", startErr)
-			}
-		case DeliveryCancelled:
-			if !errors.Is(startErr, ErrManagedDeliveryFenced) {
-				t.Fatalf("cancelled but start result = %v", startErr)
-			}
-		default:
-			t.Fatalf("unexpected final delivery state %s", delivery.State)
-		}
 	}
 }
 

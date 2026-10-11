@@ -29,7 +29,6 @@ type Repository struct {
 	clock                      Clock
 	rateClock                  Clock
 	entropy                    io.Reader
-	limits                     Limits
 	live                       *liveHub
 	mu                         sync.Mutex
 	writeNow                   time.Time
@@ -40,9 +39,7 @@ type Repository struct {
 	rates                      *commandRateLimiter
 	drainRequested             atomic.Bool
 	draining                   bool
-	executionChanged           chan struct{}
 	deletingChannels           map[string]struct{}
-	sendWaitTimeout            time.Duration
 	messageReadAfterEnvelope   func()
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
 	cutoffFault func(step string) error
@@ -50,8 +47,7 @@ type Repository struct {
 	gate        *activity.Gate
 }
 
-func (r *Repository) ProjectID() string              { return r.store.ProjectID() }
-func (r *Repository) SendWaitTimeout() time.Duration { return r.sendWaitTimeout }
+func (r *Repository) ProjectID() string { return r.store.ProjectID() }
 
 // Settings returns a copy of the validated, currently inert project policy.
 func (r *Repository) Settings() settings.Settings { return r.settings }
@@ -79,22 +75,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if config.Entropy == nil {
 		config.Entropy = rand.Reader
 	}
-	if config.SendWaitTimeout == 0 {
-		config.SendWaitTimeout = 20 * time.Second
-	}
-	if config.SendWaitTimeout < 0 {
-		return nil, errors.New("send wait timeout must be positive")
-	}
-	config.Limits = normalizeLimits(config.Limits)
 	config.RateLimits = normalizeRateLimits(config.RateLimits)
-	if config.Limits.MaxPendingDeliveriesPerRecipient < 1 || config.Limits.MaxPendingDeliveriesPerProject < 1 ||
-		config.Limits.MaxExecutingDeliveriesPerRecipient < 1 || config.Limits.MaxExecutingDeliveriesPerProject < 1 ||
-		config.Limits.MaxDeliveriesPerChain < 1 {
-		return nil, errors.New("chat resource limits must be positive")
-	}
-	if config.Limits.MaxDeliveriesPerChain > maxConfigurableDeliveriesPerChain {
-		return nil, fmt.Errorf("maximum deliveries per chain cannot exceed %d", maxConfigurableDeliveriesPerChain)
-	}
 	if !validRateLimits(config.RateLimits) {
 		return nil, errors.New("chat rate limits must be positive")
 	}
@@ -104,12 +85,10 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	}
 	repository := &Repository{
 		store: store, sessions: sessions, clock: config.Clock, rateClock: config.RateClock,
-		entropy: config.Entropy, limits: config.Limits,
-		live: live, pendingTerminals: make(map[string]session.Session),
+		entropy: config.Entropy,
+		live:    live, pendingTerminals: make(map[string]session.Session),
 		rates:            newCommandRateLimiter(config.RateLimits),
-		executionChanged: make(chan struct{}, 1),
 		deletingChannels: make(map[string]struct{}),
-		sendWaitTimeout:  config.SendWaitTimeout,
 		settings:         selected,
 		gate:             config.Gate,
 	}
@@ -155,25 +134,6 @@ func validRateLimits(limits RateLimits) bool {
 		limits.CreateProjectBurst > 0 && limits.CreateProjectPerMinute > 0 &&
 		limits.CommandAgentBurst > 0 && limits.CommandAgentPerMinute > 0 &&
 		limits.CommandProjectBurst > 0 && limits.CommandProjectPerMinute > 0
-}
-
-func normalizeLimits(limits Limits) Limits {
-	if limits.MaxPendingDeliveriesPerRecipient == 0 {
-		limits.MaxPendingDeliveriesPerRecipient = DefaultMaxPendingDeliveriesPerRecipient
-	}
-	if limits.MaxPendingDeliveriesPerProject == 0 {
-		limits.MaxPendingDeliveriesPerProject = DefaultMaxPendingDeliveriesPerProject
-	}
-	if limits.MaxExecutingDeliveriesPerRecipient == 0 {
-		limits.MaxExecutingDeliveriesPerRecipient = DefaultMaxExecutingDeliveriesPerRecipient
-	}
-	if limits.MaxExecutingDeliveriesPerProject == 0 {
-		limits.MaxExecutingDeliveriesPerProject = DefaultMaxExecutingDeliveriesPerProject
-	}
-	if limits.MaxDeliveriesPerChain == 0 {
-		limits.MaxDeliveriesPerChain = DefaultMaxDeliveriesPerChain
-	}
-	return limits
 }
 
 func (r *Repository) now() time.Time {
@@ -234,7 +194,6 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	if r.wroteEvent {
 		r.live.notifyDurable()
 	}
-	r.notifyExecutionChanged()
 	return nil
 }
 
@@ -247,7 +206,6 @@ func (r *Repository) BeginDrain() bool {
 	defer r.mu.Unlock()
 	if !r.draining {
 		r.draining = true
-		r.notifyExecutionChanged()
 	}
 	return first
 }
@@ -271,46 +229,6 @@ func (r *Repository) reserveHold(ctx context.Context) (done func(), err error) {
 
 func (r *Repository) IsDraining() bool {
 	return r.drainRequested.Load()
-}
-
-func (r *Repository) notifyExecutionChanged() {
-	select {
-	case r.executionChanged <- struct{}{}:
-	default:
-	}
-}
-
-// ExecutingDeliveryCount is the durable authority used by the runtime drain.
-// Once BeginDrain succeeds the count is monotonic because new starts are gated.
-func (r *Repository) ExecutingDeliveryCount(ctx context.Context) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var count int
-	if err := r.store.DB().QueryRowContext(ctx,
-		"SELECT count(*) FROM deliveries WHERE state = 'executing'",
-	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count executing deliveries: %w", err)
-	}
-	return count, nil
-}
-
-// WaitForNoExecuting waits on a coalesced hint and re-queries durable state on
-// every wake. Context expiry leaves final transition policy to ShutdownSessions.
-func (r *Repository) WaitForNoExecuting(ctx context.Context) error {
-	for {
-		count, err := r.ExecutingDeliveryCount(ctx)
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-r.executionChanged:
-		}
-	}
 }
 
 func (r *Repository) appendEvent(
@@ -463,13 +381,6 @@ FROM logical_sessions WHERE status = 'active' ORDER BY session_id`)
 		}
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("close stale session rows: %w", err)
-		}
-		_, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_restart", Actor{},
-			`SELECT d.delivery_id, d.revision FROM deliveries d
-JOIN logical_sessions s ON s.session_id = d.executing_session_id
-WHERE d.state = 'executing' AND s.status = 'active' ORDER BY d.delivery_id`)
-		if err != nil {
-			return err
 		}
 		for _, item := range stale {
 			if item.role == "agent" && item.memberID.Valid {

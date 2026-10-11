@@ -116,7 +116,7 @@ func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 	for _, path := range []string{
 		"/v1/project", "/v1/members", "/v1/members/" + humanID,
 		"/v1/channels", "/v1/channels/" + globalID, "/v1/channels/" + globalID + "/cohort",
-		"/v1/channels/" + globalID + "/instructions", "/v1/messages", "/v1/deliveries",
+		"/v1/channels/" + globalID + "/instructions", "/v1/messages",
 	} {
 		response := fixture.request(http.MethodGet, path, "", handle, nil)
 		if response.Code != http.StatusOK && !(response.Code == http.StatusNotFound && path == "/v1/channels/"+globalID+"/instructions") {
@@ -126,7 +126,8 @@ func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/messages", `{}`},
 		{http.MethodGet, "/v1/members/" + humanID + "/inbox", ""},
-		{http.MethodGet, "/v1/members/" + humanID + "/inbox-cursor", ""},
+		{http.MethodGet, "/v1/members/" + humanID + "/inbox/summary", ""},
+		{http.MethodPost, "/v1/members/" + humanID + "/inbox:acknowledge", `{"ids":["msg_00000000000000000000000000"]}`},
 		{http.MethodGet, "/v1/plugins", ""},
 		{http.MethodGet, "/v1/services", ""},
 	} {

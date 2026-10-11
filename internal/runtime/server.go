@@ -35,7 +35,6 @@ const (
 	holdReadTimeout = 5 * time.Second
 	// maxIdleCheckInterval bounds how late an idle check can run.
 	maxIdleCheckInterval       = time.Second
-	DefaultEffectDrain         = 3 * time.Second
 	DefaultChildShutdownBudget = 4 * time.Second
 	defaultStreamDrainWait     = 250 * time.Millisecond
 )
@@ -95,7 +94,6 @@ type childServer struct {
 	agentBootstrap       httpapi.AgentBootstrapPolicy
 	store                *storage.Store
 	reapInterval         time.Duration
-	effectDrain          time.Duration
 	shutdownBudget       time.Duration
 	serviceSessionConfig session.Config
 	drainOnce            sync.Once
@@ -129,11 +127,9 @@ func RunServerChild() error {
 		manualAtStart:  os.Getenv(childManualEnvironment) == "1",
 		state:          "starting",
 		stop:           make(chan stopRequest, 1),
-		effectDrain:    DefaultEffectDrain,
 		shutdownBudget: DefaultChildShutdownBudget,
 	}
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		server.effectDrain = testDurationEnvironment("TEAMUP_TEST_EFFECT_DRAIN", server.effectDrain)
 		server.shutdownBudget = testDurationEnvironment("TEAMUP_TEST_SHUTDOWN_BUDGET", server.shutdownBudget)
 	}
 	server.serviceSessionConfig, err = testServiceSessionConfig()
@@ -392,20 +388,9 @@ func (server *childServer) completeDomainDrain() error {
 		_ = server.api.WaitStreams(streamContext)
 		cancel()
 	}
-	effectDeadline := time.Now().Add(server.effectDrain)
-	if effectDeadline.After(totalDeadline) {
-		effectDeadline = totalDeadline
-	}
-	effectContext, cancelEffect := context.WithDeadline(context.Background(), effectDeadline)
-	waitErr := server.repository.WaitForNoExecuting(effectContext)
-	cancelEffect()
-	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
-		waitErr = nil
-	}
 	finalContext, cancelFinal := context.WithDeadline(context.Background(), totalDeadline)
-	shutdownErr := server.shutdownDomain(finalContext)
-	cancelFinal()
-	return errors.Join(waitErr, shutdownErr)
+	defer cancelFinal()
+	return server.shutdownDomain(finalContext)
 }
 
 func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
@@ -450,9 +435,8 @@ func (server *childServer) initializeDomain() error {
 		return fmt.Errorf("create logical-session manager: %w", err)
 	}
 	repository, err := chat.New(context.Background(), store, manager, chat.Config{
-		SendWaitTimeout: time.Duration(config.SendWaitTimeoutMS) * time.Millisecond,
-		Settings:        config.Settings,
-		Gate:            server.gate,
+		Settings: config.Settings,
+		Gate:     server.gate,
 	})
 	if err != nil {
 		_ = store.Close()

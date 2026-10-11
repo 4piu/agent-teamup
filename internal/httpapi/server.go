@@ -248,18 +248,12 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
 	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
 	mux.HandleFunc("GET /v1/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
-	mux.HandleFunc("POST /v1/members/{member_id}/queue:clear", server.authenticatedNoQuery(server.clearQueue))
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
-	mux.HandleFunc("POST /v1/messages/{message_id}/deliveries", server.authenticatedNoQuery(server.redeliverMessage))
-	mux.HandleFunc("GET /v1/deliveries", server.roomReadAuthenticated(server.listDeliveries))
-	mux.HandleFunc("GET /v1/deliveries/{delivery_id}", server.roomReadAuthenticatedNoQuery(server.getDelivery))
-	mux.HandleFunc("POST /v1/session/delivery-inputs:start", server.authenticatedNoQuery(server.startDeliveryInput))
-	mux.HandleFunc("GET /v1/delivery-inputs/{input_id}/messages", server.authenticated(server.listDeliveryInputMessages))
-	mux.HandleFunc("POST /v1/delivery-inputs/{input_action}", server.deliveryInputActionRoute)
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
-	mux.HandleFunc("GET /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.getInboxCursor))
-	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
+	mux.HandleFunc("GET /v1/members/{member_id}/inbox/summary", server.authenticatedNoQuery(server.getInboxSummary))
+	mux.HandleFunc("POST /v1/members/{member_id}/inbox:acknowledge", server.authenticatedFinishNoQuery(server.acknowledgeInbox))
+	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/room/settings", server.authenticatedNoQuery(server.getRoomSettings))
 	mux.HandleFunc("PATCH /v1/room/settings", server.authenticatedNoQuery(server.patchRoomSettings))
@@ -348,7 +342,7 @@ func (server *Server) intent(next http.Handler) http.Handler {
 
 // drainFinalizingRoute reports the routes that settle or maintain existing
 // work, which the repository still serves during drain: heartbeats, status
-// reports, session close, delivery-input finish and command result reports.
+// reports, session close, mailbox acknowledgments and command result reports.
 // They are never a use, whatever the header says, so the gate never refuses
 // them and they never keep the server up.
 func drainFinalizingRoute(request *http.Request) bool {
@@ -356,7 +350,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 	switch request.Method {
 	case http.MethodPost:
 		return path == "/v1/session:heartbeat" ||
-			(strings.HasPrefix(path, "/v1/delivery-inputs/") && strings.HasSuffix(path, ":finish")) ||
+			(strings.HasPrefix(path, "/v1/members/") && strings.HasSuffix(path, "/inbox:acknowledge")) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
 		return path == "/v1/session/agent-status"
@@ -425,33 +419,7 @@ func (server *Server) channelAction(writer http.ResponseWriter, request *http.Re
 	}
 }
 
-func (server *Server) deliveryInputAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
-	value := request.PathValue("input_action")
-	index := strings.LastIndexByte(value, ':')
-	if index <= 0 {
-		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
-		return
-	}
-	request.SetPathValue("input_id", value[:index])
-	switch value[index+1:] {
-	case "finish":
-		server.finishDeliveryInput(writer, request, snapshot, actor)
-	default:
-		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
-	}
-}
-
 type authenticatedHandler func(http.ResponseWriter, *http.Request, session.Session, chat.Actor)
-
-func (server *Server) deliveryInputActionRoute(writer http.ResponseWriter, request *http.Request) {
-	value := request.PathValue("input_action")
-	index := strings.LastIndexByte(value, ':')
-	if index > 0 && value[index+1:] == "finish" && identity.Validate(value[:index], "inp") == nil {
-		server.authenticatedFinishNoQuery(server.deliveryInputAction)(writer, request)
-		return
-	}
-	server.authenticatedNoQuery(server.deliveryInputAction)(writer, request)
-}
 
 func (server *Server) memberActionRoute(writer http.ResponseWriter, request *http.Request) {
 	_, action, _ := strings.Cut(request.PathValue("member_action"), ":")

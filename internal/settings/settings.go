@@ -6,16 +6,15 @@ package settings
 import "fmt"
 
 type Settings struct {
-	WatchInlineObservationMS    int64 `json:"watch_inline_observation_ms"`
-	WatchDecisionDeadlineMS     int64 `json:"watch_decision_deadline_ms"`
-	JobsRunningPerOwner         int64 `json:"jobs_running_per_owner"`
-	JobsRunningPerRoom          int64 `json:"jobs_running_per_room"`
-	NoticeBudgetPerOwner        int64 `json:"notice_budget_per_owner"`
-	JobRetentionHours           int64 `json:"job_retention_hours"`
-	RecoveryBackoffMinMS        int64 `json:"recovery_backoff_min_ms"`
-	RecoveryBackoffMaxMS        int64 `json:"recovery_backoff_max_ms"`
-	SteerPromotionObservationMS int64 `json:"steer_promotion_observation_ms"`
-	OperationQueueCapacity      int64 `json:"operation_queue_capacity"`
+	WatchInlineObservationMS int64 `json:"watch_inline_observation_ms"`
+	WatchDecisionDeadlineMS  int64 `json:"watch_decision_deadline_ms"`
+	JobsRunningPerOwner      int64 `json:"jobs_running_per_owner"`
+	JobsRunningPerRoom       int64 `json:"jobs_running_per_room"`
+	NoticeBudgetPerOwner     int64 `json:"notice_budget_per_owner"`
+	JobRetentionHours        int64 `json:"job_retention_hours"`
+	RecoveryBackoffMinMS     int64 `json:"recovery_backoff_min_ms"`
+	RecoveryBackoffMaxMS     int64 `json:"recovery_backoff_max_ms"`
+	OperationQueueCapacity   int64 `json:"operation_queue_capacity"`
 	// IdleTimeoutMS is how long a server with no use stays up. The server
 	// reads it when it starts.
 	IdleTimeoutMS int64 `json:"idle_timeout_ms"`
@@ -28,6 +27,9 @@ type Settings struct {
 	// MaxToolResultBytes bounds every model-facing result; reads page by it
 	// and a new message must fit one result as encoded.
 	MaxToolResultBytes int64 `json:"max_tool_result_bytes"`
+	// ExcerptBytes is the length of a message excerpt: in history by
+	// default, and in a notice about a message that was not delivered.
+	ExcerptBytes int64 `json:"excerpt_bytes"`
 }
 
 // ToolResultReserveBytes is the room a result keeps beside one maximal
@@ -40,9 +42,9 @@ func Defaults() Settings {
 		JobsRunningPerOwner: 100, JobsRunningPerRoom: 1000,
 		NoticeBudgetPerOwner: 200, JobRetentionHours: 720,
 		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000,
-		SteerPromotionObservationMS: 600000, OperationQueueCapacity: 8,
-		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000,
-		MaxMessageBytes: 16384, MaxToolResultBytes: 65536,
+		OperationQueueCapacity: 8,
+		IdleTimeoutMS:          600000, DormantProbeIntervalMS: 2000,
+		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 512,
 	}
 }
 
@@ -69,12 +71,12 @@ func (s Settings) Validate() error {
 		{"job_retention_hours", s.JobRetentionHours, 1, 87600},
 		{"recovery_backoff_min_ms", s.RecoveryBackoffMinMS, 100, 3600000},
 		{"recovery_backoff_max_ms", s.RecoveryBackoffMaxMS, 100, 3600000},
-		{"steer_promotion_observation_ms", s.SteerPromotionObservationMS, 1000, 86400000},
 		{"operation_queue_capacity", s.OperationQueueCapacity, 1, 1000},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 		{"max_message_bytes", s.MaxMessageBytes, 1024, 1 << 20},
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, 16 << 20},
+		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)

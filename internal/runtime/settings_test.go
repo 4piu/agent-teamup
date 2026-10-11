@@ -30,9 +30,9 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		WatchInlineObservationMS: 6000, WatchDecisionDeadlineMS: 40000,
 		JobsRunningPerOwner: 50, JobsRunningPerRoom: 500, NoticeBudgetPerOwner: 100,
 		JobRetentionHours: 800, RecoveryBackoffMinMS: 6000, RecoveryBackoffMaxMS: 400000,
-		SteerPromotionObservationMS: 700000, OperationQueueCapacity: 9,
-		IdleTimeoutMS: 900000, DormantProbeIntervalMS: 3000,
-		MaxMessageBytes: 20000, MaxToolResultBytes: 70000,
+		OperationQueueCapacity: 9,
+		IdleTimeoutMS:          900000, DormantProbeIntervalMS: 3000,
+		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
@@ -56,7 +56,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		t.Fatalf("old config=%+v err=%v", old, err)
 	}
 	// Programmatic callers predating settings may omit the optional pointer.
-	if err := writeConfig(path, projectConfig{FormatVersion: 1, SendWaitTimeoutMS: 20000}); err != nil {
+	if err := writeConfig(path, projectConfig{FormatVersion: 1}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := readConfig(path)
@@ -177,7 +177,7 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = writeConfig(path, projectConfig{FormatVersion: 1, SendWaitTimeoutMS: 20000, Settings: &explicit})
+	err = writeConfig(path, projectConfig{FormatVersion: 1, Settings: &explicit})
 	if err == nil || !strings.Contains(err.Error(), "operation_queue_capacity") {
 		t.Fatalf("invalid settings written: %v", err)
 	}

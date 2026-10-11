@@ -78,11 +78,8 @@ func (r *Repository) DeleteChannel(
 
 	waitCtx, cancel := context.WithTimeout(ctx, channelDeleteWait)
 	defer cancel()
-	if err := r.waitChannelEffects(waitCtx, channelID); err != nil {
-		return channelDeleteWaitError(ctx, err)
-	}
 
-	// No new message or native start can be admitted after the process-local
+	// No new message can be admitted after the process-local
 	// fence, so these IDs and the accepted watermark remain stable until commit.
 	messageIDs, lastSequence, err := r.channelDeleteMessageSet(ctx, channelID)
 	if err != nil {
@@ -121,14 +118,10 @@ func (r *Repository) DeleteChannel(
 		if channel.Revision != expectedRevision {
 			return ErrStaleRevision
 		}
-		var executing int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d
-JOIN messages m ON m.message_id = d.message_id
-WHERE m.channel_id = ? AND d.state = 'executing'`, channelID).Scan(&executing); err != nil {
-			return fmt.Errorf("recheck channel executions: %w", err)
-		}
-		if executing != 0 {
-			return ErrChannelBusy
+		// Closing, each sender's notice and the purge commit together, so a
+		// crash leaves all of them or none (P-8).
+		if _, err := r.closeEntriesTx(ctx, tx, actor, ClosedChannelDeleted, "e.channel_id = ?", channelID); err != nil {
+			return err
 		}
 		if err := r.deleteChannelRowsTx(ctx, tx, channelID); err != nil {
 			return err
@@ -160,31 +153,6 @@ func channelDeleteWaitError(ctx context.Context, err error) error {
 	return err
 }
 
-func (r *Repository) waitChannelEffects(ctx context.Context, channelID string) error {
-	poll := time.NewTicker(25 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		r.mu.Lock()
-		var count int
-		err := r.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM deliveries d
-JOIN messages m ON m.message_id = d.message_id
-WHERE m.channel_id = ? AND d.state = 'executing'`, channelID).Scan(&count)
-		r.mu.Unlock()
-		if err != nil {
-			return fmt.Errorf("count channel executions: %w", err)
-		}
-		if count == 0 {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-r.executionChanged:
-		case <-poll.C:
-		}
-	}
-}
-
 func (r *Repository) channelDeleteMessageSet(ctx context.Context, channelID string) ([]string, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -207,57 +175,44 @@ func (r *Repository) channelDeleteMessageSet(ctx context.Context, channelID stri
 }
 
 func (r *Repository) deleteChannelRowsTx(ctx context.Context, tx *sql.Tx, channelID string) error {
-	if err := r.purgeChannelInputsTx(ctx, tx, channelID); err != nil {
-		return err
-	}
 	// Temporary target tables are transactional and removed before commit. They
 	// keep the deletion set stable while FK-safe child-first statements run.
-	statements := []string{
-		`CREATE TEMP TABLE channel_delete_messages(id TEXT PRIMARY KEY) WITHOUT ROWID`,
-		`CREATE TEMP TABLE channel_delete_deliveries(id TEXT PRIMARY KEY) WITHOUT ROWID`,
-		`CREATE TEMP TABLE channel_delete_events(sequence INTEGER PRIMARY KEY)`,
-		`INSERT INTO channel_delete_messages SELECT message_id FROM messages WHERE channel_id = ?`,
-		`INSERT INTO channel_delete_deliveries SELECT delivery_id FROM deliveries WHERE message_id IN (SELECT id FROM channel_delete_messages)`,
-		`INSERT INTO channel_delete_events SELECT sequence FROM durable_events
+	now := r.now().UnixMicro()
+	statements := []struct {
+		query string
+		args  []any
+	}{
+		{`CREATE TEMP TABLE channel_delete_messages(id TEXT PRIMARY KEY) WITHOUT ROWID`, nil},
+		{`CREATE TEMP TABLE channel_delete_events(sequence INTEGER PRIMARY KEY)`, nil},
+		{`INSERT INTO channel_delete_messages SELECT message_id FROM messages WHERE channel_id = ?`, []any{channelID}},
+		{`INSERT INTO channel_delete_events SELECT sequence FROM durable_events
 WHERE (affected_entity_type = 'channel' AND affected_entity_id = ?)
-OR (affected_entity_type = 'message' AND affected_entity_id IN (SELECT id FROM channel_delete_messages))
-OR (affected_entity_type = 'delivery' AND affected_entity_id IN (SELECT id FROM channel_delete_deliveries))`,
-		`INSERT INTO consumed_channel_create_keys(project_id, actor_scope, idempotency_key, request_digest_sha256, deleted_at_us)
+OR (affected_entity_type = 'message' AND affected_entity_id IN (SELECT id FROM channel_delete_messages))`, []any{channelID}},
+		{`INSERT INTO consumed_channel_create_keys(project_id, actor_scope, idempotency_key, request_digest_sha256, deleted_at_us)
 SELECT project_id, actor_scope, idempotency_key, request_digest_sha256, ?
-FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_id = ?`,
-		`DELETE FROM idempotency_records WHERE result_channel_id = ?`,
-		`DELETE FROM idempotency_records WHERE result_delivery_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`DELETE FROM idempotency_records WHERE result_message_id IN (SELECT id FROM channel_delete_messages)`,
-		`DELETE FROM bridge_message_idempotency WHERE result_message_id IN (SELECT id FROM channel_delete_messages)`,
-		`DELETE FROM message_bridge_sources WHERE message_id IN (SELECT id FROM channel_delete_messages)`,
-		`DELETE FROM bridge_event_attribution WHERE event_sequence IN (SELECT sequence FROM channel_delete_events)`,
-		`DELETE FROM bridge_activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages) OR target_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`DELETE FROM activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages) OR target_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`DELETE FROM delivery_creation_sequences WHERE delivery_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`UPDATE deliveries SET predecessor_delivery_id = NULL WHERE delivery_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`DELETE FROM deliveries WHERE delivery_id IN (SELECT id FROM channel_delete_deliveries)`,
-		`DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM channel_delete_messages)`,
-		`UPDATE messages SET reply_to_message_id = NULL WHERE reply_to_message_id IN (SELECT id FROM channel_delete_messages)`,
-		`DELETE FROM messages WHERE message_id IN (SELECT id FROM channel_delete_messages)`,
-		`DELETE FROM channel_cohort_members WHERE channel_id = ?`,
-		`DELETE FROM channel_instructions WHERE channel_id = ?`,
-		`DELETE FROM durable_events WHERE sequence IN (SELECT sequence FROM channel_delete_events)`,
-		`DELETE FROM channels WHERE channel_id = ?`,
-		`DROP TABLE channel_delete_events`,
-		`DROP TABLE channel_delete_deliveries`,
-		`DROP TABLE channel_delete_messages`,
+FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_id = ?`, []any{now, channelID}},
+		{`DELETE FROM idempotency_records WHERE result_channel_id = ?`, []any{channelID}},
+		{`DELETE FROM idempotency_records WHERE result_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM bridge_message_idempotency WHERE result_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM message_bridge_sources WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM bridge_event_attribution WHERE event_sequence IN (SELECT sequence FROM channel_delete_events)`, nil},
+		{`DELETE FROM bridge_activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages)`, []any{channelID}},
+		{`DELETE FROM activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages)`, []any{channelID}},
+		// Every entry is closed or acknowledged by now; unread ones were closed
+		// above, and the schema refuses to delete an unread entry.
+		{`DELETE FROM mailbox_entries WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`UPDATE messages SET reply_to_message_id = NULL WHERE reply_to_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM messages WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM channel_cohort_members WHERE channel_id = ?`, []any{channelID}},
+		{`DELETE FROM channel_instructions WHERE channel_id = ?`, []any{channelID}},
+		{`DELETE FROM durable_events WHERE sequence IN (SELECT sequence FROM channel_delete_events)`, nil},
+		{`DELETE FROM channels WHERE channel_id = ?`, []any{channelID}},
+		{`DROP TABLE channel_delete_events`, nil},
+		{`DROP TABLE channel_delete_messages`, nil},
 	}
 	for index, statement := range statements {
-		var args []any
-		switch index {
-		case 3, 5, 7, 21, 22, 24:
-			args = []any{channelID}
-		case 6:
-			args = []any{r.now().UnixMicro(), channelID}
-		case 13, 14:
-			args = []any{channelID}
-		}
-		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
+		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
 			return fmt.Errorf("delete channel step %d: %w", index, err)
 		}
 	}

@@ -22,7 +22,7 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 	snapshot := DurableSnapshot{
 		ProjectID: r.store.ProjectID(),
 		Members:   []Member{}, Channels: []Channel{},
-		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, EnabledServices: []EnabledService{}, InboxCursors: map[string]int64{},
+		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, EnabledServices: []EnabledService{},
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&snapshot.ThroughSequence); err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot watermark: %w", err)
@@ -134,23 +134,6 @@ ORDER BY service_id`)
 		snapshot.EnabledServices = append(snapshot.EnabledServices, service)
 	}
 	if err := closeRows(serviceRows, "snapshot enabled services"); err != nil {
-		return DurableSnapshot{}, err
-	}
-
-	cursorRows, err := tx.QueryContext(ctx, "SELECT member_id, through_sequence FROM inbox_cursors ORDER BY member_id")
-	if err != nil {
-		return DurableSnapshot{}, fmt.Errorf("read snapshot inbox cursors: %w", err)
-	}
-	for cursorRows.Next() {
-		var memberID string
-		var sequence int64
-		if err := cursorRows.Scan(&memberID, &sequence); err != nil {
-			cursorRows.Close()
-			return DurableSnapshot{}, fmt.Errorf("scan snapshot inbox cursor: %w", err)
-		}
-		snapshot.InboxCursors[memberID] = sequence
-	}
-	if err := closeRows(cursorRows, "snapshot inbox cursors"); err != nil {
 		return DurableSnapshot{}, err
 	}
 

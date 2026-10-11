@@ -12,21 +12,18 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
-	configFormatVersion            = 1
-	maxProjectConfigBytes          = 16 << 10
-	defaultSendWaitTimeoutMS int64 = 20000
+	configFormatVersion   = 1
+	maxProjectConfigBytes = 16 << 10
 )
 
 type projectConfig struct {
-	FormatVersion     int   `json:"format_version"`
-	OnDemand          bool  `json:"on_demand"`
-	SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
+	FormatVersion int  `json:"format_version"`
+	OnDemand      bool `json:"on_demand"`
 	*settings.Settings
 	// A non-nil set records file presence independently of resolved defaults.
 	// Nil with explicit Settings means a programmatic full-set selection.
@@ -35,7 +32,7 @@ type projectConfig struct {
 
 func readConfig(path string) (projectConfig, error) {
 	defaults := settings.Defaults()
-	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: defaultSendWaitTimeoutMS, Settings: &defaults, explicitSettings: map[string]bool{}}
+	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, syscall.ENOENT) {
 		return config, nil
@@ -65,7 +62,7 @@ func readConfig(path string) (projectConfig, error) {
 		return projectConfig{}, errors.New("project config must be an object")
 	}
 	seen := map[string]bool{}
-	config = projectConfig{SendWaitTimeoutMS: defaultSendWaitTimeoutMS, Settings: &defaults, explicitSettings: map[string]bool{}}
+	config = projectConfig{Settings: &defaults, explicitSettings: map[string]bool{}}
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -81,15 +78,6 @@ func readConfig(path string) (projectConfig, error) {
 			err = decoder.Decode(&config.FormatVersion)
 		case "on_demand":
 			err = decoder.Decode(&config.OnDemand)
-		case "send_wait_timeout_ms":
-			var milliseconds *int64
-			err = decoder.Decode(&milliseconds)
-			if err == nil {
-				if milliseconds == nil {
-					return projectConfig{}, errors.New("send_wait_timeout_ms must be a positive integer")
-				}
-				config.SendWaitTimeoutMS = *milliseconds
-			}
 		default:
 			target := settingField(config.Settings, name)
 			if target == nil {
@@ -119,9 +107,6 @@ func readConfig(path string) (projectConfig, error) {
 	if !seen["format_version"] || !seen["on_demand"] || config.FormatVersion != configFormatVersion {
 		return projectConfig{}, errors.New("invalid project config version or fields")
 	}
-	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
-		return projectConfig{}, err
-	}
 	if err := config.Settings.Validate(); err != nil {
 		return projectConfig{}, err
 	}
@@ -148,8 +133,6 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.RecoveryBackoffMinMS
 	case "recovery_backoff_max_ms":
 		return &s.RecoveryBackoffMaxMS
-	case "steer_promotion_observation_ms":
-		return &s.SteerPromotionObservationMS
 	case "operation_queue_capacity":
 		return &s.OperationQueueCapacity
 	case "idle_timeout_ms":
@@ -160,24 +143,16 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.MaxMessageBytes
 	case "max_tool_result_bytes":
 		return &s.MaxToolResultBytes
+	case "excerpt_bytes":
+		return &s.ExcerptBytes
 	default:
 		return nil
 	}
 }
 
-func validateSendWaitTimeout(milliseconds int64) error {
-	if milliseconds <= 0 || milliseconds > int64((1<<63-1)/time.Millisecond) {
-		return errors.New("send_wait_timeout_ms must be positive and representable as a Go duration")
-	}
-	return nil
-}
-
 func writeConfig(path string, config projectConfig) error {
 	if config.FormatVersion != configFormatVersion {
 		return errors.New("invalid project config format version")
-	}
-	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
-		return err
 	}
 	selected, err := settings.Resolve(config.Settings)
 	if err != nil {
@@ -187,9 +162,8 @@ func writeConfig(path string, config projectConfig) error {
 		return err
 	}
 	document := map[string]any{
-		"format_version":       config.FormatVersion,
-		"on_demand":            config.OnDemand,
-		"send_wait_timeout_ms": config.SendWaitTimeoutMS,
+		"format_version": config.FormatVersion,
+		"on_demand":      config.OnDemand,
 	}
 	// Do not freeze resolved defaults into an old file when changing an
 	// unrelated preference. An explicit value equal to today's default is

@@ -281,7 +281,8 @@ func existingDismissalOutcomeTx(ctx context.Context, tx *sql.Tx, member Member, 
 
 // cutoffTx is C1's one cutoff transaction, in its order: the dismissal record,
 // the epoch advance, the retired binding, every session revoked, every cohort
-// removed, the deliveries resolved and recorded, the control outbox, and the
+// removed, the unread mailbox entries closed with their senders' notices, the
+// control outbox, and the
 // event. It returns the revoked session IDs for after-commit cleanup.
 func (r *Repository) cutoffTx(ctx context.Context, tx *sql.Tx, actor Actor, member Member, kind, scope string,
 	revisionConfirmed *int64, deleteNative bool) (DismissalOutcome, []string, error) {
@@ -293,7 +294,7 @@ func (r *Repository) cutoffTx(ctx context.Context, tx *sql.Tx, actor Actor, memb
 	if _, err := tx.ExecContext(ctx, `INSERT INTO member_dismissals(
 dismissal_id, member_id, kind, actor_scope, revision_confirmed, delete_native_session,
 epoch_before, epoch_after, created_at_us, delivery_disposition, notice_disposition
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'p1_cancel_or_unknown', 'pending')`,
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'entries_closed', 'created')`,
 		dismissalID, member.ID, kind, scope, revisionConfirmed, deleteNative,
 		member.AuthorityEpoch, member.AuthorityEpoch+1, now); err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("record dismissal: %w", err)
@@ -345,15 +346,8 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err := r.faultAfterCutoffStep("cohorts"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	affected, err := r.resolveDismissedDeliveries(ctx, tx, member.ID, now, actor)
-	if err != nil {
+	if _, err := r.closeEntriesTx(ctx, tx, actor, ClosedRecipientDismissed, "e.recipient_member_id = ?", member.ID); err != nil {
 		return DismissalOutcome{}, nil, err
-	}
-	for _, delivery := range affected {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO dismissal_affected_deliveries(dismissal_id, delivery_id, p1_outcome)
-VALUES(?, ?, ?)`, dismissalID, delivery.id, delivery.outcome); err != nil {
-			return DismissalOutcome{}, nil, fmt.Errorf("record affected delivery: %w", err)
-		}
 	}
 	if err := r.faultAfterCutoffStep("deliveries"); err != nil {
 		return DismissalOutcome{}, nil, err

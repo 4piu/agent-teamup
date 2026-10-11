@@ -28,7 +28,7 @@ func r8StressRateLimits() RateLimits {
 }
 
 func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
-	config := Config{RateLimits: r8StressRateLimits(), Limits: Limits{MaxPendingDeliveriesPerRecipient: r8HistoryMessages, MaxPendingDeliveriesPerProject: r8HistoryMessages}}
+	config := Config{RateLimits: r8StressRateLimits()}
 	room := newRoomFixtureWithConfig(t, config)
 	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a-key", "history-a", "")
 	if err != nil {
@@ -337,10 +337,10 @@ func collectR8History(t *testing.T, repository *Repository, filter MessageFilter
 
 func collectR8Inbox(t *testing.T, repository *Repository, memberID string) []Message {
 	t.Helper()
-	filter := MessageFilter{Limit: 100}
+	filter := MessageFilter{Limit: 100, RecipientMemberID: memberID}
 	result := make([]Message, 0)
 	for {
-		page, err := repository.ListInboxPage(context.Background(), memberID, filter)
+		page, err := repository.ListMessages(context.Background(), filter)
 		if err != nil {
 			t.Fatal(err)
 		}

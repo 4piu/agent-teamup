@@ -94,7 +94,7 @@ func newDrainTestServerWithSessions(t *testing.T, sessionConfig session.Config) 
 	server := &childServer{
 		repository: repository, store: store, state: "ready", idleGrace: time.Millisecond,
 		idleTimeout: time.Millisecond, stop: make(chan stopRequest, 1),
-		effectDrain: 25 * time.Millisecond, shutdownBudget: 200 * time.Millisecond,
+		shutdownBudget: 200 * time.Millisecond,
 	}
 	server.gate = activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 	server.gate.SetReady()
@@ -272,79 +272,6 @@ func TestFixtureHoldAndReadFailure(t *testing.T) {
 	}
 }
 
-func startRuntimeTestDelivery(t *testing.T, server *childServer, boot chat.BootstrapResult, operator session.Issued) (chat.AgentAttachment, chat.DeliveryInput, string) {
-	t.Helper()
-	agent, err := enrollAndAttach(server, chat.AgentSessionRequest{
-		Subject:     chat.AgentSubject{Namespace: "fixture", Value: "runtime-drain"},
-		DisplayName: "Runtime drain agent", AdapterID: "fixture.local", AdapterVersion: "1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	observedAt := time.Now().UTC()
-	_, err = server.repository.PublishAgentStatus(context.Background(), agent.Issued.Handle, chat.AgentStatusRequest{
-		Status: "idle", ObservedAt: &observedAt, NativeSupport: chat.NativeSupport{Start: true, Queue: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	accepted, err := server.repository.SendMessage(context.Background(), chat.ActorFromSession(operator.Session), chat.SendMessageRequest{
-		ChannelID: boot.Global.ID, RecipientIDs: []string{agent.Member.ID}, ContentFormat: "text/plain",
-		ContentText: "runtime drain delivery", Priority: "normal", IdempotencyKey: "runtime-drain-delivery",
-	})
-	if err != nil || len(accepted.Deliveries) != 1 {
-		t.Fatalf("admit runtime delivery = %#v, %v", accepted, err)
-	}
-	started, err := server.repository.StartDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session),
-		chat.StartDeliveryInputRequest{Kind: "live", DeliveryID: accepted.Deliveries[0].ID, ExpectedRevision: 1, IdempotencyKey: "runtime-drain-input"})
-	if err != nil || started.Input == nil || started.Input.State != "executing" {
-		t.Fatalf("start runtime delivery = %#v, %v", started, err)
-	}
-	return agent, *started.Input, accepted.Deliveries[0].ID
-}
-
-func TestCompleteDomainDrainWakesForFinishBeforeDeadline(t *testing.T) {
-	server, _, boot, operator := newDrainTestServer(t)
-	server.effectDrain = time.Second
-	server.shutdownBudget = 2 * time.Second
-	agent, input, deliveryID := startRuntimeTestDelivery(t, server, boot, operator)
-	server.beginDrain()
-	drainDone := make(chan error, 1)
-	startedAt := time.Now()
-	go func() {
-		drainDone <- server.completeDomainDrain()
-	}()
-	if _, err := server.repository.FinishDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session), input.ID,
-		chat.FinishDeliveryInputRequest{ExpectedRevision: input.Revision, Outcome: "succeeded", Boundary: "accepted"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-drainDone; err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(startedAt); elapsed >= server.effectDrain/2 {
-		t.Fatalf("finish did not wake drain promptly: %s", elapsed)
-	}
-	got, err := server.repository.GetDelivery(context.Background(), deliveryID)
-	if err != nil || got.State != chat.DeliverySucceeded {
-		t.Fatalf("finished delivery = %#v, %v", got, err)
-	}
-}
-
-func TestCompleteDomainDrainDeadlineMakesExecutionUnknown(t *testing.T) {
-	server, _, boot, operator := newDrainTestServer(t)
-	server.effectDrain = 20 * time.Millisecond
-	server.shutdownBudget = 200 * time.Millisecond
-	_, _, deliveryID := startRuntimeTestDelivery(t, server, boot, operator)
-	server.beginDrain()
-	if err := server.completeDomainDrain(); err != nil {
-		t.Fatal(err)
-	}
-	got, err := server.repository.GetDelivery(context.Background(), deliveryID)
-	if err != nil || got.State != chat.DeliveryOutcomeUnknown || got.TerminalCode != "server_shutdown" {
-		t.Fatalf("deadline delivery = %#v, %v", got, err)
-	}
-}
-
 func TestCompleteDomainDrainRevokesSessionsWithinSharedDeadline(t *testing.T) {
 	server, store, _, operator := newDrainTestServer(t)
 	server.beginDrain()
@@ -443,24 +370,3 @@ func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
 
 // A lapsed lease is not a release boundary: the executing input holds the
 // server until reconciliation commits its terminal transition.
-func TestExecutingInputHoldsPastLeaseExpiryUntilReconciled(t *testing.T) {
-	server, store, boot, operator := newDrainTestServerWithSessions(t, session.Config{
-		LeaseDuration: 150 * time.Millisecond, HeartbeatRecommendation: 50 * time.Millisecond, ReapInterval: time.Hour,
-	})
-	startRuntimeTestDelivery(t, server, boot, operator)
-	time.Sleep(200 * time.Millisecond) // Every lease lapses; the reaper has not run.
-	if server.checkIdle() {
-		t.Fatal("an expired but unreconciled executing input did not hold the server")
-	}
-	if _, err := server.repository.ReapExpiredSessions(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	var executing int
-	if err := store.DB().QueryRow(`SELECT count(*) FROM delivery_inputs WHERE state = 'executing'`).Scan(&executing); err != nil {
-		t.Fatal(err)
-	}
-	waitIdleDeadline()
-	if executing != 0 || !server.checkIdle() {
-		t.Fatalf("after reconciliation: executing=%d draining=%t", executing, server.gate.Draining())
-	}
-}

@@ -13,33 +13,30 @@ import (
 )
 
 var (
-	ErrNotFound                 = errors.New("chat resource not found")
-	ErrConflict                 = errors.New("chat resource conflict")
-	ErrStaleRevision            = errors.New("stale resource revision")
-	ErrForbidden                = errors.New("operation is not authorized")
-	ErrMemberDismissed          = errors.New("member is dismissed")
-	ErrMemberAlreadyOnline      = errors.New("member already has a current session")
-	ErrSessionFence             = errors.New("logical session is not the member's current session")
-	ErrChannelArchived          = errors.New("channel is archived")
-	ErrChannelBusy              = errors.New("channel has unsettled effects")
-	ErrChannelDeleted           = errors.New("channel create request refers to a deleted channel")
-	ErrChannelCleanupPending    = errors.New("channel deleted locally; bridge cleanup pending")
-	ErrGlobalChannel            = errors.New("global channel is fixed")
-	ErrInvariant                = errors.New("durable chat invariant violated")
-	ErrIdempotencyConflict      = errors.New("idempotency key was reused with a different request")
-	ErrAgentOffline             = errors.New("agent recipient is offline")
-	ErrCursorBeyondWatermark    = errors.New("cursor exceeds the durable event watermark")
-	ErrInvalidRequest           = errors.New("invalid chat request")
-	ErrResourceLimit            = errors.New("chat resource limit reached")
-	ErrDeliveryAlreadyStarted   = errors.New("delivery is no longer startable")
-	ErrDeliveryNotLatest        = errors.New("delivery is not the latest attempt")
-	ErrDeliveryNotRedeliverable = errors.New("delivery cannot be redelivered")
-	ErrRateLimited              = errors.New("chat command rate limit reached")
-	ErrServerStopping           = errors.New("server is stopping")
-	ErrBridgeServiceFence       = errors.New("bridge service session is not current")
-	ErrManagedDeliveryFenced    = errors.New("managed agent delivery is paused")
-	ErrNotEnrolled              = errors.New("agent conversation is not enrolled")
-	ErrManagedOwned             = errors.New("agent member is under managed control")
+	ErrNotFound              = errors.New("chat resource not found")
+	ErrConflict              = errors.New("chat resource conflict")
+	ErrStaleRevision         = errors.New("stale resource revision")
+	ErrForbidden             = errors.New("operation is not authorized")
+	ErrMemberDismissed       = errors.New("member is dismissed")
+	ErrMemberAlreadyOnline   = errors.New("member already has a current session")
+	ErrSessionFence          = errors.New("logical session is not the member's current session")
+	ErrChannelArchived       = errors.New("channel is archived")
+	ErrChannelBusy           = errors.New("channel has unsettled effects")
+	ErrChannelDeleted        = errors.New("channel create request refers to a deleted channel")
+	ErrChannelCleanupPending = errors.New("channel deleted locally; bridge cleanup pending")
+	ErrGlobalChannel         = errors.New("global channel is fixed")
+	ErrInvariant             = errors.New("durable chat invariant violated")
+	ErrIdempotencyConflict   = errors.New("idempotency key was reused with a different request")
+	ErrAgentOffline          = errors.New("agent recipient is offline")
+	ErrCursorBeyondWatermark = errors.New("cursor exceeds the durable event watermark")
+	ErrInvalidRequest        = errors.New("invalid chat request")
+	ErrResourceLimit         = errors.New("chat resource limit reached")
+	ErrRateLimited           = errors.New("chat command rate limit reached")
+	ErrServerStopping        = errors.New("server is stopping")
+	ErrBridgeServiceFence    = errors.New("bridge service session is not current")
+	ErrManagedDeliveryFenced = errors.New("managed agent delivery is paused")
+	ErrNotEnrolled           = errors.New("agent conversation is not enrolled")
+	ErrManagedOwned          = errors.New("agent member is under managed control")
 )
 
 type Clock interface {
@@ -47,38 +44,17 @@ type Clock interface {
 }
 
 type Config struct {
-	Clock           Clock
-	RateClock       Clock
-	Entropy         io.Reader
-	Limits          Limits
-	RateLimits      RateLimits
-	Live            LiveConfig
-	SendWaitTimeout time.Duration
+	Clock      Clock
+	RateClock  Clock
+	Entropy    io.Reader
+	RateLimits RateLimits
+	Live       LiveConfig
 	// Settings is copied and stored inertly until its owning implementation phases.
 	// Nil selects project defaults; an explicit set must be fully valid.
 	Settings *settings.Settings
 	// Gate admits hold creators. Nil admits everything, for tests that build
 	// the repository alone.
 	Gate *activity.Gate
-}
-
-const (
-	DefaultMaxPendingDeliveriesPerRecipient   = 128
-	DefaultMaxPendingDeliveriesPerProject     = 4096
-	DefaultMaxExecutingDeliveriesPerRecipient = 1
-	DefaultMaxExecutingDeliveriesPerProject   = 256
-	DefaultMaxDeliveriesPerChain              = 16
-	maxConfigurableDeliveriesPerChain         = 64
-)
-
-// Limits bounds delivery work. Zero fields select defaults; tests may inject
-// smaller positive values. Room entities are not subject to lifetime quotas.
-type Limits struct {
-	MaxPendingDeliveriesPerRecipient   int
-	MaxPendingDeliveriesPerProject     int
-	MaxExecutingDeliveriesPerRecipient int
-	MaxExecutingDeliveriesPerProject   int
-	MaxDeliveriesPerChain              int
 }
 
 const (
@@ -311,96 +287,17 @@ type Message struct {
 	CorrelationID      string
 	CreatedAt          time.Time
 	Source             *BridgeSource
+	// ReadState has one item per recipient, in RecipientIDs order. It is nil
+	// for a message admitted before read tracking began ("not tracked").
+	ReadState []ReadState
 }
 
-// InitialDelivery is the immutable admission result. InitialState describes
-// what admission committed; later R4 execution state is intentionally absent.
-type InitialDelivery struct {
-	ID                string
-	CreationSequence  int64
-	RecipientMemberID string
-	InitialState      string
-}
-
+// SendMessageResult is the admitted message. Its ReadState holds one unread
+// entry per recipient at admission; a replay returns the current state.
 type SendMessageResult struct {
-	Message          Message
-	Deliveries       []InitialDelivery
-	Replayed         bool
-	RecipientResults []RecipientResult
-}
-
-type DeliveryState string
-
-const (
-	DeliveryPending        DeliveryState = "pending"
-	DeliveryExecuting      DeliveryState = "executing"
-	DeliverySucceeded      DeliveryState = "succeeded"
-	DeliveryFailed         DeliveryState = "failed"
-	DeliveryOutcomeUnknown DeliveryState = "outcome_unknown"
-	DeliveryCancelled      DeliveryState = "cancelled"
-)
-
-// Delivery is the public-safe durable delivery view. ExecutingSessionID is
-// deliberately absent because logical sessions are private implementation
-// state rather than a public resource identifier.
-type Delivery struct {
-	Priority              string
-	Reason                *Reason
-	ID                    string
-	CreationSequence      int64
-	MessageID             string
-	RecipientMemberID     string
-	PredecessorDeliveryID string
-	State                 DeliveryState
-	Revision              int64
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	StartedAt             time.Time
-	TerminalAt            time.Time
-	TerminalCode          string
-	TerminalSummary       string
-	Result                json.RawMessage
-}
-
-type DeliveryFilter struct {
-	AfterCreationSequence int64
-	Limit                 int
-	MessageID             string
-	RecipientMemberID     string
-	State                 DeliveryState
-}
-
-type DeliveryPage struct {
-	Deliveries                []Delivery
-	ThroughCreationSequence   int64
-	NextAfterCreationSequence *int64
-}
-
-// RedeliveryRequest freezes every instruction needed to create one explicit
-// successor. MessageID is an argument to RedeliverDelivery and is included in
-// the durable idempotency digest.
-type RedeliveryRequest struct {
-	Priority              string
-	IdempotencyKey        string
-	RecipientMemberID     string
-	PredecessorDeliveryID string
-}
-
-type RedeliveryResult struct {
-	Delivery Delivery
+	Message  Message
 	Replayed bool
 }
-
-// DeliveryNotLatestError exposes only the bounded public state needed by a
-// caller to recover from a lost successor race.
-type DeliveryNotLatestError struct {
-	LatestID       string
-	LatestState    DeliveryState
-	LatestRevision int64
-}
-
-func (e *DeliveryNotLatestError) Error() string { return ErrDeliveryNotLatest.Error() }
-func (e *DeliveryNotLatestError) Unwrap() error { return ErrDeliveryNotLatest }
 
 type MessageFilter struct {
 	Priority           string
@@ -447,7 +344,6 @@ type DurableSnapshot struct {
 	Cohorts         []ChannelCohort
 	Instructions    []Instruction
 	EnabledServices []EnabledService
-	InboxCursors    map[string]int64
 }
 
 // PublicDurableEvent is the allowlisted, secret-free durable replay envelope.

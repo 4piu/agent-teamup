@@ -55,12 +55,6 @@ WHERE member_id = ? AND revision = ?`, now, now, memberID, expectedRevision); er
 		if err := terminalizeDurableSessionByID(ctx, tx, detachedSessionID, now, "session_detached"); err != nil {
 			return err
 		}
-		_, err = r.resolveExecutingDeliveriesBySession(
-			ctx, tx, detachedSessionID, now, "session_detached", actor,
-		)
-		if err != nil {
-			return err
-		}
 		result, err = getMemberTx(ctx, tx, memberID, "")
 		if err != nil {
 			return err

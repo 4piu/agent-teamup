@@ -28,11 +28,10 @@ func TestProjectConfigDefaultAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !config.OnDemand || config.FormatVersion != configFormatVersion || config.SendWaitTimeoutMS != defaultSendWaitTimeoutMS {
+	if !config.OnDemand || config.FormatVersion != configFormatVersion {
 		t.Fatalf("default config = %#v", config)
 	}
 	config.OnDemand = false
-	config.SendWaitTimeoutMS = 31000
 	if err := writeConfig(path, config); err != nil {
 		t.Fatal(err)
 	}
@@ -46,61 +45,16 @@ func TestProjectConfigDefaultAndPersistence(t *testing.T) {
 	}
 }
 
-func TestProjectConfigSendWaitTimeoutValidation(t *testing.T) {
+// The send wait is gone with the mailbox model (P2 M1). A config that still
+// names it is refused, so the owner removes the line at the manual cutover.
+func TestProjectConfigRejectsRemovedSendWaitTimeout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	for _, value := range []string{"0", "-1", "null", "true", `"20000"`, "1.5", "1e4", "9223372036854775807"} {
-		t.Run(value, func(t *testing.T) {
-			data := []byte(`{"format_version":1,"on_demand":true,"send_wait_timeout_ms":` + value + `}`)
-			if err := os.WriteFile(path, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := readConfig(path); err == nil {
-				t.Fatalf("invalid send budget accepted: %s", value)
-			}
-			got, err := os.ReadFile(path)
-			if err != nil || string(got) != string(data) {
-				t.Fatalf("invalid config modified: %q, %v", got, err)
-			}
-		})
-	}
-	if err := writeConfig(path, projectConfig{FormatVersion: configFormatVersion, SendWaitTimeoutMS: 0}); err == nil {
-		t.Fatal("invalid send budget written")
-	}
-}
-
-func TestProjectConfigOptionalSendWaitTimeoutDefault(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":false}`), 0o600); err != nil {
+	data := []byte(`{"format_version":1,"on_demand":true,"send_wait_timeout_ms":20000}`)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config, err := readConfig(path)
-	if err != nil || config.SendWaitTimeoutMS != defaultSendWaitTimeoutMS || config.OnDemand {
-		t.Fatalf("optional send budget = %#v, %v", config, err)
-	}
-}
-
-func TestSetOnDemandPreservesSendWaitTimeout(t *testing.T) {
-	selected, err := Init(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(selected.Root, ".teamup", "config.json")
-	config, err := readConfig(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.SendWaitTimeoutMS = 31000
-	if err := writeConfig(path, config); err != nil {
-		t.Fatal(err)
-	}
-	for _, enabled := range []bool{false, true} {
-		if _, err := SetOnDemand(context.Background(), selected.Root, enabled); err != nil {
-			t.Fatal(err)
-		}
-		got, err := readConfig(path)
-		if err != nil || got.OnDemand != enabled || got.SendWaitTimeoutMS != config.SendWaitTimeoutMS {
-			t.Fatalf("on-demand setter lost send budget: %#v, %v", got, err)
-		}
+	if _, err := readConfig(path); err == nil || !strings.Contains(err.Error(), "send_wait_timeout_ms") {
+		t.Fatalf("removed field accepted: %v", err)
 	}
 }
 
@@ -184,7 +138,7 @@ func TestRuntimeDomainAdmitsUnlistedBYOCAdapter(t *testing.T) {
 	selectedSettings.OperationQueueCapacity = 4
 	selectedSettings.JobsRunningPerOwner = 23
 	if err := writeConfig(filepath.Join(paths.ConfigDir, "config.json"), projectConfig{
-		FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: 31000,
+		FormatVersion: configFormatVersion, OnDemand: true,
 		Settings: &selectedSettings,
 	}); err != nil {
 		t.Fatal(err)
@@ -193,9 +147,6 @@ func TestRuntimeDomainAdmitsUnlistedBYOCAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.repository.ShutdownSessions(context.Background()); _ = server.store.Close() })
-	if got := server.repository.SendWaitTimeout(); got != 31*time.Second {
-		t.Fatalf("repository send wait = %s, want project setting 31s", got)
-	}
 	if server.repository.Settings() != selectedSettings || server.plugins.Settings() != selectedSettings {
 		t.Fatalf("project settings did not reach both repositories: chat=%+v plugins=%+v", server.repository.Settings(), server.plugins.Settings())
 	}

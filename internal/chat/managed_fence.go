@@ -54,9 +54,8 @@ type ManagedFenceRecoveryRequest struct {
 }
 
 type ManagedFenceResult struct {
-	Fence               ManagedDeliveryFence `json:"fence"`
-	CancelledDeliveries int                  `json:"cancelled_deliveries"`
-	Replayed            bool                 `json:"replayed"`
+	Fence    ManagedDeliveryFence `json:"fence"`
+	Replayed bool                 `json:"replayed"`
 }
 
 func managedFenceEventActor(actor ManagedServiceActor) Actor {
@@ -188,10 +187,6 @@ WHERE member_id = ? AND state = 'released' AND revision = ?`, request.OperationT
 		if err != nil {
 			return fmt.Errorf("set managed delivery fence: %w", err)
 		}
-		result.CancelledDeliveries, err = r.cancelPendingManagedDeliveriesTx(ctx, tx, actor, memberID, now)
-		if err != nil {
-			return err
-		}
 		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)
 		if err != nil {
 			return err
@@ -203,53 +198,6 @@ WHERE member_id = ? AND state = 'released' AND revision = ?`, request.OperationT
 		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
 	}
 	return result, err
-}
-
-func (r *Repository) cancelPendingManagedDeliveriesTx(ctx context.Context, tx *sql.Tx, actor ManagedServiceActor, memberID string, now int64) (int, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT delivery_id, revision FROM deliveries
-WHERE recipient_member_id = ? AND state = 'pending' ORDER BY created_at_us, delivery_id`, memberID)
-	if err != nil {
-		return 0, fmt.Errorf("list managed pending deliveries: %w", err)
-	}
-	type pending struct {
-		id       string
-		revision int64
-	}
-	var pendingRows []pending
-	for rows.Next() {
-		var item pending
-		if err := rows.Scan(&item.id, &item.revision); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		pendingRows = append(pendingRows, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	for _, item := range pendingRows {
-		updated, err := tx.ExecContext(ctx, `UPDATE deliveries SET
-state = 'cancelled', revision = revision + 1,
-updated_at_us = max(?, updated_at_us, created_at_us),
-terminal_at_us = max(?, created_at_us),
-terminal_code = 'worker_paused', terminal_summary = 'delivery cancelled before execution because worker was paused'
-WHERE delivery_id = ? AND state = 'pending' AND revision = ?`, now, now, item.id, item.revision)
-		if err != nil {
-			return 0, fmt.Errorf("cancel paused delivery: %w", err)
-		}
-		if err := requireOneRow(updated); err != nil {
-			return 0, err
-		}
-		revision := item.revision + 1
-		if err := r.appendEvent(ctx, tx, managedFenceEventActor(actor), "delivery.cancelled", "delivery", item.id, &revision, nil); err != nil {
-			return 0, err
-		}
-	}
-	return len(pendingRows), nil
 }
 
 // ManagedRelease requires the exact fence token and revision. Manager calls it

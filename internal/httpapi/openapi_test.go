@@ -71,19 +71,15 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/channels/{channel_id}/cohort":       {"get", "put"},
 		"/v1/channels/{channel_id}/instructions": {"get", "put"},
 		"/v1/messages":                           {"get", "post"}, "/v1/messages/{message_id}": {"get"},
-		"/v1/bridge/messages":                        {"post"},
-		"/v1/members/{member_id}/delivery-fence":     {"get"},
-		"/v1/members/{member_id}:fence-deliveries":   {"post"},
-		"/v1/members/{member_id}:release-deliveries": {"post"},
-		"/v1/members/{member_id}:recover-deliveries": {"post"},
-		"/v1/messages/{message_id}/deliveries":       {"post"},
-		"/v1/deliveries":                             {"get"},
-		"/v1/deliveries/{delivery_id}":               {"get"},
-		"/v1/session/delivery-inputs:start":          {"post"},
-		"/v1/delivery-inputs/{input_id}/messages":    {"get"},
-		"/v1/members/{member_id}/queue:clear":        {"post"},
-		"/v1/delivery-inputs/{input_id}:finish":      {"post"},
-		"/v1/members/{member_id}/inbox":              {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
+		"/v1/bridge/messages":                         {"post"},
+		"/v1/members/{member_id}/delivery-fence":      {"get"},
+		"/v1/members/{member_id}:fence-deliveries":    {"post"},
+		"/v1/members/{member_id}:release-deliveries":  {"post"},
+		"/v1/members/{member_id}:recover-deliveries":  {"post"},
+		"/v1/members/{member_id}/inbox":               {"get"},
+		"/v1/members/{member_id}/inbox/summary":       {"get"},
+		"/v1/members/{member_id}/inbox:acknowledge":   {"post"},
+		"/v1/members/{member_id}/notices/{notice_id}": {"get"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
 		"/v1/plugins/{plugin_id}/enablement":              {"put"},
@@ -143,9 +139,9 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
-		"ErrorDetails", "Reason", "PriorityResult", "RecipientResult", "DeliveryInput", "DeliveryInputReceipt", "DeliveryInputPage", "ClearQueueResponse", "Delivery", "DeliveryPage",
-		"Message", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse", "DeliveryInputResponse", "FinishDeliveryInputRequest",
-		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
+		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "InboxPage", "InboxSummary",
+		"AcknowledgeResponse", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
+		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
@@ -200,8 +196,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	for _, code := range []string{
 		"invalid_request", "unauthenticated", "forbidden", "not_found", "method_not_allowed",
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
-		"input_consumed", "input_busy", "input_not_ready", "input_not_executable", "stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
-		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
+		"stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 		"not_admitted_draining", "hold_released",
@@ -210,7 +205,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"member.delivery_fence.updated", "delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled"} {
+	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled"} {
 		if !events[event] {
 			t.Errorf("public durable event enum is missing %s", event)
 		}
@@ -231,7 +226,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("%s does not declare the Teamup-Intent header", path)
 		}
 	}
-	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}/deliveries", "/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}:finish"} {
+	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages"} {
 		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
 		responses := operation["responses"].(map[string]any)
 		if _, ok := responses["429"]; !ok {
