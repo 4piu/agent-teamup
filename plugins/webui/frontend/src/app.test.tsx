@@ -73,6 +73,8 @@ describe("room shell", () => {
     expect(markup).toContain('aria-label="Read by Ada"');
     expect(markup).toContain('aria-label="Read by Dee"');
     expect(markup).not.toContain('aria-label="Read by Bob"');
+    expect(markup).toContain('title="Time of the last observation of this state, not how long it has lasted.">Last observed ');
+    expect(markup).not.toContain(">Evidence ");
     expect(markup).toContain("⚠ Cyd: recipient dismissed");
     expect(markup).toContain("3 unread");
     expect(markup).toContain('aria-label="3 unread"');

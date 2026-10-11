@@ -235,7 +235,7 @@ export function App({controller}: AppProps) {
             <span className="presence"><i data-online={condition.status !== "offline"} />{humanize(condition.status)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
             {condition.control_mode && <span>{condition.control_mode === "managed" ? "Managed" : "BYOC"} control</span>}
             {condition.reason && <span>{condition.reason.summary} ({condition.reason.code}){condition.reason.retry_at ? ` · Retry after ${formatTime(condition.reason.retry_at)}` : ""}</span>}
-            {condition.observed_at && <small>Evidence {formatTime(condition.observed_at)}</small>}
+            {condition.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.observed_at)}</small>}
             {condition.last_online_at && <small>Last online {formatTime(condition.last_online_at)}</small>}
             {condition.kind === "agent" && snapshot?.caller.role === "operator" && <MemberControls member={condition} room={room} controller={controller} />}
           </div>

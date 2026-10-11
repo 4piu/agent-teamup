@@ -262,7 +262,7 @@ export default function teamup(pi: ExtensionAPI) {
 		revision: Type.Optional(Type.Integer({ minimum: 1 })),
 		after_channel_id: Type.Optional(Type.String()),
 	}, { additionalProperties: false }));
-	register("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", Type.Object({
+	register("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. A member's status is its last observed state; observed_at is when that was observed, not how long it has lasted. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", Type.Object({
 		cursor: Type.Optional(Type.Object({
 			kind: Type.Union([Type.Literal("member"), Type.Literal("channel")]),
 			after_id: Type.String(),
