@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func TestEvidenceAdvertisesProvenManagedAndBYOCSurfaces(t *testing.T) {
+func TestEvidenceAdvertisesWakeRoutesWithoutLiveProof(t *testing.T) {
 	evidence := Evidence()
 	if evidence.AdapterID != AdapterID || evidence.AdapterVersion != AdapterVersion || evidence.SubjectNamespace != SubjectNamespace ||
-		evidence.HarnessVersion != "2.1.278" || evidence.EvidenceStatus != "passing" || len(evidence.NativeRoutes) != 3 ||
+		evidence.HarnessVersion != "2.1.288" || !strings.Contains(evidence.EvidenceStatus, "no live wake-up run") || len(evidence.NativeRoutes) != 3 ||
 		!strings.Contains(evidence.Surface, "BYOC") || !strings.Contains(evidence.Surface, "pull-only") ||
 		evidence.NativeRoutes[0].Route != QueueMethodID || evidence.NativeRoutes[0].SuccessBoundary != QueueSuccessBoundary ||
 		evidence.NativeRoutes[1].Route != SessionMessageMethodID || evidence.NativeRoutes[1].SuccessBoundary != SessionMessageSuccessBoundary ||

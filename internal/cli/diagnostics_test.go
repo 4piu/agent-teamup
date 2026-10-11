@@ -117,6 +117,9 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		if connector.AdapterID == codex.AdapterID || connector.AdapterID == copilot.AdapterID {
 			expectedStatus = "historical native profile only; mailbox wake-up not live-verified"
 		}
+		if connector.AdapterID == claude.AdapterID {
+			expectedStatus = "unit-tested wake routes; hook unread context observed live (no live wake-up run)"
+		}
 		if connector.AdapterID == teamupopencode.AdapterID {
 			expectedRoutes, expectedStatus = 2, "source-verified (model-free; no live wake-up run)"
 		}
@@ -139,7 +142,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
 		"teamup.claude/1: install installed",
-		"Claude Code 2.1.278 on linux/amd64", "Native route: claude/compatibility-submit —", "Native route: claude/queue-message —", "Native route: claude/session-message —",
+		"Claude Code 2.1.288 on linux/amd64", "Native route: claude/compatibility-submit —", "Native route: claude/queue-message —", "Native route: claude/session-message —",
 		"teamup.codex/1: install installed",
 		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-wake —",
 		"teamup.copilot/1: install installed",
