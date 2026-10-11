@@ -705,11 +705,10 @@ func validNativeMessageID(value string) bool {
 // Teamup room session. Project and native identity are supplied by the trusted
 // plugin hello, never by a model-facing tool argument.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
-	if os.Getenv("TEAMUP_OPENCODE_MANAGER_TOKEN") != "" {
-		// The project plugin and bridge inherit this launch-scoped token only
+	if os.Getenv("TEAMUP_OPENCODE_MANAGED") == "1" {
+		// The project plugin and bridge inherit this managed-mode flag only
 		// from a manager-owned OpenCode controller. BYOC remains on its own
-		// adapter policy; the token itself is verified by the plugin's private
-		// manager attachment RPC, never sent to Teamup core.
+		// adapter policy.
 		return runBridge(ctx, input, output, newManagedPersistentRoom, false)
 	}
 	return runBYOCBridge(ctx, input, output, true, func(parent context.Context, hello bridgeHello) *byocOwner {

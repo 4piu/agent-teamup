@@ -66,7 +66,7 @@ const steerDriver = `import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 const sessionID = "ses_0123456789abcdefghijklmnop";
 const scenario = process.env.TEAMUP_TEST_SCENARIO;
-const managed = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN !== undefined;
+const managed = process.env.TEAMUP_OPENCODE_MANAGED === "1";
 const deadline = Number(process.env.TEAMUP_TEST_DEADLINE_MS);
 // The fixture's clock only: the plugin's shortened steer deadline is the one
 // timer with this exact delay, so every arm, fire and clear of it is tracked.
@@ -145,7 +145,7 @@ const ctx = {
 const unload = await plugin.setup(ctx);
 if (managed) {
   const context = { subject_namespace: "opencode", subject_value: sessionID, session_handle: "test-handle", owner: { control_mode: "managed", service_id: "manager", enablement_revision: 1, binding_id: "binding", acquisition_id: "acquisition", revision: 1 } };
-  await within(5000, rpc.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: sessionID, managed_context: context }), "managed attach");
+  await within(5000, rpc.attach({ session_id: sessionID, managed_context: context }), "managed attach");
 } else {
   await within(5000, tools.get("status").execute({}, { sessionID }), "BYOC attach");
 }
@@ -200,7 +200,7 @@ if (scenario === "deadline" || scenario === "interrupt") {
 } else if (scenario === "held-interrupt-drain") {
   await until(() => native.interrupts === 1, 3000, "the held interrupt");
   let drained = false;
-  const drain = rpc.drain({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: sessionID }).then((value) => { drained = true; return value; });
+  const drain = rpc.drain({ session_id: sessionID }).then((value) => { drained = true; return value; });
   await sleep(deadline * 2);
   result.drainedWhileHeld = drained;
   result.heldFinishes = finishes().length;
@@ -283,7 +283,7 @@ func runSteerFixture(t *testing.T, scenario string, managed bool, extra ...strin
 	environment := []string{"TEAMUP_TEST_ROOT=" + root, "TEAMUP_TEST_PLUGIN=" + plugin, "TEAMUP_TEST_FRAMES=" + filepath.Join(root, "frames.ndjson"),
 		"TEAMUP_TEST_STATE=" + filepath.Join(root, "state"), "TEAMUP_TEST_SCENARIO=" + scenario, "TEAMUP_TEST_DEADLINE_MS=300", "TEAMUP_TEST_OPERATION=steer"}
 	if managed {
-		environment = append(environment, "TEAMUP_OPENCODE_MANAGER_TOKEN=private-test-token")
+		environment = append(environment, "TEAMUP_OPENCODE_MANAGED=1")
 	}
 	command.Env = append(append(os.Environ(), environment...), extra...)
 	output, err := command.Output()

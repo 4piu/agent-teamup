@@ -64,7 +64,7 @@ func PlanManagedBootstrap(projectRoot, executable string) (BootstrapPlan, error)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	// BYOC and managed OpenCode use the same project plugin. Its manager-token
+	// BYOC and managed OpenCode use the same project plugin. Its managed-mode
 	// branch does not need to remove a valid BYOC room pin.
 	if plan.Changes[0].Existed {
 		plan.Changes[0].After = append([]byte(nil), plan.Changes[0].Before...)

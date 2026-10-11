@@ -90,13 +90,12 @@ const ctx = {
 };
 const unload = await plugin.setup(ctx);
 const managed = { subject_namespace: "opencode", subject_value: sessionID, session_handle: "test-handle", owner: { control_mode: "managed", service_id: "manager", enablement_revision: 1, binding_id: "binding", acquisition_id: "acquisition", revision: 1 } };
-await rpc.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: sessionID, managed_context: managed });
-let invalidToken = false, foreignSession = false;
-try { await rpc.drain({ token: "wrong", session_id: sessionID }); } catch { invalidToken = true; }
-try { await rpc.drain({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: "ses_foreign0123456789" }); } catch { foreignSession = true; }
+await rpc.attach({ session_id: sessionID, managed_context: managed });
+let foreignSession = false;
+try { await rpc.drain({ session_id: "ses_foreign0123456789" }); } catch { foreignSession = true; }
 await started;
 let finished = false;
-const input = { token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: sessionID };
+const input = { session_id: sessionID };
 const drain = rpc.drain(input).then((value) => { finished = true; return value; });
 const duplicateDrain = rpc.drain(input);
 await new Promise((resolve) => setTimeout(resolve, 30));
@@ -116,7 +115,7 @@ const [first, second] = await Promise.all([drain, duplicateDrain]);
 await new Promise((resolve) => setTimeout(resolve, 300));
 await unload();
 const frames = fs.readFileSync(process.env.TEAMUP_TEST_FRAMES, "utf8").trim().split("\n").map(JSON.parse);
-process.stdout.write(JSON.stringify({ invalidToken, foreignSession, nativeCalls, first, second, hello: frames.filter((frame) => frame.kind === "hello").length, claims: frames.filter((frame) => frame.method === "delivery.claim").length, finishes: frames.filter((frame) => frame.method === "delivery.finish").length }));
+process.stdout.write(JSON.stringify({ foreignSession, nativeCalls, first, second, hello: frames.filter((frame) => frame.kind === "hello").length, claims: frames.filter((frame) => frame.method === "delivery.claim").length, finishes: frames.filter((frame) => frame.method === "delivery.finish").length }));
 `
 			if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 				t.Fatal(err)
@@ -124,13 +123,12 @@ process.stdout.write(JSON.stringify({ invalidToken, foreignSession, nativeCalls,
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, node, driver)
-			command.Env = append(os.Environ(), "TEAMUP_TEST_ROOT="+root, "TEAMUP_TEST_PLUGIN="+plugin, "TEAMUP_TEST_FRAMES="+frames, "TEAMUP_TEST_EXIT_FLAG="+flag, "TEAMUP_TEST_EXIT_DURING_INPUT="+exitDuringInput, "TEAMUP_OPENCODE_MANAGER_TOKEN=private-test-token")
+			command.Env = append(os.Environ(), "TEAMUP_TEST_ROOT="+root, "TEAMUP_TEST_PLUGIN="+plugin, "TEAMUP_TEST_FRAMES="+frames, "TEAMUP_TEST_EXIT_FLAG="+flag, "TEAMUP_TEST_EXIT_DURING_INPUT="+exitDuringInput, "TEAMUP_OPENCODE_MANAGED=1")
 			output, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("generated drain fixture failed: %v\n%s", err, output)
 			}
 			var result struct {
-				InvalidToken            bool `json:"invalidToken"`
 				ForeignSession          bool `json:"foreignSession"`
 				NativeCalls             int  `json:"nativeCalls"`
 				Hello, Claims, Finishes int
@@ -142,7 +140,7 @@ process.stdout.write(JSON.stringify({ invalidToken, foreignSession, nativeCalls,
 			if err := json.Unmarshal(output, &result); err != nil {
 				t.Fatalf("output=%s err=%v", output, err)
 			}
-			if !result.InvalidToken || !result.ForeignSession || result.NativeCalls != 1 || result.Hello != 1 || result.Claims != 1 || !result.First.Drained || !result.Second.Drained || result.First.NativeSubject != "ses_0123456789abcdefghijklmnop" || result.Second.NativeSubject != result.First.NativeSubject {
+			if !result.ForeignSession || result.NativeCalls != 1 || result.Hello != 1 || result.Claims != 1 || !result.First.Drained || !result.Second.Drained || result.First.NativeSubject != "ses_0123456789abcdefghijklmnop" || result.Second.NativeSubject != result.First.NativeSubject {
 				t.Fatalf("drain evidence=%+v", result)
 			}
 			if exitDuringInput == "no" && result.Finishes != 1 {

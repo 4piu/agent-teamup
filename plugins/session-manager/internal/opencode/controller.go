@@ -114,19 +114,18 @@ type Attachment struct {
 }
 
 type Controller struct {
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	workspace    string
-	baseURL      *url.URL
-	password     string
-	managerToken string
-	client       *http.Client
-	done         chan struct{}
-	wait         chan error
-	closeGrace   time.Duration
-	stderr       *boundedBuffer
-	closeOnce    sync.Once
-	closeErr     error
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	workspace  string
+	baseURL    *url.URL
+	password   string
+	client     *http.Client
+	done       chan struct{}
+	wait       chan error
+	closeGrace time.Duration
+	stderr     *boundedBuffer
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -164,10 +163,6 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if err != nil {
 		return nil, errors.New("generate OpenCode server password")
 	}
-	managerToken, err := randomSecret()
-	if err != nil {
-		return nil, errors.New("generate OpenCode manager token")
-	}
 
 	if options.Environment == nil {
 		options.Environment = os.Environ()
@@ -178,7 +173,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		"PWD", options.Directory,
 		"OPENCODE_PASSWORD", password,
 		"OPENCODE_SERVER_PASSWORD", "",
-		"TEAMUP_OPENCODE_MANAGER_TOKEN", managerToken,
+		"TEAMUP_OPENCODE_MANAGED", "1",
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
@@ -194,7 +189,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	controller := &Controller{
-		cmd: cmd, stdin: stdin, workspace: options.Directory, password: password, managerToken: managerToken,
+		cmd: cmd, stdin: stdin, workspace: options.Directory, password: password,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr},
 	}
@@ -412,7 +407,7 @@ func (controller *Controller) AttachManaged(ctx context.Context, sessionID strin
 	if !sessionIDPattern.MatchString(sessionID) {
 		return Attachment{}, errors.New("exact OpenCode session ID is required")
 	}
-	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID, "managed_context": managed}}
+	body := map[string]any{"input": map[string]any{"session_id": sessionID, "managed_context": managed}}
 	var response struct {
 		Output Attachment `json:"output"`
 	}
@@ -438,7 +433,7 @@ func (controller *Controller) DrainManaged(ctx context.Context, sessionID string
 	if !sessionIDPattern.MatchString(sessionID) {
 		return errors.New("exact OpenCode session ID is required")
 	}
-	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID}}
+	body := map[string]any{"input": map[string]any{"session_id": sessionID}}
 	var response struct {
 		Output struct {
 			Drained       bool   `json:"drained"`

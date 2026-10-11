@@ -29,11 +29,10 @@ set -eu
 [ "$6" = 0 ]
 password=false
 legacy=false
-token=false
 [ -n "${OPENCODE_PASSWORD-}" ] && password=true
 [ -n "${OPENCODE_SERVER_PASSWORD-}" ] && legacy=true
-[ -n "${TEAMUP_OPENCODE_MANAGER_TOKEN-}" ] && token=true
-printf '{"pwd":"%s","password":%s,"legacy":%s,"token":%s}\n' "$PWD" "$password" "$legacy" "$token" > "$TEAMUP_TEST_OBSERVED"
+managed="${TEAMUP_OPENCODE_MANAGED-}"
+printf '{"pwd":"%s","password":%s,"legacy":%s,"managed":"%s"}\n' "$PWD" "$password" "$legacy" "$managed" > "$TEAMUP_TEST_OBSERVED"
 printf '%s\n' '{"url":"http://127.0.0.1:43123"}'
 while IFS= read -r line; do :; done
 `
@@ -44,7 +43,7 @@ while IFS= read -r line; do :; done
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{
 		Executable: executable, Directory: root, Environment: append(os.Environ(),
-			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_OPENCODE_MANAGER_TOKEN=wrong", "TEAMUP_TEST_OBSERVED="+observed),
+			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_OPENCODE_MANAGED=wrong", "TEAMUP_TEST_OBSERVED="+observed),
 		CloseGrace: time.Second,
 	})
 	if err != nil {
@@ -69,7 +68,7 @@ while IFS= read -r line; do :; done
 	if err := json.Unmarshal(data, &values); err != nil {
 		t.Fatal(err)
 	}
-	if values["pwd"] != root || values["password"] != true || values["legacy"] != false || values["token"] != true {
+	if values["pwd"] != root || values["password"] != true || values["legacy"] != false || values["managed"] != "1" {
 		t.Fatalf("environment evidence = %#v", values)
 	}
 	if err := controller.Close(context.Background()); err != nil {
@@ -123,7 +122,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 				t.Fatal(err)
 			}
 			managed, _ := body.Input["managed_context"].(map[string]any)
-			if body.Input["token"] != "manager" || body.Input["session_id"] != sessionID || managed["subject_value"] != sessionID || managed["session_handle"] != "private-service-handle" {
+			if body.Input["session_id"] != sessionID || managed["subject_value"] != sessionID || managed["session_handle"] != "private-service-handle" {
 				t.Fatalf("attach body = %#v", body)
 			}
 			_, _ = writer.Write([]byte(`{"output":{"member_id":"mem_open","native_subject":"` + sessionID + `"}}`))
@@ -140,7 +139,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", managerToken: "manager", client: server.Client()}
+	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
 	session, err := controller.CreateSession(context.Background(), CreateOptions{Title: "worker"})
 	if err != nil || session.ID != sessionID {
 		t.Fatalf("create session=%#v err=%v", session, err)

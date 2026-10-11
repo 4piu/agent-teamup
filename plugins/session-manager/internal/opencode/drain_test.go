@@ -24,7 +24,7 @@ func TestManagedDrainUsesExistingPrivateRPCAndRequiresExactAcknowledgement(t *te
 				var payload struct {
 					Input map[string]string `json:"input"`
 				}
-				if request.Method != http.MethodPost || request.URL.Path != "/api/rpc/teamup/drain" || json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Input["token"] != "manager" || payload.Input["session_id"] != sessionID || request.URL.Query().Get("location[directory]") != "/tmp/work" {
+				if request.Method != http.MethodPost || request.URL.Path != "/api/rpc/teamup/drain" || json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Input["session_id"] != sessionID || request.URL.Query().Get("location[directory]") != "/tmp/work" {
 					t.Errorf("unexpected private drain request: %v %+v", request, payload)
 				}
 				writer.Header().Set("Content-Type", "application/json")
@@ -32,7 +32,7 @@ func TestManagedDrainUsesExistingPrivateRPCAndRequiresExactAcknowledgement(t *te
 			}))
 			defer server.Close()
 			base, _ := url.Parse(server.URL)
-			controller := &Controller{workspace: "/tmp/work", baseURL: base, password: "secret", managerToken: "manager", client: server.Client()}
+			controller := &Controller{workspace: "/tmp/work", baseURL: base, password: "secret", client: server.Client()}
 			err := controller.DrainManaged(context.Background(), sessionID)
 			if (err == nil) != (body == `{"output":{"drained":true,"native_subject":"`+sessionID+`"}}`) {
 				t.Fatalf("drain=%v body=%s", err, body)

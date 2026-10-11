@@ -9,7 +9,7 @@ const integer = { type: "integer", minimum: 0 };
 const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
 const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
 const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } };
-const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
+const managedMode = process.env.TEAMUP_OPENCODE_MANAGED === "1";
 // Liveness ceiling for an exact steer receipt that OpenCode never reports
 // promoting; it is not a bound on a normal step.
 const steerDeliveryTimeoutMs = 600000;
@@ -73,7 +73,7 @@ export default {
         void this.ready.catch(() => {});
         this.child = spawn(teamupExecutable, ["connector", "opencode", "bridge"], {
           cwd: projectRoot,
-		  env: managerToken ? { ...process.env, TEAMUP_MANAGED_CONTEXT: JSON.stringify(managedContexts.get(sessionID)) } : process.env,
+		  env: managedMode ? { ...process.env, TEAMUP_MANAGED_CONTEXT: JSON.stringify(managedContexts.get(sessionID)) } : process.env,
           stdio: ["pipe", "pipe", "pipe"],
         });
         this.startupTimer = setTimeout(() => this.stop(new Error("Teamup connector did not become ready within 5 seconds")), 5000);
@@ -94,7 +94,7 @@ export default {
           version: 1,
           kind: "hello",
           payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid, expected_room_id: expectedTeamupRoomID,
-			child_generation: this.generation, ...(managerToken ? {} : { pinned_member: memberships.get(sessionID) }) },
+			child_generation: this.generation, ...(managedMode ? {} : { pinned_member: memberships.get(sessionID) }) },
         });
       }
 
@@ -174,7 +174,7 @@ export default {
 				!Number.isSafeInteger(value.child_generation) || value.child_generation !== this.generation ||
 				typeof value.fresh_join !== "boolean" || !hasExactKeys(value.pinned_member, ["member_id", "authority_epoch"]) ||
 				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(value.pinned_member.member_id) ||
-				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1 || managerToken) {
+				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1 || managedMode) {
 			  this.stop(new Error("Teamup connector sent invalid membership evidence")); return;
 			}
 			// Old children cannot undo a fresh explicit join in the current child.
@@ -459,7 +459,7 @@ export default {
     }
 
     async function ensureBridge(sessionID, strict = true) {
-	  if (managerToken && !managedContexts.has(sessionID)) {
+	  if (managedMode && !managedContexts.has(sessionID)) {
 		if (strict) throw new Error("The exact managed acquisition is not armed for room attachment");
 		return undefined;
 	  }
@@ -541,23 +541,22 @@ export default {
       } catch {}
     }));
 
-    if (managerToken) {
+    if (managedMode) {
       registrations.push(await ctx.rpc.register({
         id: "teamup",
         methods: {
           attach: {
-            input: object({ token: { type: "string" }, session_id: { type: "string" }, managed_context: { type: "object" } }, ["token", "session_id", "managed_context"]),
+            input: object({ session_id: { type: "string" }, managed_context: { type: "object" } }, ["session_id", "managed_context"]),
             output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
           },
           drain: {
-            input: object({ token: { type: "string" }, session_id: { type: "string" } }, ["token", "session_id"]),
+            input: object({ session_id: { type: "string" } }, ["session_id"]),
             output: object({ drained: { type: "boolean" }, native_subject: { type: "string" } }, ["drained", "native_subject"]),
           },
         },
         events: {},
       }, {
         attach: async (input) => {
-          if (input.token !== managerToken) throw new Error("Teamup manager token is invalid");
 		  const managed = input.managed_context;
 		  if (!managed || managed.subject_namespace !== "opencode" || managed.subject_value !== input.session_id || typeof managed.session_handle !== "string" || !managed.session_handle || managed.owner?.control_mode !== "managed" || !managed.owner.binding_id || !managed.owner.acquisition_id || !Number.isSafeInteger(managed.owner.revision) || managed.owner.revision < 1) throw new Error("Invalid managed OpenCode bootstrap context");
 		  const old = managedContexts.get(input.session_id);
@@ -572,7 +571,6 @@ export default {
           return identity;
         },
         drain: async (input) => {
-          if (input.token !== managerToken) throw new Error("Teamup manager token is invalid");
           if (!validSessionID(input.session_id) || !managedContexts.has(input.session_id)) throw new Error("The exact managed OpenCode acquisition is not attached");
           // The fence is synchronous: no timer, hook, or reattachment can admit
           // another native input while this request waits for existing work.
@@ -594,7 +592,7 @@ export default {
         name, description, input, options: { namespace: "teamup" },
         execute: (args, context) => invokeTeamup(method, args, context),
       });
-      if (!managerToken) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
+      if (!managedMode) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
       add("status", "Report this conversation's Teamup member, channels, instructions, and native delivery capabilities. An unjoined conversation is told to join.", object({}));
       add("read_instructions", "Read current pinned instructions for this member's assigned Teamup channels.", object({}));
       add("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", object({}));

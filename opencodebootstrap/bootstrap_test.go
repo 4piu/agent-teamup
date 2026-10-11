@@ -114,8 +114,8 @@ func TestManagedAndBYOCOpenCodeInstallOrdersPreserveRoomPin(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !bytes.Contains(installed, []byte(`const expectedTeamupRoomID = "`+roomID+`";`)) ||
-				!bytes.Contains(installed, []byte("TEAMUP_OPENCODE_MANAGER_TOKEN")) {
-				t.Fatal("shared plugin lost BYOC pin or manager-token branch")
+				!bytes.Contains(installed, []byte("TEAMUP_OPENCODE_MANAGED")) {
+				t.Fatal("shared plugin lost BYOC pin or managed-mode branch")
 			}
 			uninstall, err := PlanUnbootstrap(root)
 			if err != nil || ApplyBootstrap(root, uninstall) != nil {
@@ -308,13 +308,11 @@ const ctx = {
   } },
 };
 const cleanup = await plugin.setup(ctx);
-let invalidTokenRejected = false;
-try { await rpcHandlers.attach({ token: "wrong", session_id: rootID }); } catch { invalidTokenRejected = true; }
 const managed = { subject_namespace: "opencode", subject_value: rootID, session_handle: "test-managed-handle", owner: { control_mode: "managed", service_id: "test-service", enablement_revision: 1, binding_id: "test-binding", acquisition_id: "test-acquisition", revision: 1 } };
-const attached = await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: managed });
-await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: { ...managed, session_handle: "refreshed-service-handle", owner: { revision: 1, acquisition_id: "test-acquisition", binding_id: "test-binding", enablement_revision: 1, service_id: "test-service", control_mode: "managed" } } });
+const attached = await rpcHandlers.attach({ session_id: rootID, managed_context: managed });
+await rpcHandlers.attach({ session_id: rootID, managed_context: { ...managed, session_handle: "refreshed-service-handle", owner: { revision: 1, acquisition_id: "test-acquisition", binding_id: "test-binding", enablement_revision: 1, service_id: "test-service", control_mode: "managed" } } });
 let changedOwnerRejected = false;
-try { await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: { ...managed, owner: { ...managed.owner, acquisition_id: "different-acquisition" } } }); } catch { changedOwnerRejected = true; }
+try { await rpcHandlers.attach({ session_id: rootID, managed_context: { ...managed, owner: { ...managed.owner, acquisition_id: "different-acquisition" } } }); } catch { changedOwnerRejected = true; }
 if (!changedOwnerRejected) throw new Error("changed acquisition was accepted");
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
@@ -331,7 +329,7 @@ for (const target of ["", "msg_parent"]) {
 let childRejected = false;
 try { await tools.get("status").execute({}, { sessionID: childID, signal: new AbortController().signal }); } catch { childRejected = true; }
 await cleanup();
-process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected, invalidTokenRejected, attached, rpcID: rpcDefinition.id, sendTargets }));
+process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected, attached, rpcID: rpcDefinition.id, sendTargets }));
 `
 	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
@@ -350,26 +348,25 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 		"TEAMUP_TEST_ROOT="+root,
 		"TEAMUP_TEST_PLUGIN="+plugin,
 		"TEAMUP_TEST_FRAMES="+frames,
-		"TEAMUP_OPENCODE_MANAGER_TOKEN=manager-secret",
+		"TEAMUP_OPENCODE_MANAGED=1",
 	)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("generated plugin runtime: %v\n%s", err, output)
 	}
 	var result struct {
-		Prompt               string         `json:"prompt"`
-		Status               map[string]any `json:"status"`
-		ChildRejected        bool           `json:"childRejected"`
-		InvalidTokenRejected bool           `json:"invalidTokenRejected"`
-		Attached             map[string]any `json:"attached"`
-		RPCID                string         `json:"rpcID"`
-		SendTargets          []string       `json:"sendTargets"`
+		Prompt        string         `json:"prompt"`
+		Status        map[string]any `json:"status"`
+		ChildRejected bool           `json:"childRejected"`
+		Attached      map[string]any `json:"attached"`
+		RPCID         string         `json:"rpcID"`
+		SendTargets   []string       `json:"sendTargets"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode plugin result: %v\n%s", err, output)
 	}
 	if !strings.Contains(result.Prompt, "Current pinned channel instructions") || result.Status["member_id"] != "mem_open" || !result.ChildRejected ||
-		!result.InvalidTokenRejected || result.RPCID != "teamup" || result.Attached["member_id"] != "mem_open" || result.Attached["native_subject"] != testSessionID {
+		result.RPCID != "teamup" || result.Attached["member_id"] != "mem_open" || result.Attached["native_subject"] != testSessionID {
 		t.Fatalf("plugin result = %#v", result)
 	}
 	if len(result.SendTargets) != 2 || result.SendTargets[0] != "" || result.SendTargets[1] != "msg_parent" {
