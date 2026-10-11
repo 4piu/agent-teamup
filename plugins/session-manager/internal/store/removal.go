@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 // BindingControl is one remove obligation for a worker binding, from a member
@@ -223,4 +225,81 @@ func scanBindingControl(row interface{ Scan(...any) error }) (BindingControl, er
 		return BindingControl{}, err
 	}
 	return c, nil
+}
+
+// BindingCreators lists every creator record of a binding, whatever its
+// state: its launch attempts and its creating reservation, if any. Removal
+// proof counts them and resolves each one.
+func (s *Store) BindingCreators(ctx context.Context, bindingID string) ([]WorkerLaunchAttempt, []BindingReservation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT attempt_id,binding_id,command_id,purpose,state,process_evidence FROM worker_launch_attempts WHERE binding_id=? ORDER BY started_at,attempt_id`, bindingID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var attempts []WorkerLaunchAttempt
+	for rows.Next() {
+		var a WorkerLaunchAttempt
+		var encoded []byte
+		if err := rows.Scan(&a.ID, &a.BindingID, &a.CommandID, &a.Purpose, &a.State, &encoded); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		if len(encoded) > 0 {
+			a.ProcessEvidence = &nativeprocess.Identity{}
+			if err := json.Unmarshal(encoded, a.ProcessEvidence); err != nil || !a.ProcessEvidence.Valid() {
+				rows.Close()
+				return nil, nil, errors.New("invalid worker launch process evidence")
+			}
+		}
+		attempts = append(attempts, a)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, err
+	}
+	reservations, err := s.listReservations(ctx, ` WHERE binding_id=? ORDER BY created_at,command_id`, []any{bindingID})
+	return attempts, reservations, err
+}
+
+// SettleUnresolvedLaunch closes an unresolved launch attempt once its exact
+// recorded process group is proved absent. Without recorded evidence an
+// attempt stays unresolved: a missing identity is never proof.
+func (s *Store) SettleUnresolvedLaunch(ctx context.Context, attemptID string, absent nativeprocess.Identity) error {
+	if !absent.Valid() {
+		return ErrPhase
+	}
+	encoded, err := json.Marshal(absent)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE worker_launch_attempts SET state='closed' WHERE attempt_id=? AND state='unresolved' AND process_evidence=?`, attemptID, encoded)
+	return requireLaunchUpdate(result, err)
+}
+
+// SettleUnresolvedReservation fails an unresolved creating reservation once
+// its exact recorded process group is proved absent; no binding was created
+// by it.
+func (s *Store) SettleUnresolvedReservation(ctx context.Context, commandID string, absent nativeprocess.Identity) error {
+	if !absent.Valid() {
+		return ErrPhase
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r, found, err := reservationTx(ctx, tx, commandID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if r.State != "launch_unresolved" || r.ProcessEvidence == nil || *r.ProcessEvidence != absent {
+		return ErrPhase
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE binding_reservations SET state='failed',terminal_code='interrupted_before_create',terminal_summary=?,updated_at=? WHERE command_id=? AND state='launch_unresolved'`,
+		"removal proved the exact attempted controller and owned process group gone; no binding was created",
+		time.Now().UTC().Format(time.RFC3339Nano), commandID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -205,6 +205,14 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 			return false, err
 		}
 		return attempt.State == "closed" || attempt.State == "transferred", nil
+	case strings.HasPrefix(holdID, holdPrefixControl):
+		// A removal's hold ends only once its result is reported; an unknown
+		// control stays held.
+		control, found, err := manager.store.BindingControl(ctx, strings.TrimPrefix(holdID, holdPrefixControl))
+		if err != nil || !found {
+			return false, err
+		}
+		return control.State == "reported", nil
 	case strings.HasPrefix(holdID, holdPrefixAcquisition):
 		// Settled only when a local journal produced this acquisition and no
 		// store reference remains: no live process, no pending claim or
@@ -245,6 +253,15 @@ func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
 	}
 	for _, attempt := range attempts {
 		if err := manager.openHold(ctx, launchHoldID(attempt.ID)); err != nil {
+			return err
+		}
+	}
+	controls, err := manager.store.OpenBindingControls(ctx)
+	if err != nil {
+		return err
+	}
+	for _, control := range controls {
+		if err := manager.openHold(ctx, controlHoldID(control.ControlID)); err != nil {
 			return err
 		}
 	}

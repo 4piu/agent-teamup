@@ -219,40 +219,43 @@ type NativeManager struct {
 	// holds is the work-hold coordinator; nil without a core client.
 	holds              *workHolds
 	registrationClient BindingRegistrationClient
-	launchLifetime     *launchLifetime
-	commandFlightMu    sync.Mutex
-	commandFlights     map[string]*commandFlight
-	restartOnce        sync.Once
-	restartErr         error
-	store              *store.Store
-	owners             ControlOwnerClient
-	processObserver    nativeprocess.Observer
-	fences             PauseFenceClient
-	config             config.Document
-	runtime            CodexRuntime
-	claudeRuntime      ClaudeRuntime
-	copilotRuntime     CopilotRuntime
-	cursorRuntime      CursorRuntime
-	candidateRuntimes  map[string]CandidateACPRuntime
-	openCodeRuntime    OpenCodeRuntime
-	serviceContexts    ServiceContextClient
-	serviceContext     teamup.ServiceContext
-	hasServiceContext  bool
-	mu                 sync.Mutex
-	serviceMu          sync.RWMutex
-	recoveryMu         sync.Mutex
-	recoveryWait       sync.WaitGroup
-	recoveryInFlight   map[string]bool
-	pauseActions       map[string]*pauseActionLock
-	pauseWait          sync.WaitGroup
-	pauseInFlight      map[string]bool
-	controls           map[string]*managedControl
-	claudeControls     map[string]*managedClaudeControl
-	copilotControls    map[string]*managedCopilotControl
-	cursorControls     map[string]*managedCursorControl
-	candidateControls  map[string]*managedCandidateACPControl
-	openCodeControls   map[string]*managedOpenCodeControl
-	pauseDrained       map[string]bool
+	// controlCore is the core's service-control surface; nil disables the
+	// dismissal control path (unit tests without a core).
+	controlCore       ControlCoreClient
+	launchLifetime    *launchLifetime
+	commandFlightMu   sync.Mutex
+	commandFlights    map[string]*commandFlight
+	restartOnce       sync.Once
+	restartErr        error
+	store             *store.Store
+	owners            ControlOwnerClient
+	processObserver   nativeprocess.Observer
+	fences            PauseFenceClient
+	config            config.Document
+	runtime           CodexRuntime
+	claudeRuntime     ClaudeRuntime
+	copilotRuntime    CopilotRuntime
+	cursorRuntime     CursorRuntime
+	candidateRuntimes map[string]CandidateACPRuntime
+	openCodeRuntime   OpenCodeRuntime
+	serviceContexts   ServiceContextClient
+	serviceContext    teamup.ServiceContext
+	hasServiceContext bool
+	mu                sync.Mutex
+	serviceMu         sync.RWMutex
+	recoveryMu        sync.Mutex
+	recoveryWait      sync.WaitGroup
+	recoveryInFlight  map[string]bool
+	pauseActions      map[string]*pauseActionLock
+	pauseWait         sync.WaitGroup
+	pauseInFlight     map[string]bool
+	controls          map[string]*managedControl
+	claudeControls    map[string]*managedClaudeControl
+	copilotControls   map[string]*managedCopilotControl
+	cursorControls    map[string]*managedCursorControl
+	candidateControls map[string]*managedCandidateACPControl
+	openCodeControls  map[string]*managedOpenCodeControl
+	pauseDrained      map[string]bool
 }
 
 type managedControl struct {
