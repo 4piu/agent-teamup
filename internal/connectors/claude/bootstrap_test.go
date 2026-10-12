@@ -371,8 +371,16 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	if json.Unmarshal(data, &before) != nil || json.Unmarshal(repaired, &after) != nil {
 		t.Fatalf("decode settings: %s", repaired)
 	}
-	if len(after.Hooks) != len(before.Hooks) {
-		t.Fatalf("hook events changed: before=%d after=%d", len(before.Hooks), len(after.Hooks))
+	// The repair adds only the command-hook-only events (subagent and
+	// compaction), never removes or renames one.
+	wantEvents := len(before.Hooks)
+	for _, event := range commandHookEvents {
+		if _, present := before.Hooks[event]; !present {
+			wantEvents++
+		}
+	}
+	if len(after.Hooks) != wantEvents {
+		t.Fatalf("hook events changed: before=%d after=%d want=%d", len(before.Hooks), len(after.Hooks), wantEvents)
 	}
 	for event, groups := range before.Hooks {
 		want := groups

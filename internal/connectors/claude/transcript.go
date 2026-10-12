@@ -56,14 +56,36 @@ type transcriptAssistant struct {
 // time. Memory holds the chunk and one line. found is false when there is
 // no such record.
 func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant, found bool, err error) {
+	record, found, _, err = scanTranscript(path, sessionID)
+	return record, found, err
+}
+
+// scanTranscript reads the transcript backward once for the newest main
+// assistant record and the newest title (see titleScan). It stops when both
+// are settled, or at the file's start.
+func scanTranscript(path, sessionID string) (record transcriptAssistant, found bool, title *transcriptTitle, err error) {
+	var titles titleScan
+	err = scanTranscriptBackward(path, func(line []byte) bool {
+		if !found {
+			record, found = parseTranscriptAssistant(line, sessionID)
+		}
+		titles.visit(line, sessionID)
+		return found && titles.done
+	})
+	return record, found, titles.result(), err
+}
+
+// scanTranscriptBackward calls visit with each complete line, newest first,
+// until visit returns true or the file's start.
+func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return record, false, err
+		return err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return record, false, err
+		return err
 	}
 	end := info.Size()
 	// pending holds the bytes after the last newline seen so far: the start
@@ -79,7 +101,7 @@ func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant
 		}
 		chunk := make([]byte, end-start)
 		if _, err := file.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
-			return record, false, err
+			return err
 		}
 		data := append(chunk, pending...)
 		if end == info.Size() {
@@ -102,9 +124,8 @@ func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant
 			if index < 0 && start > 0 {
 				break // the line continues in an earlier chunk
 			}
-			line := data[index+1:]
-			if candidate, ok := parseTranscriptAssistant(line, sessionID); ok {
-				return candidate, true, nil
+			if visit(data[index+1:]) {
+				return nil
 			}
 			if index < 0 {
 				data = nil
@@ -115,7 +136,58 @@ func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant
 		pending = data
 		end = start
 	}
-	return record, false, nil
+	return nil
+}
+
+// titleScan finds the newest title cluster: Claude appends its title
+// records (custom-title, ai-title) together with other metadata records,
+// which carry no "uuid", repeatedly through the session (observed on
+// 2.1.296; the format is undocumented). The cluster's custom title wins over
+// its generated one, as Claude shows it.
+type titleScan struct {
+	inCluster, done   bool
+	custom, generated *string
+}
+
+func (scan *titleScan) visit(line []byte, sessionID string) {
+	if scan.done {
+		return
+	}
+	metadata := !bytes.Contains(line, []byte(`"uuid":`))
+	if !metadata {
+		if scan.inCluster {
+			scan.done = true
+		}
+		return
+	}
+	if !bytes.Contains(line, []byte(`-title"`)) {
+		return
+	}
+	var record struct {
+		Type        string `json:"type"`
+		SessionID   string `json:"sessionId"`
+		CustomTitle string `json:"customTitle"`
+		AITitle     string `json:"aiTitle"`
+	}
+	if json.Unmarshal(line, &record) != nil || record.SessionID != sessionID {
+		return
+	}
+	switch {
+	case record.Type == "custom-title" && record.CustomTitle != "" && scan.custom == nil:
+		scan.custom, scan.inCluster = &record.CustomTitle, true
+	case record.Type == "ai-title" && record.AITitle != "" && scan.generated == nil:
+		scan.generated, scan.inCluster = &record.AITitle, true
+	}
+}
+
+func (scan *titleScan) result() *transcriptTitle {
+	switch {
+	case scan.custom != nil:
+		return &transcriptTitle{Kind: "custom", Text: *scan.custom}
+	case scan.generated != nil:
+		return &transcriptTitle{Kind: "generated", Text: *scan.generated}
+	}
+	return nil
 }
 
 // parseTranscriptAssistant accepts a main-conversation assistant record of
@@ -180,23 +252,23 @@ func sumCounters(counters ...int64) (int64, bool) {
 // recordTranscriptRuntime merges the transcript's last runtime items into
 // the session's runtime record. No transcript or no assistant record yet
 // records nothing.
-func recordTranscriptRuntime(directory, sessionID, transcriptPath string) error {
+func recordTranscriptRuntime(directory, sessionID, transcriptPath string) (*transcriptTitle, error) {
 	if transcriptPath == "" {
-		return nil
+		return nil, nil
 	}
-	record, found, err := lastTranscriptAssistant(transcriptPath, sessionID)
+	record, found, title, err := scanTranscript(transcriptPath, sessionID)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if !found {
-		return nil
+		return title, nil
 	}
 	patch, problems := transcriptRuntime(record)
 	if err := recordHookRuntime(directory, sessionID, patch); err != nil {
-		return errors.Join(problems, err)
+		return title, errors.Join(problems, err)
 	}
-	return problems
+	return title, problems
 }

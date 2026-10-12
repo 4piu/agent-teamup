@@ -39,6 +39,14 @@ func writeRuntimeRecord(projectRoot, sessionID string, patch connectorchat.Runti
 	if patch.Empty() {
 		return nil
 	}
+	return withSessionLock(projectRoot, sessionID, wait, func() error {
+		return mergeRuntimeRecordLocked(projectRoot, sessionID, patch)
+	})
+}
+
+// withSessionLock runs fn holding the session's record lock. Unless wait is
+// set, a held lock skips fn and returns nil.
+func withSessionLock(projectRoot, sessionID string, wait bool, fn func() error) error {
 	directory := eventRecordDirectory(projectRoot)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
@@ -58,6 +66,15 @@ func writeRuntimeRecord(projectRoot, sessionID string, patch connectorchat.Runti
 		}
 		return err
 	}
+	return fn()
+}
+
+// mergeRuntimeRecordLocked merges the patch into the record; the caller holds
+// the session lock.
+func mergeRuntimeRecordLocked(projectRoot, sessionID string, patch connectorchat.RuntimePatch) error {
+	if patch.Empty() {
+		return nil
+	}
 	current, _, err := readRuntimeRecord(projectRoot, sessionID)
 	if err != nil {
 		return err
@@ -73,19 +90,24 @@ func writeRuntimeRecord(projectRoot, sessionID string, patch connectorchat.Runti
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(directory, sessionID+".runtime.*.tmp")
+	return replaceFileAtomically(runtimeRecordPath(projectRoot, sessionID), encoded)
+}
+
+// replaceFileAtomically writes data beside path and renames it into place.
+func replaceFileAtomically(path string, data []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(encoded); err != nil {
+	if _, err := temporary.Write(data); err != nil {
 		temporary.Close()
 		return err
 	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), runtimeRecordPath(projectRoot, sessionID))
+	return os.Rename(temporary.Name(), path)
 }
 
 // readRuntimeRecord returns the session's runtime record; found is false when

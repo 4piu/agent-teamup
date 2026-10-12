@@ -141,7 +141,8 @@ const sessionContextArgs = "connector claude session-context"
 // commandHookEvents are the Claude events whose Teamup command hook records
 // the session's last lifecycle observation; SessionStart also prints the
 // session ID context.
-var commandHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest"}
+var commandHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest",
+	"SubagentStart", "SubagentStop", "PreCompact", "PostCompact"}
 
 func sessionContextCommand(executable string) string {
 	if executable == "teamup" {

@@ -37,6 +37,7 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		CWD            string `json:"cwd"`
 		Model          any    `json:"model"`
 		TranscriptPath string `json:"transcript_path"`
+		SessionTitle   string `json:"session_title"`
 	}
 	if json.Unmarshal(data, &hook) != nil {
 		return nil
@@ -44,6 +45,7 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 	if canonical, err := canonicalSubject(hook.SessionID); err != nil || canonical != hook.SessionID {
 		return nil
 	}
+	var transcriptTitle *transcriptTitle
 	// Subagent events describe a subagent's turn, not the session's.
 	if hook.AgentID == "" {
 		if record, ok := hookEventRecord(hook.HookEventName, hook.Source, hook.Error, observed); ok {
@@ -62,9 +64,21 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		// the transcript, which every session writes even when Claude never
 		// runs the status line.
 		if hook.HookEventName == "Stop" || hook.HookEventName == "SessionStart" {
-			if err := recordTranscriptRuntime(hook.CWD, hook.SessionID, hook.TranscriptPath); err != nil {
+			title, err := recordTranscriptRuntime(hook.CWD, hook.SessionID, hook.TranscriptPath)
+			if err != nil {
 				fmt.Fprintf(diagnostics, "teamup: Claude transcript runtime not recorded: %v\n", err)
 			}
+			transcriptTitle = title
+		}
+	}
+	// Subagent, compaction and title state (member runtime S3). Subagent
+	// start and stop carry the subagent's agent_id; other events from inside
+	// a subagent describe that subagent and are skipped.
+	if s3Events[hook.HookEventName] && (hook.AgentID == "" || hook.HookEventName == "SubagentStart" || hook.HookEventName == "SubagentStop") {
+		event := s3Event{Event: hook.HookEventName, Source: hook.Source, AgentID: hook.AgentID, At: observed,
+			SessionTitle: hook.SessionTitle, TranscriptTitle: transcriptTitle}
+		if err := recordHookS3(hook.CWD, hook.SessionID, event); err != nil {
+			fmt.Fprintf(diagnostics, "teamup: Claude subagent, compaction or title state not recorded: %v\n", err)
 		}
 	}
 	if hook.HookEventName != "SessionStart" {
@@ -113,4 +127,26 @@ func recordHookRuntime(directory, sessionID string, patch connectorchat.RuntimeP
 		return nil
 	}
 	return writeRuntimeRecord(selected.Root, sessionID, patch, true)
+}
+
+// s3Events are the hooks that change subagent, compaction or title state.
+var s3Events = map[string]bool{
+	"SubagentStart": true, "SubagentStop": true, "PreCompact": true, "PostCompact": true,
+	"SessionStart": true, "Stop": true, "StopFailure": true, "UserPromptSubmit": true,
+}
+
+// recordHookS3 applies the event in the Teamup project that contains the
+// hook's working directory. Outside a project it records nothing.
+func recordHookS3(directory, sessionID string, event s3Event) error {
+	if directory == "" {
+		var err error
+		if directory, err = os.Getwd(); err != nil {
+			return err
+		}
+	}
+	selected, err := project.Discover(context.Background(), directory)
+	if err != nil {
+		return nil
+	}
+	return recordS3Event(selected.Root, sessionID, event)
 }
