@@ -159,13 +159,14 @@ const upgradeV14 = `CREATE TABLE binding_controls_v14 (
  core_retired INTEGER NOT NULL DEFAULT 0 CHECK(core_retired IN (0,1)),
  state TEXT NOT NULL CHECK(state IN ('pending','final','reported','released')),
  pending_reason TEXT, received_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ decision_reported INTEGER NOT NULL DEFAULT 0 CHECK(decision_reported IN (0,1)),
  CHECK(scope = 'operation' OR binding_id IS NOT NULL),
  CHECK(source NOT IN ('cancel','abandon') OR target_command_id IS NOT NULL),
  CHECK((source = 'abandon') = (scope = 'operation')));
 INSERT INTO binding_controls_v14(control_id,source,scope,binding_id,target_command_id,operation_version,request_digest,options_json,hold_id,
- current_revision,core_retired,state,pending_reason,received_at,updated_at)
+ current_revision,core_retired,state,pending_reason,received_at,updated_at,decision_reported)
  SELECT control_id,source,'binding',binding_id,NULL,1,'',options_json,'ctl:'||control_id,1,core_retired,
- CASE state WHEN 'proved' THEN 'final' ELSE state END,pending_reason,received_at,updated_at FROM binding_controls;
+ CASE state WHEN 'proved' THEN 'final' ELSE state END,pending_reason,received_at,updated_at,1 FROM binding_controls;
 CREATE TABLE obligation_results (
  control_id TEXT NOT NULL REFERENCES binding_controls_v14(control_id), revision INTEGER NOT NULL CHECK(revision >= 1),
  decision TEXT NOT NULL CHECK(decision IN ('admitted','not_applicable','no_op')),

@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -150,7 +151,7 @@ func TestCloseUnresolvedEndsAStuckRemoval(t *testing.T) {
 // evidence: no final result changes.
 func TestLateProcessAfterFinalCleanupIsStopped(t *testing.T) {
 	ctx := context.Background()
-	manager, state, _, core := removalManager(t)
+	manager, state, holds, core := removalManager(t)
 	manager.processObserver = nativeprocess.LocalObserver()
 	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_late_process"))
 	if err != nil {
@@ -211,5 +212,17 @@ func TestLateProcessAfterFinalCleanupIsStopped(t *testing.T) {
 	}
 	if control, _, _ := state.BindingControl(ctx, "ctl_before_late"); control.Outcome != "partial" {
 		t.Fatalf("a final result changed: %+v", control)
+	}
+	// The stop was new work under its own hold, released after the proof;
+	// the closed control's hold was never reopened.
+	holds.mu.Lock()
+	events := strings.Join(holds.events, "\n")
+	holds.mu.Unlock()
+	if !strings.Contains(events, "open "+holdPrefixLate) || !strings.Contains(events, "release "+holdPrefixLate) ||
+		strings.Count(events, "open "+controlHoldID("ctl_before_late")) != 1 {
+		t.Fatalf("hold events:\n%s", events)
+	}
+	if late, err := state.UnprovedLateResources(ctx); err != nil || len(late) != 0 {
+		t.Fatalf("unproved late handles = %+v %v", late, err)
 	}
 }

@@ -213,6 +213,9 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 			return false, err
 		}
 		return control.State == "reported" || control.State == "released", nil
+	case strings.HasPrefix(holdID, holdPrefixLate):
+		// A late stop's hold ends once its exact stop is proved.
+		return manager.store.ResourceProved(ctx, strings.TrimPrefix(holdID, holdPrefixLate), store.ActionStop)
 	case strings.HasPrefix(holdID, holdPrefixAcquisition):
 		// Settled only when a local journal produced this acquisition and no
 		// store reference remains: no live process, no pending claim or

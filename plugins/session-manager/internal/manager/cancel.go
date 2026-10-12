@@ -26,12 +26,25 @@ func (manager *NativeManager) Cancel(ctx context.Context, request CancelRequest)
 	if err != nil {
 		return failure("invalid_command", "the command identity is invalid")
 	}
+	admission := store.ControlRequest{ControlID: controlID, Source: "cancel",
+		BindingID: request.Input.BindingID, TargetCommandID: request.Input.CommandID, OperationVersion: 1, Options: json.RawMessage(`{}`)}
+	// A replay answers from the stored control, whatever its cleanup state,
+	// and never reopens its hold; a different request under the same ID
+	// conflicts.
+	if _, found, err := manager.store.BindingControl(ctx, controlID); err != nil {
+		return storeFailure(err)
+	} else if found {
+		control, decision, _, err := manager.store.AdmitControl(ctx, admission)
+		if err != nil {
+			return storeFailure(err)
+		}
+		return cancelOutcome(control, decision)
+	}
 	holdID := store.ControlHoldID(controlID)
 	if err := manager.openHold(ctx, holdID); err != nil {
 		return failure("state_unknown", "the cancel's hold could not be opened")
 	}
-	control, decision, _, err := manager.store.AdmitControl(ctx, store.ControlRequest{ControlID: controlID, Source: "cancel",
-		BindingID: request.Input.BindingID, TargetCommandID: request.Input.CommandID, OperationVersion: 1, Options: json.RawMessage(`{}`)})
+	control, decision, _, err := manager.store.AdmitControl(ctx, admission)
 	if err != nil {
 		if client := manager.holdClient(); client != nil {
 			_, _ = client.ReleaseWorkHold(ctx, holdID)
@@ -46,12 +59,14 @@ func (manager *NativeManager) Cancel(ctx context.Context, request CancelRequest)
 	if decision == "admitted" {
 		manager.cancelCaptured(ctx, control)
 	}
-	if recorder, ok := manager.controlCore.(CancelRecorder); ok && manager.controlCore != nil {
-		// The decision is durable here first; the core applies it, and a
-		// failure is retried by the next admission replay.
-		_ = recorder.RecordCancel(ctx, request.Input.CommandID, request.CommandID, decision, controlID, control.Revision, holdID)
-	}
-	return service.Outcome{Terminal: "succeeded", Result: map[string]any{"control_id": controlID, "decision": decision, "revision": control.Revision}}
+	// The decision is durable here first; the core applies it. A failure is
+	// retried by every removal pass, and the hold stays until it succeeds.
+	_ = manager.reportCancelDecision(ctx, control)
+	return cancelOutcome(control, decision)
+}
+
+func cancelOutcome(control store.BindingControl, decision string) service.Outcome {
+	return service.Outcome{Terminal: "succeeded", Result: map[string]any{"control_id": control.ControlID, "decision": decision, "revision": control.Revision}}
 }
 
 // cancelCaptured cancels the contexts of the commands a control captured.

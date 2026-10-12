@@ -291,3 +291,79 @@ func TestCleanupLaterObservationSettlesUncertainArchive(t *testing.T) {
 		t.Fatalf("finalize after a covering proof = %s %v", outcome, err)
 	}
 }
+
+// A committed success stays answerable after a later cutoff: its exact replay
+// returns it, while a new success for a cut-off command is refused.
+func TestCompleteReplaysACommittedSuccessAfterACutoff(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	identified := func(command string) (Binding, Journal) {
+		b, j := spawned(t, s, command)
+		if err := s.Advance(ctx, command, "reserved", "thread_start_requested"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetNativeIdentity(ctx, command, "codex", "thread-"+command); err != nil {
+			t.Fatal(err)
+		}
+		return b, j
+	}
+	member := "member-cmd_success_then_cut"
+	success := Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}
+	b, j := identified("cmd_success_then_cut")
+	if _, err := s.Complete(ctx, j.CommandID, "succeeded", success); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_after_success", b.ID, "operator", json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(ctx, j.CommandID, "succeeded", success); err != nil {
+		t.Fatalf("exact replay after the cutoff = %v", err)
+	}
+	_, other := identified("cmd_cut_before_success")
+	if _, _, _, err := s.AdmitControl(ctx, ControlRequest{ControlID: "ctl_cut_first", Source: "abandon", TargetCommandID: other.CommandID,
+		OperationVersion: 1, Options: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(ctx, other.CommandID, "succeeded", success); !errors.Is(err, ErrCutOff) {
+		t.Fatalf("a new success after the cutoff = %v", err)
+	}
+}
+
+// Attempts a previous run left in flight end at startup: an interrupted stop
+// is failed (a retry re-verifies the identity), any other effect uncertain.
+func TestSettleInterruptedAttempts(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	cleanupControl(t, s, "ctl_interrupted")
+	process, err := s.LinkResource(ctx, "ctl_interrupted", 1, ResourceProcess, "process-identity", ActionStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.LinkResource(ctx, "ctl_interrupted", 1, ResourceNativeSession, "codex|store|thread", ActionArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := s.BeginAttempt(ctx, process, ActionStop, "effect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := s.BeginAttempt(ctx, session, ActionArchive, "effect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleInterruptedAttempts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{stop.ID: "failed", archive.ID: "uncertain"} {
+		var state string
+		if err := s.db.QueryRow(`SELECT state FROM cleanup_attempts WHERE attempt_id=?`, id).Scan(&state); err != nil || state != want {
+			t.Fatalf("attempt %s = %q %v, want %s", id, state, err, want)
+		}
+	}
+	if _, err := s.BeginAttempt(ctx, process, ActionStop, "effect"); err != nil {
+		t.Fatalf("a stop after an interrupted stop = %v", err)
+	}
+	if _, err := s.BeginAttempt(ctx, session, ActionArchive, "effect"); !errors.Is(err, ErrEffectReserved) {
+		t.Fatalf("an archive after an interrupted archive = %v", err)
+	}
+}

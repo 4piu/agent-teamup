@@ -10,13 +10,15 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-// commandContexts maps a running command to the cancel of its context. It is
+// commandContexts maps a running command to the cancels of its flights: a
+// replay may run beside the original, and a cancel reaches every one. It is
 // only an accelerator: a cut-off command is refused by the store's epoch
 // checks whether or not its context is cancelled, and a restart finds the
 // durable cutoff without this registry.
 type commandContexts struct {
 	mu      sync.Mutex
-	cancels map[string]context.CancelCauseFunc
+	next    uint64
+	flights map[string]map[uint64]context.CancelCauseFunc
 }
 
 // errCommandCutOff is the cancellation cause of a cut-off command's context.
@@ -25,14 +27,24 @@ var errCommandCutOff = errors.New("a cleanup control cut this command off")
 func (contexts *commandContexts) track(ctx context.Context, commandID string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	contexts.mu.Lock()
-	if contexts.cancels == nil {
-		contexts.cancels = make(map[string]context.CancelCauseFunc)
+	if contexts.flights == nil {
+		contexts.flights = make(map[string]map[uint64]context.CancelCauseFunc)
 	}
-	contexts.cancels[commandID] = cancel
+	if contexts.flights[commandID] == nil {
+		contexts.flights[commandID] = make(map[uint64]context.CancelCauseFunc)
+	}
+	contexts.next++
+	flight := contexts.next
+	contexts.flights[commandID][flight] = cancel
 	contexts.mu.Unlock()
 	return ctx, func() {
+		// Only this flight's registration ends; another flight of the same
+		// command stays cancellable.
 		contexts.mu.Lock()
-		delete(contexts.cancels, commandID)
+		delete(contexts.flights[commandID], flight)
+		if len(contexts.flights[commandID]) == 0 {
+			delete(contexts.flights, commandID)
+		}
 		contexts.mu.Unlock()
 		cancel(nil)
 	}
@@ -43,7 +55,7 @@ func (contexts *commandContexts) cancel(commandIDs ...string) {
 	contexts.mu.Lock()
 	defer contexts.mu.Unlock()
 	for _, id := range commandIDs {
-		if cancel := contexts.cancels[id]; cancel != nil {
+		for _, cancel := range contexts.flights[id] {
 			cancel(errCommandCutOff)
 		}
 	}
@@ -53,7 +65,9 @@ func (contexts *commandContexts) cancel(commandIDs ...string) {
 // the command off, its journal is ended as outcome_unknown (code cut_off)
 // if the command left it open, and the command reports that instead of
 // whatever its interrupted path returned: its native effects belong to the
-// cleanup obligation now, never to an ordinary success.
+// cleanup obligation now, never to an ordinary success. A success or
+// definite failure committed before the cutoff stays, and so does its exact
+// replay; for an abandon the core's forced outcome already wins over it.
 func (manager *NativeManager) runTracked(ctx context.Context, commandID string, run func(context.Context) service.Outcome) service.Outcome {
 	tracked, done := manager.commandContexts.track(ctx, commandID)
 	outcome := run(tracked)
@@ -63,6 +77,9 @@ func (manager *NativeManager) runTracked(ctx context.Context, commandID string, 
 		return outcome
 	}
 	journal, found, err := manager.store.Journal(ctx, commandID)
+	if err == nil && found && (journal.Terminal == "succeeded" || journal.Terminal == "failed") {
+		return outcome
+	}
 	if err == nil && found && journal.Terminal == "" {
 		_, _ = manager.store.Complete(ctx, commandID, "outcome_unknown", store.Patch{FailureCode: "cut_off",
 			FailureSummary: "a cleanup control cut this operation off; its native effects are owned by that cleanup"})
@@ -90,33 +107,26 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 	return manager.runTracked(ctx, request.CommandID, func(ctx context.Context) service.Outcome { return manager.mutate(ctx, request) })
 }
 
-// stopLateProcess handles a process a cut-off command left running after
-// every control on its binding finished: nothing else will stop it, so it is
-// registered as a late creator (fenced, with late evidence when no
-// obligation still covers its command) and stopped by exact identity. While
-// a control on the binding is open, its removal pass stops the process.
+// stopLateProcess hands a process a cut-off command left running to the
+// cleanup coordinator as a late creator: linked to every open obligation
+// that still covers its command (their passes stop it), or, when none does,
+// fenced with late evidence and stopped by exact identity under its own new
+// hold. A failed stop is retried by every removal pass.
 func (manager *NativeManager) stopLateProcess(ctx context.Context, journal store.Journal) {
 	record, recorded, err := manager.store.NativeProcess(ctx, journal.BindingID)
 	if err != nil || !recorded || record.Exited || record.CommandID != journal.CommandID {
 		return
 	}
-	controls, err := manager.store.OpenBindingControls(ctx)
+	key, err := processResourceKey(record.Identity)
 	if err != nil {
 		return
 	}
-	for _, control := range controls {
-		if control.BindingID == journal.BindingID && control.State == "pending" {
-			return
-		}
-	}
-	identity, err := json.Marshal(record.Identity)
-	if err != nil {
+	late, err := manager.store.RegisterLateCreator(ctx, journal.CommandID, store.ResourceProcess, key, store.ActionStop, json.RawMessage(key))
+	if err != nil || !late.Recorded {
 		return
 	}
-	if _, err := manager.store.RegisterLateCreator(ctx, journal.CommandID, store.ResourceProcess, string(identity), store.ActionStop, identity); err != nil {
-		return
-	}
-	if err := manager.terminateRecorded(record.Identity); err != nil {
+	if err := manager.stopLateResource(ctx, store.LateResource{ResourceID: late.ResourceID, Kind: store.ResourceProcess,
+		Identity: key, Action: store.ActionStop}); err != nil {
 		return
 	}
 	_ = manager.store.MarkNativeProcessExited(ctx, journal.BindingID, record.AcquisitionID)

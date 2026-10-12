@@ -1,0 +1,188 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+// An abandon of a command this manager never saw has nothing to stop: it
+// finishes cleaned with no native effect, reports, and releases its hold,
+// without retiring any binding.
+func TestAbandonOfAnUnseenCommandFinishesWithoutRetirement(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	const controlID = "ctl_abandon_unseen"
+	if err := manager.openHold(ctx, store.ControlHoldID(controlID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.AdmitControl(ctx, store.ControlRequest{ControlID: controlID, Source: "abandon", TargetCommandID: "cmd_never_seen",
+		OperationVersion: 1, Options: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := state.BindingControl(ctx, controlID)
+	if err != nil || control.State != "released" || control.Outcome != "cleaned" {
+		t.Fatalf("abandon = %+v %v", control, err)
+	}
+	if result, reported := core.result(controlID); !reported || result.NativeSession.State != "no_effect" {
+		t.Fatalf("abandon report = %+v %v", result, reported)
+	}
+	if len(core.retired) != 0 || holds.isOpen(store.ControlHoldID(controlID)) {
+		t.Fatalf("retired=%v holdOpen=%v", core.retired, holds.isOpen(store.ControlHoldID(controlID)))
+	}
+}
+
+// An abandon stops the process its own command recorded, and never one that
+// another command of the same binding recorded; the binding stays.
+func TestAbandonStopsOnlyItsOwnCommandsProcess(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, core := removalManager(t)
+	manager.processObserver = processObserverFixture(t)
+	signals := 0
+	manager.processObserver.SignalGroup = func(int, syscall.Signal) error {
+		signals++
+		return os.RemoveAll(filepath.Join(manager.processObserver.ProcRoot, "301"))
+	}
+	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_abandon_own"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Advance(ctx, j.CommandID, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetNativeIdentity(ctx, j.CommandID, "codex", "thread-abandon-own"); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := manager.processObserver.Capture(301)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordNativeProcess(ctx, b.ID, j.CommandID, identity); err != nil {
+		t.Fatal(err)
+	}
+	// An abandon of another command on the same binding leaves the process.
+	if _, _, _, err := state.AdmitControl(ctx, store.ControlRequest{ControlID: "ctl_abandon_other", Source: "abandon", BindingID: b.ID,
+		TargetCommandID: "cmd_abandon_other", OperationVersion: 1, Options: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if signals != 0 {
+		t.Fatalf("an abandon of another command signalled this command's process %d times", signals)
+	}
+	if _, _, _, err := state.AdmitControl(ctx, store.ControlRequest{ControlID: "ctl_abandon_own", Source: "abandon",
+		TargetCommandID: j.CommandID, OperationVersion: 1, Options: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{FailureCode: "cut_off", FailureSummary: "abandoned"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := state.BindingControl(ctx, "ctl_abandon_own")
+	if err != nil || control.State != "released" || control.Outcome != "cleaned" || signals != 1 {
+		t.Fatalf("abandon = %+v %v, signals=%d", control, err, signals)
+	}
+	if result, _ := core.result("ctl_abandon_own"); result.NativeSession.State != "retained" {
+		t.Fatalf("the abandon's conversation = %+v, want retained", result.NativeSession)
+	}
+	binding, err := state.Get(ctx, b.ID)
+	if err != nil || binding.BindingState == "removing" || binding.BindingState == "removed" || core.retired[b.ID] != 0 {
+		t.Fatalf("the abandon touched its binding: %+v %v retired=%d", binding, err, core.retired[b.ID])
+	}
+}
+
+// An admitted cancel replays its stored decision after its cleanup finished
+// and its hold was released, without reopening the hold.
+func TestAdmittedCancelReplaysAfterRelease(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, _ := removalManager(t)
+	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_admitted_replay"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := CancelRequest{CommandID: cancelCommandID, Input: operations.CancelInput{BindingID: b.ID, CommandID: j.CommandID}}
+	first := manager.Cancel(ctx, request)
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	controlID, _ := operatorControlID(cancelCommandID)
+	if control, _, _ := state.BindingControl(ctx, controlID); control.State != "released" {
+		t.Fatalf("cancel = %+v", control)
+	}
+	second := manager.Cancel(ctx, request)
+	result, _ := second.Result.(map[string]any)
+	if first.Terminal != "succeeded" || second.Terminal != "succeeded" || result["decision"] != "admitted" {
+		t.Fatalf("replay = %+v, first %+v", second, first)
+	}
+	if holds.isOpen(store.ControlHoldID(controlID)) {
+		t.Fatal("the replay reopened the released hold")
+	}
+	conflicting := request
+	conflicting.Input.BindingID = "bnd_other"
+	if outcome := manager.Cancel(ctx, conflicting); outcome.Terminal == "succeeded" {
+		t.Fatalf("a different request under the same cancel ID = %+v", outcome)
+	}
+}
+
+type flakyCancelRecorder struct {
+	*fakeControlCore
+	failures, calls int
+}
+
+func (r *flakyCancelRecorder) RecordCancel(context.Context, string, string, string, string, int64, string) error {
+	r.calls++
+	if r.calls <= r.failures {
+		return errors.New("core temporarily unavailable")
+	}
+	return nil
+}
+
+// The record-cancel handshake is durable: a failure keeps the hold, and the
+// next pass that succeeds marks the decision reported and releases it.
+func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 2}
+	manager.controlCore = recorder
+	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_handshake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome := manager.Cancel(ctx, CancelRequest{CommandID: cancelCommandID, Input: operations.CancelInput{BindingID: b.ID, CommandID: j.CommandID}}); outcome.Terminal != "succeeded" {
+		t.Fatalf("cancel = %+v", outcome)
+	}
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	controlID, _ := operatorControlID(cancelCommandID)
+	_ = manager.RunRemovalPass(ctx)
+	control, _, _ := state.BindingControl(ctx, controlID)
+	if control.DecisionReported || control.State != "reported" || !holds.isOpen(store.ControlHoldID(controlID)) ||
+		!strings.Contains(control.PendingReason, "recording the cancel decision") {
+		t.Fatalf("after a failed handshake: %+v holdOpen=%v", control, holds.isOpen(store.ControlHoldID(controlID)))
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control, _, _ = state.BindingControl(ctx, controlID)
+	if !control.DecisionReported || control.State != "released" || holds.isOpen(store.ControlHoldID(controlID)) || recorder.calls != 3 {
+		t.Fatalf("after the handshake: %+v calls=%d", control, recorder.calls)
+	}
+}

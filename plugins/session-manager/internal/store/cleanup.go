@@ -484,3 +484,48 @@ func (s *Store) RegisterLateCreator(ctx context.Context, commandID, kind, identi
 	}
 	return late, tx.Commit()
 }
+
+// ResourceProved reports whether a resource has a proof of an action.
+func (s *Store) ResourceProved(ctx context.Context, resourceID, action string) (bool, error) {
+	var found int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM resource_proofs WHERE resource_id=? AND action=? LIMIT 1`, resourceID, action).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// LateResource is a late handle that no open obligation covered.
+type LateResource struct{ ResourceID, Kind, Identity, Action string }
+
+// UnprovedLateResources lists late handles whose action has no proof yet:
+// the coordinator retries them on every pass and across restarts.
+func (s *Store) UnprovedLateResources(ctx context.Context) ([]LateResource, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT e.resource_id,r.kind,r.identity,e.action FROM late_evidence e JOIN cleanup_resources r ON r.resource_id=e.resource_id
+ WHERE NOT EXISTS (SELECT 1 FROM resource_proofs p WHERE p.resource_id=e.resource_id AND p.action=e.action) ORDER BY e.resource_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var late []LateResource
+	for rows.Next() {
+		var item LateResource
+		if err := rows.Scan(&item.ResourceID, &item.Kind, &item.Identity, &item.Action); err != nil {
+			return nil, err
+		}
+		late = append(late, item)
+	}
+	return late, rows.Err()
+}
+
+// SettleInterruptedAttempts ends the attempts a previous manager run left in
+// flight; none can still be running. A stop re-verifies its exact identity
+// before every signal, so an interrupted stop is failed and may be retried;
+// any other interrupted effect is uncertain, so only an observation may
+// follow it. It runs at startup, before any cleanup.
+func (s *Store) SettleInterruptedAttempts(ctx context.Context) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := s.db.ExecContext(ctx, `UPDATE cleanup_attempts SET ended_at=?,
+ state=CASE WHEN action='stop' OR mode='observation' THEN 'failed' ELSE 'uncertain' END WHERE state='in_flight'`, now)
+	return err
+}

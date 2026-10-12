@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
@@ -178,7 +179,8 @@ func (manager *NativeManager) recoverBinding(ctx context.Context, binding store.
 		Input:  operations.MutationInput{BindingID: binding.ID, ExpectedRevision: binding.Revision},
 		origin: store.JournalOriginManagerRecovery, source: binding.DesiredSourceAcquisitionID, service: &current,
 	}
-	_ = manager.mutateController(ctx, request)
+	// Tracked like ordinary work, so a cleanup control preempts it.
+	_ = manager.runTracked(ctx, commandID, func(ctx context.Context) service.Outcome { return manager.mutateController(ctx, request) })
 }
 
 func recoveryIdentity(bindingID, source string) (string, string) {

@@ -98,6 +98,9 @@ func (manager *NativeManager) RunRemovalPass(ctx context.Context) error {
 			joined = errors.Join(joined, fmt.Errorf("removal %s: %w", control.ControlID, err))
 		}
 	}
+	if ctx.Err() == nil {
+		joined = errors.Join(joined, manager.runLateStops(ctx))
+	}
 	return joined
 }
 
@@ -147,8 +150,32 @@ func (manager *NativeManager) admitRemoval(ctx context.Context, controlID, bindi
 	return nil
 }
 
-// advanceRemoval moves one obligation as far as current evidence allows.
+// advanceRemoval moves one obligation as far as current evidence allows. A
+// binding-scope control (dismissal, remove, cancel) retires and removes its
+// binding; an operation-scope abandon resolves only its command's creators
+// and finalizes without touching the binding.
 func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.BindingControl) error {
+	decisionErr := manager.reportCancelDecision(ctx, control)
+	if control.State == "pending" && control.Scope == "operation" {
+		result, err := manager.proveAbandon(ctx, control)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		if _, err := manager.store.FinalizeObligation(ctx, control.ControlID, control.Revision, encoded); errors.Is(err, store.ErrCleanupPending) {
+			return pending("an abandoned operation's creator is not yet resolved")
+		} else if err != nil {
+			return err
+		}
+		finalized, _, err := manager.store.BindingControl(ctx, control.ControlID)
+		if err != nil {
+			return err
+		}
+		control = finalized
+	}
 	if control.State == "pending" {
 		if !control.CoreRetired {
 			if err := manager.retireRemovedBinding(ctx, control); err != nil {
@@ -168,7 +195,10 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		}
 	}
 	if control.State == "final" {
-		if control.Source == "dismissal" {
+		if control.Source == "dismissal" || control.Source == "abandon" {
+			if manager.controlCore == nil {
+				return pending("no core client to report the result")
+			}
 			var result RemovalResult
 			if err := json.Unmarshal(control.Result, &result); err != nil {
 				return err
@@ -183,6 +213,10 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		control.State = "reported"
 	}
 	if control.State == "reported" {
+		if decisionErr != nil {
+			// The core has not yet acknowledged the cancel's decision.
+			return decisionErr
+		}
 		// The exact hold release is a durable step of its own: hold DELETE
 		// stays allowed during server drain while listing does not, and the
 		// core answers a repeated DELETE with the released hold. A failure
@@ -249,6 +283,10 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	// commands are cancelled and their controller and process stopped now,
 	// without waiting for them to finish on their own.
 	manager.cancelCaptured(ctx, control)
+	closed, err := manager.closedCreators(ctx, control)
+	if err != nil {
+		return RemovalResult{}, err
+	}
 	if known {
 		if err := manager.closeBindingControls(ctx, binding.ID); err != nil {
 			return RemovalResult{}, pending("stopping the controller: " + err.Error())
@@ -258,21 +296,18 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 			return RemovalResult{}, err
 		}
 		if recorded && !record.Exited {
-			if err := manager.terminateRecorded(record.Identity); err != nil {
+			if stopped, err := manager.linkAndStopProcess(ctx, control, record.Identity, closed); err != nil {
 				return RemovalResult{}, err
-			}
-			if err := manager.store.MarkNativeProcessExited(ctx, binding.ID, record.AcquisitionID); err != nil {
-				return RemovalResult{}, err
+			} else if stopped {
+				if err := manager.store.MarkNativeProcessExited(ctx, binding.ID, record.AcquisitionID); err != nil {
+					return RemovalResult{}, err
+				}
 			}
 		}
 	}
 	// A cut-off command must return (its journal terminal) before its
 	// creators are known; until then the obligation waits, with a reason. An
 	// operator can close that wait as unresolved (D9).
-	closed, err := manager.closedCreators(ctx, control)
-	if err != nil {
-		return RemovalResult{}, err
-	}
 	if known && binding.ActiveCommandID != "" && !closed[store.ResourceCapturedCreator+":"+binding.ActiveCommandID] {
 		return RemovalResult{}, pending("a cut-off operation has not returned yet; its native call was cancelled")
 	}
@@ -292,11 +327,13 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 			if attempt.ProcessEvidence == nil {
 				return RemovalResult{}, pending("launch attempt " + attempt.ID + " has no recorded process identity")
 			}
-			if err := manager.terminateRecorded(*attempt.ProcessEvidence); err != nil {
+			// A process the operator closed (D9) keeps its creator unsettled.
+			if stopped, err := manager.linkAndStopProcess(ctx, control, *attempt.ProcessEvidence, closed); err != nil {
 				return RemovalResult{}, err
-			}
-			if err := manager.store.SettleUnresolvedLaunch(ctx, attempt.ID, *attempt.ProcessEvidence); err != nil {
-				return RemovalResult{}, err
+			} else if stopped {
+				if err := manager.store.SettleUnresolvedLaunch(ctx, attempt.ID, *attempt.ProcessEvidence); err != nil {
+					return RemovalResult{}, err
+				}
 			}
 		}
 		processCreated = processCreated || attempt.ProcessEvidence != nil
@@ -312,14 +349,20 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 			if reservation.ProcessEvidence == nil {
 				return RemovalResult{}, pending("creating reservation " + reservation.CommandID + " has no recorded process identity")
 			}
-			if err := manager.terminateRecorded(*reservation.ProcessEvidence); err != nil {
+			// A process the operator closed (D9) keeps its creator unsettled.
+			if stopped, err := manager.linkAndStopProcess(ctx, control, *reservation.ProcessEvidence, closed); err != nil {
 				return RemovalResult{}, err
-			}
-			if err := manager.store.SettleUnresolvedReservation(ctx, reservation.CommandID, *reservation.ProcessEvidence); err != nil {
-				return RemovalResult{}, err
+			} else if stopped {
+				if err := manager.store.SettleUnresolvedReservation(ctx, reservation.CommandID, *reservation.ProcessEvidence); err != nil {
+					return RemovalResult{}, err
+				}
 			}
 		}
 		processCreated = processCreated || reservation.ProcessEvidence != nil
+	}
+	// Late handles linked to this obligation are stopped the same way.
+	if err := manager.stopLinkedProcesses(ctx, control); err != nil {
+		return RemovalResult{}, err
 	}
 	// An operator removal hands the exact owner back only now, after the
 	// controller, its recorded process group and every creator are proved
@@ -360,7 +403,7 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 func (manager *NativeManager) terminateRecorded(identity nativeprocess.Identity) error {
 	absent, err := manager.processObserver.Terminate(identity, removalTerminateGrace)
 	if errors.Is(err, nativeprocess.ErrIdentityMismatch) {
-		return pending("the recorded process identity no longer matches")
+		return fmt.Errorf("%w: the recorded process identity no longer matches: %w", errRemovalPending, err)
 	}
 	if err != nil {
 		return pending("terminating the recorded process group: " + err.Error())

@@ -253,7 +253,7 @@ func TestManualV14MigrationPreservesV13History(t *testing.T) {
 	} {
 		control, found, err := migrated.BindingControl(ctx, id)
 		if err != nil || !found || control.State != want.state || control.Outcome != want.outcome || !jsonEquivalent(control.Result, json.RawMessage(want.result)) ||
-			control.Scope != "binding" || control.HoldID != "ctl:"+id || control.Revision != 1 {
+			control.Scope != "binding" || control.HoldID != "ctl:"+id || control.Revision != 1 || !control.DecisionReported {
 			t.Fatalf("%s = %+v %v %v", id, control, found, err)
 		}
 	}

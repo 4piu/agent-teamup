@@ -26,9 +26,15 @@ type BindingControl struct {
 	Options                      json.RawMessage
 	Revision                     int64
 	CoreRetired                  bool
-	State                        string // pending, final, reported or released
-	Outcome                      string // cleaned or partial once final
-	Result                       json.RawMessage
+	// Decision is the current revision's admission decision (admitted or
+	// not_applicable); DecisionReported is set once the core acknowledged a
+	// cancel's decision (record-cancel), and the hold is never released
+	// before it.
+	Decision         string
+	DecisionReported bool
+	State            string // pending, final, reported or released
+	Outcome          string // cleaned or partial once final
+	Result           json.RawMessage
 	// PendingReason says why a pending control cannot advance yet.
 	PendingReason         string
 	ReceivedAt, UpdatedAt time.Time
@@ -162,6 +168,10 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 			return control, nil
 		}
 		return BindingControl{}, ErrCommandConflict
+	}
+	if control.Scope != "binding" {
+		// An abandon never removes its binding; FinalizeObligation ends it.
+		return BindingControl{}, ErrPhase
 	}
 	if !control.CoreRetired {
 		return BindingControl{}, ErrUnsafeState
@@ -329,7 +339,7 @@ func bindingTombstonedTx(ctx context.Context, q interface {
 }
 
 const bindingControlSelect = `SELECT c.control_id,c.binding_id,c.source,c.scope,c.target_command_id,c.operation_version,c.request_digest,c.hold_id,c.options_json,
- c.current_revision,c.core_retired,c.state,r.outcome,r.result_json,c.pending_reason,c.received_at,c.updated_at
+ c.current_revision,c.core_retired,c.state,r.outcome,r.result_json,c.pending_reason,c.received_at,c.updated_at,c.decision_reported,r.decision
  FROM binding_controls c JOIN obligation_results r ON r.control_id=c.control_id AND r.revision=c.current_revision`
 
 func bindingControlTx(ctx context.Context, q interface {
@@ -348,7 +358,7 @@ func scanBindingControl(row interface{ Scan(...any) error }) (BindingControl, er
 	var binding, target, outcome, result, reason sql.NullString
 	var received, updated string
 	if err := row.Scan(&c.ControlID, &binding, &c.Source, &c.Scope, &target, &c.OperationVersion, &c.RequestDigest, &c.HoldID, &options,
-		&c.Revision, &c.CoreRetired, &c.State, &outcome, &result, &reason, &received, &updated); err != nil {
+		&c.Revision, &c.CoreRetired, &c.State, &outcome, &result, &reason, &received, &updated, &c.DecisionReported, &c.Decision); err != nil {
 		return BindingControl{}, err
 	}
 	c.BindingID, c.TargetCommandID, c.Outcome = binding.String, target.String, outcome.String
@@ -527,6 +537,10 @@ func settleRecordedCreatorsTx(ctx context.Context, tx *sql.Tx, controlID string,
  WHERE l.control_id=? AND l.revision=? AND l.disposition='pending' AND l.required_action='settle'
  AND ((r.kind='captured_creator' AND EXISTS (SELECT 1 FROM journals j WHERE j.command_id=r.identity AND j.terminal!=''
        AND NOT EXISTS (SELECT 1 FROM bindings b WHERE b.active_command_id=j.command_id)))
+  -- An abandoned command with no journal never gets one (the abandon
+  -- refuses its creation), so it created nothing.
+  OR (r.kind='captured_creator' AND NOT EXISTS (SELECT 1 FROM journals j WHERE j.command_id=r.identity)
+       AND EXISTS (SELECT 1 FROM binding_controls c WHERE c.source='abandon' AND c.target_command_id=r.identity))
   OR (r.kind='launch_attempt' AND EXISTS (SELECT 1 FROM worker_launch_attempts a WHERE a.attempt_id=r.identity AND a.state NOT IN ('attempted','unresolved')))
   OR (r.kind='reservation' AND EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=r.identity
        AND v.state NOT IN ('reserved','registered','launch_attempted','launch_unresolved'))))`, controlID, revision)
@@ -574,4 +588,32 @@ func closedLinkTx(ctx context.Context, tx *sql.Tx, controlID string, revision in
 	err := tx.QueryRowContext(ctx, `SELECT 1 FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
  WHERE l.control_id=? AND l.revision=? AND l.disposition='unresolved_by_operator' AND r.kind=? AND r.identity=?`, controlID, revision, kind, identity).Scan(&found)
 	return err == nil
+}
+
+// MarkDecisionReported records that the core acknowledged a cancel's
+// decision. It is idempotent.
+func (s *Store) MarkDecisionReported(ctx context.Context, controlID string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET decision_reported=1,updated_at=? WHERE control_id=?`,
+		time.Now().UTC().Format(time.RFC3339Nano), controlID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SettleRecordedCreators proves, from the store's own records, the creator
+// links of an open obligation revision whose creator has ended.
+func (s *Store) SettleRecordedCreators(ctx context.Context, controlID string, revision int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := settleRecordedCreatorsTx(ctx, tx, controlID, revision); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

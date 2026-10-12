@@ -30,6 +30,9 @@ func (manager *NativeManager) reconcileRestart(ctx context.Context) error {
 	if err := manager.reconcileLaunchAttempts(ctx); err != nil {
 		return err
 	}
+	if err := manager.store.SettleInterruptedAttempts(ctx); err != nil {
+		return fmt.Errorf("settle interrupted cleanup attempts: %w", err)
+	}
 	if err := manager.sweepWorkHolds(ctx); err != nil {
 		return fmt.Errorf("reconcile work holds: %w", err)
 	}
