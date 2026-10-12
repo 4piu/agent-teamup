@@ -26,11 +26,15 @@ test("room dismissal retains the native conversation and offers no deletion", as
   const card = page.locator("details.admin-card").filter({hasText: "Dismiss worker · agent"});
   await card.locator("summary").click();
   await card.getByRole("button", {name: "Dismiss from room…"}).click();
-  const dialog = page.getByRole("dialog", {name: "Dismiss Dismiss worker", exact: true});
-  await expect(dialog.getByText("The native conversation is retained; deletion is not supported.")).toBeVisible();
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
-  await expect(dialog.getByRole("button", {name: "Dismiss permanently"})).toBeVisible();
-  await dialog.getByRole("button", {name: "Cancel"}).click();
+  const confirmation = page.getByRole("group", {name: "Dismiss Dismiss worker?", exact: true});
+  await expect(confirmation.getByText("The native conversation is retained; deletion is not supported.")).toBeVisible();
+  await expect(confirmation.getByRole("checkbox")).toHaveCount(0);
+  await expect(confirmation.getByRole("button", {name: "Dismiss permanently"})).toBeVisible();
+  // Focus moves to Cancel, the safe choice, and returns to the opener.
+  await expect(confirmation.getByRole("button", {name: "Cancel"})).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirmation).toHaveCount(0);
+  await expect(card.getByRole("button", {name: "Dismiss from room…"})).toBeFocused();
 });
 
 test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
@@ -280,7 +284,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   await page.getByRole("button", {name: "Runtime / Workers"}).click();
   const panel = page.getByRole("dialog", {name: "Runtime and workers"});
   const workerView = panel.locator(".binding");
-  await expect(workerView.getByText("bnd_00000000000000000000000000", {exact: false})).toBeVisible();
+  await expect(workerView.locator(".binding-id")).toContainText("bnd_00000000000000000000000000");
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await workerView.getByRole("button", {name: "Inspect binding"}).click();
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toBeVisible();
@@ -295,7 +299,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   page.once("dialog", (dialog) => void dialog.accept());
   await workerView.getByRole("button", {name: "Stop task"}).click();
   expect(lastStop).toEqual({binding_id: binding.binding_id, expected_revision: 2});
-  await expect(panel.getByText("Codex confirmed the exact task ended as interrupted. Inspect the worker for its current Pause status.")).toBeVisible();
+  await expect(workerView.getByRole("status").getByText("Codex confirmed the exact task ended as interrupted. Inspect the worker for its current Pause status.")).toBeVisible();
   await expect(workerView.getByRole("button", {name: "Stop task"})).toHaveCount(0);
 });
 

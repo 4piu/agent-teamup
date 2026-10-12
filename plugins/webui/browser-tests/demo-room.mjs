@@ -60,5 +60,47 @@ export function demoRoom() {
         : {member_id, state: i > 70 ? "unread" : "acknowledged"})};
   });
   const inbox = {messages: history.slice(-6), notices: [], has_more: false, next_after_sequence: 80, unread_total: 6, unread_priority: 1, unread_notices: 0};
-  return {snapshot, history, inbox};
+  return {snapshot, history, inbox, runtime: demoRuntime()};
+}
+
+// The session manager behind the two managed workers: an enabled service
+// advertising every operator operation, one working OpenCode binding and one
+// paused Claude binding, plus a disabled bridge and a registration-only client.
+const operation = (id, description, destructive, version = 1, input_schema = {type: "object"}) =>
+  ({id, version, description, destructive, allowed_callers: ["operator"], input_schema, result_schema: {type: "object"}});
+function binding(id, member_id, extra) {
+  return {binding_id: id, origin_command_id: `cmd_origin_${member_id}`, revision: 1, binding_state: "managed", pause_state: "none", profile_id: "worker",
+    member_id, conversation_state: "available", controller_state: "ready", turn_state: "working", attachment_state: "online",
+    availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, ...extra};
+}
+export function demoRuntime() {
+  const harnesses = ["codex", "claude", "copilot", "opencode"];
+  return {
+    plugins: [
+      {plugin_id: "teamup.session-manager", component_kind: "service", state: "active", service_id: "svc_manager", enabled: true, enablement_revision: 1,
+        observed_version: "0.9.0", pinned_version: "0.9.0", running_version: "0.9.0", runtime_state: "running", service_availability: "ready", restart_needed: false,
+        managed_adapters: [{adapter_id: "codex-app-server", adapter_version: "1", subject_namespace: "thread"}, {adapter_id: "claude-stream-json", adapter_version: "1", subject_namespace: "session"}]},
+      {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false, restart_needed: false, managed_adapters: []},
+      {plugin_id: "teamup.webui", component_kind: "client", state: "registered", enabled: false, restart_needed: false, managed_adapters: []}],
+    services: [{service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: [
+      operation("worker.spawn-options", "Inspect supported managed harnesses, observed availability, and selectable model/effort choices without creating a native conversation.", false),
+      operation("worker.spawn", "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.", true, 2),
+      operation("worker.enroll", "Adopt and attach one exact existing native conversation by its native ID.", true, 3,
+        {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}}}),
+      operation("worker.list", "List a bounded page of stored managed-worker bindings.", false),
+      operation("worker.inspect", "Inspect one stored binding by binding or originating command ID.", false),
+      operation("worker.configure-options", "Read the bounded live model and reasoning-effort/native-variant choices for one acquired worker.", false),
+      operation("worker.configure", "Change future-turn model and reasoning-effort/native-variant defaults on one exact managed conversation.", true),
+      operation("controller.acquire", "Resume and attach only a binding's exact native conversation.", true),
+      operation("controller.release", "Drain and stop only an idle manager-owned controller while preserving its binding and conversation.", true),
+      operation("controller.pause", "Codex and Claude only: fence new deliveries promptly, then release the exact managed controller after its current task finishes. Other harnesses return unsupported_operation until connector drain is proven.", true),
+      operation("controller.stop-task", "Codex only: while Pausing with the exact delivery fence, request interruption of the sole active turn and report success only after its matching interrupted terminal notification.", true)]}],
+    bindings: [
+      binding("bnd_01JWORKER1OPENCODE000000000", "mem_worker1", {}),
+      binding("bnd_01JWORKER2CLAUDE00000000000", "mem_worker2", {pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline", revision: 4})],
+    adapters: {mem_worker1: "opencode-service", mem_worker2: "claude-stream-json"},
+    spawnOptions: {observed_at: now, harnesses: harnesses.map((harness_id) => ({harness_id, availability_code: "ready", reason: null, model_selection: harness_id === "opencode" ? "explicit" : "catalog",
+      default_model: harness_id === "claude" ? "claude-opus-5-5" : harness_id === "codex" ? "gpt-5.6" : null, default_reasoning_effort: "medium",
+      models: harness_id === "opencode" ? [] : [{model: harness_id === "claude" ? "claude-opus-5-5" : "gpt-5.6", reasoning_efforts: ["low", "medium", "high"]}]}))}
+  };
 }

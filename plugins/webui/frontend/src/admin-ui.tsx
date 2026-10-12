@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useId, useRef, useState} from "react";
 import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
@@ -117,27 +117,40 @@ function MemberAdministration({member, owner, disabled, perform, controller}: {m
 }
 
 /**
- * Final dismissal. The revision and request key are fixed when the dialog
- * opens, so retrying from the same dialog repeats the identical request and
- * the room returns the recorded result.
+ * Final dismissal, confirmed inline (plan X3): opening it moves focus to
+ * Cancel, the safe choice, and cancelling returns focus to the opener. The
+ * revision and request key are fixed when the confirmation opens, so retrying
+ * from it repeats the identical request and the room returns the recorded
+ * result.
  */
 function DismissControl({member, disabled, perform, controller}: {member: Member; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
   const [request, setRequest] = useState<{revision: number; key: string} | null>(null);
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const promptID = useId();
+  useEffect(() => {
+    if (request) cancel.current?.focus();
+    else if (returnFocus.current) { returnFocus.current = false; opener.current?.focus(); }
+  }, [request !== null]);
   if (!request) {
-    return <button className="danger" disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
+    return <button ref={opener} className="danger" disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
   }
   const submit = () => {
     const body = dismissalRequest(submitted, request.revision, request.key);
     setSubmitted(body);
     void perform(() => controller.dismissMember(member.id, body));
   };
-  return <div className="notice warning" role="dialog" aria-label={`Dismiss ${member.display_name}`}>
-    <p>Dismiss {member.display_name}? Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
+  return <div className="notice warning confirm" role="group" aria-labelledby={promptID}>
+    <p id={promptID}><strong>Dismiss {member.display_name}?</strong></p>
+    <p>Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
     <p>The native conversation is retained; deletion is not supported.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
-    <button className="danger" disabled={disabled} type="button" onClick={submit}>{submitted ? "Retry dismissal" : "Dismiss permanently"}</button>
-    <button disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest(null); }}>Cancel</button>
+    <div className="message-actions">
+      <button ref={cancel} disabled={disabled} type="button" onClick={() => { returnFocus.current = true; setSubmitted(null); setRequest(null); }}>Cancel</button>
+      <button className="danger" disabled={disabled} type="button" onClick={submit}>{submitted ? "Retry dismissal" : "Dismiss permanently"}</button>
+    </div>
   </div>;
 }
 

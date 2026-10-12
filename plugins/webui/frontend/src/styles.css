@@ -165,8 +165,29 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .detail-grid { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: .35rem .7rem; }
 .detail-grid dt { font-weight: 750; }
 .detail-grid dd { margin: 0; overflow-wrap: anywhere; }
-.manager-forms { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.manager-forms { display: grid; gap: .2rem; }
+.manager-form-grid { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); margin-top: .6rem; }
 .operation-form { margin: 0; }
+.runtime-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* One card per worker (plan D6): name and state chips, actions, then disclosures. */
+.worker-list { list-style: none; padding: 0; display: grid; gap: .7rem; }
+.worker-card { border: 1px solid var(--line); border-radius: .65rem; padding: .75rem; display: grid; gap: .5rem; min-width: 0; }
+.worker-card > * { margin: 0; }
+.worker-card header { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; }
+.worker-card h4 { margin: 0; font-size: 1rem; }
+.worker-card .runtime { list-style: none; margin: 0; padding: 0; }
+.binding-id { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.worker-actions { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.worker-actions:empty, .last-action:empty { display: none; }
+.action-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: .25rem; justify-items: start; }
+.action-form legend { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.hint { color: var(--muted); font-size: .78rem; margin: 0; }
+.last-action { border-left: .2rem solid var(--line); padding-left: .6rem; font-size: .85rem; }
+.last-action p { margin: .15rem 0; }
+.worker-details > summary, .runtime-card > summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; }
+.worker-details > summary { font-weight: 650; }
+.worker-details[open] > summary { margin-bottom: .5rem; }
+.confirm .message-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .operation-form fieldset { height: 100%; border: 1px solid var(--line); border-radius: .6rem; display: grid; gap: .65rem; }
 .binding-list, .command-list { list-style: none; padding: 0; }
 .binding-list > li, .command-list > li { border-top: 1px solid var(--line); padding-block: .8rem; }
@@ -194,7 +215,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .fact[data-historical="true"] dd { color: var(--muted); font-style: italic; }
 .fact-note { color: var(--muted); font-size: .75rem; }
 /* Disclosure summaries in the roster meet the 24px minimum target size. */
-.person summary { min-height: 1.5rem; display: flex; align-items: center; cursor: pointer; }
+.person summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; }
 .meter-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .meter-row meter { width: 6rem; height: .6rem; }
 .avatar { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: .6rem; background: var(--accent-soft); color: var(--accent); font-size: .75rem; font-weight: 800; }

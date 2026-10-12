@@ -91,7 +91,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null;
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
@@ -152,9 +152,18 @@ createServer(async (request, response) => {
     request.on("close", () => roomStreams.delete(response));
     return;
   }
-  if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: []});
-  if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: []});
-  if (request.method === "GET" && path === "/api/v1/service-commands") return json(response, {commands: [], through_creation_sequence: 0, has_more: false});
+  if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: services?.plugins ?? []});
+  if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: services?.services ?? []});
+  if (request.method === "GET" && path === "/api/v1/service-commands") {
+    const after = Number(url.searchParams.get("after_creation_sequence") ?? 0);
+    const commands = (services?.commands ?? []).filter((command) => command.creation_sequence > after);
+    return json(response, {commands, through_creation_sequence: services?.commands.length ?? 0, has_more: false});
+  }
+  if (request.method === "GET" && path.startsWith("/api/v1/service-commands/")) {
+    const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
+    return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
+  }
+  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
   if (request.method === "POST" && path === "/api/v1/messages") {
     const input = await body(request);
     const key = request.headers["idempotency-key"] ?? "";
@@ -182,10 +191,42 @@ createServer(async (request, response) => {
   response.writeHead(404, securityHeaders); response.end();
 }).listen(4179, "127.0.0.1");
 
+// The demo session manager (null outside the demo room): its plugins,
+// service, worker bindings and the commands the browser submitted. Every
+// command succeeds at once and applies its effect to the bindings.
+let services = null;
+function serviceCommand(input) {
+  const args = input.arguments ?? {};
+  const index = services.bindings.findIndex((item) => item.binding_id === args.binding_id);
+  const current = services.bindings[index];
+  const change = (extra) => { services.bindings[index] = {...current, ...extra, revision: current.revision + 1}; return services.bindings[index]; };
+  let result;
+  switch (input.operation_id) {
+    case "worker.list": result = {bindings: services.bindings, next_cursor: null}; break;
+    case "worker.spawn-options": result = services.spawnOptions; break;
+    case "worker.inspect": result = {...current, adapter_id: services.adapters[current.member_id], native_conversation_id: `native-${current.member_id}`,
+      availability: {code: current.availability_code, observed_at: current.availability_observed_at, summary: "ready"},
+      requested_settings: {model: null, reasoning_effort: null}, effective_settings: {model: "unknown", reasoning_effort: "unknown"},
+      timestamps: {created_at: current.created_at, last_online_at: current.updated_at}}; break;
+    case "worker.configure-options": result = {requested: null, effective: null, models: [{model: "opencode/big-pickle", display_name: "Big Pickle", reasoning_efforts: ["low", "high"]}]}; break;
+    case "controller.pause": result = change({pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline"}); break;
+    case "controller.acquire": result = change({pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"}); break;
+    default: result = current ? change({}) : {};
+  }
+  const sequence = services.commands.length + 1;
+  const command = {creation_sequence: sequence, command_id: `cmd_demo_${sequence}`, service_id: "svc_manager", operation_id: input.operation_id,
+    operation_version: services.services[0].operations.find((item) => item.id === input.operation_id)?.version ?? 1,
+    destructive: services.services[0].operations.find((item) => item.id === input.operation_id)?.destructive ?? false,
+    arguments: args, requester_role: "operator", state: "succeeded", revision: 2, created_at: now, updated_at: now, terminal_at: now, result};
+  services.commands.push(command);
+  return command;
+}
+
 let paginate = false;
 function seedDemo() {
   paginate = true;
   const room = demoRoom();
+  services = {...room.runtime, commands: []};
   publishSnapshot(room.snapshot);
   history = room.history;
   inbox = room.inbox;
