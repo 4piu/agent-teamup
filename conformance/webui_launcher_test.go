@@ -204,14 +204,23 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The launcher never stops on its own: closing the last tab leaves it
+	// running until the user presses Ctrl-C.
+	time.Sleep(300 * time.Millisecond)
+	if err := syscall.Kill(command.Process.Pid, 0); err != nil {
+		t.Fatalf("Web UI stopped on its own after the last tab closed: %v\n%s", err, commandOutput.String())
+	}
+	if err := command.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-commandDone:
 		waited = true
 		if err != nil {
-			t.Fatalf("Web UI final-tab shutdown: %v\n%s", err, commandOutput.String())
+			t.Fatalf("Web UI Ctrl-C shutdown: %v\n%s", err, commandOutput.String())
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatalf("Web UI did not exit after final-tab grace: %s", commandOutput.String())
+		t.Fatalf("Web UI did not exit on Ctrl-C: %s", commandOutput.String())
 	}
 
 	harness.run(t, project, "server", "ensure") // reading never starts the server
