@@ -1,0 +1,77 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// Phase 3 of the Web UI polish plan: people as structured status cards.
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "People", exact: true}).click();
+}
+const person = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
+async function openAllCards(page: Page) {
+  for (const summary of await page.locator("#roster-panel .runtime-details > summary").all()) await summary.click();
+}
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("an agent row shows a labelled activity badge, its title and separate runtime chips", async ({page}) => {
+  await loadDemo(page);
+  const claude = person(page, "Claude 98d7fe32");
+  const badge = claude.locator(".activity");
+  await expect(badge).toHaveText("Busy");
+  await expect(badge).toHaveAttribute("data-status", "busy");
+  await expect(claude.locator(".session-title")).toHaveText("Web UI accessibility review");
+  await expect(claude.locator(".presence")).toHaveText("Online");
+  const chips = claude.locator(".runtime-chip");
+  expect(await chips.count()).toBeGreaterThanOrEqual(5);
+  await expect(chips.filter({hasText: "claude-opus-5-5 high"})).toHaveCount(1);
+  await expect(chips.filter({hasText: "2 subagents running"})).toHaveCount(1);
+});
+
+test("the runtime card lists labelled facts and meters that also state their numbers", async ({page}) => {
+  await loadDemo(page);
+  const claude = person(page, "Claude 98d7fe32");
+  await claude.getByText("Runtime details", {exact: true}).click();
+  const card = claude.locator(".fact-grid");
+  for (const label of ["Kind", "Control", "Model", "Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Directory", "Harness"]) {
+    await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(1);
+  }
+  await expect(card.getByRole("meter", {name: "Context used"})).toHaveAttribute("value", "384500");
+  await expect(card.getByText("384.5k of 1M tokens (38%)")).toBeVisible();
+  await expect(card.getByRole("meter", {name: "Weekly limit used"})).toHaveAttribute("value", "71");
+  await expect(card.getByText(/^71% used · resets /)).toBeVisible();
+  // The full record list keeps every item's time and source.
+  await expect(claude.locator(".runtime-details ul")).toContainText("from hooks");
+});
+
+test("an offline member shows its last known state as such and when it was last online", async ({page}) => {
+  await loadDemo(page);
+  const offline = person(page, "claude-live 6b4ffc41");
+  const badge = offline.locator(".activity");
+  await expect(badge).toHaveText("Last seen Idle");
+  await expect(badge).toHaveAttribute("data-historical", "true");
+  await expect(offline.locator(".presence")).toHaveText("Offline");
+  await expect(offline.getByText(/^Last online /)).toBeVisible();
+});
+
+test("the people panel does not overflow with every card open", async ({page}) => {
+  await loadDemo(page);
+  await openAllCards(page);
+  expect(await page.locator("#roster-panel").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`open status cards have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    await openAllCards(page);
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

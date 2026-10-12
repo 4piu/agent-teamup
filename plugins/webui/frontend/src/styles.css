@@ -14,6 +14,10 @@
   --row-hover: #f0f2ec;
   --code-bg: #eceee8;
   --accent-ink: #17624a;
+  --badge-idle-bg: #e8ece6; --badge-idle-ink: #2f3a35;
+  --badge-busy-bg: #dceeff; --badge-busy-ink: #0d3f73;
+  --badge-wait-bg: #fff1cc; --badge-wait-ink: #6b4500;
+  --badge-error-bg: #ffe0e0; --badge-error-ink: #7a1f1f;
   background: var(--bg);
   color: var(--ink);
 }
@@ -169,8 +173,30 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .configuration-choices { border-left: .2rem solid var(--accent); padding-left: .8rem; }
 .details-panel pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .person { display: grid; grid-template-columns: 2.25rem 1fr; gap: .65rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
-.person div > * { display: block; }
-.person div > span { margin-top: .2rem; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.person-body { min-width: 0; display: grid; gap: .2rem; }
+.person-body > span, .person-body > small { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.person-head { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+/* Activity is a labelled badge: its colour always comes with its text. */
+.activity { border-radius: 2rem; padding: .05rem .5rem; font-size: .72rem; font-weight: 700; background: var(--badge-idle-bg); color: var(--badge-idle-ink); }
+.activity[data-status="busy"] { background: var(--badge-busy-bg); color: var(--badge-busy-ink); }
+.activity[data-status="waiting"] { background: var(--badge-wait-bg); color: var(--badge-wait-ink); }
+.activity[data-status="unavailable"] { background: var(--badge-error-bg); color: var(--badge-error-ink); }
+.activity[data-historical="true"] { background: transparent; border: 1px solid var(--line); color: var(--muted); font-style: italic; }
+.activity-reason { color: var(--ink) !important; }
+.runtime { display: flex; flex-wrap: wrap; gap: .25rem; }
+.runtime-chip { border: 1px solid var(--line); border-radius: .35rem; padding: 0 .35rem; font-size: .72rem; color: var(--ink); background: var(--panel); }
+.runtime-chip[data-historical="true"] { color: var(--muted); font-style: italic; }
+.fact-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; margin: .4rem 0; font-size: .8rem; }
+.fact { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
+.fact dt { color: var(--muted); }
+.fact dd { margin: 0; overflow-wrap: anywhere; }
+.fact code, .runtime-details li { overflow-wrap: anywhere; word-break: break-word; }
+.fact[data-historical="true"] dd { color: var(--muted); font-style: italic; }
+.fact-note { color: var(--muted); font-size: .75rem; }
+/* Disclosure summaries in the roster meet the 24px minimum target size. */
+.person summary { min-height: 1.5rem; display: flex; align-items: center; cursor: pointer; }
+.meter-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.meter-row meter { width: 6rem; height: .6rem; }
 .avatar { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: .6rem; background: var(--accent-soft); color: var(--accent); font-size: .75rem; font-weight: 800; }
 .presence { display: flex !important; align-items: center; gap: .35rem; }
 .presence i { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: #9ba29e; }
@@ -214,7 +240,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .001ms !important; animation-duration: .001ms !important; }
 }
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --row-hover: #222a26; --code-bg: #2a332f; --accent-ink: #8fe0bd; --bg: #151a18; --panel: #1d2421; --ink: #edf2ef; --muted: #a9b2ad; --line: #36403b; --accent-soft: #183d31; --accent: #76d5ae; }
+  :root { color-scheme: dark; --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df; --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff; --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3; --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca; --row-hover: #222a26; --code-bg: #2a332f; --accent-ink: #8fe0bd; --bg: #151a18; --panel: #1d2421; --ink: #edf2ef; --muted: #a9b2ad; --line: #36403b; --accent-soft: #183d31; --accent: #76d5ae; }
   .channel-button:hover { background: #252d29; }
   .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
   .instruction { background: #342f1b; border-color: #655c2e; }

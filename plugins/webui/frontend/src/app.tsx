@@ -262,19 +262,25 @@ export function App({controller}: AppProps) {
         const condition = live ?? member;
         return <li key={member.id} className="person">
           <span className="avatar" aria-hidden="true">{initials(member)}</span>
-          <div><strong>{member.display_name}</strong>{(() => {
+          <div className="person-body">
+            <div className="person-head"><strong>{member.display_name}</strong>
+              {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
+                title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
+                {activityLabel(condition.activity)}</span>}</div>
+            {(() => {
               const title = runtimeTitle(condition.runtime);
               return title && <span className="session-title" data-historical={title.historical}>{title.text}</span>;
-            })()}<span>{member.kind}{member.profile ? ` · ${member.profile}` : ""}</span>
+            })()}
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
-            {condition.activity && <span className="activity" data-historical={condition.activity.historical}
-              title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
-              {activityLabel(condition.activity)}</span>}
-            <MemberRuntimeSummary runtime={condition.runtime} formatTime={formatTime} />
-            {condition.control_mode && <span>{condition.control_mode === "managed" ? "Managed" : "BYOC"} control</span>}
-            {condition.activity?.reason && <span>{condition.activity.reason.summary} ({condition.activity.reason.code}){condition.activity.reason.retry_at ? ` · Retry after ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
-            {condition.activity?.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.activity.observed_at)}</small>}
-            {condition.last_online_at && <small>Last online {formatTime(condition.last_online_at)}</small>}
+            {condition.activity?.reason && <span className="activity-reason">{condition.activity.reason.summary} ({condition.activity.reason.code}){condition.activity.reason.retry_at ? ` · Retry after ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
+            {condition.presence !== "online" && condition.last_online_at && <small>Last online {formatTime(condition.last_online_at)}</small>}
+            <MemberRuntimeSummary runtime={condition.runtime} formatTime={formatTime} facts={condition.kind !== "agent" ? [] : [
+              ["Kind", `${member.kind}${member.profile ? ` · ${member.profile}` : ""}`],
+              ...(condition.control_mode ? [["Control", condition.control_mode === "managed" ? "Managed" : "BYOC"] as [string, string]] : []),
+              ...(condition.activity?.observed_at ? [["Last observed", formatTime(condition.activity.observed_at),
+                "Time of the last observation of this state, not how long it has lasted."] as [string, string, string]] : []),
+              ...(condition.presence === "online" && condition.last_online_at ? [["Last online", formatTime(condition.last_online_at)] as [string, string]] : [])
+            ]} />
             {condition.kind === "agent" && snapshot?.caller.role === "operator" && <MemberControls member={condition} room={room} controller={controller} />}
           </div>
         </li>;
