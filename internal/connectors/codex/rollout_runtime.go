@@ -11,14 +11,17 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-// Decision: publish bounded native records into localroom's single cache,
-// with no producer retention map. Serves: sparse, independently dated runtime
-// evidence. Evidence: session_meta precedes the tail; token_count is sparse.
-// Alternative: another latest-values map (duplicates retention/budget policy).
-// Cost: changed telemetry can cause a status PUT; old/equal items are suppressed
-// by localroom. No telemetry value is used for native routing.
+// Decision: coalesce each scan into one temporary, byte-bounded batch before
+// publishing into localroom's single retained cache. Serves: independently
+// dated evidence without replaying intermediate states to every room reader.
+// Evidence: strictly-later Merge preserves the final per-item observations.
+// Alternatives: publish every line (serial PUTs), or retain a second cache
+// (duplicates retention policy). Cost: one temporary batch using localroom's
+// existing byte budget; overflow refuses the whole batch, not lifecycle work.
+// The batch is discarded after the poll. No telemetry value affects routing.
 
 func (observer *rolloutObserver) readRuntimeHeader() {
 	if observer.publishRuntime == nil {
@@ -69,11 +72,22 @@ func (observer *rolloutObserver) emitRuntime(line []byte) {
 		}
 		return
 	}
-	if !patch.Empty() {
-		if err := observer.publishRuntime(patch); err != nil && observer.runtimeError != nil {
+	if patch.Empty() || observer.runtimeOverflow {
+		return
+	}
+	merged, changed := observer.runtimePending.Merge(patch)
+	if !changed {
+		return
+	}
+	if err := localroom.CheckRuntimeBudget(merged); err != nil {
+		observer.runtimePending = connectorchat.RuntimePatch{}
+		observer.runtimeOverflow = true
+		if observer.runtimeError != nil {
 			observer.runtimeError(err)
 		}
+		return
 	}
+	observer.runtimePending = merged
 }
 
 func parseRolloutRuntime(line []byte) (connectorchat.RuntimePatch, error) {

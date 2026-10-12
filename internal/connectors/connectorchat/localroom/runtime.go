@@ -42,6 +42,17 @@ func maxActivityBytes() int {
 	return len(body)
 }
 
+// CheckRuntimeBudget checks whether runtime items fit beside the largest
+// activity publication. Producers can use the same bound for temporary
+// batches; UpdateRuntime also checks the complete merged cache.
+func CheckRuntimeBudget(patch connectorchat.RuntimePatch) error {
+	encoded, err := json.Marshal(patch)
+	if err != nil || len(encoded) > runtimeBudget {
+		return errors.Join(ErrRuntimeBudget, err)
+	}
+	return nil
+}
+
 // UpdateRuntime validates a producer's patch, merges each item into the
 // room's cache (strictly later observations replace cached ones) and, when
 // anything changed, publishes activity and the whole cache. A validation
@@ -64,15 +75,14 @@ func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.Runtime
 		room.mu.Unlock()
 		return nil
 	}
-	encoded, err := json.Marshal(merged)
-	if err != nil || len(encoded) > runtimeBudget {
+	if err := CheckRuntimeBudget(merged); err != nil {
 		room.mu.Unlock()
-		return errors.Join(ErrRuntimeBudget, err)
+		return err
 	}
 	previous := room.runtime
 	room.runtime = merged
 	room.mu.Unlock()
-	err = room.sendStatus(connectorchat.Passive(ctx))
+	err := room.sendStatus(connectorchat.Passive(ctx))
 	if definiteRejection(err) {
 		room.mu.Lock()
 		room.runtime = previous

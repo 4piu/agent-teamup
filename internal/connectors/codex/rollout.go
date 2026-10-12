@@ -28,11 +28,13 @@ var rolloutLifecycleTypes = [][]byte{[]byte(`"task_started"`), []byte(`"task_com
 // bounded tail once, then follows appended bytes. Routing uses raw evidence;
 // display retains the last observation, including a historical root start.
 type rolloutObserver struct {
-	locate         func() (string, error)
-	publishRuntime func(connectorchat.RuntimePatch) error
-	runtimeError   func(error)
-	headerRead     int64
-	headerInfo     os.FileInfo
+	locate          func() (string, error)
+	publishRuntime  func(connectorchat.RuntimePatch) error
+	runtimeError    func(error)
+	runtimePending  connectorchat.RuntimePatch // temporary batch, cleared after each poll
+	runtimeOverflow bool
+	headerRead      int64
+	headerInfo      os.FileInfo
 
 	path     string
 	info     os.FileInfo
@@ -80,6 +82,10 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 		return observer.status, false
 	}
 	observer.lastPoll = now
+	defer func() {
+		observer.runtimePending = connectorchat.RuntimePatch{}
+		observer.runtimeOverflow = false
+	}()
 	previous := observer.display
 	observer.status = observer.observe()
 	candidate := observer.status
@@ -95,6 +101,11 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 	// missed transitions remain visible at their original observation time.
 	if observer.display.ObservedAt == nil || candidate.ObservedAt != nil && candidate.ObservedAt.After(*observer.display.ObservedAt) {
 		observer.display = candidate
+	}
+	if !observer.runtimeOverflow && !observer.runtimePending.Empty() {
+		if err := observer.publishRuntime(observer.runtimePending); err != nil && observer.runtimeError != nil {
+			observer.runtimeError(err)
+		}
 	}
 	return observer.status, !sameActivity(previous, observer.display)
 }

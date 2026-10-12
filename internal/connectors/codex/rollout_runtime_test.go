@@ -39,6 +39,54 @@ func runtimeWireCache(t *testing.T, wire *roomtest.Wire) connectorchat.RuntimePa
 	return latest
 }
 
+func runtimeWirePublications(wire *roomtest.Wire) int {
+	count := 0
+	for _, request := range wire.Requests() {
+		if request.Path == "/v1/session/agent-status" {
+			count++
+		}
+	}
+	return count
+}
+
+func TestRolloutRuntimeCoalescesEachScanIntoOnePublication(t *testing.T) {
+	fixture := newRolloutFixture(t)
+	wire := newCodexWire()
+	room := testSharedCodexRoom(t, wire, nil)
+	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
+	metadataAt := fixture.runtimeRecord("session_meta", `{"cli_version":"0.162.1","git":{"branch":"main"}}`)
+	var last time.Time
+	for i := 1; i <= 300; i++ {
+		last = fixture.runtimeRecord("event_msg", fmt.Sprintf(`{"type":"token_count","info":{"last_token_usage":{"total_tokens":%d},"model_context_window":1000},"rate_limits":{"limit_id":"codex","primary":{"used_percent":%d,"window_minutes":10080}}}`, i, i%100))
+	}
+	before := runtimeWirePublications(wire)
+	fixture.poll()
+	if got := runtimeWirePublications(wire) - before; got != 1 {
+		t.Fatalf("startup scan published %d status requests, want one", got)
+	}
+	cache := runtimeWireCache(t, wire)
+	if cache.Context == nil || cache.Context.UsedTokens != 300 || !cache.Context.ObservedAt.Equal(last) || len(cache.Limits) != 1 || cache.Limits[0].UsedPercent != 0 || !cache.Limits[0].ObservedAt.Equal(last) || cache.Harness == nil || !cache.Harness.ObservedAt.Equal(metadataAt) {
+		t.Fatalf("coalesced observations = %+v", cache)
+	}
+	// A follow scan coalesces too, and an equal-time item keeps the first value.
+	modelAt := fixture.runtimeRecord("turn_context", `{"model":"latest","effort":"high"}`)
+	fixture.append(fmt.Sprintf(`{"timestamp":%q,"type":"turn_context","payload":{"model":"equal ignored"}}`+"\n", modelAt.Format(time.RFC3339Nano)))
+	fixture.runtimeRecord("event_msg", `{"type":"token_count","info":{"last_token_usage":{"total_tokens":301}}}`)
+	before = runtimeWirePublications(wire)
+	fixture.poll()
+	if got := runtimeWirePublications(wire) - before; got != 1 {
+		t.Fatalf("follow scan published %d status requests, want one", got)
+	}
+	cache = runtimeWireCache(t, wire)
+	if cache.Model == nil || cache.Model.ID != "latest" || cache.Context.UsedTokens != 301 || !cache.Limits[0].ObservedAt.Equal(last) {
+		t.Fatalf("follow coalescing lost ordering or sparse items: %+v", cache)
+	}
+	fixture.poll()
+	if got := runtimeWirePublications(wire) - before; got != 1 || !fixture.observer.runtimePending.Empty() || fixture.observer.runtimeOverflow {
+		t.Fatal("empty poll republished or retained a producer batch")
+	}
+}
+
 func TestRolloutRuntimeHeaderBeyondTailAndSparseFollow(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
@@ -204,8 +252,11 @@ func TestRolloutRuntimeBudgetRefusesWholePatchAndKeepsActivity(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
 	room := testSharedCodexRoom(t, wire, nil)
-	refused := 0
+	fixture.runtimeRecord("turn_context", `{"model":"retained"}`)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
+	fixture.poll()
+	before := runtimeWirePublications(wire)
+	refused := 0
 	fixture.observer.runtimeError = func(err error) {
 		if errors.Is(err, localroom.ErrRuntimeBudget) {
 			refused++
@@ -219,12 +270,18 @@ func TestRolloutRuntimeBudgetRefusesWholePatchAndKeepsActivity(t *testing.T) {
 	fixture.record("task_started", "root", "")
 	fixture.record("task_complete", "root", "")
 	expectActivity(t, fixture.poll(), "idle", nil)
-	if refused == 0 {
-		t.Fatal("fixture failed to exceed runtime budget")
+	if refused != 1 || runtimeWirePublications(wire) != before {
+		t.Fatalf("overflow must refuse one whole scan without a PUT: refused=%d requests=%d", refused, runtimeWirePublications(wire)-before)
 	}
 	cache := runtimeWireCache(t, wire)
-	if len(cache.Limits) != 400-refused {
-		t.Fatalf("refused items partly cached: kept=%d refused=%d", len(cache.Limits), refused)
+	if len(cache.Limits) != 0 || cache.Model == nil || cache.Model.ID != "retained" || !fixture.observer.runtimePending.Empty() || fixture.observer.runtimeOverflow {
+		t.Fatalf("overflow changed retained cache or leaked its batch: %+v", cache)
+	}
+	fixture.runtimeRecord("event_msg", `{"type":"token_count","info":{"last_token_usage":{"total_tokens":7}}}`)
+	fixture.poll()
+	cache = runtimeWireCache(t, wire)
+	if cache.Context == nil || cache.Context.UsedTokens != 7 || cache.Model.ID != "retained" || runtimeWirePublications(wire) != before+1 {
+		t.Fatal("overflow prevented the next poll from publishing")
 	}
 	for _, request := range wire.Requests() {
 		if request.Path == "/v1/session/agent-status" && len(request.Body) > 64<<10 {
