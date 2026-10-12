@@ -274,3 +274,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 }
 .person .session-title { font-style: italic; }
 .person .session-title[data-historical="true"] { color: var(--muted); }
+.room-status { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0; font-size: .85rem; }
+.room-status > div { display: flex; gap: .35rem; }
+.room-status dt { color: var(--muted); }
+.room-status dd { margin: 0; }
+.room-status dd[data-historical="true"] { color: var(--muted); font-style: italic; }

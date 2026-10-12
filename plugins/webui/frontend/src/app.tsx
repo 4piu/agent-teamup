@@ -1,9 +1,9 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow} from "./message-row";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, runtimeTitle} from "./composition";
+import {activityLabel, closedReasonLabel, createMessageRequest, humanize, memberCondition, readReceipts, replyRecipients, runtimeTitle} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
-import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {RoomAdministration} from "./admin-ui";
@@ -413,12 +413,6 @@ function memberName(members: Map<string, Member>, id: string): string { return m
 function initials(member: Member): string { return initialsOf(member.display_name); }
 function initialsOf(name: string): string { return name.trim().slice(0, 2).toUpperCase() || "?"; }
 function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
-// An unknown activity with no observation time means nothing was reported yet.
-function activityLabel(activity: MemberActivity): string {
-  if (activity.status === "unknown" && !activity.observed_at) return "Not reported yet";
-  return `${activity.historical ? "Last seen " : ""}${humanize(activity.status)}`;
-}
-function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 function shortTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(date);

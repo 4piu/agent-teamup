@@ -1,5 +1,5 @@
 import {compileSchema, draft2020, type JsonSchema} from "json-schema-library";
-import type {ClosedReason, Member, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
+import type {ClosedReason, Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
 export interface ArgumentValidation { value?: Record<string, unknown>; errors: string[] }
@@ -67,6 +67,12 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
   return [...new Set(replyAll ? [message.sender_member_id, ...message.recipient_member_ids] : [message.sender_member_id])]
     .filter((id) => id !== snapshot.caller.member_id && active.has(id));
 }
+// An unknown activity with no observation time means nothing was reported yet.
+export function activityLabel(activity: MemberActivity): string {
+  if (activity.status === "unknown" && !activity.observed_at) return "Not reported yet";
+  return `${activity.historical ? "Last seen " : ""}${humanize(activity.status)}`;
+}
+export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);

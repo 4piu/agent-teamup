@@ -111,7 +111,8 @@ describe("manager catalog and exact operation shapes", () => {
 describe("managed Pause controls", () => {
   const renderBinding = (worker: WorkerBindingSummary, inspections: ServiceCommand[] = [], manager = service()): string => {
     const runtime = {current: () => ({open: true, loading: false, plugins: [plugin()], services: [manager], commands: inspections, bindings: [worker], provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
-    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: [{id: worker.member_id, kind: "agent", display_name: "Worker"}]}}), runtime} as unknown as RoomController;
+    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: [{id: worker.member_id, kind: "agent", display_name: "Worker", presence: "offline", last_online_at: "2026-10-12T10:00:00Z",
+      activity: {status: "idle", reason: null, observed_at: "2026-10-12T10:00:00Z", historical: true}}]}}), runtime} as unknown as RoomController;
     return renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
   };
   const inspected = (adapterID: string, worker: WorkerBindingSummary): ServiceCommand => ({...command("cmd_10", "succeeded", {binding_id: worker.binding_id, revision: worker.revision, adapter_id: adapterID}), operation_id: "worker.inspect"});
@@ -131,6 +132,13 @@ describe("managed Pause controls", () => {
     expect(markup).toContain("Pause worker");
     expect(markup).not.toContain("<legend>Release controller</legend>");
     expect(markup).not.toContain("Stop task");
+  });
+
+  it("shows room presence and historical activity beside, not instead of, the manager facts", () => {
+    const markup = renderBinding({...binding("bnd_1", "mem_a"), turn_state: "idle"});
+    expect(markup).toContain("<dt>Presence</dt><dd>Offline · last online");
+    expect(markup).toContain('<dt>Activity</dt><dd data-historical="true">Last seen Idle</dd>');
+    expect(markup).toContain("Turn: idle");
   });
 
   it("shows the prompt and eventual Pause states without claiming task interruption", () => {

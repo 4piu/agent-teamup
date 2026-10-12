@@ -1,8 +1,9 @@
 import {useEffect, useId, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
+import {activityLabel, humanize} from "./composition";
 import {correlateBindings, inspectedPauseAdapter, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
-import type {ManagedAdapter, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 /**
  * The owner's runtime and worker panel (plan D6). Workers come first, one card
@@ -13,13 +14,18 @@ import type {ManagedAdapter, PluginStatus, ServiceCommand, ServiceOperation, Ser
  */
 export function RuntimePanel({controller, close, panelRef}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
-  const snapshot = controller.current().snapshot;
+  // The room too, so a card's presence and activity follow live updates.
+  const [room, setRoom] = useState(() => controller.current());
+  const snapshot = room.snapshot;
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
+  useEffect(() => controller.subscribe(setRoom), [controller]);
   useEffect(() => { if (allowed) void controller.runtime.open(); else controller.runtime.close(); return () => controller.runtime.close(); }, [controller, allowed]);
   if (!snapshot || !allowed) return null;
   const manager = managerService(runtime.plugins, runtime.services);
-  const agents = snapshot.members.filter((member) => member.kind === "agent");
+  // Live member state wins over the snapshot, as in the People panel.
+  const live = new Map((room.live?.members ?? []).map((member) => [member.id, member]));
+  const agents = snapshot.members.filter((member) => member.kind === "agent").map((member) => live.get(member.id) ?? member);
   const correlation = correlateBindings(runtime.bindings, agents.map((member) => member.id));
   const disabled = runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand);
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
@@ -36,8 +42,8 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
     <section aria-labelledby="workers-heading"><h3 id="workers-heading">Managed workers</h3>{manager ? <>
       <p>Owner service: <strong>{manager.plugin_id}</strong> ({manager.service_id}). Catalog is fresh and ready.</p>
       {runtime.provenanceKnown ? agents.length === 0 ? <p>No agent members are in the room.</p> : <ul className="worker-list">{agents.map((member) => <li key={member.id}>{correlation.byMember.has(member.id)
-        ? <WorkerCard name={member.display_name} binding={correlation.byMember.get(member.id)!} service={manager} commands={runtime.commands} controller={controller} disabled={disabled} />
-        : <div className="worker-card uncorrelated"><h4>{member.display_name}</h4><p>Not correlated to a manager binding. No worker controls are shown.</p></div>}</li>)}</ul>
+        ? <WorkerCard member={member} binding={correlation.byMember.get(member.id)!} service={manager} commands={runtime.commands} controller={controller} disabled={disabled} />
+        : <div className="worker-card uncorrelated"><h4>{member.display_name}</h4><RoomStatus member={member} /><p>Not correlated to a manager binding. No worker controls are shown.</p></div>}</li>)}</ul>
         : <p>Managed provenance is unknown because worker.list has not answered successfully. No member is guessed to be BYOC or managed.</p>}
     </> : <p>The session manager is absent, stale, unavailable, not ready, or does not advertise operator worker.list v1. Worker controls are hidden.</p>}</section>
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
@@ -177,7 +183,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
  * the binding's states in the service's own words, and the full binding
  * record plus the latest inspection of this revision sit under Diagnostics.
  */
-function WorkerCard({name, binding, service, commands, controller, disabled}: {name: string; binding: WorkerBindingSummary; service: ServiceView; commands: ServiceCommand[]; controller: RoomController; disabled: boolean}) {
+function WorkerCard({member, binding, service, commands, controller, disabled}: {member: Member; binding: WorkerBindingSummary; service: ServiceView; commands: ServiceCommand[]; controller: RoomController; disabled: boolean}) {
   const headingID = useId();
   const busy = binding.availability_code === "busy";
   const pauseAdapter = inspectedPauseAdapter(binding, commands, service.service_id);
@@ -202,7 +208,8 @@ function WorkerCard({name, binding, service, commands, controller, disabled}: {n
   const choices = own.find((command) => command.operation_id === "worker.configure-options" && command.state === "succeeded" && command.result);
   const chips: Array<[string, string]> = [["Binding", binding.binding_state], ["Pause", binding.pause_state], ["Turn", binding.turn_state], ["Provider", binding.availability_code]];
   return <article className="worker-card binding" aria-labelledby={headingID}>
-    <header><h4 id={headingID}>{name}</h4><ul className="runtime" aria-label="Worker state">{chips.map(([label, value]) => <li key={label} className="runtime-chip">{label}: {value}</li>)}</ul></header>
+    <header><h4 id={headingID}>{member.display_name}</h4><ul className="runtime" aria-label="Manager state">{chips.map(([label, value]) => <li key={label} className="runtime-chip">{label}: {value}</li>)}</ul></header>
+    <RoomStatus member={member} />
     <p className="binding-id">Binding {binding.binding_id} · revision {binding.revision}</p>
     {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
     {binding.pause_state === "pausing" && <p>Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running; controller release is pending.</p>}
@@ -226,6 +233,18 @@ function WorkerCard({name, binding, service, commands, controller, disabled}: {n
       {inspection?.result ? <InspectionResult result={inspection.result} /> : <p>No inspection of this revision yet.</p>}
     </details>
   </article>;
+}
+
+/**
+ * The room's own observations of a member, labelled and kept apart from the
+ * manager's binding facts: neither is inferred from the other (plan D6).
+ */
+function RoomStatus({member}: {member: Member}) {
+  const activity = member.activity;
+  return <dl className="room-status">
+    <div><dt>Presence</dt><dd>{humanize(member.presence)}{member.presence !== "online" && member.last_online_at ? ` · last online ${new Date(member.last_online_at).toLocaleString()}` : ""}</dd></div>
+    <div><dt>Activity</dt><dd data-historical={activity?.historical}>{activity ? activityLabel(activity) : "Not reported yet"}</dd></div>
+  </dl>;
 }
 
 export function CommandHistory({commands, plugins}: {commands: ServiceCommand[]; plugins: PluginStatus[]}) {

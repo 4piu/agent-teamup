@@ -36,6 +36,20 @@ test("each agent has one card: its state as chips, its actions, and internals un
   await expect(panel.locator(".worker-card.uncorrelated").filter({hasText: "Claude 98d7fe32"})).toContainText("Not correlated to a manager binding.");
 });
 
+test("each card shows room presence and activity apart from the manager facts, and follows live updates", async ({page, request}) => {
+  const panel = await openWorkers(page);
+  const offline = card(panel, "claude-live 6b4ffc41");
+  await expect(offline.locator(".room-status")).toContainText("Presence");
+  await expect(offline.locator(".room-status dd").first()).toHaveText(/^Offline · last online /);
+  await expect(offline.locator(".room-status dd").nth(1)).toHaveText("Last seen Idle");
+  await expect(offline.locator(".runtime-chip").filter({hasText: "Turn:"})).toHaveText("Turn: idle");
+  // A live change arrives while the modal panel is open.
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  const busy = (member: {id: string}) => member.id === "mem_worker1" ? {...member, activity: {status: "waiting", reason: null, observed_at: "2026-10-12T12:05:00Z", historical: false}} : member;
+  await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 1, members: room.members.map(busy), live: {...room.live, members: room.live.members.map(busy)}}});
+  await expect(card(panel, "opencode-worker a1b2c3").locator(".room-status dd").nth(1)).toHaveText("Waiting");
+});
+
 test("an OpenCode binding offers no Pause after inspection, and the outcome shows on its card", async ({page}) => {
   const panel = await openWorkers(page);
   const working = card(panel, "opencode-worker a1b2c3");
