@@ -136,6 +136,9 @@ func (runtime *LocalOpenCodeRuntime) ConnectDisposition(ctx context.Context, pro
 	if err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
+	if err := requireVerifiedBinary(config.OpenCodeAdapterID, prepared.OpenCodeBinary); err != nil {
+		return nil, err
+	}
 	environment := append(append([]string(nil), runtime.environment...), "XDG_DATA_HOME="+filepath.Dir(nativeStore))
 	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
 		Executable: prepared.OpenCodeBinary, Directory: location, Environment: environment, CloseGrace: runtime.closeGrace,

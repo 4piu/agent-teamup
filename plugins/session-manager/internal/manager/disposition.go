@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -214,4 +216,36 @@ func errorText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// Disposition routes verified by owner-approved disposable probes, and the
+// exact native version each was verified on (B4 §6, 2026-10-12). A route is
+// supported only while the installed harness reports that version.
+var verifiedDispositions = map[string]map[string]string{
+	config.CodexAdapterID:    {store.ConversationArchive: "codex-cli 0.162.1"},
+	config.OpenCodeAdapterID: {store.ConversationDelete: "opencode v2.0.22"},
+}
+
+// VerifiedDisposition reports whether a route's disposition was verified on
+// the version of the harness installed now; it reads `<binary> --version`.
+func VerifiedDisposition(adapterID, conversation string, version func(adapterID string) string) bool {
+	want, ok := verifiedDispositions[adapterID][conversation]
+	return ok && version(adapterID) == want
+}
+
+// requireVerifiedBinary refuses a cleanup connection whose exact harness
+// binary does not report a version every disposition of the route was
+// verified on; nothing is launched.
+func requireVerifiedBinary(adapterID, binary string) error {
+	output, err := exec.Command(binary, "--version").Output()
+	if err != nil {
+		return nativeprocess.WrapLaunchError(fmt.Errorf("read harness version: %w", err), false, nativeprocess.Identity{})
+	}
+	version := strings.TrimSpace(string(output))
+	for _, want := range verifiedDispositions[adapterID] {
+		if version == want {
+			return nil
+		}
+	}
+	return nativeprocess.WrapLaunchError(fmt.Errorf("harness %s is not a version any disposition was verified on", version), false, nativeprocess.Identity{})
 }

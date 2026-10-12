@@ -338,3 +338,27 @@ func TestClosingOnlyTheConversationLinkKeepsTheConnectionPending(t *testing.T) {
 		t.Fatalf("after closing both = %+v", control)
 	}
 }
+
+// Only probe-verified routes on their probed versions are supported.
+func TestVerifiedDispositionIsVersionMatched(t *testing.T) {
+	versions := map[string]string{config.CodexAdapterID: "codex-cli 0.162.1", config.OpenCodeAdapterID: "opencode v2.0.22"}
+	installed := func(adapter string) string { return versions[adapter] }
+	for _, c := range []struct {
+		adapter, conversation string
+		want                  bool
+	}{
+		{config.CodexAdapterID, store.ConversationArchive, true},
+		{config.CodexAdapterID, store.ConversationDelete, false},
+		{config.OpenCodeAdapterID, store.ConversationDelete, true},
+		{config.OpenCodeAdapterID, store.ConversationArchive, false},
+		{config.ClaudeAdapterID, store.ConversationDelete, false},
+	} {
+		if got := VerifiedDisposition(c.adapter, c.conversation, installed); got != c.want {
+			t.Errorf("%s %s = %v", c.adapter, c.conversation, got)
+		}
+	}
+	versions[config.CodexAdapterID] = "codex-cli 0.163.0"
+	if VerifiedDisposition(config.CodexAdapterID, store.ConversationArchive, installed) {
+		t.Error("an unprobed Codex version was supported")
+	}
+}

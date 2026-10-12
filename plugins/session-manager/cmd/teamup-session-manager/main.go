@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -289,6 +292,11 @@ func runService(ctx context.Context) error {
 	native.SetControlOwnerClient(client)
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
+	// Archive/delete routes run only where an owner-approved probe verified
+	// their proof on the installed harness version (P3b B4).
+	state.SetDispositionSupport(func(adapterID, conversation string) bool {
+		return manager.VerifiedDisposition(adapterID, conversation, installedHarnessVersion)
+	})
 	native.SetReportSender(client)
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
@@ -351,3 +359,28 @@ func ensureStateDirectory(statePath string) error {
 	}
 	return nil
 }
+
+// installedHarnessVersion reports `<binary> --version` of a route's harness
+// on PATH, once per adapter; empty when it cannot be read.
+var installedHarnessVersion = func() func(string) string {
+	var mu sync.Mutex
+	cache := map[string]string{}
+	return func(adapterID string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if version, ok := cache[adapterID]; ok {
+			return version
+		}
+		binary := map[string]string{config.CodexAdapterID: "codex", config.OpenCodeAdapterID: "opencode"}[adapterID]
+		version := ""
+		if binary != "" {
+			if path, err := exec.LookPath(binary); err == nil {
+				if output, err := exec.Command(path, "--version").Output(); err == nil {
+					version = strings.TrimSpace(string(output))
+				}
+			}
+		}
+		cache[adapterID] = version
+		return version
+	}
+}()

@@ -401,7 +401,14 @@ func (deferred *deferredCodexController) RuntimeObservation(ctx context.Context,
 // ConnectDisposition launches a cleanup-owned app-server on the exact
 // captured CODEX_HOME for a P3b B4 archive or delete.
 func (runtime *LocalCodexRuntime) ConnectDisposition(ctx context.Context, profile config.Profile, nativeStore, _ string) (DispositionConnection, error) {
-	inspection, err := runtime.LaunchInspection(ctx, profile, nativeStore)
+	prepared, err := runtime.Prepare(profile)
+	if err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	if err := requireVerifiedBinary(config.CodexAdapterID, prepared.CodexBinary); err != nil {
+		return nil, err
+	}
+	inspection, err := runtime.LaunchInspection(ctx, prepared, nativeStore)
 	if inspection == nil {
 		return nil, err
 	}
@@ -441,7 +448,7 @@ func (connection *codexDisposition) Observe(ctx context.Context, action, locator
 		return listed, map[string]any{"source": "codex thread/list archived", "listed": listed}, err
 	case store.ActionDelete:
 		_, err := connection.controller.Read(ctx, locator, false)
-		if codex.ThreadAbsent(err) {
+		if codex.ThreadAbsent(err, locator) {
 			return true, map[string]any{"source": "codex thread/read", "not_found": true}, nil
 		}
 		return false, map[string]any{"source": "codex thread/read", "readable": err == nil}, err

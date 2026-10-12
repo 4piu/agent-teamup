@@ -65,12 +65,18 @@ func (c *Controller) ArchivedThreadListed(ctx context.Context, threadID string) 
 	return false, errors.New("archived thread listing did not finish")
 }
 
-// ThreadAbsent classifies a thread/read answer as the candidate
-// authoritative not-found of the exact store the controller runs on: the
-// RPC error the app-server returns for an unknown thread. Any other error,
-// including transport, timeout or authentication, is not absence.
-func ThreadAbsent(err error) bool {
+// ThreadAbsent classifies a thread/read answer as the candidate not-found
+// of one exact thread in the store the controller runs on. The disposable
+// probe on codex-cli 0.162.1 (2026-10-12) observed `-32600 "thread not
+// loaded: <id>"` after thread/delete, after a restart, and from another
+// store. It also observed the same answer for a turnless thread that was
+// never persisted, so absence of a never-persisted thread and deletion
+// look alike; it stays a candidate until a probe with a turn-bearing
+// (persisted) thread confirms that an existing rollout reads normally. Any
+// other error, including transport, timeout or authentication, is not
+// absence.
+func ThreadAbsent(err error, threadID string) bool {
 	var native *ControllerError
 	return errors.As(err, &native) && native.Kind == ErrorRPC && native.Method == "thread/read" &&
-		native.Code == -32600 && native.Message == "thread not found"
+		native.Code == -32600 && native.Message == "thread not loaded: "+threadID
 }
