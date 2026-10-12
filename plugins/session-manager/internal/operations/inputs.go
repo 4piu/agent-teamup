@@ -522,3 +522,67 @@ func DecodeCloseUnresolved(raw json.RawMessage) (CloseUnresolvedInput, string, e
 	}
 	return input, digest, nil
 }
+
+// Archive and delete confirmations of worker.remove v2 (P3b B4).
+const (
+	ArchiveConversationConfirmation = "archive-conversation"
+	DeleteConversationConfirmation  = "delete-conversation"
+)
+
+// RemoveInput is worker.remove v2: a removal with its conversation
+// disposition, or, with confirm_upgrade, an upgrade of an earlier removal's
+// kept conversation to archive or delete.
+type RemoveInput struct {
+	BindingID        string        `json:"binding_id"`
+	ExpectedRevision int64         `json:"expected_revision"`
+	Conversation     string        `json:"conversation"`
+	Confirm          string        `json:"confirm,omitempty"`
+	ConfirmUpgrade   *UpgradeInput `json:"confirm_upgrade,omitempty"`
+}
+
+// UpgradeInput names the exact removal revision and ownership revision an
+// upgrade acts on.
+type UpgradeInput struct {
+	ControlID         string `json:"control_id"`
+	Revision          int64  `json:"revision"`
+	OwnershipRevision int64  `json:"ownership_revision"`
+}
+
+func DecodeRemove(raw json.RawMessage) (RemoveInput, string, error) {
+	var input RemoveInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if input.ExpectedRevision < 1 || input.ExpectedRevision > MaximumSafeInteger {
+		return input, "", errors.New("expected_revision is invalid")
+	}
+	switch input.Conversation {
+	case "keep":
+		if input.Confirm != "" || input.ConfirmUpgrade != nil {
+			return input, "", errors.New("keep takes no confirmation")
+		}
+	case "archive", "delete":
+		want := ArchiveConversationConfirmation
+		if input.Conversation == "delete" {
+			want = DeleteConversationConfirmation
+		}
+		if input.Confirm != want {
+			return input, "", fmt.Errorf("confirm must be %q", want)
+		}
+	default:
+		return input, "", errors.New("conversation must be keep, archive or delete")
+	}
+	if upgrade := input.ConfirmUpgrade; upgrade != nil {
+		if !cleanupIDPattern.MatchString(upgrade.ControlID) || upgrade.ControlID[:4] != "ctl_" {
+			return input, "", errors.New("confirm_upgrade.control_id is invalid")
+		}
+		if upgrade.Revision < 1 || upgrade.Revision > MaximumSafeInteger || upgrade.OwnershipRevision < 1 || upgrade.OwnershipRevision > MaximumSafeInteger {
+			return input, "", errors.New("confirm_upgrade revisions are invalid")
+		}
+	}
+	return input, digest, nil
+}

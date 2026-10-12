@@ -60,7 +60,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		request.Input.ReasoningEffort != nil && (session.Model == nil || *request.Input.ReasoningEffort != profile.ReasoningEffort) {
 		return failure("unsupported_configuration", "the requested settings differ from the exact OpenCode conversation")
 	}
-	snapshot, err := encodeProfileSnapshot(profile, "")
+	snapshot, err := encodeCodexProfileSnapshot(profile, "", manager.openCodeNativeStore())
 	if err != nil {
 		return failure("internal_error", "the adopted OpenCode worker profile could not be recorded")
 	}
@@ -166,7 +166,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 		return failure("unsupported_configuration", "the OpenCode model and effort are not jointly supported")
 	}
 
-	snapshot, err := encodeProfileSnapshot(profile, "")
+	snapshot, err := encodeCodexProfileSnapshot(profile, "", manager.openCodeNativeStore())
 	if err != nil {
 		return failure("internal_error", "the OpenCode worker profile could not be recorded")
 	}

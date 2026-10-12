@@ -279,8 +279,8 @@ func TestRestartRestoresRemovalHolds(t *testing.T) {
 
 func operatorRemove(t *testing.T, manager *NativeManager, command string, b store.Binding, revision int64) service.Outcome {
 	t.Helper()
-	return manager.Mutate(context.Background(), MutationRequest{CommandID: command, InputDigest: "digest-" + command, Operation: "worker.remove",
-		Input: operations.MutationInput{BindingID: b.ID, ExpectedRevision: revision}})
+	return manager.Remove(context.Background(), RemoveRequest{CommandID: command, InputDigest: "digest-" + command,
+		Input: operations.RemoveInput{BindingID: b.ID, ExpectedRevision: revision, Conversation: "keep"}})
 }
 
 // An operator remove is admitted at once and replays by command; a stale

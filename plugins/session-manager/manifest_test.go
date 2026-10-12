@@ -45,6 +45,9 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		if operation.ID == "worker.enroll" {
 			wantVersion = 4
 		}
+		if operation.ID == "worker.remove" {
+			wantVersion = 2
+		}
 		if operation.Version != wantVersion || len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != "operator" {
 			t.Fatalf("operation authority = %#v", operation)
 		}

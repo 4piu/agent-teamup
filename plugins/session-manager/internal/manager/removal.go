@@ -277,7 +277,7 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		// core answers a repeated DELETE with the released hold. A failure
 		// keeps the control reported and is retried on the next pass.
 		if client := manager.holdClient(); client != nil {
-			if _, err := client.ReleaseWorkHold(ctx, controlHoldID(control.ControlID)); err != nil {
+			if _, err := client.ReleaseWorkHold(ctx, control.HoldID); err != nil {
 				return fmt.Errorf("release removal hold: %w", err)
 			}
 		}
@@ -578,21 +578,30 @@ func (manager *NativeManager) handBackRetiredOwner(ctx context.Context, bindingI
 	return nil
 }
 
-// removeWorker admits an operator remove. The control ID derives from the
-// command ID, so a replay finds its own obligation. Admission is the result;
+// Remove admits an operator's worker.remove v2: a removal with its
+// conversation disposition, or, with confirm_upgrade, an upgrade of an
+// earlier removal's kept conversation (P3b B4). Admission is the result;
 // cleanup proof follows on the control path and shows on worker.inspect.
-func (manager *NativeManager) removeWorker(ctx context.Context, request MutationRequest) service.Outcome {
+func (manager *NativeManager) Remove(ctx context.Context, request RemoveRequest) service.Outcome {
+	defer manager.singleCommand(request.CommandID)()
+	if request.Input.ConfirmUpgrade != nil {
+		return manager.upgradeDisposition(ctx, request)
+	}
 	controlID, err := operatorControlID(request.CommandID)
 	if err != nil {
 		return failure("invalid_command", "the command identity is invalid")
 	}
+	options, err := json.Marshal(map[string]string{"conversation": request.Input.Conversation, "confirm": request.Input.Confirm})
+	if err != nil {
+		return failure("internal_error", "the removal options could not be recorded")
+	}
 	if existing, found, err := manager.store.BindingControl(ctx, controlID); err != nil {
 		return storeFailure(err)
 	} else if found {
-		if existing.BindingID != request.Input.BindingID || existing.Source != "operator" {
+		if existing.BindingID != request.Input.BindingID || existing.Source != "operator" || !jsonEquivalentBytes(existing.Options, options) {
 			return storeFailure(store.ErrCommandConflict)
 		}
-		return manager.removalAdmission(ctx, existing.BindingID)
+		return removalOutcome(existing)
 	}
 	// This early check refuses a stale remove without opening a hold; the
 	// authoritative compare is inside AdmitRemoval, after the hold opens.
@@ -604,7 +613,7 @@ func (manager *NativeManager) removeWorker(ctx context.Context, request Mutation
 		return storeFailure(store.ErrRevision)
 	}
 	expected := request.Input.ExpectedRevision
-	if err := manager.admitRemoval(ctx, controlID, binding.ID, "operator", json.RawMessage(`{"delete_native_session":false}`), &expected); err != nil {
+	if err := manager.admitRemoval(ctx, controlID, binding.ID, "operator", options, &expected); err != nil {
 		for _, refusal := range []error{store.ErrCommandConflict, store.ErrRevision, store.ErrNotFound} {
 			if errors.Is(err, refusal) {
 				return storeFailure(refusal)
@@ -612,15 +621,59 @@ func (manager *NativeManager) removeWorker(ctx context.Context, request Mutation
 		}
 		return failure("state_unknown", "the remove could not be admitted")
 	}
-	return manager.removalAdmission(ctx, binding.ID)
-}
-
-func (manager *NativeManager) removalAdmission(ctx context.Context, bindingID string) service.Outcome {
-	binding, err := manager.store.Get(ctx, bindingID)
+	control, _, err := manager.store.BindingControl(ctx, controlID)
 	if err != nil {
 		return storeFailure(err)
 	}
-	return service.Outcome{Terminal: "succeeded", Result: binding.Projection()}
+	return removalOutcome(control)
+}
+
+// upgradeDisposition admits revision n+1 of an earlier removal: archive or
+// delete of its exact kept conversation, under the operator's ownership
+// revision. The revision's own hold opens first; a replay answers from the
+// stored revision without reopening any hold.
+func (manager *NativeManager) upgradeDisposition(ctx context.Context, request RemoveRequest) service.Outcome {
+	upgrade := request.Input.ConfirmUpgrade
+	control, found, err := manager.store.BindingControl(ctx, upgrade.ControlID)
+	if err != nil {
+		return storeFailure(err)
+	}
+	if !found || control.BindingID != request.Input.BindingID {
+		return storeFailure(store.ErrNotFound)
+	}
+	if control.Revision != upgrade.Revision+1 {
+		holdID := store.ControlRevisionHoldID(upgrade.ControlID, upgrade.Revision+1)
+		if err := manager.openHold(ctx, holdID); err != nil {
+			return failure("state_unknown", "the upgrade's hold could not be opened")
+		}
+		control, _, err = manager.store.AdmitDispositionUpgrade(ctx, upgrade.ControlID, upgrade.Revision, upgrade.OwnershipRevision, request.Input.Conversation)
+		if err != nil {
+			if client := manager.holdClient(); client != nil {
+				_, _ = client.ReleaseWorkHold(ctx, holdID)
+			}
+			switch {
+			case errors.Is(err, store.ErrRevision):
+				return failure("revision_conflict", "the conversation's ownership or the removal changed; nothing was claimed")
+			case errors.Is(err, store.ErrResourceFenced):
+				return failure("native_resource_fenced", "the conversation is held by another obligation or owner")
+			case errors.Is(err, store.ErrOwnershipNotRecorded), errors.Is(err, store.ErrStoreScopeUnknown):
+				return failure(err.Error(), "the conversation's exact ownership was not recorded")
+			case errors.Is(err, store.ErrPhase):
+				return failure("not_upgradable", err.Error())
+			}
+			return storeFailure(err)
+		}
+		return removalOutcome(control)
+	}
+	control, _, err = manager.store.AdmitDispositionUpgrade(ctx, upgrade.ControlID, upgrade.Revision, upgrade.OwnershipRevision, request.Input.Conversation)
+	if err != nil {
+		return storeFailure(err)
+	}
+	return removalOutcome(control)
+}
+
+func removalOutcome(control store.BindingControl) service.Outcome {
+	return service.Outcome{Terminal: "succeeded", Result: map[string]any{"control_id": control.ControlID, "decision": "admitted", "revision": control.Revision}}
 }
 
 // operatorControlID maps a command ID (cmd_ plus 26 characters) to the

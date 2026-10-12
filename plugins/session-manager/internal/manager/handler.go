@@ -65,6 +65,13 @@ type Mutator interface {
 	Configure(context.Context, ConfigureRequest) service.Outcome
 	Cancel(context.Context, CancelRequest) service.Outcome
 	CloseUnresolved(context.Context, CloseUnresolvedRequest) service.Outcome
+	Remove(context.Context, RemoveRequest) service.Outcome
+}
+
+// RemoveRequest is an operator's worker.remove v2 (P3b B4).
+type RemoveRequest struct {
+	CommandID, InputDigest string
+	Input                  operations.RemoveInput
 }
 
 // CancelRequest is an operator's worker.cancel of an unfinished spawn.
@@ -102,6 +109,9 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	}
 	if command.OperationID == "worker.enroll" {
 		wantVersion = 4
+	}
+	if command.OperationID == "worker.remove" {
+		wantVersion = 2
 	}
 	if command.OperationVersion != wantVersion {
 		return failure("unsupported_operation", "the requested operation version is not supported")
@@ -185,7 +195,13 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.CloseUnresolved(ctx, CloseUnresolvedRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
-	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove":
+	case "worker.remove":
+		input, digest, err := operations.DecodeRemove(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.Remove(ctx, RemoveRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
 			return invalidArguments()

@@ -64,7 +64,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 		"controller.release":       1,
 		"controller.pause":         1,
 		"controller.stop-task":     1,
-		"worker.remove":            1,
+		"worker.remove":            2,
 		"worker.cancel":            1,
 		"worker.close-unresolved":  1,
 	}

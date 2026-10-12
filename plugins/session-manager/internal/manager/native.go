@@ -598,9 +598,6 @@ func (manager *NativeManager) mutate(ctx context.Context, request MutationReques
 	if request.Operation == "controller.acquire" && manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
-	if request.Operation == "worker.remove" {
-		return manager.removeWorker(ctx, request)
-	}
 	if request.Operation == "controller.pause" {
 		return manager.pause(ctx, request)
 	}
@@ -927,8 +924,8 @@ type profileSnapshot struct {
 	NativeStore string `json:"native_store,omitempty"`
 }
 
-// encodeCodexProfileSnapshot records a Codex binding's profile with the
-// exact store it was created against.
+// encodeCodexProfileSnapshot records a binding's profile with the exact
+// durable native store it was created against (Codex or OpenCode).
 func encodeCodexProfileSnapshot(profile config.Profile, account, nativeStore string) (json.RawMessage, error) {
 	encoded, err := encodeProfileSnapshot(profile, account)
 	if err != nil || nativeStore == "" {
@@ -940,6 +937,15 @@ func encodeCodexProfileSnapshot(profile config.Profile, account, nativeStore str
 	}
 	snapshot.NativeStore = nativeStore
 	return json.Marshal(snapshot)
+}
+
+// openCodeNativeStore is the durable OpenCode data directory the runtime
+// launches against now, or empty when the runtime cannot name it.
+func (manager *NativeManager) openCodeNativeStore() string {
+	if scoped, ok := manager.openCodeRuntime.(interface{ NativeStore() string }); ok && manager.openCodeRuntime != nil {
+		return scoped.NativeStore()
+	}
+	return ""
 }
 
 // codexNativeStore is the store the Codex runtime launches against now, or

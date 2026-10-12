@@ -208,9 +208,15 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 	case strings.HasPrefix(holdID, holdPrefixControl):
 		// A removal's hold ends only once its result is reported; an unknown
 		// control stays held.
-		control, found, err := manager.store.BindingControl(ctx, strings.TrimPrefix(holdID, holdPrefixControl))
+		// An upgrade revision has its own hold, ctl:<control>:r<n>; an older
+		// revision's hold is settled once a newer revision exists.
+		controlID, _, _ := strings.Cut(strings.TrimPrefix(holdID, holdPrefixControl), ":")
+		control, found, err := manager.store.BindingControl(ctx, controlID)
 		if err != nil || !found {
 			return false, err
+		}
+		if control.HoldID != holdID {
+			return true, nil
 		}
 		if manager.decisionOwed(control) {
 			return false, nil // the core has not acknowledged the cancel yet
@@ -280,7 +286,7 @@ func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
 		if control.State == "reported" {
 			continue
 		}
-		if err := manager.openHold(ctx, controlHoldID(control.ControlID)); err != nil {
+		if err := manager.openHold(ctx, control.HoldID); err != nil {
 			return err
 		}
 	}

@@ -29,6 +29,28 @@ func NewLocalOpenCodeRuntime(environment []string) *LocalOpenCodeRuntime {
 	return &LocalOpenCodeRuntime{environment: append([]string(nil), environment...), closeGrace: 2 * time.Second}
 }
 
+// NativeStore names the durable OpenCode data directory this runtime's
+// serve uses: XDG_DATA_HOME/opencode, or HOME/.local/share/opencode. The
+// serve's --port 0 URL changes per launch and is never an identity.
+func (runtime *LocalOpenCodeRuntime) NativeStore() string {
+	home, data := "", ""
+	for _, entry := range runtime.environment {
+		if value, ok := strings.CutPrefix(entry, "XDG_DATA_HOME="); ok {
+			data = value
+		}
+		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
+			home = value
+		}
+	}
+	if data == "" && home != "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	if !filepath.IsAbs(data) {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(data), "opencode")
+}
+
 func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	if profile.Adapter != config.OpenCodeAdapterID {
 		return config.Profile{}, errors.New("OpenCode profile is required")
