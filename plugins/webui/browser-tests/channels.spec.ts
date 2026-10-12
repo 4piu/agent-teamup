@@ -98,6 +98,34 @@ for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {widt
   });
 }
 
+// A valid unbroken 128-character name: the header keeps its controls in
+// view and nothing overflows its own pane (overflow:clip hides it from the
+// document width, so each pane and control is measured).
+const longName = "AccessibilityReview".repeat(7).slice(0, 128);
+for (const size of [{width: 1440, height: 900}, {width: 320, height: 568}]) {
+  test(`a 128-character channel name reflows at ${size.width}×${size.height}`, async ({page, request}) => {
+    await page.setViewportSize(size);
+    const room = await (await request.get(`${mock}/test/snapshot`)).json();
+    await request.post(`${mock}/test/snapshot`, {data: {...room, channels: room.channels.map((channel: {id: string}) => channel.id === "chn_global" ? {...channel, name: longName} : channel)}});
+    await loadDemo(page);
+    const inView = async (locator: ReturnType<Page["locator"]>) => {
+      const box = (await locator.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    };
+    const noOverflow = async (locator: ReturnType<Page["locator"]>) =>
+      expect(await locator.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator("#messages-heading")).toHaveText(`# ${longName}`);
+    await noOverflow(page.locator(".conversation-heading"));
+    await inView(page.getByRole("button", {name: "Channel details"}));
+    if (size.width >= 600) await noOverflow(page.locator("#channel-panel"));
+    const dialog = await openDetails(page);
+    await noOverflow(dialog);
+    await inView(dialog.getByRole("button", {name: "Close"}));
+    await expect(dialog.getByRole("heading", {level: 2})).toHaveText(`# ${longName}`);
+  });
+}
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`channel dialogs have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});

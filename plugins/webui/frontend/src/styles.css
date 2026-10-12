@@ -75,8 +75,15 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .conversation-heading { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .5rem var(--gutter); border-bottom: 1px solid var(--line); }
 .conversation-heading h2 { margin: 0; font-size: 1.15rem; }
 .conversation-heading > span { color: var(--muted); font-size: .8rem; }
-.conversation-heading h2 { margin-right: auto; }
+/* A long channel name is shortened here with an ellipsis (the heading keeps
+   the whole name, and Channel details shows it wrapped); the count and the
+   Channel details button never shrink out of view. */
 .conversation-heading { align-items: center; }
+.conversation-heading h2 { margin-right: auto; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-heading > span, .conversation-heading > button { flex: none; }
+.region-heading > div { min-width: 0; }
+.region-heading h2, .channel-button span, .channel-button small { overflow-wrap: anywhere; }
+.region-heading > button { flex: none; }
 .instruction-text { white-space: pre-wrap; }
 .channels .region-heading { gap: .5rem; }
 .load-older { display: block; margin: 0 auto 1rem; border: 1px solid var(--line); border-radius: 2rem; padding: .45rem 1rem; background: var(--panel); color: inherit; cursor: pointer; }
@@ -291,3 +298,4 @@ button.danger:disabled { opacity: .6; }
 .room-status dd { margin: 0; }
 .room-status dd[data-historical="true"] { color: var(--muted); font-style: italic; }
 .compact-form > button { justify-self: start; }
+.notice, .admin-card > summary, .worker-card h4 { overflow-wrap: anywhere; }
