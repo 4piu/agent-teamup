@@ -2,6 +2,7 @@ package connectorchat
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,5 +86,56 @@ func TestRuntimeRefusesNonFiniteNumbers(t *testing.T) {
 		if patch.Validate() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// The S3 items validate their own bounds, merge strictly later each, and
+// deep-copy their pointer fields.
+func TestRuntimeS3Items(t *testing.T) {
+	at := time.Date(2026, 10, 12, 3, 0, 0, 0, time.UTC)
+	str := func(value string) *string { return &value }
+	truth := true
+	valid := RuntimePatch{
+		Subagents:  &RuntimeSubagents{Running: 2, ObservedAt: at, Source: "claude.hook"},
+		Compaction: &RuntimeCompaction{InProgress: nil, LastFinishedAt: &at, ObservedAt: at, Source: "claude.hook"},
+		Title:      &RuntimeTitle{Text: str("Review"), Kind: str("custom"), ObservedAt: at, Source: "claude.transcript"},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	removed := RuntimePatch{Title: &RuntimeTitle{Text: nil, Kind: nil, ObservedAt: at, Source: "s"}}
+	if err := removed.Validate(); err != nil {
+		t.Fatalf("a dated removal with unknown origin was refused: %v", err)
+	}
+	for name, patch := range map[string]RuntimePatch{
+		"negative count": {Subagents: &RuntimeSubagents{Running: -1, ObservedAt: at, Source: "s"}},
+		"zero finish":    {Compaction: &RuntimeCompaction{LastFinishedAt: &time.Time{}, ObservedAt: at, Source: "s"}},
+		"long title":     {Title: &RuntimeTitle{Text: str(strings.Repeat("é", RuntimeTitleMaxRunes+1)), ObservedAt: at, Source: "s"}},
+		"empty title":    {Title: &RuntimeTitle{Text: str(""), ObservedAt: at, Source: "s"}},
+		"unknown kind":   {Title: &RuntimeTitle{Text: str("x"), Kind: str("goal"), ObservedAt: at, Source: "s"}},
+	} {
+		if patch.Validate() == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	if (RuntimePatch{Title: &RuntimeTitle{Text: str(strings.Repeat("é", RuntimeTitleMaxRunes)), ObservedAt: at, Source: "s"}}).Validate() != nil {
+		t.Fatal("a title at the rune bound was refused")
+	}
+	merged, changed := RuntimePatch{}.Merge(valid)
+	if !changed || merged.Subagents.Running != 2 || merged.Compaction.InProgress != nil || *merged.Title.Text != "Review" {
+		t.Fatalf("merge = %+v", merged)
+	}
+	older := RuntimePatch{Subagents: &RuntimeSubagents{Running: 5, ObservedAt: at.Add(-time.Second), Source: "s"},
+		Compaction: &RuntimeCompaction{InProgress: &truth, ObservedAt: at, Source: "s"}}
+	if again, changed := merged.Merge(older); changed || again.Subagents.Running != 2 {
+		t.Fatalf("an older or equal item replaced a newer one: %+v", again)
+	}
+	clone := valid.Clone()
+	*clone.Title.Text, *clone.Compaction.LastFinishedAt = "changed", at.Add(time.Hour)
+	if *valid.Title.Text != "Review" || !valid.Compaction.LastFinishedAt.Equal(at) {
+		t.Fatal("clone shares pointer fields")
+	}
+	if (RuntimePatch{Title: valid.Title}).Empty() {
+		t.Fatal("a title-only patch reads as empty")
 	}
 }

@@ -279,3 +279,27 @@ func TestCompactRuntimeSummary(t *testing.T) {
 		t.Fatal("an empty runtime produced a summary")
 	}
 }
+
+// The compact summary keeps null in-progress and a removed title explicit.
+func TestCompactRuntimeS3Items(t *testing.T) {
+	summary := compactRuntime(map[string]any{
+		"subagents":  map[string]any{"running": json.Number("2"), "observed_at": "t", "historical": false, "source": "s"},
+		"compaction": map[string]any{"in_progress": nil, "last_finished_at": "f", "observed_at": "t", "historical": true, "source": "s"},
+		"title":      map[string]any{"text": nil, "kind": nil, "observed_at": "t", "historical": false, "source": "s"},
+	})
+	compaction, _ := summary["compaction"].(map[string]any)
+	title, _ := summary["title"].(map[string]any)
+	subagents, _ := summary["subagents"].(map[string]any)
+	if subagents["running"] != json.Number("2") || compaction["historical"] != true {
+		t.Fatalf("summary = %+v", summary)
+	}
+	if value, present := compaction["in_progress"]; !present || value != nil || compaction["last_finished_at"] != "f" {
+		t.Fatalf("compaction = %+v", compaction)
+	}
+	if value, present := title["text"]; !present || value != nil {
+		t.Fatalf("title = %+v", title)
+	}
+	if _, present := subagents["source"]; present {
+		t.Fatal("source leaked into the compact summary")
+	}
+}

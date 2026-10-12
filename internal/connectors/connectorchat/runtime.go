@@ -81,6 +81,36 @@ type RuntimeBranch struct {
 	Source     string    `json:"source"`
 }
 
+// RuntimeSubagents is the count of subagents the harness last reported as
+// started and not yet stopped.
+type RuntimeSubagents struct {
+	Running    int64     `json:"running"`
+	ObservedAt time.Time `json:"observed_at"`
+	Source     string    `json:"source"`
+}
+
+// RuntimeCompaction is the compaction state: InProgress nil means a started
+// compaction's outcome was not observed; LastFinishedAt comes only from a
+// positive completion.
+type RuntimeCompaction struct {
+	InProgress     *bool      `json:"in_progress"`
+	LastFinishedAt *time.Time `json:"last_finished_at"`
+	ObservedAt     time.Time  `json:"observed_at"`
+	Source         string     `json:"source"`
+}
+
+// RuntimeTitle is the session title; a nil Text records an observed removal
+// and a nil Kind an unreported origin.
+type RuntimeTitle struct {
+	Text       *string   `json:"text"`
+	Kind       *string   `json:"kind"`
+	ObservedAt time.Time `json:"observed_at"`
+	Source     string    `json:"source"`
+}
+
+// RuntimeTitleMaxRunes bounds a title; a longer one is refused, never truncated.
+const RuntimeTitleMaxRunes = 256
+
 // RuntimePatch is one producer update. Every field is optional; a nil item or
 // an empty Limits slice leaves the cached item unchanged.
 type RuntimePatch struct {
@@ -93,6 +123,9 @@ type RuntimePatch struct {
 	SessionCost *RuntimeSessionCost  `json:"session_cost,omitempty"`
 	Cwd         *RuntimeCwd          `json:"cwd,omitempty"`
 	Branch      *RuntimeBranch       `json:"branch,omitempty"`
+	Subagents   *RuntimeSubagents    `json:"subagents,omitempty"`
+	Compaction  *RuntimeCompaction   `json:"compaction,omitempty"`
+	Title       *RuntimeTitle        `json:"title,omitempty"`
 }
 
 // LimitKind derives a window's kind from its length.
@@ -169,6 +202,16 @@ func (patch RuntimePatch) Validate() error {
 	if item := patch.Branch; item != nil && (!runtimeText(item.Name, 256) || !runtimeObservation(item.ObservedAt, item.Source)) {
 		return invalid("branch")
 	}
+	if item := patch.Subagents; item != nil && (item.Running < 0 || !runtimeObservation(item.ObservedAt, item.Source)) {
+		return invalid("subagents")
+	}
+	if item := patch.Compaction; item != nil && (item.LastFinishedAt != nil && item.LastFinishedAt.IsZero() || !runtimeObservation(item.ObservedAt, item.Source)) {
+		return invalid("compaction")
+	}
+	if item := patch.Title; item != nil && (!runtimeOptionalText(item.Text, RuntimeTitleMaxRunes) ||
+		item.Kind != nil && *item.Kind != "custom" && *item.Kind != "generated" || !runtimeObservation(item.ObservedAt, item.Source)) {
+		return invalid("title")
+	}
 	return nil
 }
 
@@ -225,13 +268,26 @@ func (cache RuntimePatch) Merge(patch RuntimePatch) (merged RuntimePatch, change
 		copy := *item
 		merged.Branch, changed = &copy, true
 	}
+	if item := patch.Subagents; item != nil && (merged.Subagents == nil || item.ObservedAt.After(merged.Subagents.ObservedAt)) {
+		copy := *item
+		merged.Subagents, changed = &copy, true
+	}
+	if item := patch.Compaction; item != nil && (merged.Compaction == nil || item.ObservedAt.After(merged.Compaction.ObservedAt)) {
+		copy := *item
+		merged.Compaction, changed = &copy, true
+	}
+	if item := patch.Title; item != nil && (merged.Title == nil || item.ObservedAt.After(merged.Title.ObservedAt)) {
+		copy := *item
+		merged.Title, changed = &copy, true
+	}
 	return merged, changed
 }
 
 // Empty reports whether the patch carries no item.
 func (patch RuntimePatch) Empty() bool {
 	return patch.Harness == nil && patch.Model == nil && patch.Context == nil && len(patch.Limits) == 0 &&
-		patch.Plan == nil && patch.Credits == nil && patch.SessionCost == nil && patch.Cwd == nil && patch.Branch == nil
+		patch.Plan == nil && patch.Credits == nil && patch.SessionCost == nil && patch.Cwd == nil && patch.Branch == nil &&
+		patch.Subagents == nil && patch.Compaction == nil && patch.Title == nil
 }
 
 // Clone returns a deep copy, so a caller's later mutation cannot change it.
@@ -299,6 +355,24 @@ func (patch RuntimePatch) Clone() RuntimePatch {
 		copy := *item
 		clone.Branch = &copy
 	}
+	if item := patch.Subagents; item != nil {
+		copy := *item
+		clone.Subagents = &copy
+	}
+	if item := patch.Compaction; item != nil {
+		copy := *item
+		copy.InProgress = flag(item.InProgress)
+		if item.LastFinishedAt != nil {
+			finished := *item.LastFinishedAt
+			copy.LastFinishedAt = &finished
+		}
+		clone.Compaction = &copy
+	}
+	if item := patch.Title; item != nil {
+		copy := *item
+		copy.Text, copy.Kind = text(item.Text), text(item.Kind)
+		clone.Title = &copy
+	}
 	return clone
 }
 
@@ -315,6 +389,9 @@ type MemberRuntime struct {
 	SessionCost *RuntimeSessionCostView  `json:"session_cost"`
 	Cwd         *RuntimeCwdView          `json:"cwd"`
 	Branch      *RuntimeBranchView       `json:"branch"`
+	Subagents   *RuntimeSubagentsView    `json:"subagents"`
+	Compaction  *RuntimeCompactionView   `json:"compaction"`
+	Title       *RuntimeTitleView        `json:"title"`
 }
 
 type RuntimeHarnessView struct {
@@ -351,5 +428,17 @@ type RuntimeCwdView struct {
 }
 type RuntimeBranchView struct {
 	RuntimeBranch
+	Historical bool `json:"historical"`
+}
+type RuntimeSubagentsView struct {
+	RuntimeSubagents
+	Historical bool `json:"historical"`
+}
+type RuntimeCompactionView struct {
+	RuntimeCompaction
+	Historical bool `json:"historical"`
+}
+type RuntimeTitleView struct {
+	RuntimeTitle
 	Historical bool `json:"historical"`
 }

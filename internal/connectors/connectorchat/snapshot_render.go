@@ -316,6 +316,21 @@ func compactRuntime(raw any) map[string]any {
 	if branch, ok := runtime["branch"].(map[string]any); ok {
 		summary["branch"] = stamp(branch, "name")
 	}
+	if subagents, ok := runtime["subagents"].(map[string]any); ok {
+		summary["subagents"] = stamp(subagents, "running")
+	}
+	// Null is meaningful in these two items (unknown progress, a removed title),
+	// so they keep their fields even when null.
+	if compaction, ok := runtime["compaction"].(map[string]any); ok {
+		value := stamp(compaction)
+		value["in_progress"], value["last_finished_at"] = compaction["in_progress"], compaction["last_finished_at"]
+		summary["compaction"] = value
+	}
+	if title, ok := runtime["title"].(map[string]any); ok {
+		value := stamp(title)
+		value["text"], value["kind"] = title["text"], title["kind"]
+		summary["title"] = value
+	}
 	if len(summary) == 0 {
 		return nil
 	}
