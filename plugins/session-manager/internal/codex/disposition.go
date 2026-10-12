@@ -70,10 +70,12 @@ func (c *Controller) ArchivedThreadListed(ctx context.Context, threadID string) 
 // on codex-cli 0.162.1 (2026-10-12) showed that a persisted (turn-bearing)
 // thread reads normally after a restart, while after thread/delete the read
 // answers `-32600 "thread not loaded: <id>"`, also after a restart (a second
-// delete answers "no rollout found"). A never-persisted turnless thread
-// answers the same, which cannot be a managed conversation: onboarding
-// persists every managed thread. Any other error, including transport,
-// timeout or authentication, is not absence.
+// delete answers "no rollout found"). The answer proves the exact thread's
+// absence on the captured store after the worker stopped, not that a delete
+// caused it: a provisional worker cut off before onboarding can hold a
+// turnless, never-persisted thread that answers the same, and is absent
+// either way. Any other error, including transport, timeout or
+// authentication, is not absence.
 func ThreadAbsent(err error, threadID string) bool {
 	var native *ControllerError
 	return errors.As(err, &native) && native.Kind == ErrorRPC && native.Method == "thread/read" &&
