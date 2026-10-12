@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 )
 
 func writeChatOutput(writer io.Writer, command string, value any, jsonOutput bool) error {
@@ -19,7 +20,7 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 	case "members":
 		return writeHumanMembers(writer, object["members"])
 	case "channels":
-		return writeHumanCollection(writer, object["channels"], []string{"id", "status", "global", "name"})
+		return writeHumanChannels(writer, object["channels"])
 	case "delete-channel":
 		_, err := fmt.Fprintf(writer, "Deleted channel %v and its Teamup-local history.\n", object["channel_id"])
 		return err
@@ -75,52 +76,7 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 }
 
 func writeHumanMembers(writer io.Writer, value any) error {
-	items, _ := value.([]any)
-	for _, item := range items {
-		member, _ := item.(map[string]any)
-		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v presence=%v paused=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["presence"], member["delivery_paused"]); err != nil {
-			return err
-		}
-		// Control mode applies to agents only; humans omit it.
-		if control, ok := member["control_mode"]; ok && control != nil {
-			if _, err := fmt.Fprintf(writer, " control=%v", control); err != nil {
-				return err
-			}
-		}
-		if activity, ok := member["activity"].(map[string]any); ok {
-			label := "activity"
-			if historical, _ := activity["historical"].(bool); historical {
-				label = "last_activity"
-			}
-			if _, err := fmt.Fprintf(writer, " %s=%s", label, humanActivityStatus(activity)); err != nil {
-				return err
-			}
-			if observed := activity["observed_at"]; observed != nil {
-				if _, err := fmt.Fprintf(writer, " observed_at=%v", observed); err != nil {
-					return err
-				}
-			}
-			if reason, ok := activity["reason"].(map[string]any); ok {
-				if _, err := fmt.Fprintf(writer, " reason=%v: %v", reason["code"], reason["summary"]); err != nil {
-					return err
-				}
-			}
-		}
-		if lastOnline := member["last_online_at"]; lastOnline != nil {
-			if _, err := fmt.Fprintf(writer, " last_online_at=%v", lastOnline); err != nil {
-				return err
-			}
-		}
-		if runtime, ok := member["runtime"].(map[string]any); ok {
-			if _, err := io.WriteString(writer, humanRuntime(runtime)); err != nil {
-				return err
-			}
-		}
-		if _, err := io.WriteString(writer, "\n"); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeHumanMembersAt(writer, value, time.Now())
 }
 
 func humanActivityStatus(activity map[string]any) string {
@@ -245,23 +201,6 @@ func writeHumanAcknowledgment(writer io.Writer, value any) error {
 			line = fmt.Sprintf("%v: %v", entry["id"], entry["state"])
 		}
 		if _, err := fmt.Fprintln(writer, line); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func writeHumanCollection(writer io.Writer, value any, fields []string) error {
-	items, _ := value.([]any)
-	for _, item := range items {
-		object, _ := item.(map[string]any)
-		for index, field := range fields {
-			if index != 0 {
-				_, _ = io.WriteString(writer, "\t")
-			}
-			_, _ = fmt.Fprint(writer, object[field])
-		}
-		if _, err := io.WriteString(writer, "\n"); err != nil {
 			return err
 		}
 	}

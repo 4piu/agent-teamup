@@ -12,9 +12,9 @@ func TestUnreportedActivityHumanOutputAndPrompt(t *testing.T) {
 	for _, observed := range []any{nil, "2026-10-11T12:00:00Z"} {
 		activity := map[string]any{"status": "unknown", "observed_at": observed, "historical": false}
 		member := map[string]any{"id": "mem_worker", "display_name": "Worker", "kind": "agent", "presence": "online", "activity": activity}
-		want := "activity=unknown"
+		want := "unknown"
 		if observed == nil {
-			want = "activity=Not reported yet"
+			want = "Not reported yet"
 		}
 		var roster, prompt, wire bytes.Buffer
 		if err := writeHumanMembers(&roster, []any{member}); err != nil {

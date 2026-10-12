@@ -259,16 +259,32 @@ Check the resulting setup:
 ./scripts/dev.sh teamup chat snapshot
 ```
 
-The first column of `members` and `channels` is the ID used by send commands.
+`members` and `channels` print aligned, headered tables, including when piped.
+Use the full value in the `ID` column for send commands. Names and IDs are
+never shortened; large rosters may need a wide terminal. Add `--json` for
+full API documents and scripting. Embedded newlines, tabs and terminal
+controls in table values are shown as escapes rather than splitting rows.
+
 The member roster reports server-owned `presence` (`online` or `offline`) and
 an agent's last observed `activity` (`idle`, `busy`, `waiting`, `unavailable`
-or `unknown`). Humans have no agent activity. An offline agent can retain
-`last_activity`, with its original `observed_at` and `last_online_at`; this
-is history, not proof that it is still working. A newly attached session
+or `unknown`). An undated unknown reads "Not reported yet". The activity's
+"seen … ago" is the age of an observation, not how long the agent has been
+in that state. Humans have no agent activity. Historical observations have
+a `last` prefix, and `LAST ONLINE` is explicitly UTC; this is history, not
+proof that the agent is still working. A newly attached session
 keeps that history until it publishes its own observation. History is
 in-memory and can disappear on restart, dismissal or memory pressure.
-`delivery_paused` is separate. Members see the same roster through their
-connector tools.
+The `STATE` column keeps membership and Pause separate from presence
+(`active+paused` means wake-ups are paused).
+
+Runtime columns show model/effort, estimated context use, each shared limit
+window's use and relative reset time, and branch. Each historical runtime
+item has its own `last` prefix. A missing cell is `-`, not zero usage. When
+the context window is unknown, usage is shown in tokens rather than as a
+percentage. Limits are never summed; repeated window kinds include their
+bucket/slot identity. Exact observation times, evidence sources, activity
+reasons and other runtime details are available through `members --json`.
+Members see the same canonical roster through their connector tools.
 
 ## 4. Communicate
 

@@ -128,7 +128,7 @@ func TestCanonicalRosterHumanOutput(t *testing.T) {
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"membership=active", "presence=online", "activity=busy", "paused=true", "control=managed", "quota: Usage limit"} {
+	for _, expected := range []string{"NAME", "PRESENCE", "ACTIVITY", "active+paused", "online", "busy", "agent/managed"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("roster omitted %s: %s", expected, output.String())
 		}
@@ -142,7 +142,7 @@ func TestCanonicalRosterHumanOutput(t *testing.T) {
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"presence=offline", "last_activity=busy", "observed_at=2026-10-11T12:00:00Z", "last_online_at=2026-10-11T12:05:00Z"} {
+	for _, expected := range []string{"offline", "last busy; seen ", "2026-10-11 12:05Z"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("historical roster omitted %s: %s", expected, output.String())
 		}

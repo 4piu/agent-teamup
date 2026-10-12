@@ -57,6 +57,25 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 
 	human := members.Members[0].ID
 	channel := channels.Channels[0].ID
+	for _, check := range []struct {
+		command string
+		id      string
+		headers []string
+	}{
+		{"members", human, []string{"NAME", "ID", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}},
+		{"channels", channel, []string{"NAME", "ID", "STATE", "GLOBAL"}},
+	} {
+		output := harness.mustRun(t, project, "chat", check.command)
+		lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+		if len(lines) != 2 || !strings.Contains(lines[1], check.id) {
+			t.Fatalf("%s is not a header and one full-ID row: %q", check.command, output)
+		}
+		for _, header := range check.headers {
+			if !strings.Contains(lines[0], header) {
+				t.Errorf("%s table missing %s: %q", check.command, header, output)
+			}
+		}
+	}
 	sendOutput := harness.mustRun(t, project, "chat", "send", "--channel", channel,
 		"--to", human, "--text", "first CLI message", "--json")
 	sent := decodeCLISend(t, sendOutput)

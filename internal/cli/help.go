@@ -12,8 +12,8 @@ type helpCommand struct {
 }
 
 var chatHelp = map[string]helpCommand{
-	"members":        {"teamup chat members [--json]", "List room members, current presence, and agent availability."},
-	"channels":       {"teamup chat channels [--json]", "List channels and their current instructions."},
+	"members":        {"teamup chat members [--json]", "List members in a table with identity, membership/Pause, presence, last observed activity and runtime. --json keeps full observation times, sources and reasons."},
+	"channels":       {"teamup chat channels [--json]", "List channels in a table with names, full IDs, state and global status. --json returns the full channel documents."},
 	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
 	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
 	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority normal|priority, --created-at-or-after, and --created-before."},
