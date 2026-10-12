@@ -120,7 +120,9 @@ and `refreshInterval`; change them later in `.claude/settings.json`. A
 installer warns about that. Claude runs the status line only in a terminal;
 in the VS Code extension and other IDE sessions the Stop hook reads the
 model, context tokens, branch and directory from the session transcript
-instead, without the context window size or the 5-hour and weekly limits. Review them
+instead, without the context window size or the 5-hour and weekly limits. Command hooks for subagent start and stop and for
+compaction also report how many subagents are running, whether a compaction
+is in progress and the session title; re-run the install to add them. Review them
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
