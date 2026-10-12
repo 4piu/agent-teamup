@@ -185,3 +185,36 @@ func TestTranscriptAndStatusLineOrdering(t *testing.T) {
 		t.Fatalf("an older transcript record replaced newer items: %+v %+v", record.Context, record.Model)
 	}
 }
+
+// An unterminated last line spanning several chunks is skipped whole, never
+// read as a record.
+func TestTranscriptUnterminatedTailAcrossChunks(t *testing.T) {
+	old := transcriptAssistantLine("2026-10-12T02:01:00Z", "old", "main", false) + "\n"
+	partial := transcriptAssistantLine("2026-10-12T02:02:00Z", "partial", "main", false) + strings.Repeat(" ", 2*transcriptChunkSize)
+	record, found, err := lastTranscriptAssistant(writeTranscript(t, old, partial), testSessionID)
+	if err != nil || !found || record.Message.Model != "old" {
+		t.Fatalf("record = %+v %v %v", record.Message, found, err)
+	}
+	if _, found, err := lastTranscriptAssistant(writeTranscript(t, partial), testSessionID); err != nil || found {
+		t.Fatalf("an unterminated only line was read: found %v err %v", found, err)
+	}
+}
+
+// Negative or overflowing counters make no context item; other items stay.
+func TestTranscriptInvalidCountersAreRefused(t *testing.T) {
+	for name, usage := range map[string]string{
+		"negative": `"usage":{"input_tokens":-1,"cache_creation_input_tokens":0,"cache_read_input_tokens":10}`,
+		"overflow": `"usage":{"input_tokens":9223372036854775807,"cache_creation_input_tokens":9223372036854775807,"cache_read_input_tokens":9223372036854775807}`,
+	} {
+		line := strings.Replace(transcriptAssistantLine("2026-10-12T02:01:00Z", "m", "main", false),
+			`"usage":{"input_tokens":2,"cache_creation_input_tokens":600,"cache_read_input_tokens":276000,"output_tokens":80}`, usage, 1)
+		record, found, err := lastTranscriptAssistant(writeTranscript(t, line+"\n"), testSessionID)
+		if err != nil || !found {
+			t.Fatalf("%s: found %v err %v", name, found, err)
+		}
+		patch, problems := transcriptRuntime(record)
+		if patch.Context != nil || problems == nil || patch.Model == nil {
+			t.Fatalf("%s: patch %+v problems %v", name, patch, problems)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -68,7 +69,9 @@ func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant
 	// pending holds the bytes after the last newline seen so far: the start
 	// of a line whose beginning is in an earlier chunk.
 	var pending []byte
-	complete := false // the file's last line counts only when it ends with a newline
+	// An unterminated last line is still being written: it is discarded up
+	// to the newline before it, which may lie several chunks back.
+	inPartialTail := false
 	for end > 0 {
 		start := end - transcriptChunkSize
 		if start < 0 {
@@ -80,16 +83,19 @@ func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant
 		}
 		data := append(chunk, pending...)
 		if end == info.Size() {
-			complete = len(data) > 0 && data[len(data)-1] == '\n'
-			data = bytes.TrimSuffix(data, []byte{'\n'})
-			if !complete {
-				// A partial last line is still being written.
-				if index := bytes.LastIndexByte(data, '\n'); index >= 0 {
-					data = data[:index]
-				} else {
-					data = nil
-				}
+			if len(data) > 0 && data[len(data)-1] == '\n' {
+				data = data[:len(data)-1]
+			} else {
+				inPartialTail = true
 			}
+		}
+		if inPartialTail {
+			index := bytes.LastIndexByte(data, '\n')
+			if index < 0 {
+				pending, end = nil, start
+				continue
+			}
+			data, inPartialTail = data[:index], false
 		}
 		for {
 			index := bytes.LastIndexByte(data, '\n')
@@ -140,8 +146,13 @@ func transcriptRuntime(record transcriptAssistant) (connectorchat.RuntimePatch, 
 		patch.Harness = &connectorchat.RuntimeHarness{ID: "claude", Version: &version, ObservedAt: at, Source: transcriptSource}
 	}
 	patch.Model = &connectorchat.RuntimeModel{ID: record.Message.Model, Effort: record.Effort, ObservedAt: at, Source: transcriptSource}
+	var problems []error
 	if usage := record.Message.Usage; usage != nil && usage.Input != nil && usage.CacheCreation != nil && usage.CacheRead != nil {
-		patch.Context = &connectorchat.RuntimeContext{UsedTokens: *usage.Input + *usage.CacheCreation + *usage.CacheRead, ObservedAt: at, Source: transcriptSource}
+		if used, ok := sumCounters(*usage.Input, *usage.CacheCreation, *usage.CacheRead); ok {
+			patch.Context = &connectorchat.RuntimeContext{UsedTokens: used, ObservedAt: at, Source: transcriptSource}
+		} else {
+			problems = append(problems, errors.New("Claude transcript usage counters are invalid"))
+		}
 	}
 	if record.Cwd != "" {
 		patch.Cwd = &connectorchat.RuntimeCwd{Path: record.Cwd, ObservedAt: at, Source: transcriptSource}
@@ -149,7 +160,21 @@ func transcriptRuntime(record transcriptAssistant) (connectorchat.RuntimePatch, 
 	if record.GitBranch != "" {
 		patch.Branch = &connectorchat.RuntimeBranch{Name: record.GitBranch, ObservedAt: at, Source: transcriptSource}
 	}
-	return keepValidItems(patch)
+	kept, invalid := keepValidItems(patch)
+	return kept, errors.Join(append(problems, invalid)...)
+}
+
+// sumCounters adds nonnegative token counters, refusing a negative operand
+// or an overflowing sum rather than publishing an invented value.
+func sumCounters(counters ...int64) (int64, bool) {
+	var sum int64
+	for _, counter := range counters {
+		if counter < 0 || sum > math.MaxInt64-counter {
+			return 0, false
+		}
+		sum += counter
+	}
+	return sum, true
 }
 
 // recordTranscriptRuntime merges the transcript's last runtime items into
