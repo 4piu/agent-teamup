@@ -136,6 +136,9 @@ func (s *Store) RegisterReservation(ctx context.Context, commandID, memberID str
 		return err
 	}
 	defer tx.Rollback()
+	if err := requireNotAbandonedTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	r, found, err := reservationTx(ctx, tx, commandID)
 	if err != nil {
 		return err
@@ -245,7 +248,8 @@ func (s *Store) AttemptReservation(ctx context.Context, commandID string) (Reser
 		return ReservationAttempt{}, err
 	}
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='launch_attempted',attempt_nonce=?,attempt_started_at=?,updated_at=? WHERE command_id=? AND state='registered'`, attempt.nonce, stamp, stamp, commandID)
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_reservations SET state='launch_attempted',attempt_nonce=?,attempt_started_at=?,updated_at=? WHERE command_id=? AND state='registered'
+ AND NOT EXISTS (SELECT 1 FROM binding_controls WHERE source='abandon' AND target_command_id=?)`, attempt.nonce, stamp, stamp, commandID, commandID)
 	if err := requireAttemptChange(result, err); err != nil {
 		return ReservationAttempt{}, err
 	}

@@ -13,7 +13,7 @@ import (
 // Enroll adopts one exact existing native conversation. Native read and every
 // validation before CreateEnroll are read-only; after the reservation, the
 // normal exact-resume/onboarding evidence boundary applies.
-func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
+func (manager *NativeManager) enroll(ctx context.Context, request EnrollRequest) service.Outcome {
 	defer manager.singleCommand(request.CommandID)()
 	defer manager.holdMemberDetails(request.CommandID, request.Input.MemberDetails)()
 	if manager.owners == nil {

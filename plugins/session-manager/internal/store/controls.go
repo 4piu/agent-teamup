@@ -116,8 +116,15 @@ func controlDecisionTx(ctx context.Context, tx *sql.Tx, controlID string, revisi
 // only the target command and the creators it made. An abandoned command's
 // request outcome is forced: the core's forced commit came first.
 func cutOffAndCaptureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindingID, targetCommandID string, targetKnown bool, now string) error {
+	return captureTx(ctx, tx, controlID, scope, bindingID, targetCommandID, targetKnown, now, true)
+}
+
+// captureTx links the creators a control covers; with cut set it first
+// fences the scope. A second control on an already fenced binding captures
+// without moving the epoch again.
+func captureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindingID, targetCommandID string, targetKnown bool, now string, cut bool) error {
 	var commands []string
-	if scope == "binding" {
+	if scope == "binding" && cut {
 		// The binding is fenced for good at admission: removing, no desired
 		// running, and tombstoned, so a new command can never capture the
 		// new epoch and act on it.
@@ -128,6 +135,8 @@ func cutOffAndCaptureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindi
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
 			return err
 		}
+	}
+	if scope == "binding" {
 		rows, err := tx.QueryContext(ctx, `SELECT command_id FROM journals WHERE binding_id=? AND terminal NOT IN ('succeeded','failed') ORDER BY created_at,command_id`, bindingID)
 		if err != nil {
 			return err

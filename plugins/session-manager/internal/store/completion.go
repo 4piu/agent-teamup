@@ -30,6 +30,13 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		return Binding{}, e
 	}
 	defer tx.Rollback()
+	// After a cutoff, success is refused; a failure or unknown outcome is
+	// still recorded, so the command's captured creator can settle.
+	if terminal == "succeeded" {
+		if err := requireUncutTx(ctx, tx, commandID); err != nil {
+			return Binding{}, err
+		}
+	}
 	j, found, e := getJournalTx(ctx, tx, commandID)
 	if e != nil {
 		return Binding{}, e

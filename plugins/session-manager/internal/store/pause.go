@@ -150,6 +150,10 @@ func (s *Store) SetPauseFenceExpectation(ctx context.Context, commandID string, 
 		return Binding{}, err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return Binding{}, err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return Binding{}, err
@@ -189,6 +193,10 @@ func (s *Store) ConfirmPauseFence(ctx context.Context, commandID string, fencedR
 		return Binding{}, err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return Binding{}, err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return Binding{}, err
@@ -353,6 +361,10 @@ func (s *Store) FinalizeResume(ctx context.Context, commandID string) (Binding, 
 		return Binding{}, err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return Binding{}, err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return Binding{}, err

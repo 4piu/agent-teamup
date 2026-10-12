@@ -105,12 +105,14 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		// control is still recorded and proved on its own.
 	case err != nil:
 		return BindingControl{}, false, err
-	case !removalFenced(b):
-		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET binding_state='removing',desired_running=0,desired_source_acquisition_id=NULL,local_epoch=local_epoch+1,revision=revision+1,updated_at=? WHERE id=?`, now, bindingID); err != nil {
+	default:
+		// Binding scope fences for good at admission (P3b manager wire §4) and
+		// captures every unfinished command and open creator; a binding an
+		// earlier control already fenced is captured without a second cutoff.
+		if err := captureTx(ctx, tx, controlID, "binding", bindingID, "", false, now, !removalFenced(b)); err != nil {
 			return BindingControl{}, false, err
 		}
 	}
-	// Binding scope fences for good at admission (P3b manager wire §4).
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
 		return BindingControl{}, false, err
 	}

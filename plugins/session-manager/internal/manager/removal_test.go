@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
@@ -174,21 +175,23 @@ func TestRemovalWaitsForAnInFlightOperation(t *testing.T) {
 	if !holds.isOpen(controlHoldID("ctl_inflight")) {
 		t.Fatal("the pending removal lost its hold")
 	}
-	if err := state.Advance(ctx, "cmd_inflight_spawn", "reserved", "thread_start_requested"); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.SetNativeIdentity(ctx, "cmd_inflight_spawn", "codex", "thread-inflight"); err != nil {
-		t.Fatal(err)
+	// The cut-off spawn makes no further progress and cannot succeed; it ends
+	// with an unknown outcome, and only then is the removal provable.
+	if err := state.Advance(ctx, "cmd_inflight_spawn", "reserved", "thread_start_requested"); !errors.Is(err, store.ErrCutOff) {
+		t.Fatalf("progress after the cutoff = %v", err)
 	}
 	member := "member-inflight"
-	completed, err := state.Complete(ctx, "cmd_inflight_spawn", "succeeded", store.Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)})
+	if _, err := state.Complete(ctx, "cmd_inflight_spawn", "succeeded", store.Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}); !errors.Is(err, store.ErrCutOff) {
+		t.Fatalf("success after the cutoff = %v", err)
+	}
+	completed, err := state.Complete(ctx, "cmd_inflight_spawn", "outcome_unknown", store.Patch{FailureCode: "cut_off", FailureSummary: "a removal cut the operation off"})
 	if err != nil || completed.BindingState != "removing" {
 		t.Fatalf("completion after the cutoff = %+v, %v", completed, err)
 	}
 	if err := manager.RunRemovalPass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if result, reported := core.result("ctl_inflight"); !reported || result.NativeSession.State != "retained" {
+	if result, reported := core.result("ctl_inflight"); !reported || result.NativeSession.State != "no_effect" {
 		t.Fatalf("result after the operation = %+v reported=%v", result, reported)
 	}
 }
@@ -712,5 +715,52 @@ func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
 	}
 	if control, _, err = state.BindingControl(ctx, controlID); err != nil || control.State != "released" || control.PendingReason != "" {
 		t.Fatalf("control after the retry = %+v %v", control, err)
+	}
+}
+
+// Preemption: a hung operation never blocks a dismissal. The removal pass
+// cancels the cut-off operation's context; the operation ends outcome_unknown
+// with code cut_off (never success); the removal then proves and reports.
+func TestRemovalPreemptsAHungOperation(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_hung_spawn"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	finished := make(chan service.Outcome, 1)
+	go func() {
+		finished <- manager.runTracked(ctx, journal.CommandID, func(ctx context.Context) service.Outcome {
+			close(started)
+			<-ctx.Done() // a native call that only ends when cancelled
+			return service.Outcome{Terminal: "succeeded"}
+		})
+	}()
+	<-started
+	core.controls = []ServiceControl{{ControlID: "ctl_preempt", BindingID: b.ID, Options: keepRemoval}}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var outcome service.Outcome
+	select {
+	case outcome = <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removal did not cancel the hung operation")
+	}
+	if outcome.Terminal != "outcome_unknown" || outcome.Code != "cut_off" {
+		t.Fatalf("cut-off operation outcome = %+v", outcome)
+	}
+	if j, _, _ := state.Journal(ctx, journal.CommandID); j.Terminal != "outcome_unknown" || j.FailureCode != "cut_off" {
+		t.Fatalf("cut-off journal = %+v", j)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, reported := core.result("ctl_preempt"); !reported {
+		t.Fatal("the removal did not finish after the operation returned")
+	}
+	if holds.isOpen(controlHoldID("ctl_preempt")) {
+		t.Fatal("the finished removal kept its hold")
 	}
 }

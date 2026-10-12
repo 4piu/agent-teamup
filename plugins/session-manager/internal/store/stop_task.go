@@ -110,6 +110,10 @@ func (s *Store) advanceStopTask(ctx context.Context, commandID, from, to, turnID
 		return err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return err

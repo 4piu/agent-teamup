@@ -226,6 +226,8 @@ type ServiceContextClient interface {
 }
 
 type NativeManager struct {
+	// commandContexts cancels a running command once a control cut it off.
+	commandContexts commandContexts
 	// holds is the work-hold coordinator; nil without a core client.
 	holds *workHolds
 	// memberDetails holds a running spawn or enroll command's requested
@@ -386,7 +388,7 @@ func validCandidateACPDescriptor(value CandidateACPDescriptor) bool {
 	return ok && value == want
 }
 
-func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) (outcome service.Outcome) {
+func (manager *NativeManager) spawn(ctx context.Context, request SpawnRequest) (outcome service.Outcome) {
 	defer manager.singleCommand(request.CommandID)()
 	defer manager.holdMemberDetails(request.CommandID, request.Input.MemberDetails)()
 	if manager.owners == nil {
@@ -588,7 +590,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) (
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+func (manager *NativeManager) mutate(ctx context.Context, request MutationRequest) service.Outcome {
 	defer manager.singleCommand(request.CommandID)()
 	if request.Operation == "controller.acquire" && manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")

@@ -245,9 +245,20 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return RemovalResult{}, err
 	}
-	if known && binding.ActiveCommandID != "" {
-		return RemovalResult{}, pending("an operation admitted before the cutoff is still in flight")
+	// Preemption (P3b D2): the cutoff is already committed, so the captured
+	// commands are cancelled and their controller and process stopped now,
+	// without waiting for them to finish on their own.
+	links, err := manager.store.ObligationLinks(ctx, control.ControlID, control.Revision)
+	if err != nil {
+		return RemovalResult{}, err
 	}
+	var captured []string
+	for _, link := range links {
+		if link.Kind == store.ResourceCapturedCreator && link.Disposition == "pending" {
+			captured = append(captured, link.Identity)
+		}
+	}
+	manager.commandContexts.cancel(captured...)
 	if known {
 		if err := manager.closeBindingControls(ctx, binding.ID); err != nil {
 			return RemovalResult{}, pending("stopping the controller: " + err.Error())
@@ -264,6 +275,12 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 				return RemovalResult{}, err
 			}
 		}
+	}
+	// A cut-off command must return (its journal terminal) before its
+	// creators are known; until then the obligation waits, with a reason. An
+	// operator can close that wait as unresolved (D9).
+	if known && binding.ActiveCommandID != "" {
+		return RemovalResult{}, pending("a cut-off operation has not returned yet; its native call was cancelled")
 	}
 	attempts, reservations, err := manager.store.BindingCreators(ctx, control.BindingID)
 	if err != nil {

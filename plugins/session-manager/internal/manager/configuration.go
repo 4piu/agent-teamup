@@ -96,7 +96,7 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	return service.Outcome{Terminal: "succeeded", Result: result}
 }
 
-func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRequest) service.Outcome {
+func (manager *NativeManager) configure(ctx context.Context, request ConfigureRequest) service.Outcome {
 	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
 		return failure("internal_error", "the operation journal could not be read")
 	} else if found {

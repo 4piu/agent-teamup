@@ -181,6 +181,10 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 		return e
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	j, found, e := getJournalTx(ctx, tx, commandID)
 	if e != nil {
 		return e
@@ -243,6 +247,10 @@ func (s *Store) Advance(ctx context.Context, commandID, expectedPhase, nextPhase
 		return err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return err
@@ -290,6 +298,10 @@ func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase,
 		return err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return err
@@ -350,6 +362,10 @@ func (s *Store) RecordMemberEvidence(ctx context.Context, commandID, memberID st
 		return err
 	}
 	defer tx.Rollback()
+	// A cut-off command makes no further ordinary progress.
+	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	j, found, err := getJournalTx(ctx, tx, commandID)
 	if err != nil {
 		return err

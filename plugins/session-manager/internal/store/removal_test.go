@@ -37,8 +37,9 @@ func TestAdmitRemovalFencesTheBindingAndReplays(t *testing.T) {
 	}
 }
 
-// An operation admitted before the cutoff completes with its own outcome,
-// but never makes the binding managed or wanted again.
+// An operation admitted before the cutoff can no longer succeed: its success
+// is refused (ErrCutOff), it can still end with an unknown outcome, and it
+// never makes the binding managed or wanted again.
 func TestCompletionAfterRemovalKeepsTheFence(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
@@ -54,7 +55,10 @@ func TestCompletionAfterRemovalKeepsTheFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := "member-inflight"
-	completed, err := s.Complete(ctx, "cmd_remove_inflight", "succeeded", Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)})
+	if _, err := s.Complete(ctx, "cmd_remove_inflight", "succeeded", Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}); !errors.Is(err, ErrCutOff) {
+		t.Fatalf("success after the cutoff = %v", err)
+	}
+	completed, err := s.Complete(ctx, "cmd_remove_inflight", "outcome_unknown", Patch{FailureCode: "cut_off", FailureSummary: "a removal cut the operation off"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +66,8 @@ func TestCompletionAfterRemovalKeepsTheFence(t *testing.T) {
 		t.Fatalf("completion revived the binding: %+v", completed)
 	}
 	journal, _, err := s.Journal(ctx, "cmd_remove_inflight")
-	if err != nil || journal.Terminal != "succeeded" {
-		t.Fatalf("the operation's own outcome changed: %+v, %v", journal, err)
+	if err != nil || journal.Terminal != "outcome_unknown" {
+		t.Fatalf("the cut-off operation's outcome = %+v, %v", journal, err)
 	}
 	if candidates, err := s.ListRecoveryCandidates(ctx); err != nil || len(candidates) != 0 {
 		t.Fatalf("a removing binding is a recovery candidate: %+v, %v", candidates, err)
