@@ -502,7 +502,7 @@ func TestObserverRejectsUnprovenTextAttachReceipt(t *testing.T) {
 		"error":        `{"isError":true,"content":[{"type":"text","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
 		"not-attached": `{"content":[{"type":"text","text":"{\"attached\":false,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
 		"prose":        `{"content":[{"type":"text","text":"attached as ` + testMemberID + `"}]}`,
-		"oversized":    `{"content":[{"type":"text","text":"[oversized result: exceeds max_tool_result_bytes; returned whole]\n{\"attached\":true}"}]}`,
+		"oversized":    `{"content":[{"type":"text","text":"[oversized result: exceeds max_tool_result_bytes; returned whole]\n{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
 		"bad-subject":  `{"content":[{"type":"text","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"other\"}"}]}`,
 		"not-text":     `{"content":[{"type":"image","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
 	} {

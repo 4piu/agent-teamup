@@ -130,7 +130,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
 	marker := "teamup-managed-live-reply-7c3d"
 	prompt := "Use the Teamup room_snapshot tool to identify the human member, then call the Teamup send tool in the global channel to send that human exactly this text: " + marker + ". Do not merely answer this native prompt."
-	sendLiveMessage(t, workspace, teamupBinary, channelID, *managed.MemberID, prompt, "claude-managed-live-normal")
+	sendLiveMessage(t, workspace, teamupBinary, channelID, *managed.MemberID, prompt, "claude-managed-live-normal", "")
 	waitForLiveEvidence(t, gateCtx, "Claude Teamup reply", func() bool {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "history", "--limit", "100", "--json")
 		return commandErr == nil && strings.Count(output, marker) >= 2
@@ -458,25 +458,38 @@ func waitForLiveEvidence(t *testing.T, ctx context.Context, description string, 
 	}
 }
 
-// sendLiveMessage sends one directed room message as the operator and checks
-// its durable admission. Since the P2 mailbox model, admission is the whole
-// send contract: delivery is the recipient's own wake and inbox read.
-func sendLiveMessage(t *testing.T, workspace, teamupBinary, channelID, memberID, text, idempotencyKey string) string {
+// liveMessage is one admitted room message as the chat CLI reports it.
+type liveMessage struct {
+	ID         string   `json:"id"`
+	Sequence   int64    `json:"accepted_sequence"`
+	Sender     string   `json:"sender_member_id"`
+	ChannelID  string   `json:"channel_id"`
+	Recipients []string `json:"recipient_member_ids"`
+	Content    struct {
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+// sendLiveMessage sends one directed room message as the operator, optionally
+// in reply to another, and checks its durable admission. Since the P2 mailbox
+// model, admission is the whole send contract: delivery is the recipient's
+// own wake and inbox read.
+func sendLiveMessage(t *testing.T, workspace, teamupBinary, channelID, memberID, text, idempotencyKey, replyTo string) liveMessage {
 	t.Helper()
-	output, err := runLiveCommand(workspace, teamupBinary, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", text, "--idempotency-key", idempotencyKey, "--json")
+	arguments := []string{"chat", "send", "--channel", channelID, "--to", memberID, "--text", text, "--idempotency-key", idempotencyKey, "--json"}
+	if replyTo != "" {
+		arguments = append(arguments, "--reply-to", replyTo)
+	}
+	output, err := runLiveCommand(workspace, teamupBinary, arguments...)
 	if err != nil {
 		t.Fatalf("send live message: %v (%s)", err, output)
 	}
 	var admission struct {
-		Message struct {
-			ID         string   `json:"id"`
-			Recipients []string `json:"recipient_member_ids"`
-		} `json:"message"`
+		Message liveMessage `json:"message"`
 	}
-	if json.Unmarshal([]byte(output), &admission) != nil || admission.Message.ID == "" ||
-		len(admission.Message.Recipients) != 1 || admission.Message.Recipients[0] != memberID {
+	if json.Unmarshal([]byte(output), &admission) != nil || admission.Message.ID == "" || admission.Message.Sender == "" ||
+		admission.Message.ChannelID != channelID || len(admission.Message.Recipients) != 1 || admission.Message.Recipients[0] != memberID {
 		t.Fatalf("live message admission = %s", output)
 	}
-	return admission.Message.ID
+	return admission.Message
 }
