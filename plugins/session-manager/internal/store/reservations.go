@@ -26,8 +26,11 @@ type BindingReservation struct {
 	ProcessEvidence                                       *nativeprocess.Identity
 	TerminalCode, TerminalSummary                         string
 	ReportPending                                         bool
-	CreatedAt, UpdatedAt                                  time.Time
-	attemptNonce                                          string
+	// CoreAuthorityEpoch is the core effect epoch the command was dispatched
+	// with, or 0 when none was issued.
+	CoreAuthorityEpoch   int64
+	CreatedAt, UpdatedAt time.Time
+	attemptNonce         string
 }
 
 // ReservationAttempt identifies the launcher that won an attempt; only that
@@ -107,7 +110,7 @@ func (s *Store) ReserveBinding(ctx context.Context, request BindingReservationRe
 		return BindingReservation{}, false, err
 	}
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = tx.ExecContext(ctx, `INSERT INTO binding_reservations(binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,native_locator,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'reserved',?,?)`, id, request.CommandID, request.InputDigest, request.Operation, request.ProfileID, request.AdapterID, request.SubjectNamespace, nullableIdentity(request.NativeLocator), stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO binding_reservations(binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,native_locator,state,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,?,?,?,'reserved',?,?,?)`, id, request.CommandID, request.InputDigest, request.Operation, request.ProfileID, request.AdapterID, request.SubjectNamespace, nullableIdentity(request.NativeLocator), stamp, stamp, coreAuthority(ctx))
 	if isUnique(err) {
 		return BindingReservation{}, false, ErrIdentity
 	}
@@ -459,7 +462,7 @@ func reservationTx(ctx context.Context, tx *sql.Tx, commandID string) (BindingRe
 	return scanReservation(tx.QueryRowContext(ctx, reservationSelect+` WHERE command_id=?`, commandID))
 }
 
-const reservationSelect = `SELECT binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,coalesce(native_locator,''),state,coalesce(registered_member_id,''),coalesce(registered_member_epoch,0),attempt_started_at,process_evidence,terminal_code,terminal_summary,report_pending,created_at,updated_at,coalesce(attempt_nonce,'') FROM binding_reservations`
+const reservationSelect = `SELECT binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,coalesce(native_locator,''),state,coalesce(registered_member_id,''),coalesce(registered_member_epoch,0),attempt_started_at,process_evidence,terminal_code,terminal_summary,report_pending,created_at,updated_at,coalesce(attempt_nonce,''),coalesce(core_authority_epoch,0) FROM binding_reservations`
 
 func scanReservation(row scanner) (BindingReservation, bool, error) {
 	var r BindingReservation
@@ -467,7 +470,7 @@ func scanReservation(row scanner) (BindingReservation, bool, error) {
 	var encoded []byte
 	var created, updated string
 	err := row.Scan(&r.BindingID, &r.CommandID, &r.InputDigest, &r.Operation, &r.ProfileID, &r.AdapterID, &r.SubjectNamespace, &r.NativeLocator,
-		&r.State, &r.RegisteredMemberID, &r.RegisteredMemberEpoch, &started, &encoded, &r.TerminalCode, &r.TerminalSummary, &r.ReportPending, &created, &updated, &r.attemptNonce)
+		&r.State, &r.RegisteredMemberID, &r.RegisteredMemberEpoch, &started, &encoded, &r.TerminalCode, &r.TerminalSummary, &r.ReportPending, &created, &updated, &r.attemptNonce, &r.CoreAuthorityEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BindingReservation{}, false, nil
 	}

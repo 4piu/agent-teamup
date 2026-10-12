@@ -492,7 +492,7 @@ func (manager *NativeManager) spawn(ctx context.Context, request SpawnRequest) (
 	if err != nil {
 		return preEffectOutcome(err)
 	}
-	snapshot, err := encodeProfileSnapshot(profile, preflight.AccountContext)
+	snapshot, err := encodeCodexProfileSnapshot(profile, preflight.AccountContext, manager.codexNativeStore())
 	if err != nil {
 		return failure("internal_error", "the worker profile could not be recorded")
 	}
@@ -921,6 +921,34 @@ func (manager *NativeManager) publishAttach(profile config.Profile, bindingID st
 type profileSnapshot struct {
 	config.Profile
 	AccountContext string `json:"account_context"`
+	// NativeStore is the exact native store the binding was created against
+	// (Codex: its CODEX_HOME). Reconciliation reads only that store; a
+	// snapshot without it cannot be reconciled.
+	NativeStore string `json:"native_store,omitempty"`
+}
+
+// encodeCodexProfileSnapshot records a Codex binding's profile with the
+// exact store it was created against.
+func encodeCodexProfileSnapshot(profile config.Profile, account, nativeStore string) (json.RawMessage, error) {
+	encoded, err := encodeProfileSnapshot(profile, account)
+	if err != nil || nativeStore == "" {
+		return encoded, err
+	}
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(encoded, &snapshot); err != nil {
+		return nil, err
+	}
+	snapshot.NativeStore = nativeStore
+	return json.Marshal(snapshot)
+}
+
+// codexNativeStore is the store the Codex runtime launches against now, or
+// empty when the runtime cannot name it.
+func (manager *NativeManager) codexNativeStore() string {
+	if scoped, ok := manager.runtime.(interface{ NativeStore() string }); ok && manager.runtime != nil {
+		return scoped.NativeStore()
+	}
+	return ""
 }
 
 func encodeProfileSnapshot(profile config.Profile, account string) (json.RawMessage, error) {

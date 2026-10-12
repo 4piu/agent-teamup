@@ -262,7 +262,7 @@ CREATE TABLE inspection_attempts (
  process_evidence TEXT, started_at TEXT NOT NULL, ended_at TEXT);
 CREATE TABLE operation_reports (
  report_key TEXT PRIMARY KEY,
- command_id TEXT NOT NULL REFERENCES journals(command_id),
+ command_id TEXT NOT NULL,
  kind TEXT NOT NULL CHECK(kind IN ('ordinary','reconciliation')),
  effect_epoch INTEGER, body_json TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','acknowledged')),
@@ -271,6 +271,7 @@ CREATE TABLE operation_reports (
  created_at TEXT NOT NULL, acknowledged_at TEXT,
  CHECK((state = 'acknowledged') = (application IS NOT NULL)));
 CREATE UNIQUE INDEX operation_reports_ordinary ON operation_reports(command_id) WHERE kind = 'ordinary';
+ALTER TABLE binding_reservations ADD COLUMN core_authority_epoch INTEGER;
 CREATE INDEX operation_reports_due ON operation_reports(next_attempt_at) WHERE state = 'pending';
 INSERT INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,created_at)
  SELECT 'rpt_ord_'||command_id,command_id,'ordinary',core_authority_epoch,

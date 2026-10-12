@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,10 +90,37 @@ func (runtime *LocalCodexRuntime) LaunchProbe(ctx context.Context, profile confi
 	return &codexCatalogProbe{controller}, err
 }
 
-// LaunchInspection launches a read-only Codex connection for the P3b
-// reconciler. Its caller records the attempt and holds before calling.
-func (runtime *LocalCodexRuntime) LaunchInspection(ctx context.Context, profile config.Profile) (CodexInspection, error) {
-	controller, err := runtime.launch(ctx, profile)
+// NativeStore names the Codex store this runtime launches against: its
+// CODEX_HOME, or the default under HOME. Empty when neither is absolute.
+func (runtime *LocalCodexRuntime) NativeStore() string {
+	home, codexHome := "", ""
+	for _, entry := range runtime.environment {
+		if value, ok := strings.CutPrefix(entry, "CODEX_HOME="); ok {
+			codexHome = value
+		}
+		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
+			home = value
+		}
+	}
+	if codexHome == "" && home != "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	if !filepath.IsAbs(codexHome) {
+		return ""
+	}
+	return filepath.Clean(codexHome)
+}
+
+// LaunchInspection launches a read-only Codex connection against an exact
+// captured store for the P3b reconciler. Its caller records the attempt and
+// holds before calling.
+func (runtime *LocalCodexRuntime) LaunchInspection(ctx context.Context, profile config.Profile, nativeStore string) (CodexInspection, error) {
+	if !filepath.IsAbs(nativeStore) {
+		return nil, nativeprocess.WrapLaunchError(errors.New("an exact native store is required"), false, nativeprocess.Identity{})
+	}
+	scoped := *runtime
+	scoped.environment = append(append([]string(nil), runtime.environment...), "CODEX_HOME="+nativeStore)
+	controller, err := scoped.launch(ctx, profile)
 	if controller == nil {
 		return nil, err
 	}

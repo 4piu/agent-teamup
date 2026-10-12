@@ -38,7 +38,7 @@ type CodexInspection interface {
 // codexInspectionLauncher is optional on a Codex runtime; without it a
 // record whose binding has no live controller stays pending.
 type codexInspectionLauncher interface {
-	LaunchInspection(context.Context, config.Profile) (CodexInspection, error)
+	LaunchInspection(context.Context, config.Profile, string) (CodexInspection, error)
 }
 
 const (
@@ -118,6 +118,14 @@ func (manager *NativeManager) ReconcilePass(ctx context.Context) {
 		if err == nil {
 			for _, report := range reports {
 				manager.sendReport(ctx, report, initial, maximum)
+			}
+		}
+	}
+	// Unresolved inspections with a recorded process are retried each pass.
+	if open, err := manager.store.OpenInspections(ctx); err == nil {
+		for _, attempt := range open {
+			if attempt.State == "unresolved" && len(attempt.ProcessEvidence) != 0 {
+				manager.retryInspection(ctx, attempt)
 			}
 		}
 	}
@@ -235,7 +243,9 @@ func (manager *NativeManager) observeCodex(ctx context.Context, record store.Rec
 func (manager *NativeManager) liveCodexReader(ctx context.Context, target store.ReconciliationTarget) CodexController {
 	binding, err := manager.store.Get(ctx, target.BindingID)
 	if err != nil || binding.NativeLocator != target.NativeLocator || !jsonEquivalentBytes(binding.ProfileSnapshot, target.ProfileSnapshot) ||
-		binding.ControllerState != "ready" {
+		binding.ControllerState != "ready" || target.NativeStore == "" || manager.codexNativeStore() != target.NativeStore {
+		// The live controller runs in the runtime's current store; it is
+		// borrowed only when that is exactly the captured one.
 		return nil
 	}
 	manager.mu.Lock()
@@ -258,69 +268,82 @@ func jsonEquivalentBytes(a, b json.RawMessage) bool {
 
 // withCodexInspection runs one recorded inspection: the attempt row first
 // (refused for a cut-off command or a removing binding), then its own hold
-// through normal admission, and only then the launch against the captured
-// profile snapshot. The process is captured before any read and proved
-// stopped before the attempt closes.
+// through normal admission, then a durable "launch possible" mark, and
+// only then the launch against the captured store. The process is captured
+// before any read and stopped through the cleanup coordinator.
 func (manager *NativeManager) withCodexInspection(ctx context.Context, record store.Reconciliation, read func(CodexInspection) error) error {
 	launcher, ok := manager.runtime.(codexInspectionLauncher)
 	if !ok || manager.runtime == nil {
 		return errors.New("native_observation_unavailable: no Codex inspection launcher")
 	}
-	profile, _, err := decodeProfileSnapshot(record.Target.ProfileSnapshot)
+	snapshot, err := decodeSnapshot(record.Target.ProfileSnapshot)
 	if err != nil {
 		return fmt.Errorf("native_observation_unavailable: the captured profile cannot be decoded: %v", err)
+	}
+	if snapshot.NativeStore == "" {
+		return errors.New("native_store_scope_unknown: the binding recorded no native store")
 	}
 	attempt, err := manager.store.BeginInspection(ctx, record.CommandID, record.Target)
 	if err != nil {
 		return fmt.Errorf("native_observation_unavailable: the inspection was not admitted: %v", err)
 	}
-	persist := func(state string) {
+	closeNeverLaunched := func() {
 		persistCtx, cancel := persistenceContext(context.Background())
-		_ = manager.store.CloseInspection(persistCtx, attempt.ID, state)
+		_ = manager.store.CloseInspection(persistCtx, attempt.ID, "closed")
 		cancel()
 	}
 	if err := manager.openHold(ctx, inspectionHoldID(attempt.ID)); err != nil {
 		// Admission refused: nothing launches, and the attempt closes as
 		// never launched.
-		persist("closed")
+		closeNeverLaunched()
 		return fmt.Errorf("native_observation_unavailable: %v", err)
 	}
 	defer manager.sweepQuietly()
 	if cut, err := manager.store.InspectionCut(ctx, attempt.ID); err != nil || cut {
-		persist("closed")
+		closeNeverLaunched()
 		return errors.New("native_observation_unavailable: a cleanup control captured the inspection before launch")
 	}
+	profile := snapshot.Profile
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
 	if profile, err = manager.runtime.Prepare(profile); err != nil {
-		persist("closed")
+		closeNeverLaunched()
+		return fmt.Errorf("native_observation_unavailable: %v", err)
+	}
+	if err := manager.store.MarkInspectionLaunching(ctx, attempt.ID); err != nil {
+		closeNeverLaunched()
 		return fmt.Errorf("native_observation_unavailable: %v", err)
 	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	inspection, launchErr := launcher.LaunchInspection(launchCtx, profile)
+	inspection, launchErr := launcher.LaunchInspection(launchCtx, profile, snapshot.NativeStore)
 	cancelLaunch()
 	if inspection == nil {
 		if identity, ok := nativeprocess.FailedLaunchIdentity(launchErr); ok {
-			manager.finishInspection(ctx, attempt.ID, &identity)
-			return fmt.Errorf("native_observation_unavailable: %v", launchErr)
+			manager.finishInspection(ctx, attempt.ID, &identity, nil)
+		} else if nativeprocess.NeverStarted(launchErr) {
+			closeNeverLaunched()
+		} else {
+			manager.keepInspectionUnresolved(attempt.ID)
 		}
-		persist("closed")
 		return fmt.Errorf("native_observation_unavailable: %v", launchErr)
 	}
-	identity, captureErr := manager.processObserver.Capture(inspection.ProcessID())
-	var recorded *nativeprocess.Identity
-	if captureErr == nil {
-		encoded, _ := json.Marshal(identity)
-		if captureErr = manager.store.MarkInspectionLaunched(ctx, attempt.ID, encoded); captureErr == nil {
-			recorded = &identity
-		}
-	}
-	defer func() {
+	closer := func() {
 		closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
 		_ = inspection.Close(closeCtx)
 		cancel()
-		manager.finishInspection(ctx, attempt.ID, recorded)
-	}()
+	}
+	identity, captureErr := manager.processObserver.Capture(inspection.ProcessID())
+	if captureErr == nil {
+		encoded, _ := json.Marshal(identity)
+		captureErr = manager.store.MarkInspectionLaunched(ctx, attempt.ID, encoded)
+		// Even when the identity could not be persisted, the in-memory one
+		// still serves its exact cleanup below.
+		defer manager.finishInspection(ctx, attempt.ID, &identity, closer)
+	} else {
+		// Without an identity the process can be neither proved stopped nor
+		// fenced: the attempt stays unresolved, holding its hold.
+		defer func() { closer(); manager.keepInspectionUnresolved(attempt.ID) }()
+	}
 	if launchErr != nil || captureErr != nil {
 		return fmt.Errorf("native_observation_unavailable: %v", errors.Join(launchErr, captureErr))
 	}
@@ -333,17 +356,53 @@ func (manager *NativeManager) withCodexInspection(ctx context.Context, record st
 	return read(inspection)
 }
 
-// finishInspection proves an inspection process stopped through the cleanup
-// coordinator's exact termination, closes the attempt and releases its hold;
-// an unproved stop leaves the attempt unresolved and the hold open.
-func (manager *NativeManager) finishInspection(ctx context.Context, attemptID string, identity *nativeprocess.Identity) {
+func decodeSnapshot(raw json.RawMessage) (profileSnapshot, error) {
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CodexAdapterID {
+		return profileSnapshot{}, errors.New("invalid stored profile snapshot")
+	}
+	return snapshot, nil
+}
+
+func (manager *NativeManager) keepInspectionUnresolved(attemptID string) {
+	persistCtx, cancel := persistenceContext(context.Background())
+	_ = manager.store.CloseInspection(persistCtx, attemptID, "unresolved")
+	cancel()
+}
+
+// finishInspection hands an inspection's exact process to the cleanup
+// coordinator: a fenced process resource, linked to any open obligation
+// that captured the inspection, or a late creator when all of those are
+// final. The stop takes the shared effect reservation, so it never races
+// another obligation's stop; closer (the inspection's own shutdown, which
+// may signal) runs only under that reservation. Only a proved stop closes
+// the attempt and releases its hold; otherwise it stays unresolved and is
+// retried.
+func (manager *NativeManager) finishInspection(ctx context.Context, attemptID string, identity *nativeprocess.Identity, closer func()) {
+	if identity == nil {
+		manager.keepInspectionUnresolved(attemptID)
+		return
+	}
 	persistCtx, cancel := persistenceContext(context.Background())
 	defer cancel()
-	if identity != nil {
-		if err := manager.terminateRecorded(*identity); err != nil {
-			_ = manager.store.CloseInspection(persistCtx, attemptID, "unresolved")
-			return
-		}
+	key, err := processResourceKey(*identity)
+	if err != nil {
+		manager.keepInspectionUnresolved(attemptID)
+		return
+	}
+	resourceID, late, err := manager.store.RegisterInspectionProcess(persistCtx, attemptID, key, json.RawMessage(key))
+	if err != nil {
+		manager.keepInspectionUnresolved(attemptID)
+		return
+	}
+	if late {
+		err = manager.stopLateResource(persistCtx, store.LateResource{ResourceID: resourceID, Kind: store.ResourceProcess, Identity: key, Action: store.ActionStop}, closer)
+	} else {
+		err = manager.stopProcessResourceWith(persistCtx, resourceID, *identity, closer)
+	}
+	if err != nil {
+		manager.keepInspectionUnresolved(attemptID)
+		return
 	}
 	if err := manager.store.CloseInspection(persistCtx, attemptID, "closed"); err != nil {
 		return
@@ -353,24 +412,39 @@ func (manager *NativeManager) finishInspection(ctx context.Context, attemptID st
 	}
 }
 
-// settleInterruptedInspections ends attempts a previous run left open: none
-// can still be read from, so each is stopped by exact identity or closed as
-// never launched.
+// settleInterruptedInspections handles attempts a previous run left open:
+// one never marked as possibly launched closes; one with a recorded
+// process is stopped through the coordinator; one that may have launched
+// without a recorded identity stays unresolved with its hold, since its
+// absence cannot be proved.
 func (manager *NativeManager) settleInterruptedInspections(ctx context.Context) {
 	open, err := manager.store.OpenInspections(ctx)
 	if err != nil {
 		return
 	}
 	for _, attempt := range open {
-		var identity *nativeprocess.Identity
-		if len(attempt.ProcessEvidence) != 0 {
-			var decoded nativeprocess.Identity
-			if json.Unmarshal(attempt.ProcessEvidence, &decoded) != nil {
-				continue
-			}
-			identity = &decoded
+		manager.retryInspection(ctx, attempt)
+	}
+}
+
+func (manager *NativeManager) retryInspection(ctx context.Context, attempt store.InspectionRecord) {
+	switch {
+	case len(attempt.ProcessEvidence) != 0:
+		var identity nativeprocess.Identity
+		if json.Unmarshal(attempt.ProcessEvidence, &identity) != nil {
+			return
 		}
-		manager.finishInspection(ctx, attempt.ID, identity)
+		manager.finishInspection(ctx, attempt.ID, &identity, nil)
+	case !attempt.Launched && attempt.State == "attempted":
+		persistCtx, cancel := persistenceContext(context.Background())
+		defer cancel()
+		if manager.store.CloseInspection(persistCtx, attempt.ID, "closed") == nil {
+			if client := manager.holdClient(); client != nil {
+				_, _ = client.ReleaseWorkHold(persistCtx, inspectionHoldID(attempt.ID))
+			}
+		}
+	default:
+		manager.keepInspectionUnresolved(attempt.ID)
 	}
 }
 
@@ -383,7 +457,7 @@ func observeCodexOnboarding(record store.Reconciliation, thread codex.Thread) (o
 	if err != nil {
 		return observation{}, fmt.Errorf("native_observation_unavailable: %v", err)
 	}
-	evidence := map[string]any{"source": "codex thread/read", "thread_id": thread.ID, "correlation_key": target.CorrelationKey,
+	evidence := map[string]any{"source": "codex thread/read", "native_store": target.NativeStore, "thread_id": thread.ID, "correlation_key": target.CorrelationKey,
 		"member_id": target.MemberID, "phase": target.Phase, "thread_status": thread.Status.Type, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
 	if !found {
 		return observation{evidence: evidence, retryReason: "the correlated onboarding turn is not visible yet"}, nil
@@ -415,7 +489,7 @@ func provedCreationResult(target store.ReconciliationTarget, thread codex.Thread
 // settings never prove the old configure caused them (G2), so the result
 // is unresolved, whatever is read.
 func observeCodexSettings(record store.Reconciliation, thread codex.Thread) (observation, error) {
-	evidence := map[string]any{"source": "codex thread/read", "thread_id": thread.ID,
+	evidence := map[string]any{"source": "codex thread/read", "native_store": record.Target.NativeStore, "thread_id": thread.ID,
 		"observed_model": thread.Model, "observed_reasoning_effort": thread.ReasoningEffort, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
 	if requested := record.Target.RequestedSettings; requested != nil {
 		evidence["requested_model"], evidence["requested_reasoning_effort"] = requested.Model, requested.ReasoningEffort
@@ -430,7 +504,7 @@ func observeCodexStopTask(record store.Reconciliation, thread codex.Thread) (obs
 	for _, turn := range thread.Turns {
 		if turn.ID == turnID {
 			return observation{classification: store.Unresolved, evidence: map[string]any{"source": "codex thread/read",
-				"thread_id": thread.ID, "turn_id": turn.ID, "turn_status": turn.Status, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}}, nil
+				"native_store": record.Target.NativeStore, "thread_id": thread.ID, "turn_id": turn.ID, "turn_status": turn.Status, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}}, nil
 		}
 	}
 	return observation{retryReason: "the pinned target turn is not visible"}, nil

@@ -63,7 +63,7 @@ func TestDurableReportsKeepPreJournalUncertaintySeparate(t *testing.T) {
 		if err != nil || !found || !reservation.ReportPending {
 			t.Fatalf("journal settlement swallowed reservation report: %+v err=%v", reservation, err)
 		}
-		if err := reports.MarkReservationReportSettled(ctx, report.CommandID); err != nil {
+		if err := reports.MarkReservationReportSettled(ctx, report.CommandID, store.OrdinaryReportKey(report.CommandID), "applied"); err != nil {
 			t.Fatal(err)
 		}
 		reservation, found, err = state.BindingReservation(ctx, report.CommandID)

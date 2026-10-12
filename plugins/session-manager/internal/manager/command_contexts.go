@@ -131,7 +131,7 @@ func (manager *NativeManager) stopLateProcess(ctx context.Context, journal store
 		return
 	}
 	if err := manager.stopLateResource(ctx, store.LateResource{ResourceID: late.ResourceID, Kind: store.ResourceProcess,
-		Identity: key, Action: store.ActionStop}); err != nil {
+		Identity: key, Action: store.ActionStop}, nil); err != nil {
 		return
 	}
 	_ = manager.store.MarkNativeProcessExited(ctx, journal.BindingID, record.AcquisitionID)

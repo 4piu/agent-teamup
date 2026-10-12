@@ -31,6 +31,7 @@ const (
 const (
 	ReasonObservationUnsupported = "native_observation_unsupported"
 	ReasonLocatorUnknown         = "native_locator_unknown"
+	ReasonStoreUnknown           = "native_store_scope_unknown"
 )
 
 // ReconciliationTarget is what a terminal captured for later observation.
@@ -43,6 +44,7 @@ type ReconciliationTarget struct {
 	AdapterVersion    string          `json:"adapter_version"`
 	SubjectNamespace  string          `json:"subject_namespace"`
 	NativeLocator     string          `json:"native_locator,omitempty"`
+	NativeStore       string          `json:"native_store,omitempty"`
 	CorrelationKey    string          `json:"correlation_key,omitempty"`
 	MemberID          string          `json:"member_id,omitempty"`
 	ProfileSnapshot   json.RawMessage `json:"profile_snapshot"`
@@ -65,7 +67,17 @@ func reconciliationPlan(j Journal, b Binding) (state, reason string, target Reco
 	target = ReconciliationTarget{Operation: j.Operation, Phase: j.Phase, BindingID: b.ID, AdapterID: b.AdapterID,
 		AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeLocator: b.NativeLocator,
 		CorrelationKey: j.CorrelationKey, MemberID: b.MemberID, ProfileSnapshot: b.ProfileSnapshot}
+	var captured struct {
+		NativeStore string `json:"native_store"`
+	}
+	_ = json.Unmarshal(b.ProfileSnapshot, &captured)
+	target.NativeStore = captured.NativeStore
+	codexStoreKnown := b.AdapterID != "codex-app-server" || captured.NativeStore != ""
 	switch {
+	case !codexStoreKnown && j.Operation != "controller.pause" && !(j.Operation == "controller.acquire" && j.Phase == "resume_attached"):
+		// A Codex read is meaningful only in the exact store the binding was
+		// created against; without it, nothing can be observed.
+		return ReconcileBlocked, ReasonStoreUnknown, target
 	case j.Operation == "controller.pause" || (j.Operation == "controller.acquire" && j.Phase == "resume_attached"):
 		// Core-fence uncertainty has its own reconciler; the record keeps the
 		// recorded failure as unresolved evidence.
@@ -422,7 +434,11 @@ func (s *Store) PendingReports(ctx context.Context, limit int) ([]OperationRepor
 // DueReports lists pending tuples due by now, earliest first. Report retries
 // are scheduled per tuple, independent of any observation.
 func (s *Store) DueReports(ctx context.Context, now time.Time, limit int) ([]OperationReport, error) {
-	return s.listReports(ctx, ` WHERE state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY next_attempt_at,report_key LIMIT ?`,
+	// A pre-journal reservation's report is sent by its own path, which
+	// first observes the core's command state.
+	return s.listReports(ctx, ` WHERE state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+ AND NOT EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=operation_reports.command_id AND v.report_pending=1)
+ ORDER BY next_attempt_at,report_key LIMIT ?`,
 		now.UTC().Format(time.RFC3339Nano), limit)
 }
 
@@ -448,7 +464,8 @@ func (s *Store) listReports(ctx context.Context, where string, args ...any) ([]O
 func (s *Store) NextDue(ctx context.Context) (time.Time, error) {
 	var next sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT MIN(t) FROM (SELECT next_attempt_at t FROM operation_reconciliations WHERE state='pending'
- UNION ALL SELECT COALESCE(next_attempt_at,created_at) FROM operation_reports WHERE state='pending')`).Scan(&next)
+ UNION ALL SELECT COALESCE(next_attempt_at,created_at) FROM operation_reports WHERE state='pending'
+   AND NOT EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=operation_reports.command_id AND v.report_pending=1))`).Scan(&next)
 	if err != nil || !next.Valid {
 		return time.Time{}, err
 	}
@@ -601,4 +618,118 @@ func (s *Store) OpenInspections(ctx context.Context) ([]InspectionRecord, error)
 		open = append(open, r)
 	}
 	return open, rows.Err()
+}
+
+// MarkInspectionLaunching records, before the launch call, that a process
+// may exist from now on: a later crash cannot be taken as never launched.
+func (s *Store) MarkInspectionLaunching(ctx context.Context, attemptID string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE inspection_attempts SET launched=1 WHERE attempt_id=? AND state='attempted'`, attemptID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrPhase
+	}
+	return nil
+}
+
+// RegisterInspectionProcess turns an inspection's captured process into a
+// fenced cleanup resource. When a control captured the inspection, the
+// process is linked to every open obligation still waiting for it; when all
+// of those are final (closed by D9 or finished), it is a late creator with
+// durable late evidence, stopped through the late path. late reports that.
+func (s *Store) RegisterInspectionProcess(ctx context.Context, attemptID, identity string, evidence json.RawMessage) (string, bool, error) {
+	if !json.Valid(evidence) {
+		return "", false, errInvalidCleanup
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	resourceID, err := ensureResourceTx(ctx, tx, ResourceProcess, identity)
+	if err != nil {
+		return "", false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT l.control_id,l.revision,l.disposition,o.outcome IS NULL FROM obligation_links l
+ JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ JOIN obligation_results o ON o.control_id=l.control_id AND o.revision=l.revision
+ WHERE r.kind='inspection' AND r.identity=?`, attemptID)
+	if err != nil {
+		return "", false, err
+	}
+	type covering struct {
+		control  string
+		revision int64
+	}
+	var open []covering
+	captured := false
+	for rows.Next() {
+		var item covering
+		var disposition string
+		var revisionOpen bool
+		if err := rows.Scan(&item.control, &item.revision, &disposition, &revisionOpen); err != nil {
+			rows.Close()
+			return "", false, err
+		}
+		captured = true
+		if disposition == "pending" && revisionOpen {
+			open = append(open, item)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return "", false, err
+	}
+	for _, item := range open {
+		if err := linkResourceTx(ctx, tx, item.control, item.revision, resourceID, ActionStop); err != nil {
+			return "", false, err
+		}
+	}
+	late := captured && len(open) == 0
+	if late {
+		// A retried registration keeps the one late record.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO late_evidence(evidence_id,resource_id,kind,evidence_json,action,received_at)
+ SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM late_evidence WHERE resource_id=? AND action=?)`,
+			cleanupID("evd_"), resourceID, ResourceProcess, string(evidence), ActionStop, time.Now().UTC().Format(time.RFC3339Nano), resourceID, ActionStop); err != nil {
+			return "", false, err
+		}
+	}
+	return resourceID, late, tx.Commit()
+}
+
+// ProcessStopProved reports whether an exact process identity has a stop
+// proof.
+func (s *Store) ProcessStopProved(ctx context.Context, identity string) (bool, error) {
+	var found int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM resource_proofs p JOIN cleanup_resources r ON r.resource_id=p.resource_id
+ WHERE r.kind='process' AND r.identity=? AND p.action='stop' LIMIT 1`, identity).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RecordReport persists a command's ordinary report tuple before its first
+// send, when its terminal wrote none (a command with no journal: a
+// pre-journal outcome, a query or a refusal). The first tuple stored wins
+// and is returned: a retry replays it, never a reconstructed body.
+func (s *Store) RecordReport(ctx context.Context, commandID string, effectEpoch int64, body ReportBody) (OperationReport, error) {
+	if !commandIDPattern.MatchString(commandID) {
+		return OperationReport{}, errors.New("invalid command ID")
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return OperationReport{}, err
+	}
+	var epoch any
+	if effectEpoch > 0 {
+		epoch = effectEpoch
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,next_attempt_at,created_at)
+ VALUES(?,?,'ordinary',?,?,?,?)`, OrdinaryReportKey(commandID), commandID, epoch, string(encoded), now, now); err != nil {
+		return OperationReport{}, err
+	}
+	report, _, err := s.OrdinaryReport(ctx, commandID)
+	return report, err
 }

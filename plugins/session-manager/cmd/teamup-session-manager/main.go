@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -59,6 +60,22 @@ func (reports durableReports) MarkReportSettled(ctx context.Context, key, applic
 	return reports.state.AcknowledgeReport(ctx, key, application)
 }
 
+func (reports durableReports) RecordReport(ctx context.Context, item service.PendingReport) (service.PendingReport, error) {
+	body := store.ReportBody{Terminal: item.Outcome.Terminal, Code: item.Outcome.Code, Summary: item.Outcome.Summary, Evidence: item.Evidence}
+	if item.Outcome.Result != nil {
+		encoded, err := json.Marshal(item.Outcome.Result)
+		if err != nil {
+			return service.PendingReport{}, err
+		}
+		body.Result = encoded
+	}
+	tuple, err := reports.state.RecordReport(ctx, item.CommandID, item.EffectEpoch, body)
+	if err != nil {
+		return service.PendingReport{}, err
+	}
+	return pendingReport(tuple), nil
+}
+
 // pendingReport maps a durable tuple's immutable body to the loop's report.
 func pendingReport(tuple store.OperationReport) service.PendingReport {
 	outcome := service.Outcome{Terminal: tuple.Body.Terminal, Code: tuple.Body.Code, Summary: tuple.Body.Summary}
@@ -80,14 +97,17 @@ func (reports durableReports) ListPendingReservationReports(ctx context.Context,
 		if r.State == "launch_unresolved" {
 			terminal = "outcome_unknown"
 		}
-		result = append(result, service.PendingReport{CommandID: r.CommandID, Outcome: service.Outcome{
+		result = append(result, service.PendingReport{CommandID: r.CommandID, EffectEpoch: r.CoreAuthorityEpoch, Outcome: service.Outcome{
 			Terminal: terminal, Code: r.TerminalCode, Summary: r.TerminalSummary,
 		}})
 	}
 	return result, nil
 }
 
-func (reports durableReports) MarkReservationReportSettled(ctx context.Context, commandID string) error {
+func (reports durableReports) MarkReservationReportSettled(ctx context.Context, commandID, key, application string) error {
+	if err := reports.state.AcknowledgeReport(ctx, key, application); err != nil {
+		return err
+	}
 	return reports.state.MarkReservationReportSettled(ctx, commandID)
 }
 
@@ -277,6 +297,10 @@ func runService(ctx context.Context) error {
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
 	native.SetReportSender(client)
+	retryInitial, retryMax, err := document.ReconciliationBackoff()
+	if err != nil {
+		return err
+	}
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
 	}
@@ -309,8 +333,9 @@ func runService(ctx context.Context) error {
 	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
-		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
-		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
+		HeartbeatInterval:  time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
+		ReportRetryInitial: retryInitial, ReportRetryMax: retryMax,
+		OnStopping: func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
 	})
 	stopPause()
 	stopRecovery()

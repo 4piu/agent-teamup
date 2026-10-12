@@ -34,6 +34,13 @@ func processResourceKey(identity nativeprocess.Identity) (string, error) {
 // re-verifies the exact identity before every signal, so a retry cannot
 // reach another process and stopping again has no further effect.
 func (manager *NativeManager) stopProcessResource(ctx context.Context, resourceID string, identity nativeprocess.Identity) error {
+	return manager.stopProcessResourceWith(ctx, resourceID, identity, nil)
+}
+
+// stopProcessResourceWith is stopProcessResource with a shutdown that runs
+// only while this caller holds the stop reservation, such as an inspection
+// controller's Close, which may signal its process.
+func (manager *NativeManager) stopProcessResourceWith(ctx context.Context, resourceID string, identity nativeprocess.Identity, before func()) error {
 	if proved, err := manager.store.ResourceProved(ctx, resourceID, store.ActionStop); err != nil || proved {
 		return err
 	}
@@ -43,6 +50,9 @@ func (manager *NativeManager) stopProcessResource(ctx context.Context, resourceI
 	}
 	if err != nil {
 		return err
+	}
+	if before != nil {
+		before()
 	}
 	stopErr := manager.terminateRecorded(identity)
 	evidence := processEvidence(identity, stopErr)
@@ -122,7 +132,7 @@ func (manager *NativeManager) stopLinkedProcesses(ctx context.Context, control s
 // stopLateResource stops a late handle no open obligation covers. The stop
 // is new work: it opens its own hold first (refused while the server
 // drains), and the hold is released only after the proof.
-func (manager *NativeManager) stopLateResource(ctx context.Context, late store.LateResource) error {
+func (manager *NativeManager) stopLateResource(ctx context.Context, late store.LateResource, before func()) error {
 	if late.Kind != store.ResourceProcess || late.Action != store.ActionStop {
 		return nil // only process stops exist as late handles today
 	}
@@ -133,7 +143,7 @@ func (manager *NativeManager) stopLateResource(ctx context.Context, late store.L
 	if err := manager.openHold(ctx, lateHoldID(late.ResourceID)); err != nil {
 		return err
 	}
-	if err := manager.stopProcessResource(ctx, late.ResourceID, identity); err != nil {
+	if err := manager.stopProcessResourceWith(ctx, late.ResourceID, identity, before); err != nil {
 		return err
 	}
 	if client := manager.holdClient(); client != nil {
@@ -153,7 +163,7 @@ func (manager *NativeManager) runLateStops(ctx context.Context) error {
 	}
 	var joined error
 	for _, item := range late {
-		if err := manager.stopLateResource(ctx, item); err != nil && !errors.Is(err, errRemovalPending) {
+		if err := manager.stopLateResource(ctx, item, nil); err != nil && !errors.Is(err, errRemovalPending) {
 			joined = errors.Join(joined, fmt.Errorf("late stop %s: %w", item.ResourceID, err))
 		}
 	}

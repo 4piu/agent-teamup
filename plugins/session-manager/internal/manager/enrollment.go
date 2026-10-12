@@ -111,7 +111,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return preEffectOutcome(err)
 	}
-	snapshot, err := encodeProfileSnapshot(profile, preflight.AccountContext)
+	snapshot, err := encodeCodexProfileSnapshot(profile, preflight.AccountContext, manager.codexNativeStore())
 	if err != nil {
 		return failure("internal_error", "the adopted worker profile could not be recorded")
 	}

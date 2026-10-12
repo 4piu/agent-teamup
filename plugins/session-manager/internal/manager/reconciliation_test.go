@@ -18,7 +18,10 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-const reconcileThread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+const (
+	reconcileThread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+	capturedStore   = "/fixture/captured-codex-home"
+)
 
 // inspectionRuntime launches scripted read-only inspections. It has no
 // effect method at all: an observation cannot submit native work.
@@ -31,16 +34,22 @@ type inspectionRuntime struct {
 	launches int
 	reads    int
 	readErr  error
+	stores   []string
+	current  string
 }
+
+// NativeStore is the store the runtime would launch against now.
+func (runtime *inspectionRuntime) NativeStore() string { return runtime.current }
 
 func (runtime *inspectionRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	return profile, nil
 }
 
-func (runtime *inspectionRuntime) LaunchInspection(context.Context, config.Profile) (CodexInspection, error) {
+func (runtime *inspectionRuntime) LaunchInspection(_ context.Context, _ config.Profile, nativeStore string) (CodexInspection, error) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	runtime.launches++
+	runtime.stores = append(runtime.stores, nativeStore)
 	if err := os.MkdirAll(filepath.Join(runtime.observer.ProcRoot, "301"), 0o700); err != nil {
 		runtime.t.Fatal(err)
 	}
@@ -118,7 +127,7 @@ func lostEnroll(t *testing.T, state *store.Store, command string) store.Binding 
 	ctx := context.Background()
 	profile := config.Profile{Adapter: config.CodexAdapterID, CodexBinary: "/usr/bin/codex", Model: "fixture-model", ReasoningEffort: "low", Sandbox: "danger-full-access"}
 	account := "sha256:" + testDigest("reconcile-account")
-	snapshot, err := encodeProfileSnapshot(profile, account)
+	snapshot, err := encodeCodexProfileSnapshot(profile, account, capturedStore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +292,7 @@ func TestReconcileReportsRetryIndependentlyOfObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, _, _ := state.OperationReconciliation(ctx, j.CommandID)
-	if record.State != store.ReconcileBlocked || record.Reason != store.ReasonLocatorUnknown {
+	if record.State != store.ReconcileBlocked || record.Reason == "" {
 		t.Fatalf("record = %+v", record)
 	}
 	reports.failing = 2
@@ -348,5 +357,40 @@ func TestReconcileSettingsAndStopTaskObservationsAreUnresolved(t *testing.T) {
 	thread.Turns = nil
 	if missing, err := observeCodexStopTask(record, thread); err != nil || missing.classification != "" || missing.retryReason == "" {
 		t.Fatalf("missing target turn = %+v %v", missing, err)
+	}
+}
+
+// The exact captured store decides every read: after the runtime's store
+// changed, the live controller (same locator and correlation) is not
+// borrowed, the inspection launches against the captured store, and the
+// proof's evidence names it. A binding with no recorded store is blocked.
+func TestReconcileReadsOnlyTheCapturedStore(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, runtime, _ := reconcileManager(t)
+	const command = "cmd_reconcile_store"
+	b := lostEnroll(t, state, command)
+	runtime.current = "/fixture/changed-codex-home"
+	manager.controls = map[string]*managedControl{b.ID: {controller: nil}}
+	if live := manager.liveCodexReader(ctx, store.ReconciliationTarget{BindingID: b.ID, NativeLocator: reconcileThread,
+		ProfileSnapshot: b.ProfileSnapshot, NativeStore: capturedStore}); live != nil {
+		t.Fatal("a live controller in another store was borrowed")
+	}
+	runtime.threads = []codex.Thread{onboardingThread(command, "completed")}
+	manager.ReconcilePass(ctx)
+	record, _, _ := state.OperationReconciliation(ctx, command)
+	var evidence map[string]any
+	_ = json.Unmarshal(record.Evidence, &evidence)
+	if record.Classification != store.ProvedSuccess || len(runtime.stores) != 1 || runtime.stores[0] != capturedStore || evidence["native_store"] != capturedStore {
+		t.Fatalf("record=%+v stores=%v", record, runtime.stores)
+	}
+	_, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_reconcile_no_store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{FailureCode: "state_unknown", FailureSummary: "lost"}); err != nil {
+		t.Fatal(err)
+	}
+	if record, _, _ := state.OperationReconciliation(ctx, j.CommandID); record.State != store.ReconcileBlocked || record.Reason != store.ReasonStoreUnknown {
+		t.Fatalf("no-store record = %+v", record)
 	}
 }

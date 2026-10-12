@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,21 @@ type fakeClient struct {
 	failPublishAfter int
 	observedCommand  *teamup.Command
 	inspectErr       error
+	recorded         map[string]PendingReport
+}
+
+// RecordReport keeps the first tuple stored for a command, like the store.
+func (client *fakeClient) RecordReport(_ context.Context, item PendingReport) (PendingReport, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.recorded == nil {
+		client.recorded = map[string]PendingReport{}
+	}
+	if stored, found := client.recorded[item.CommandID]; found {
+		return stored, nil
+	}
+	client.recorded[item.CommandID] = item
+	return item, nil
 }
 
 func (client *fakeClient) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
@@ -282,12 +298,37 @@ func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *tes
 		client.mu.Unlock()
 		return outcome
 	})
-	if err := Run(context.Background(), client, handler, client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond}); !errors.Is(err, reportLost) {
-		t.Fatalf("first run error=%v", err)
+	// A lost report is transient (B5 R6): the service keeps running and the
+	// durable tuple stays pending for a retry.
+	firstCtx, stopFirst := context.WithCancel(context.Background())
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- Run(firstCtx, client, handler, client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond})
+	}()
+	waitUntil := time.Now().Add(time.Second)
+	for {
+		client.mu.Lock()
+		reported := len(client.reports) >= 1
+		client.mu.Unlock()
+		if reported {
+			break
+		}
+		if time.Now().After(waitUntil) {
+			t.Fatal("the first run never attempted its report")
+		}
+		time.Sleep(time.Millisecond)
 	}
-	if handled != 1 {
-		t.Fatalf("handler calls=%d", handled)
+	stopFirst()
+	if err := <-firstDone; err != nil {
+		t.Fatalf("a lost report stopped the service: %v", err)
 	}
+	client.mu.Lock()
+	stillPending := len(client.pending) == 1 && len(client.settled) == 0
+	client.mu.Unlock()
+	if handled != 1 || !stillPending {
+		t.Fatalf("handler calls=%d pending=%v", handled, stillPending)
+	}
+	_ = reportLost
 
 	client.mu.Lock()
 	client.reportErr = nil
@@ -335,7 +376,9 @@ func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 	outcome := Outcome{Terminal: "failed", Code: "definite", Summary: "no effect"}
 	conflict := errors.New("resource conflict")
 	client := &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: conflict}
-	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, conflict) {
+	// A durable tuple's failed send never stops the service (B5 R6); it
+	// stays pending and visible for the retry scheduler.
+	if err := recoverPendingReports(context.Background(), client, client); err != nil {
 		t.Fatalf("conflict error=%v", err)
 	}
 	if len(client.settled) != 0 || len(client.pending) != 1 {
@@ -344,8 +387,14 @@ func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 
 	visible := errors.New("transport unavailable")
 	client = &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: visible}
-	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, visible) {
+	if err := recoverPendingReports(context.Background(), client, client); err != nil {
 		t.Fatalf("other report error=%v", err)
+	}
+	// Only a lost or fenced session stops the service.
+	lost := &teamup.ResponseError{Status: 401, Code: "unauthorized"}
+	client = &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: lost}
+	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, lost) {
+		t.Fatalf("session loss error=%v", err)
 	}
 	if len(client.settled) != 0 || len(client.pending) != 1 {
 		t.Fatalf("failed attempt was settled: settled=%v pending=%v", client.settled, client.pending)
@@ -371,20 +420,20 @@ func (r reservationReports) ListPendingReservationReports(ctx context.Context, l
 	return r.ListPendingReports(ctx, limit)
 }
 
-func (r reservationReports) MarkReservationReportSettled(ctx context.Context, commandID string) error {
-	return r.MarkReportSettled(ctx, "rpt_ord_"+commandID, "applied")
+func (r reservationReports) MarkReservationReportSettled(ctx context.Context, _ string, key, application string) error {
+	return r.MarkReportSettled(ctx, key, application)
 }
 
 func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
 	for _, terminal := range []string{"failed", "outcome_unknown"} {
 		client := &fakeClient{pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: terminal, Code: "launch_interrupted", Summary: "fixture"})}}
-		if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); err != nil {
+		if _, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client); err != nil {
 			t.Fatal(err)
 		}
 		if len(client.reports) != 1 || len(client.settled) != 1 || len(client.pending) != 0 {
 			t.Fatalf("report not settled exactly once: %+v", client)
 		}
-		if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); err != nil {
+		if _, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client); err != nil {
 			t.Fatal(err)
 		}
 		if len(client.reports) != 1 {
@@ -394,10 +443,13 @@ func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
 }
 
 func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
-	transport := errors.New("lost report response")
+	transport := &url.Error{Op: "Post", URL: "http://teamup.invalid", Err: errors.New("lost report response")}
 	client := &fakeClient{reportErr: transport, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "launch_interrupted", Summary: "fixture"})}}
-	if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); !errors.Is(err, transport) {
-		t.Fatalf("report error=%v", err)
+	// A transport failure is transient: the report stays pending and is
+	// deferred for a retry, without failing the service.
+	deferred, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client)
+	if err != nil || !deferred {
+		t.Fatalf("report deferred=%v error=%v, want a deferred retry for %v", deferred, err, transport)
 	}
 	if len(client.pending) != 1 || len(client.settled) != 0 {
 		t.Fatal("uncertain report was forgotten")
@@ -407,7 +459,7 @@ func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
 func TestPreJournalUncertaintyNeverRefinesAnExistingCoreOutcome(t *testing.T) {
 	for _, state := range []string{"outcome_unknown", "succeeded", "failed", "cancelled", "accepted"} {
 		client := &fakeClient{observedCommand: &teamup.Command{ID: "cmd_prejournal", State: state}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
-		err := recoverPendingReservationReports(context.Background(), client, reservationReports{client})
+		_, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client)
 		if len(client.reports) != 0 {
 			t.Fatalf("sent unknown over %s: %v", state, client.reports)
 		}
@@ -436,7 +488,7 @@ func TestPreJournalSessionLossBetweenObservationAndReport(t *testing.T) {
 	for _, after := range []string{"outcome_unknown", "succeeded", "failed"} {
 		fake := &fakeClient{reportErr: &teamup.ResponseError{Status: 409, Code: "resource_conflict"}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
 		client := &changingCommandClient{fakeClient: fake, states: []string{"dispatched", after}}
-		err := recoverPendingReservationReports(context.Background(), client, reservationReports{fake})
+		_, err := recoverPendingReservationReports(context.Background(), client, reservationReports{fake}, fake)
 		if len(fake.reports) != 1 || len(client.states) != 0 {
 			t.Fatalf("did not verify the reporting race: reports=%v states=%v", fake.reports, client.states)
 		}
