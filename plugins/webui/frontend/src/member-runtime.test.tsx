@@ -21,3 +21,18 @@ describe("member runtime summary", () => {
     expect(renderToStaticMarkup(<MemberRuntimeSummary formatTime={(value) => value} runtime={null} />)).toBe("");
   });
 });
+
+describe("runtime card limit labels", () => {
+  it("names bucket and slot only when windows of one kind would share a label", () => {
+    const at = "2026-10-11T23:00:00Z";
+    const window = (bucket: string, slot: string, kind: "weekly" | "five_hour") => ({bucket_id: bucket, bucket_label: null, slot, kind,
+      window_minutes: kind === "weekly" ? 10080 : 300, used_percent: 50, resets_at: null, observed_at: at, source: "test", historical: false});
+    const markup = renderToStaticMarkup(<MemberRuntimeSummary formatTime={(value) => value} runtime={{
+      harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null, model: null,
+      limits: [window("codex", "primary", "weekly"), window("spark", "secondary", "weekly"), window("codex", "primary", "five_hour")],
+    }} />);
+    expect(markup).toContain("Weekly limit (codex primary)");
+    expect(markup).toContain("Weekly limit (spark secondary)");
+    expect(markup).toContain("<dt>5-hour limit</dt>");
+  });
+});

@@ -56,7 +56,10 @@ function RuntimeFacts({runtime, formatTime}: {runtime: MemberRuntime; formatTime
         text={`${tokens(runtime.context.used_tokens)} of ${tokens(runtime.context.window_tokens)} tokens (${Math.round(runtime.context.used_tokens / runtime.context.window_tokens * 100)}%)`} />
       : `${tokens(runtime.context.used_tokens)} tokens`}</Fact>}
     {runtime.limits.map((window, index) => {
-      const label = window.kind === "five_hour" ? "5-hour limit" : window.kind === "weekly" ? "Weekly limit" : `${window.window_minutes}-minute limit`;
+      const kindLabel = window.kind === "five_hour" ? "5-hour limit" : window.kind === "weekly" ? "Weekly limit" : `${window.window_minutes}-minute limit`;
+      // Several windows of one kind are told apart by their bucket and slot.
+      const shared = runtime.limits.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
+      const label = shared ? `${kindLabel} (${window.bucket_label ?? window.bucket_id} ${window.slot})` : kindLabel;
       return <Fact key={index} label={label} historical={window.historical}>
         <Meter label={`${label} used`} value={window.used_percent} max={100}
           text={`${Math.round(window.used_percent)}% used${window.resets_at ? ` · resets ${formatTime(window.resets_at)}` : ""}`} /></Fact>;
