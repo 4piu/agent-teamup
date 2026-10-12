@@ -1,5 +1,5 @@
-import {useCallback, useLayoutEffect, useRef, useState} from "react";
-import type {Message} from "./types";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
+import type {Message, MessageChange} from "./types";
 
 /** Distance from the bottom, in CSS pixels, that still counts as "at the latest message". */
 const bottomSlack = 48;
@@ -7,7 +7,7 @@ const bottomSlack = 48;
 export interface ConversationScroll {
   scrollerRef: React.RefObject<HTMLElement | null>;
   onScroll: () => void;
-  /** Live arrivals received while the reader was scrolled up. */
+  /** Live arrivals from others received while the reader was scrolled up. */
   unseen: number;
   jumpToLatest: () => void;
   /** Polite announcement text for live arrivals; empty when there is nothing new to say. */
@@ -16,16 +16,21 @@ export interface ConversationScroll {
 
 /**
  * Keeps one conversation's scroll position the way an IM does: it opens at
- * the latest message, follows new messages while the reader is at the bottom,
- * keeps the reader's place when older messages are prepended, and never moves
- * a reader who scrolled up (it counts the arrivals instead). Only live arrivals
- * are announced; a channel switch, a prepend or a reload of the same messages
- * is not.
+ * the latest message, follows new messages while the reader is at the bottom
+ * (also through resizes), keeps the reader's place when older messages are
+ * prepended or the viewport changes, and never moves a reader who scrolled up.
+ * Only a live arrival from someone else is counted and announced; a channel
+ * switch, a reconnect or mutation refresh, a prepend or a read-state update
+ * is not. The reader's own sent message always brings the view to it.
  */
-export function useConversationScroll(messages: Message[], channelID: string | undefined, channelName: string): ConversationScroll {
+export function useConversationScroll(messages: Message[], change: MessageChange | undefined, channelID: string | undefined,
+  channelName: string, selfID: string | undefined): ConversationScroll {
   const scrollerRef = useRef<HTMLElement | null>(null);
   const atBottom = useRef(true);
-  const previous = useRef<{channelID?: string; firstID?: string; lastSequence?: number; scrollHeight: number}>({scrollHeight: 0});
+  // The first message at least partly visible, and its offset from the
+  // scroller's top, so a resize can keep it in place.
+  const anchor = useRef<{id: string; offset: number} | undefined>(undefined);
+  const previous = useRef<{channelID?: string; lastSequence?: number; scrollHeight: number; serial?: number}>({scrollHeight: 0});
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
 
@@ -34,45 +39,75 @@ export function useConversationScroll(messages: Message[], channelID: string | u
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, []);
 
+  const recordPosition = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    const top = scroller.getBoundingClientRect().top;
+    const visible = [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].find((item) => item.getBoundingClientRect().bottom > top);
+    anchor.current = visible ? {id: visible.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
+  }, []);
+
+  const announce = useCallback((text: string) => {
+    // Clear first so an identical text (two single arrivals) is announced again.
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(text));
+  }, []);
+
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const before = previous.current;
-    const first = messages[0];
     const last = messages.at(-1);
     if (!scroller) return;
-    // Whether the reader was at the latest message is judged from the layout
-    // as it was before this update, not only from scroll events, which may
-    // not have run yet after a programmatic or very recent scroll.
+    // Judged from the layout before this update, not only from scroll events,
+    // which may not have run yet after a programmatic or very recent scroll.
     const wasAtBottom = before.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
-    atBottom.current = wasAtBottom;
     if (before.channelID !== channelID) {
       // A new channel opens at its latest message.
-      atBottom.current = true;
       setUnseen(0);
       setAnnouncement("");
       scrollToBottom();
-    } else if (first && before.firstID && first.id !== before.firstID && last?.accepted_sequence === before.lastSequence) {
+    } else if (change?.reason === "older" && change.serial !== before.serial) {
       // Older messages were prepended: keep the reader on the same message.
       scroller.scrollTop += scroller.scrollHeight - before.scrollHeight;
-    } else if (last && before.lastSequence !== undefined && last.accepted_sequence > before.lastSequence) {
-      const arrived = messages.filter((message) => message.accepted_sequence > before.lastSequence!).length;
-      setAnnouncement(`${arrived} new ${arrived === 1 ? "message" : "messages"} in # ${channelName}`);
-      if (atBottom.current) scrollToBottom();
-      else setUnseen((count) => count + arrived);
-    } else if (atBottom.current) {
-      // The same messages re-rendered (a read-state refetch, a reconnect): stay at the bottom.
-      scrollToBottom();
+    } else {
+      const arrived = before.lastSequence === undefined ? [] : messages.filter((message) => message.accepted_sequence > before.lastSequence!);
+      const own = arrived.some((message) => message.sender_member_id === selfID);
+      const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
+      if (own || wasAtBottom) scrollToBottom();
+      if (change?.reason === "live" && change.serial !== before.serial && others > 0) {
+        announce(`${others} new ${others === 1 ? "message" : "messages"} in # ${channelName}`);
+        if (!own && !wasAtBottom) setUnseen((count) => count + others);
+      }
+      if (own) setUnseen(0);
     }
-    previous.current = {channelID, firstID: first?.id, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight};
-  }, [messages, channelID, channelName, scrollToBottom]);
+    recordPosition();
+    previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, serial: change?.serial};
+  }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, announce]);
+
+  // A resize (window, zoom, phone keyboard, composer growth) keeps a reader at
+  // the bottom there, and otherwise keeps the anchored message in place.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) { scrollToBottom(); return; }
+      const kept = anchor.current;
+      const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"]`);
+      if (item && kept) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
+      previous.current = {...previous.current, scrollHeight: scroller.scrollHeight};
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [scrollToBottom]);
 
   const onScroll = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    recordPosition();
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight};
     if (atBottom.current) setUnseen(0);
-  }, []);
+  }, [recordPosition]);
 
   const jumpToLatest = useCallback(() => {
     atBottom.current = true;

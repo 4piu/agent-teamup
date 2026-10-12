@@ -166,6 +166,22 @@ describe("RoomController synchronization", () => {
     await settle();
     expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(2);
     expect(controller.current().messages[0].id).toBe("msg_7");
+    expect(controller.current().messageChange?.reason).toBe("live");
+  });
+
+  it("marks a reconnect's history as a resync, never as a live arrival", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(2), page(1), snapshot(5), page(4)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    expect(controller.current().messageChange?.reason).toBe("resync");
+    const first = controller.current().messageChange!.serial;
+    transport.sources[0].onerror?.();
+    transport.runTimer(0);
+    await settle();
+    expect(controller.current().messages[0].id).toBe("msg_4");
+    expect(controller.current().messageChange?.reason).toBe("resync");
+    expect(controller.current().messageChange!.serial).toBeGreaterThan(first);
   });
 
   it("uses channel-scoped cursors for navigation and bounded older history", async () => {

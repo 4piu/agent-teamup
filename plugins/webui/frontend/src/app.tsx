@@ -65,7 +65,7 @@ export function App({controller}: AppProps) {
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const instruction = snapshot?.instructions.find((value) => value.channel_id === selected?.id);
-  const scroll = useConversationScroll(room.messages, selected?.id, selected?.name ?? "");
+  const scroll = useConversationScroll(room.messages, room.messageChange, selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const closeDrawers = () => {
 	if (channelsOpen) restoreFocus(channelsButtonRef);

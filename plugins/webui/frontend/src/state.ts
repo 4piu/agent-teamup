@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
@@ -134,11 +134,11 @@ export class RoomController {
     if (!this.state.snapshot || this.state.selectedChannelID === channelID) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
-    this.patch({selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined});
+    this.patch({selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined, messageChange: this.messageChange("channel")});
     try {
       const page = await this.fetchHistory(channelID, this.state.snapshot.through_sequence);
       if (request !== this.channelRequest || this.stopped) return;
-      this.patch(historyState(page));
+      this.patch({...historyState(page), messageChange: this.messageChange("channel")});
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -153,7 +153,7 @@ export class RoomController {
     try {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
-      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages)});
+      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")});
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -270,7 +270,7 @@ export class RoomController {
     if (failure) throw failure;
   }
 
-  private async resynchronize(connection: ConnectionState): Promise<void> {
+  private async resynchronize(connection: ConnectionState, reason: "live" | "resync" = "resync"): Promise<void> {
     if (this.retryTimer !== undefined) {
       this.transport.cancelLater(this.retryTimer);
       this.retryTimer = undefined;
@@ -309,7 +309,7 @@ export class RoomController {
       }
       this.durableCursor = snapshot.through_sequence;
       this.presentedAcknowledgments.clear();
-      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page)});
+      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
       this.openEvents(generation, snapshot.through_sequence);
       void this.refreshInbox();
     } catch (error) {
@@ -463,7 +463,8 @@ export class RoomController {
     if (this.refetchTimer !== undefined || this.stopped) return;
     this.refetchTimer = this.transport.later(() => {
       this.refetchTimer = undefined;
-      if (generation === this.generation && !this.stopped) void this.resynchronize("reconnecting");
+      // A durable event on the open stream: what it brings is a live change.
+      if (generation === this.generation && !this.stopped) void this.resynchronize("reconnecting", "live");
     }, 50);
   }
 
@@ -494,7 +495,7 @@ export class RoomController {
     const found = message;
     // Responses can arrive out of order and after a local acknowledgment, so
     // read state only moves forward: a final entry is never replaced by unread.
-    this.patch({messages: found ? this.state.messages.map((item) => item.id === messageID
+    this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
       ? {...found, read_state: mergeReadState(item.read_state, found.read_state)} : item)
       : this.state.messages.filter((item) => item.id !== messageID)});
     const memberID = this.state.snapshot?.caller.member_id;
@@ -592,6 +593,11 @@ export class RoomController {
     this.patch({messages, inbox});
     void this.refreshInbox();
     return response;
+  }
+
+  private messageChangeSerial = 0;
+  private messageChange(reason: MessageChangeReason): MessageChange {
+    return {reason, serial: ++this.messageChangeSerial};
   }
 
   private patch(patch: Partial<RoomView>): void {

@@ -22,7 +22,7 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-for (const size of [{width: 1440, height: 900}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
+for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
   test(`the document never scrolls at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
@@ -32,8 +32,58 @@ for (const size of [{width: 1440, height: 900}, {width: 390, height: 844}, {widt
     expect(document.width).toBeLessThanOrEqual(document.innerWidth);
     await expect(page.locator("form.composer")).toBeInViewport();
     await expect(scroller(page)).toBeInViewport();
+    // At desktop widths the people panel and its controls stay within the page.
+    const roster = page.locator("#roster-panel");
+    if (await roster.evaluate((element) => getComputedStyle(element).position !== "fixed")) {
+      const box = (await roster.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1);
+      const control = roster.locator("summary").first();
+      await control.scrollIntoViewIfNeeded();
+      const controlBox = (await control.boundingBox())!;
+      expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(size.width + 1);
+    }
   });
 }
+
+test("a resize keeps a reader at the latest message there", async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await loadDemo(page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await page.setViewportSize({width: 1440, height: 500});
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await page.setViewportSize({width: 1440, height: 900});
+  await expect.poll(() => atBottom(page)).toBe(true);
+});
+
+test("a resize keeps a scrolled-up reader on the same message", async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await loadDemo(page);
+  const anchor = page.locator("#message-scroller li").nth(20);
+  await anchor.evaluate((element) => element.scrollIntoView({block: "start"}));
+  await scroller(page).dispatchEvent("scroll");
+  const id = await anchor.getAttribute("data-message-id");
+  const offset = async () => (await page.locator(`#message-scroller li[data-message-id="${id}"]`).boundingBox())!.y -
+    (await scroller(page).boundingBox())!.y;
+  const before = await offset();
+  await page.setViewportSize({width: 1440, height: 520});
+  await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(4);
+  expect(await atBottom(page)).toBe(false);
+});
+
+test("a reconnect that brings new history is not announced as a live arrival", async ({page, request}) => {
+  await loadDemo(page);
+  await scroller(page).evaluate((element) => { element.scrollTop = element.scrollHeight / 3; });
+  await scroller(page).dispatchEvent("scroll");
+  await request.post(`${mock}/test/core-down`);
+  await expect(page.locator(".connection").filter({hasText: /Reconnecting|Disconnected/})).toBeVisible();
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_while_down", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:32:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+  await request.post(`${mock}/test/core-up`);
+  await expect(page.locator('#message-scroller li[data-message-id="msg_while_down"]')).toHaveCount(1, {timeout: 15_000});
+  await expect(page.locator(".visually-hidden[role=status]")).toHaveText("");
+  await expect(page.getByRole("button", {name: /new message/})).toHaveCount(0);
+});
 
 test("the conversation opens at the latest message", async ({page}) => {
   await loadDemo(page);

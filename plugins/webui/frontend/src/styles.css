@@ -20,7 +20,7 @@ body { margin: 0; min-width: 20rem; background: var(--bg); overflow: hidden; }
 button { font: inherit; }
 button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; outline-offset: .15rem; }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / 16rem minmax(22rem, 1fr) 19rem; height: 100dvh; min-height: 0; }
+.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(11rem, 16rem) minmax(20rem, 1fr) minmax(14rem, 19rem); height: 100dvh; min-height: 0; }
 .skip-links { position: absolute; }
 .skip-links a { position: absolute; z-index: 100; left: -999rem; top: .5rem; padding: .5rem .8rem; border-radius: .4rem; background: var(--panel); color: var(--ink); }
 .skip-links a:focus { left: .5rem; }

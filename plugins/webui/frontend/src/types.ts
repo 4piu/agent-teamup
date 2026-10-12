@@ -300,6 +300,14 @@ export interface InboxView {
   notices: Notice[];
 }
 
+/**
+ * Why the message list last changed. Only "live" is a new arrival observed
+ * through the event stream; a reconnect, a mutation's refresh or the first
+ * load is "resync", and the reader's own paging is "older".
+ */
+export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "read-state";
+export interface MessageChange { reason: MessageChangeReason; serial: number }
+
 export interface RoomView {
   connection: ConnectionState;
   error?: string;
@@ -307,6 +315,7 @@ export interface RoomView {
   live?: LiveSnapshot;
   selectedChannelID?: string;
   messages: Message[];
+  messageChange?: MessageChange;
   inbox?: InboxView;
   noticeActions?: Record<string, string>;
   memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
