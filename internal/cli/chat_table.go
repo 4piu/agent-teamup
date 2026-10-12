@@ -145,7 +145,7 @@ func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits
 		used, usedOK := runtimeValue(item["used_tokens"])
 		window, windowOK := runtimeValue(item["window_tokens"])
 		if usedOK {
-			context = fmt.Sprintf("%.0f tokens (window unknown)", used)
+			context = compactTokens(used)
 		}
 		if usedOK && windowOK && window > 0 {
 			context = fmt.Sprintf("%.0f%%", used/window*100)
@@ -191,6 +191,24 @@ func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits
 		branch = runtimeHistory(tableCell(item["name"]), item)
 	}
 	return
+}
+
+// Decision: use k/M token counts when no context percentage is available.
+// Serves: compact terminal scanning. Evidence: transcript context has no
+// window, making the long unknown-window label a routine roster column.
+// Alternative: exact counts in every row retain that width. Cost: rounded
+// display above 999 tokens; exact counts stay in --json.
+func compactTokens(tokens float64) string {
+	divisor, suffix := float64(1), ""
+	switch {
+	case tokens >= 999950: // promote before rounding would display 1000k
+		divisor, suffix = 1000000, "M"
+	case tokens >= 1000:
+		divisor, suffix = 1000, "k"
+	default:
+		return strconv.FormatFloat(tokens, 'f', 0, 64) + " tok"
+	}
+	return strings.TrimSuffix(strconv.FormatFloat(tokens/divisor, 'f', 1, 64), ".0") + suffix + " tok"
 }
 
 func runtimeHistory(text string, item map[string]any) string {

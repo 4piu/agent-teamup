@@ -284,8 +284,10 @@ The `STATE` column keeps membership and Pause separate from presence
 Runtime columns show model/effort, estimated context use, each shared limit
 window's use and relative reset time, and branch. Each historical runtime
 item has its own `last` prefix. A missing cell is `-`, not zero usage. When
-the context window is unknown, usage is shown in tokens rather than as a
-percentage. Limits are never summed; repeated window kinds include their
+the context window is unknown, usage is shown as a compact token count
+(for example, `332k tok`) rather than a percentage. Exact counts below 1000
+are kept; larger counts use `k`/`M` with at most one decimal. Limits are never
+summed; repeated window kinds include their
 bucket/slot identity. Exact observation times, evidence sources, activity
 reasons and other runtime details are available through `members --json`.
 Members see the same canonical roster through their connector tools.

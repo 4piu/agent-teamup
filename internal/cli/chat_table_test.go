@@ -82,7 +82,7 @@ func TestTableRuntimeCellsKeepEveryWindowAndUnknownContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	model, context, limits, branch := runtimeCells(runtime, now)
-	if model != "last gpt-x" || context != "0 tokens (window unknown)" || branch != "last feature" {
+	if model != "last gpt-x" || context != "0 tok" || branch != "last feature" {
 		t.Fatalf("cells = %q %q %q", model, context, branch)
 	}
 	want := `weekly ["first","primary"] 14% resets in 6d; last weekly ["second","secondary"] 92% reset 2h ago; 5h 0%`
@@ -92,7 +92,7 @@ func TestTableRuntimeCellsKeepEveryWindowAndUnknownContext(t *testing.T) {
 	for _, window := range []any{nil, float64(0)} {
 		runtime["context"].(map[string]any)["window_tokens"] = window
 		_, context, _, _ = runtimeCells(runtime, now)
-		if context != "0 tokens (window unknown)" {
+		if context != "0 tok" {
 			t.Fatal("zero/unknown context window invented a percentage")
 		}
 	}
@@ -100,6 +100,33 @@ func TestTableRuntimeCellsKeepEveryWindowAndUnknownContext(t *testing.T) {
 	_, context, _, _ = runtimeCells(runtime, now)
 	if context != "-" {
 		t.Fatal("missing context invented zero usage")
+	}
+}
+
+func TestTableContextUsesCompactTokensOnlyWithoutAKnownWindow(t *testing.T) {
+	for _, test := range []struct {
+		tokens float64
+		want   string
+	}{
+		{0, "0 tok"}, {1, "1 tok"}, {999, "999 tok"},
+		{1000, "1k tok"}, {1049, "1k tok"}, {1051, "1.1k tok"},
+		{332024, "332k tok"}, {999949, "999.9k tok"}, {999950, "1M tok"},
+		{1000000, "1M tok"}, {1250000, "1.2M tok"},
+		{1325000, "1.3M tok"}, {1000000000, "1000M tok"},
+	} {
+		for _, window := range []any{nil, float64(0)} {
+			item := map[string]any{"used_tokens": test.tokens, "window_tokens": window, "historical": true}
+			runtime := map[string]any{"context": item}
+			_, got, _, _ := runtimeCells(runtime, time.Now())
+			if got != "last "+test.want || item["used_tokens"] != test.tokens || item["window_tokens"] != window {
+				t.Errorf("%v tokens, window %v: %q or canonical values changed", test.tokens, window, got)
+			}
+		}
+	}
+	runtime := map[string]any{"context": map[string]any{"used_tokens": float64(10000), "window_tokens": float64(200000)}}
+	_, got, _, _ := runtimeCells(runtime, time.Now())
+	if got != "5%" {
+		t.Fatalf("known context window lost its percentage: %q", got)
 	}
 }
 
