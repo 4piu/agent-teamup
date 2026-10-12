@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +29,7 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 	if output == nil {
 		output = io.Discard
 	}
-	writeStartup(output, instance.host, launchURL)
+	writeStartup(output, instance, launchURL)
 	opener := options.OpenBrowser
 	if opener == nil {
 		opener = openBrowser
@@ -66,13 +65,15 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 // writeStartup tells the user where the Web UI is and how to reach it. The
 // sign-in link carries a one-time secret; after it is used, reloading the
 // same tab keeps working through its session cookie.
-func writeStartup(output io.Writer, host, launchURL string) {
-	_, port, _ := net.SplitHostPort(host)
-	_, _ = fmt.Fprintf(output, `Teamup Web UI is running on http://%s (loopback only).
-Sign-in link (one use): %s
-On a remote machine (SSH, VS Code Remote), forward port %s and open the link as 127.0.0.1:%s; other host names are refused.
-Press Ctrl-C to stop.
-`, host, launchURL, port, port)
+func writeStartup(output io.Writer, instance *launcher, launchURL string) {
+	_, _ = fmt.Fprintf(output, "Teamup Web UI is listening on %s.\nSign-in link (one use): %s\n", instance.listen, launchURL)
+	switch {
+	case instance.anyHost:
+		_, _ = fmt.Fprintf(output, "It accepts any host name on port %s: from another machine, use this machine's address in the link.\n", instance.port)
+	case instance.options.Listen == "":
+		_, _ = fmt.Fprintf(output, "On a remote machine (SSH, VS Code Remote), forward port %s and open the link as 127.0.0.1:%s; other host names are refused. Use --listen HOST:PORT to choose the address.\n", instance.port, instance.port)
+	}
+	_, _ = fmt.Fprintln(output, "Press Ctrl-C to stop.")
 }
 
 // ProjectServerWaker starts the project's on-demand server through the

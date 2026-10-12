@@ -34,6 +34,9 @@ type ClientLaunchContext struct {
 	ProjectID   string
 	ProjectRoot string
 	SocketPath  string
+	// Arguments are user-supplied command-line arguments appended after the
+	// manifest's own entrypoint arguments.
+	Arguments []string
 }
 
 type clientBootstrapDocument struct {
@@ -86,7 +89,7 @@ func RunRegisteredClient(
 		if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {
 			return errors.New("client bootstrap document exceeds its bound")
 		}
-		process, err = startClientProcess(ctx, manifest, payload, stdout, stderr)
+		process, err = startClientProcess(ctx, manifest, launch.Arguments, payload, stdout, stderr)
 		return err
 	})
 	if err != nil {
@@ -144,6 +147,7 @@ func validateClientLaunchContext(launch ClientLaunchContext) error {
 func startClientProcess(
 	ctx context.Context,
 	manifest Manifest,
+	arguments []string,
 	payload []byte,
 	stdout io.Writer,
 	stderr io.Writer,
@@ -153,7 +157,7 @@ func startClientProcess(
 		return nil, fmt.Errorf("create client bootstrap pipe: %w", err)
 	}
 	defer writePipe.Close()
-	command := exec.Command(manifest.Entrypoint.Executable, manifest.Entrypoint.Arguments...)
+	command := exec.Command(manifest.Entrypoint.Executable, append(append([]string(nil), manifest.Entrypoint.Arguments...), arguments...)...)
 	command.Env = clientBootstrapEnvironment(os.Environ())
 	command.ExtraFiles = []*os.File{readPipe}
 	command.Stdout, command.Stderr = stdout, stderr

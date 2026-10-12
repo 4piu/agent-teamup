@@ -819,7 +819,8 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		seen[request.Method+" "+request.URL.Path] = observed{request.Header.Get(intentHeader), string(body), request.Body == nil}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	})
-	instance := &launcher{core: core, origin: "http://127.0.0.1:12345", browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
+	const testOrigin = "http://127.0.0.1:12345"
+	instance := &launcher{core: core, browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/snapshot", ""},
 		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
@@ -832,9 +833,9 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		if tc.body != "" {
 			body = strings.NewReader(tc.body)
 		}
-		request := httptest.NewRequest(tc.method, instance.origin+tc.path, body)
+		request := httptest.NewRequest(tc.method, testOrigin+tc.path, body)
 		request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
-		request.Header.Set("Origin", instance.origin)
+		request.Header.Set("Origin", testOrigin)
 		request.Header.Set("X-Teamup-CSRF", "csrf")
 		recorder := httptest.NewRecorder()
 		instance.proxyAPI(recorder, request, tc.path)
@@ -981,7 +982,7 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	}
 	text := output.String()
 	link := regexp.MustCompile(`Sign-in link \(one use\): (http://127\.0\.0\.1:(\d+)/\S+#\S{43})`).FindStringSubmatch(text)
-	if !strings.Contains(text, "Teamup Web UI is running on http://127.0.0.1:") || link == nil ||
+	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil ||
 		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") {
 		t.Fatalf("startup output = %q", text)
 	}
@@ -1129,5 +1130,67 @@ func TestWakeHonorsCallerCancellation(t *testing.T) {
 	}
 	if wakes.Load() != 1 {
 		t.Fatalf("wakes = %d", wakes.Load())
+	}
+}
+
+// bootstrapStatus posts the sign-in secret to the launcher with an explicit
+// Host and Origin, as a browser on another name would.
+func bootstrapStatus(t *testing.T, running runningLauncher, host, origin string) int {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = host
+	request.Header.Set("Origin", origin)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func TestListenWildcardAcceptsAnyHostOnItsPort(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{Listen: "0.0.0.0:0"})
+	port := running.instance.port
+	if !running.instance.anyHost || !strings.HasPrefix(running.baseURL, "http://127.0.0.1:"+port+"/") {
+		t.Fatalf("wildcard launcher link = %s", running.baseURL)
+	}
+	if status := bootstrapStatus(t, running, "other.example:1", "http://other.example:1"); status != http.StatusMisdirectedRequest {
+		t.Fatalf("wrong port status = %d", status)
+	}
+	if status := bootstrapStatus(t, running, "my-box.lan:"+port, "http://elsewhere.lan:"+port); status != http.StatusForbidden {
+		t.Fatalf("cross-origin status = %d", status)
+	}
+	if status := bootstrapStatus(t, running, "my-box.lan:"+port, "http://my-box.lan:"+port); status != http.StatusOK {
+		t.Fatalf("same-origin sign-in by host name = %d", status)
+	}
+}
+
+func TestListenSpecificAddressAcceptsOnlyItself(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{Listen: "127.0.0.1:0"})
+	port := running.instance.port
+	if status := bootstrapStatus(t, running, "localhost:"+port, "http://localhost:"+port); status != http.StatusMisdirectedRequest {
+		t.Fatalf("unrequested host name status = %d", status)
+	}
+	named := startTestLauncher(t, fixture, Options{Listen: "localhost:0"})
+	namedPort := named.instance.port
+	if status := bootstrapStatus(t, named, "localhost:"+namedPort, "http://localhost:"+namedPort); status != http.StatusOK {
+		t.Fatalf("requested host name status = %d", status)
+	}
+}
+
+func TestListenRejectsMalformedAddress(t *testing.T) {
+	fixture := newCoreFixture(t)
+	instance, err := newLauncher(testBootstrap(t, fixture.socketPath), Options{Listen: "7326"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := instance.start(); err == nil || !strings.Contains(err.Error(), "HOST:PORT") {
+		t.Fatalf("malformed listen error = %v", err)
 	}
 }

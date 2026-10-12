@@ -83,10 +83,11 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 	case "configure":
 		return runPlugin(append([]string{"configure"}, args[1:]...), stdin, stdout, stderr)
 	case "webui":
-		if len(args) != 1 {
-			return usageError(stderr, "usage: teamup webui")
+		clientArgs, err := webuiArguments(args[1:])
+		if err != nil {
+			return usageError(stderr, err.Error())
 		}
-		return runRegisteredClientCommand("teamup.webui", false, stdout, stderr)
+		return runRegisteredClientCommand("teamup.webui", false, clientArgs, stdout, stderr)
 	case "service":
 		return runService(args[1:], stdin, stdout, stderr)
 	case "worker":

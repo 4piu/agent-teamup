@@ -98,8 +98,12 @@ on-demand server awake (for any idle timeout setting) and starts it again if
 it has stopped; with no tab connected, the server can stop as usual.
 On a remote machine (SSH, VS Code Remote), forward the printed port and open
 the link as `127.0.0.1:<port>`; other host names are refused.
-Its listener is an unguessable per-launch IPv4 loopback URL. Do not expose it
-through a LAN bind or reverse proxy. Worker controls appear only when the
+By default its listener is an unguessable per-launch IPv4 loopback URL.
+`teamup webui --listen HOST:PORT` binds that address instead, for example a
+fixed `127.0.0.1:7326` you forward once. A specific address accepts only
+itself (and the name you gave) as the host; a wildcard such as `0.0.0.0:7326`
+accepts any host name on that port, so anyone who can reach the port can try
+the sign-in link, which travels over plain HTTP. Worker controls appear only when the
 session-manager service is installed, enabled, and ready. The Web UI displays
 observed harness/model choices and marks unavailable choices. It can show
 bindings and offer Pause for supported managed Codex and Claude workers;

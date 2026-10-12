@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -29,7 +31,28 @@ func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
 	return registration.ComponentKind, true, nil
 }
 
-func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
+// webuiArguments accepts an optional --listen HOST:PORT and returns the
+// arguments the Web UI client process receives.
+func webuiArguments(args []string) ([]string, error) {
+	const usage = "usage: teamup webui [--listen HOST:PORT]"
+	var listen string
+	switch {
+	case len(args) == 0:
+		return nil, nil
+	case len(args) == 1 && strings.HasPrefix(args[0], "--listen="):
+		listen = strings.TrimPrefix(args[0], "--listen=")
+	case len(args) == 2 && args[0] == "--listen":
+		listen = args[1]
+	default:
+		return nil, errors.New(usage)
+	}
+	if _, _, err := net.SplitHostPort(listen); err != nil || listen == "" {
+		return nil, errors.New(usage)
+	}
+	return []string{"--listen", listen}, nil
+}
+
+func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []string, stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "resolve current directory", err)
@@ -67,6 +90,7 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr
 	}
 	err = plugins.RunRegisteredClient(ctx, registry, pluginID, plugins.ClientLaunchContext{
 		ProjectID: status.ProjectID, ProjectRoot: selected.Root, SocketPath: status.SocketPath,
+		Arguments: clientArgs,
 	}, clientStdout, stderr)
 	if cleanClientCancellation(err) {
 		return ExitOK

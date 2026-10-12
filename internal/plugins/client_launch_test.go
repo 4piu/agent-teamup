@@ -170,10 +170,11 @@ func TestClientBootstrapEnvironmentPreservesDesktopButDropsAmbientTeamup(t *test
 }
 
 type clientHelperOutput struct {
-	Bootstrap   clientBootstrapDocument `json:"bootstrap"`
-	BootstrapFD string                  `json:"bootstrap_fd"`
-	Environment string                  `json:"environment"`
-	PID         int                     `json:"pid"`
+	Bootstrap     clientBootstrapDocument `json:"bootstrap"`
+	BootstrapFD   string                  `json:"bootstrap_fd"`
+	Environment   string                  `json:"environment"`
+	PID           int                     `json:"pid"`
+	UserArguments []string
 }
 
 func newClientLaunchFixture(t *testing.T, mode string) (*Registry, string, string) {
@@ -239,7 +240,7 @@ func TestRegisteredClientHelperProcess(t *testing.T) {
 			break
 		}
 	}
-	if separator < 0 || len(os.Args) != separator+3 {
+	if separator < 0 || len(os.Args) < separator+3 {
 		return
 	}
 	outputPath, mode := os.Args[separator+1], os.Args[separator+2]
@@ -266,6 +267,7 @@ func TestRegisteredClientHelperProcess(t *testing.T) {
 	encoded, err := json.Marshal(clientHelperOutput{
 		Bootstrap: bootstrap, BootstrapFD: os.Getenv(ClientBootstrapFDEnvironment),
 		Environment: strings.Join(os.Environ(), "\n"), PID: os.Getpid(),
+		UserArguments: os.Args[separator+3:],
 	})
 	if err != nil {
 		os.Exit(35)
@@ -292,5 +294,20 @@ func TestRegisteredClientHelperProcess(t *testing.T) {
 	if mode != "exit" && mode != "wait" && mode != "ignore-term" {
 		fmt.Fprintln(os.Stderr, "unsupported helper mode")
 		os.Exit(38)
+	}
+}
+
+func TestRegisteredClientReceivesUserArgumentsAfterManifestArguments(t *testing.T) {
+	registry, pluginID, output := newClientLaunchFixture(t, "exit")
+	var stdout, stderr strings.Builder
+	err := RunRegisteredClient(context.Background(), registry, pluginID, ClientLaunchContext{
+		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
+		SocketPath: clientLaunchTestSocket(), Arguments: []string{"--listen", "127.0.0.1:7326"},
+	}, &stdout, &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readClientHelperOutput(t, output).UserArguments; len(got) != 2 || got[0] != "--listen" || got[1] != "127.0.0.1:7326" {
+		t.Fatalf("client user arguments = %q", got)
 	}
 }

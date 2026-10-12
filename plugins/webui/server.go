@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,10 @@ type Options struct {
 	// Output receives the startup information (address and sign-in link)
 	// and notices; nil discards them.
 	Output io.Writer
+	// Listen is the HOST:PORT to bind. Empty binds an unguessable port on
+	// IPv4 loopback. A wildcard host (0.0.0.0, [::]) accepts any host name on
+	// that port; any other address accepts only itself as the Host.
+	Listen string
 }
 
 func (options *Options) defaults() {
@@ -68,8 +73,11 @@ type launcher struct {
 
 	server   *http.Server
 	listener net.Listener
-	host     string
-	origin   string
+	host     string // host:port used in the printed link
+	listen   string // the bound address as the listener reports it
+	port     string
+	anyHost  bool
+	aliases  map[string]bool
 
 	mu                sync.Mutex
 	launchSecret      string
@@ -121,18 +129,23 @@ func randomToken(entropy io.Reader) (string, error) {
 }
 
 func (launcher *launcher) start() (string, <-chan error, error) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := launcher.bind()
 	if err != nil {
-		return "", nil, fmt.Errorf("listen on IPv4 loopback: %w", err)
+		return "", nil, err
 	}
-	tcpAddress, ok := listener.Addr().(*net.TCPAddr)
-	if !ok || !tcpAddress.IP.Equal(net.IPv4(127, 0, 0, 1)) {
-		_ = listener.Close()
-		return "", nil, errors.New("listener did not bind exact IPv4 loopback")
-	}
+	tcpAddress := listener.Addr().(*net.TCPAddr)
 	launcher.listener = listener
-	launcher.host = listener.Addr().String()
-	launcher.origin = "http://" + launcher.host
+	launcher.listen = listener.Addr().String()
+	launcher.port = strconv.Itoa(tcpAddress.Port)
+	launcher.aliases = map[string]bool{launcher.listen: true}
+	launcher.host = launcher.listen
+	if tcpAddress.IP.IsUnspecified() {
+		launcher.anyHost = true
+		launcher.host = net.JoinHostPort("127.0.0.1", launcher.port)
+	} else if requested, _, splitErr := net.SplitHostPort(launcher.options.Listen); splitErr == nil && requested != "" {
+		// The name the user asked for (for example localhost) is also its host.
+		launcher.aliases[net.JoinHostPort(requested, launcher.port)] = true
+	}
 	launcher.browserCookieName = browserCookieNamePrefix + fmt.Sprint(tcpAddress.Port)
 	launcher.server = &http.Server{
 		Handler:           launcher,
@@ -153,12 +166,52 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		}
 		serveErrors <- err
 	}()
-	return launcher.origin + launcher.browserPath + "/#" + launcher.launchSecret, serveErrors, nil
+	return "http://" + launcher.host + launcher.browserPath + "/#" + launcher.launchSecret, serveErrors, nil
+}
+
+// bind opens the listener: by default an unguessable port on exact IPv4
+// loopback, otherwise exactly the address the user asked for.
+func (launcher *launcher) bind() (net.Listener, error) {
+	if launcher.options.Listen == "" {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			return nil, fmt.Errorf("listen on IPv4 loopback: %w", err)
+		}
+		if address, ok := listener.Addr().(*net.TCPAddr); !ok || !address.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+			_ = listener.Close()
+			return nil, errors.New("listener did not bind exact IPv4 loopback")
+		}
+		return listener, nil
+	}
+	if _, _, err := net.SplitHostPort(launcher.options.Listen); err != nil {
+		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", launcher.options.Listen, err)
+	}
+	listener, err := net.Listen("tcp", launcher.options.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", launcher.options.Listen, err)
+	}
+	return listener, nil
+}
+
+// acceptsHost reports whether a request's Host names this listener. The
+// browser's Origin must then be the same host (see expectedOrigin).
+func (launcher *launcher) acceptsHost(host string) bool {
+	if launcher.anyHost {
+		_, port, err := net.SplitHostPort(host)
+		return err == nil && port == launcher.port
+	}
+	return launcher.aliases[host]
+}
+
+// expectedOrigin is the same-origin value a browser sends for this request's Host,
+// which ServeHTTP has already accepted.
+func expectedOrigin(request *http.Request) string {
+	return "http://" + request.Host
 }
 
 func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	setBrowserSecurityHeaders(writer.Header())
-	if request.Host != launcher.host {
+	if !launcher.acceptsHost(request.Host) {
 		http.Error(writer, "invalid request host", http.StatusMisdirectedRequest)
 		return
 	}
@@ -209,7 +262,7 @@ func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentTy
 }
 
 func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *http.Request) {
-	if request.Header.Get("Origin") != launcher.origin || !isJSON(request.Header.Get("Content-Type")) {
+	if request.Header.Get("Origin") != expectedOrigin(request) || !isJSON(request.Header.Get("Content-Type")) {
 		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
 		return
 	}
@@ -267,7 +320,7 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
 		return
 	}
-	if origin := request.Header.Get("Origin"); origin != "" && origin != launcher.origin {
+	if origin := request.Header.Get("Origin"); origin != "" && origin != expectedOrigin(request) {
 		http.Error(writer, "invalid browser presence origin", http.StatusForbidden)
 		return
 	}
@@ -331,12 +384,12 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
-		if request.Header.Get("Origin") != launcher.origin || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
+		if request.Header.Get("Origin") != expectedOrigin(request) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
 			http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
 			return
 		}
 	}
-	if isSSE && request.Header.Get("Origin") != "" && request.Header.Get("Origin") != launcher.origin {
+	if isSSE && request.Header.Get("Origin") != "" && request.Header.Get("Origin") != expectedOrigin(request) {
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}
