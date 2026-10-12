@@ -14,7 +14,7 @@ import (
 )
 
 // The S3 state derives running subagents, compaction and the title from
-// command hooks (member runtime S3 plan §3). It lives in a sidecar beside the
+// command hooks. It lives in a sidecar beside the
 // runtime record, under the same session lock, because each item depends on
 // earlier events, not only on the current one.
 
@@ -33,8 +33,14 @@ type s3State struct {
 	// latest positive completion, kept apart so neither regresses the other.
 	Progress   *progressState `json:"progress"`
 	FinishedAt *time.Time     `json:"finished_at"`
+	// BoundaryAt is the latest turn boundary: an older PreCompact arriving
+	// late never revives a compaction the boundary already passed.
+	BoundaryAt time.Time `json:"boundary_at"`
 	// SeenTitle is the transcript title seen at the previous scan.
 	SeenTitle *transcriptTitle `json:"seen_title"`
+	// Pending holds items not yet merged into the runtime record because
+	// that write failed; the next hook retries them with their own times.
+	Pending *connectorchat.RuntimePatch `json:"pending,omitempty"`
 }
 
 type agentState struct {
@@ -82,17 +88,28 @@ func recordS3Event(projectRoot, sessionID string, event s3Event) error {
 			return err
 		}
 		patch, problems := applyS3Event(&state, event, time.Now().UTC())
+		if state.Pending != nil {
+			patch, _ = state.Pending.Merge(patch)
+		}
+		if patch.Empty() {
+			encoded, err := json.Marshal(state)
+			if err != nil || bytes.Equal(before, encoded) {
+				return errors.Join(problems, err) // most turn hooks change nothing here
+			}
+			return errors.Join(problems, replaceFileAtomically(s3StatePath(projectRoot, sessionID), encoded))
+		}
+		// A failed record write keeps the items pending instead of losing a
+		// transition the state has already consumed (such as a seen title).
+		mergeErr := mergeRuntimeRecordLocked(projectRoot, sessionID, patch)
+		state.Pending = nil
+		if mergeErr != nil {
+			state.Pending = &patch
+		}
 		encoded, err := json.Marshal(state)
 		if err != nil {
-			return err
+			return errors.Join(problems, mergeErr, err)
 		}
-		if bytes.Equal(before, encoded) && patch.Empty() {
-			return problems // most turn hooks change nothing here
-		}
-		if err := replaceFileAtomically(s3StatePath(projectRoot, sessionID), encoded); err != nil {
-			return err
-		}
-		return errors.Join(problems, mergeRuntimeRecordLocked(projectRoot, sessionID, patch))
+		return errors.Join(problems, mergeErr, replaceFileAtomically(s3StatePath(projectRoot, sessionID), encoded))
 	})
 }
 
@@ -152,7 +169,10 @@ func applyS3Event(state *s3State, event s3Event, computed time.Time) (connectorc
 		}
 	case "PreCompact", "PostCompact":
 		running := event.Event == "PreCompact"
-		if state.Progress == nil || event.At.After(state.Progress.At) {
+		// A start older than the latest boundary is stale; a finish is a
+		// positive fact and applies whenever it is the newest progress event.
+		newer := state.Progress == nil || event.At.After(state.Progress.At)
+		if newer && (!running || event.At.After(state.BoundaryAt)) {
 			state.Progress = &progressState{InProgress: &running, At: event.At}
 			compactionChanged = true
 		}
@@ -168,6 +188,9 @@ func applyS3Event(state *s3State, event s3Event, computed time.Time) (connectorc
 		if state.Progress != nil && state.Progress.InProgress != nil && *state.Progress.InProgress && event.At.After(state.Progress.At) {
 			state.Progress = &progressState{At: event.At}
 			compactionChanged = true
+		}
+		if event.At.After(state.BoundaryAt) {
+			state.BoundaryAt = event.At
 		}
 	}
 	patch = withSubagents(patch, state, subagentsChanged, computed)
@@ -206,10 +229,11 @@ func withSubagents(patch connectorchat.RuntimePatch, state *s3State, changed boo
 // transcript title applies when it changed since the previous scan, so an
 // unchanged old title never re-dates or overrides a newer one.
 func s3Title(state *s3State, event s3Event) (*connectorchat.RuntimeTitle, error) {
-	if event.Event == "SessionStart" && event.SessionTitle != "" {
-		if utf8.RuneCountInString(event.SessionTitle) > connectorchat.RuntimeTitleMaxRunes {
-			return nil, fmt.Errorf("Claude session title exceeds %d characters; not recorded", connectorchat.RuntimeTitleMaxRunes)
-		}
+	var refused error
+	if event.Event == "SessionStart" && event.SessionTitle != "" && utf8.RuneCountInString(event.SessionTitle) > connectorchat.RuntimeTitleMaxRunes {
+		// The hook title is refused, so the transcript title still applies.
+		refused = fmt.Errorf("Claude session title exceeds %d characters; not recorded", connectorchat.RuntimeTitleMaxRunes)
+	} else if event.Event == "SessionStart" && event.SessionTitle != "" {
 		if event.TranscriptTitle != nil {
 			seen := *event.TranscriptTitle
 			state.SeenTitle = &seen
@@ -218,14 +242,14 @@ func s3Title(state *s3State, event s3Event) (*connectorchat.RuntimeTitle, error)
 	}
 	candidate := event.TranscriptTitle
 	if candidate == nil || state.SeenTitle != nil && *state.SeenTitle == *candidate {
-		return nil, nil
+		return nil, refused
 	}
 	seen := *candidate
 	state.SeenTitle = &seen
 	if utf8.RuneCountInString(candidate.Text) > connectorchat.RuntimeTitleMaxRunes {
-		return nil, fmt.Errorf("Claude transcript title exceeds %d characters; not recorded", connectorchat.RuntimeTitleMaxRunes)
+		return nil, errors.Join(refused, fmt.Errorf("Claude transcript title exceeds %d characters; not recorded", connectorchat.RuntimeTitleMaxRunes))
 	}
-	return newTitle(candidate.Text, candidate.Kind, event.At, transcriptSource), nil
+	return newTitle(candidate.Text, candidate.Kind, event.At, transcriptSource), refused
 }
 
 func newTitle(text, kind string, at time.Time, source string) *connectorchat.RuntimeTitle {

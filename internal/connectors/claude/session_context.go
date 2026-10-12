@@ -71,7 +71,7 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 			transcriptTitle = title
 		}
 	}
-	// Subagent, compaction and title state (member runtime S3). Subagent
+	// Subagent, compaction and title state. Subagent
 	// start and stop carry the subagent's agent_id; other events from inside
 	// a subagent describe that subagent and are skipped.
 	if s3Events[hook.HookEventName] && (hook.AgentID == "" || hook.HookEventName == "SubagentStart" || hook.HookEventName == "SubagentStop") {

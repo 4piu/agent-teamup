@@ -2,6 +2,7 @@ package claude
 
 import (
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -220,5 +221,66 @@ func TestSessionContextRecordsS3Items(t *testing.T) {
 	after, _ := readS3State(root, testSessionID)
 	if before.ResetAt != after.ResetAt || len(before.Agents) != len(after.Agents) {
 		t.Fatalf("a no-op turn hook changed %s", statePath)
+	}
+}
+
+// A delayed PreCompact older than the latest turn boundary never revives
+// "compacting", with or without earlier progress; an older PostCompact still
+// records its finish.
+func TestS3StaleCompactionStartAfterBoundary(t *testing.T) {
+	var state s3State
+	apply(t, &state, s3Event{Event: "Stop", At: s3At(20)})
+	if _, item, _ := apply(t, &state, s3Event{Event: "PreCompact", At: s3At(15)}); item != nil {
+		t.Fatalf("a stale start after a boundary published %+v", item)
+	}
+	state = s3State{}
+	apply(t, &state, s3Event{Event: "PreCompact", At: s3At(10)})
+	apply(t, &state, s3Event{Event: "Stop", At: s3At(12)})
+	apply(t, &state, s3Event{Event: "Stop", At: s3At(20)})
+	if _, item, _ := apply(t, &state, s3Event{Event: "PreCompact", At: s3At(15)}); item != nil {
+		t.Fatalf("a stale start revived compacting: %+v", item)
+	}
+	if _, item, _ := apply(t, &state, s3Event{Event: "PostCompact", At: s3At(16)}); item == nil || item.finished == nil || !item.finished.Equal(s3At(16)) {
+		t.Fatalf("an older finish was lost: %+v", item)
+	}
+}
+
+// An over-long hook title is refused and the transcript title still applies.
+func TestS3OverlongSessionTitleFallsBack(t *testing.T) {
+	var state s3State
+	patch, err := applyS3Event(&state, s3Event{Event: "SessionStart", Source: "startup", At: s3At(1),
+		SessionTitle: strings.Repeat("t", 257), TranscriptTitle: &transcriptTitle{Kind: "generated", Text: "Fallback"}}, time.Now())
+	if err == nil || patch.Title == nil || *patch.Title.Text != "Fallback" || *patch.Title.Kind != "generated" {
+		t.Fatalf("patch %+v err %v", patch.Title, err)
+	}
+}
+
+// A failed runtime record write keeps the consumed title pending, and the
+// next hook publishes it with its original time once the record is usable.
+func TestS3FailedRecordWriteKeepsItemsPending(t *testing.T) {
+	root := statusLineProject(t)
+	if err := os.MkdirAll(eventRecordDirectory(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recordPath := runtimeRecordPath(root, testSessionID)
+	if err := os.WriteFile(recordPath, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	title := &transcriptTitle{Kind: "generated", Text: "Kept"}
+	if err := recordS3Event(root, testSessionID, s3Event{Event: "Stop", At: s3At(1), TranscriptTitle: title}); err == nil {
+		t.Fatal("an unreadable runtime record was not reported")
+	}
+	if err := os.WriteFile(recordPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordS3Event(root, testSessionID, s3Event{Event: "Stop", At: s3At(2), TranscriptTitle: title}); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := readRuntimeRecord(root, testSessionID)
+	if err != nil || record.Title == nil || *record.Title.Text != "Kept" || !record.Title.ObservedAt.Equal(s3At(1)) {
+		t.Fatalf("pending title = %+v %v", record.Title, err)
+	}
+	if state, _ := readS3State(root, testSessionID); state.Pending != nil {
+		t.Fatal("pending items were not cleared after the write succeeded")
 	}
 }
