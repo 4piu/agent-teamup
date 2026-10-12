@@ -30,7 +30,9 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   // The first message at least partly visible, and its offset from the
   // scroller's top, so a resize can keep it in place.
   const anchor = useRef<{id: string; offset: number} | undefined>(undefined);
-  const previous = useRef<{channelID?: string; lastSequence?: number; scrollHeight: number; serial?: number}>({scrollHeight: 0});
+  // The scroller's geometry as last recorded (after the previous update or
+  // the latest scroll), before any browser scroll anchoring of this update.
+  const previous = useRef<{channelID?: string; lastSequence?: number; scrollHeight: number; scrollTop: number; clientHeight: number; serial?: number}>({scrollHeight: 0, scrollTop: 0, clientHeight: 0});
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
 
@@ -61,7 +63,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (!scroller) return;
     // Judged from the layout before this update, not only from scroll events,
     // which may not have run yet after a programmatic or very recent scroll.
-    const wasAtBottom = before.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    const wasAtBottom = before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
     if (before.channelID !== channelID) {
       // A new channel opens at its latest message.
       setUnseen(0);
@@ -80,9 +82,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
         if (!own && !wasAtBottom) setUnseen((count) => count + others);
       }
       if (own) setUnseen(0);
+      // A resynchronization announces nothing; clear an earlier live notice.
+      if (change?.reason === "resync" && change.serial !== before.serial) setAnnouncement("");
     }
     recordPosition();
-    previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, serial: change?.serial};
+    previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, serial: change?.serial};
   }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, announce]);
 
   // A resize (window, zoom, phone keyboard, composer growth) keeps a reader at
@@ -95,7 +99,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const kept = anchor.current;
       const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"]`);
       if (item && kept) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
-      previous.current = {...previous.current, scrollHeight: scroller.scrollHeight};
+      previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     });
     observer.observe(scroller);
     return () => observer.disconnect();
@@ -105,7 +109,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const scroller = scrollerRef.current;
     if (!scroller) return;
     recordPosition();
-    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight};
+    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     if (atBottom.current) setUnseen(0);
   }, [recordPosition]);
 

@@ -296,8 +296,12 @@ export class RoomController {
       if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember)) throw new Error("The room snapshot uses an unsupported member contract.");
       if (generation !== this.generation || this.stopped) return;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
+      // A refresh of the channel being read keeps the range the reader had
+      // loaded: it re-reads that whole range from the room, so messages
+      // deleted meanwhile still disappear.
+      const keepFrom = selectedChannelID === this.state.selectedChannelID ? this.state.messages[0]?.accepted_sequence : undefined;
       const page = selectedChannelID
-        ? await this.fetchHistory(selectedChannelID, snapshot.through_sequence)
+        ? await this.fetchHistoryThrough(selectedChannelID, snapshot.through_sequence, keepFrom)
         : {messages: [], has_more: false} satisfies MessagePage;
       if (generation !== this.generation || this.stopped) return;
       if (channelRequest !== this.channelRequest) {
@@ -317,6 +321,28 @@ export class RoomController {
       this.patch({connection: "disconnected", error: describeError(error)});
       this.scheduleReconnect(generation);
     }
+  }
+
+  /**
+   * Reads the newest page and, when keepFrom is given, further pages until the
+   * history reaches back to that sequence (or ends). The result is one page
+   * whose cursor continues below the oldest message read.
+   */
+  private async fetchHistoryThrough(channelID: string, atOrBefore: number, keepFrom: number | undefined): Promise<MessagePage> {
+    let page = await this.fetchHistory(channelID, atOrBefore);
+    const messages = [...page.messages];
+    const oldest = () => Math.min(...messages.map((message) => message.accepted_sequence));
+    while (keepFrom !== undefined && page.has_more && page.next_at_or_before_sequence != null &&
+      messages.length > 0 && oldest() > keepFrom) {
+      page = await this.fetchHistory(channelID, page.next_at_or_before_sequence);
+      messages.push(...page.messages);
+    }
+    if (keepFrom === undefined) return {messages, has_more: page.has_more, next_at_or_before_sequence: page.next_at_or_before_sequence};
+    // Keep exactly the range the reader had loaded; anything older stays
+    // behind "Load older".
+    const kept = messages.filter((message) => message.accepted_sequence >= keepFrom);
+    if (kept.length === messages.length) return {messages, has_more: page.has_more, next_at_or_before_sequence: page.next_at_or_before_sequence};
+    return {messages: kept, has_more: true, next_at_or_before_sequence: keepFrom - 1};
   }
 
   private async fetchHistory(channelID: string, atOrBefore: number): Promise<MessagePage> {

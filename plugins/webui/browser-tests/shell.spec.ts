@@ -165,3 +165,26 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(results.violations).toEqual([]);
   });
 }
+
+test("after Load older, a live arrival keeps the older message being read, its place and focus", async ({page, request}) => {
+  await loadDemo(page);
+  await scroller(page).evaluate((element) => { element.scrollTop = 0; });
+  await scroller(page).dispatchEvent("scroll");
+  await page.getByRole("button", {name: "Load older messages"}).click();
+  await expect(page.getByText("80 loaded")).toBeVisible();
+  const row = page.locator('#message-scroller li[data-message-id="msg_010"]');
+  await row.evaluate((element) => element.scrollIntoView({block: "center"}));
+  await scroller(page).dispatchEvent("scroll");
+  const reply = row.getByRole("button", {name: "Reply", exact: true});
+  await reply.focus();
+  const offset = async () => (await row.boundingBox())!.y - (await scroller(page).boundingBox())!.y;
+  const before = await offset();
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_after_older", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:33:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+  await expect(page.getByRole("button", {name: "1 new message ↓"})).toBeVisible();
+  await expect(page.getByText("81 loaded")).toBeVisible();
+  await expect(row).toHaveCount(1);
+  expect(Math.abs(await offset() - before)).toBeLessThan(2);
+  await expect(reply).toBeFocused();
+});

@@ -184,6 +184,41 @@ describe("RoomController synchronization", () => {
     expect(controller.current().messageChange!.serial).toBeGreaterThan(first);
   });
 
+  it("keeps the reader's loaded older history across a live refresh, re-read from the room", async () => {
+    const transport = new FakeTransport();
+    // Start (newest page, more below), Load older, then a live refresh that
+    // must read back through the loaded range: msg_9 was deleted meanwhile.
+    transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(11, true, 5), page(4, false)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.loadOlder();
+    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_4", "msg_9"]);
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 11, event_type: "message.accepted"});
+    transport.runTimer(0);
+    await settle();
+    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_global&at_or_before_sequence=5&limit=40");
+    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_4", "msg_11"]);
+    expect(controller.current().messageChange?.reason).toBe("live");
+    expect(controller.current().hasMore).toBe(false);
+  });
+
+  it("a live refresh never grows the loaded history beyond what the reader had", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(10), page(9, true, 5), snapshot(12), page(11, true, 8), page(6, false)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 11, event_type: "message.accepted"});
+    transport.runTimer(0);
+    await settle();
+    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_11"]);
+    expect(controller.current().hasMore).toBe(true);
+    expect(controller.current().olderCursor).toBe(8);
+  });
+
   it("uses channel-scoped cursors for navigation and bounded older history", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(12), page(10), {...page(11, true, 6), messages: []}, page(4, false)];
