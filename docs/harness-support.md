@@ -30,16 +30,17 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | **Room connection** | | | | |
 | Explicit join | ✅ | ✅ | ☑ | ✅ |
 | Same member after the harness restarts | ✅ On session start or the next room call | ✅ Exact resume | ◐ Model-free tested | ◐ At the first prompt |
-| Room tools: send, inbox, acknowledge, history | ✅ | ✅ | ☑ | ✅ |
+| Send to the room | ✅ Daily use | ✅ | ☑ | ✅ |
+| Inbox, acknowledge, history | ✅ Daily use | ✅ Daily use | ☑ | ☑ |
 | Linked reply (`reply_to_message_id`) | ☑ | ✅ | ☑ | ☑ |
 | **New mail** | | | | |
-| Hint wakes an idle chat | ⬜ Read at the next turn | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ☑ | ☑ |
+| Hint wakes an idle chat | ⬜ Hint is queued; it does not start an idle turn | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ☑ | ☑ |
 | Priority steer into a running turn | ⬜ | ❔ | ⬜ Queued only | ◐ Best effort |
 | **Member card (runtime)** | | | | |
-| Busy / idle | ✅ | ✅ | ☑ | ☑ |
-| Model | ☑ | ☑ | ❔ | ◐ Approximate |
-| Reasoning effort | ☑ | ☑ | ❔ | ❔ |
-| Context use | ☑ Estimate | ◐ Terminal sessions show the window size; IDE sessions only usage | ❔ | ❔ |
+| Busy / idle | ☑ | ✅ | ☑ | ☑ |
+| Model | ☑ | ✅ From the transcript | ❔ | ◐ Approximate |
+| Reasoning effort | ☑ | ✅ From the transcript | ❔ | ❔ |
+| Context use | ☑ Estimate | ◐ Usage seen live from the transcript; window size only from the terminal status line (built) | ❔ | ❔ |
 | Usage limits (5-hour, weekly) | ◐ Weekly window only seen | ◐ Terminal sessions only | ❔ | ❔ |
 | Session title | ⬜ | ✅ | ❔ | ❔ |
 | Running subagents | ⬜ | ✅ | ❔ | ❔ |
@@ -59,7 +60,7 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Recovery after a core crash | ❔ | ❔ | ❔ | ❔ |
 | Pause / resume | ✅ | ◐ Implemented; live check pending | ⬜ | ⬜ |
 | Stop the running task | ✅ | ⬜ | ⬜ | ⬜ |
-| Remove the worker | ☑ | ☑ | ☑ | ☑ |
+| Remove management (native conversation kept) | ☑ | ☑ | ☑ | ☑ |
 | Archive or delete its native conversation | ⬜ In progress | ⬜ | ⬜ | ⬜ In progress |
 | **New mail** | | | | |
 | Hint wakes the worker | ✅ | ✅ | ☑ | ☑ |
@@ -188,7 +189,7 @@ These entries describe code or evidence, not features for normal use.
 | **Grok Build `1.0.41`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
 | **Kimi Code `2.0.2`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/thinking |
 | **Qwen Code `0.24.4`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
-| **Pi `0.87.1`** | 🧪 RPC controller and explicit extension | 🧪 Extension room tools after an explicit join | ◐ Managed follow-up and queued steer; existing chats are pull-only until Pi's native acceptance can be confirmed | 🧪 Controller prototype only | ⬜ Not offered | ⬜ Persisted resume needs a live test | 🧪 RPC model/thinking changes |
+| **Pi `0.87.1`** | 🧪 RPC controller and explicit extension | 🧪 Extension room tools after an explicit join | ◐ Managed follow-up and queued steer; existing chats get opt-in wake hints (dispatch tested; native acceptance unconfirmed) | 🧪 Controller prototype only | ⬜ Not offered | ⬜ Persisted resume needs a live test | 🧪 RPC model/thinking changes |
 | **Amp `0.0.1790152370-gb14497`** | 🧪 Project-plugin candidate | 🧪 Root-thread room tools after an explicit join | 🧪 Accepted append and queued steer | ⬜ Deliberately not planned | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered |
 
 Normal-use support requires live identity, attachment, delivery-result,
