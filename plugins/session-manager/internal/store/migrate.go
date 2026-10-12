@@ -226,7 +226,9 @@ CREATE TABLE late_evidence (
 ALTER TABLE journals ADD COLUMN captured_local_epoch INTEGER;
 ALTER TABLE journals ADD COLUMN core_authority_epoch INTEGER;
 ALTER TABLE journals ADD COLUMN request_outcome TEXT
- CHECK(request_outcome IS NULL OR request_outcome IN ('succeeded','failed','cancelled','forced'));`
+ CHECK(request_outcome IS NULL OR request_outcome IN ('succeeded','failed','cancelled','forced'));
+CREATE TRIGGER journals_capture_local_epoch AFTER INSERT ON journals WHEN NEW.captured_local_epoch IS NULL
+BEGIN UPDATE journals SET captured_local_epoch=(SELECT local_epoch FROM bindings WHERE id=NEW.binding_id) WHERE command_id=NEW.command_id; END;`
 
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)

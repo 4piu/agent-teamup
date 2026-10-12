@@ -1,0 +1,227 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ErrCutOff refuses an ordinary effect of a command whose authority a cancel,
+// remove, dismissal or abandon has cut off.
+var ErrCutOff = errors.New("the command's authority was cut off by a cleanup control")
+
+// ControlRequest admits a cancel (binding scope, an unfinished spawn) or an
+// abandon (operation scope, consumed from the core outbox).
+type ControlRequest struct {
+	ControlID, Source string // cancel or abandon
+	BindingID         string // required for cancel; optional for abandon
+	TargetCommandID   string
+	OperationVersion  int
+	Options           json.RawMessage
+}
+
+// AdmitControl admits a cancel or abandon in one transaction: replay first
+// (same digest returns the stored decision; a different one conflicts); a
+// cancel whose spawn is already terminal here is not_applicable, with no
+// epoch change; otherwise the scope's epoch advances and every creator the
+// cutoff covers is linked to revision 1. Native cancellation and process
+// stopping happen only after this commit.
+func (s *Store) AdmitControl(ctx context.Context, request ControlRequest) (BindingControl, string, bool, error) {
+	scope := "binding"
+	switch {
+	case request.Source == "abandon":
+		scope = "operation"
+	case request.Source == "cancel" && request.BindingID != "":
+	default:
+		return BindingControl{}, "", false, errInvalidControl
+	}
+	if !validText(request.ControlID, 128) || !validText(request.TargetCommandID, 128) || request.OperationVersion < 1 || !json.Valid(request.Options) {
+		return BindingControl{}, "", false, errInvalidControl
+	}
+	digest, err := controlRequestDigest(request.Source, scope, request.BindingID, request.TargetCommandID, request.OperationVersion, request.Options)
+	if err != nil {
+		return BindingControl{}, "", false, errInvalidControl
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return BindingControl{}, "", false, err
+	}
+	defer tx.Rollback()
+	if existing, found, err := bindingControlTx(ctx, tx, request.ControlID); err != nil {
+		return BindingControl{}, "", false, err
+	} else if found {
+		if existing.RequestDigest != digest {
+			return BindingControl{}, "", false, ErrCommandConflict
+		}
+		decision, err := controlDecisionTx(ctx, tx, request.ControlID, existing.Revision)
+		return existing, decision, true, err
+	}
+	journal, found, err := getJournalTx(ctx, tx, request.TargetCommandID)
+	if err != nil {
+		return BindingControl{}, "", false, err
+	}
+	if request.Source == "cancel" && (!found || journal.Operation != "worker.spawn" || journal.BindingID != request.BindingID) {
+		return BindingControl{}, "", false, ErrNotFound
+	}
+	bindingID := request.BindingID
+	if bindingID == "" && found {
+		bindingID = journal.BindingID
+	}
+	decision := "admitted"
+	if request.Source == "cancel" && journal.Terminal != "" {
+		// A spawn that already succeeded or definitely failed here keeps its
+		// result, even if its report is still pending.
+		decision = "not_applicable"
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	state := "pending"
+	if decision != "admitted" {
+		state = "final"
+	}
+	var binding any
+	if bindingID != "" {
+		binding = bindingID
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO binding_controls(control_id,source,scope,binding_id,target_command_id,operation_version,request_digest,options_json,hold_id,received_at,state,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, request.ControlID, request.Source, scope, binding, request.TargetCommandID, request.OperationVersion, digest,
+		string(request.Options), ControlHoldID(request.ControlID), now, state, now); err != nil {
+		return BindingControl{}, "", false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO obligation_results(control_id,revision,decision,decided_at) VALUES(?,1,?,?)`, request.ControlID, decision, now); err != nil {
+		return BindingControl{}, "", false, err
+	}
+	if decision == "admitted" {
+		if err := cutOffAndCaptureTx(ctx, tx, request.ControlID, scope, bindingID, request.TargetCommandID, found, now); err != nil {
+			return BindingControl{}, "", false, err
+		}
+	}
+	control, _, err := bindingControlTx(ctx, tx, request.ControlID)
+	if err != nil {
+		return BindingControl{}, "", false, err
+	}
+	return control, decision, false, tx.Commit()
+}
+
+func controlDecisionTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64) (string, error) {
+	var decision string
+	err := tx.QueryRowContext(ctx, `SELECT decision FROM obligation_results WHERE control_id=? AND revision=?`, controlID, revision).Scan(&decision)
+	return decision, err
+}
+
+// cutOffAndCaptureTx advances the scope's epoch and links every creator the
+// cutoff covers. Binding scope covers every unfinished command of the binding
+// (recovery journals included) and its open creators; operation scope covers
+// only the target command and the creators it made. An abandoned command's
+// request outcome is forced: the core's forced commit came first.
+func cutOffAndCaptureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindingID, targetCommandID string, targetKnown bool, now string) error {
+	var commands []string
+	if scope == "binding" {
+		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET local_epoch=local_epoch+1,revision=revision+1,updated_at=? WHERE id=?`, now, bindingID); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT command_id FROM journals WHERE binding_id=? AND terminal='' ORDER BY created_at,command_id`, bindingID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var command string
+			if err := rows.Scan(&command); err != nil {
+				rows.Close()
+				return err
+			}
+			commands = append(commands, command)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+	} else {
+		if targetKnown {
+			if _, err := tx.ExecContext(ctx, `UPDATE journals SET op_epoch=op_epoch+1,request_outcome='forced',updated_at=? WHERE command_id=?`, now, targetCommandID); err != nil {
+				return err
+			}
+		}
+		commands = []string{targetCommandID}
+	}
+	link := func(kind, identity, action string) error {
+		resourceID, err := ensureResourceTx(ctx, tx, kind, identity)
+		if err != nil {
+			return err
+		}
+		return linkResourceTx(ctx, tx, controlID, 1, resourceID, action)
+	}
+	for _, command := range commands {
+		if err := link(ResourceCapturedCreator, command, ActionSettle); err != nil {
+			return err
+		}
+	}
+	// Existing open creators, by binding (binding scope) or by command.
+	filter, argument := `binding_id=?`, bindingID
+	if scope == "operation" {
+		filter, argument = `command_id=?`, targetCommandID
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT 'launch_attempt',attempt_id FROM worker_launch_attempts WHERE `+filter+` AND state IN ('attempted','unresolved')
+ UNION ALL SELECT 'reservation',command_id FROM binding_reservations WHERE `+filter+` AND state IN ('reserved','registered','launch_attempted','launch_unresolved')`,
+		argument, argument)
+	if err != nil {
+		return err
+	}
+	type creator struct{ kind, identity string }
+	var creators []creator
+	for rows.Next() {
+		var item creator
+		if err := rows.Scan(&item.kind, &item.identity); err != nil {
+			rows.Close()
+			return err
+		}
+		creators = append(creators, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, item := range creators {
+		if err := link(item.kind, item.identity, ActionSettle); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CommandCutOff reports whether a command's authority was cut off: its
+// binding's epoch moved past the one it captured, or its own operation epoch
+// advanced (abandon). Every ordinary effect step checks this in its own
+// transaction.
+func (s *Store) CommandCutOff(ctx context.Context, commandID string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	err = requireUncutTx(ctx, tx, commandID)
+	if errors.Is(err, ErrCutOff) {
+		return true, nil
+	}
+	return false, err
+}
+
+// requireUncutTx returns ErrCutOff when the command's authority was cut off.
+// A journal written before schema v14 captured no epoch and is cut off only
+// by its own operation epoch.
+func requireUncutTx(ctx context.Context, tx *sql.Tx, commandID string) error {
+	var captured sql.NullInt64
+	var current sql.NullInt64
+	var operation int64
+	err := tx.QueryRowContext(ctx, `SELECT j.captured_local_epoch,b.local_epoch,j.op_epoch FROM journals j LEFT JOIN bindings b ON b.id=j.binding_id WHERE j.command_id=?`,
+		commandID).Scan(&captured, &current, &operation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if operation != 0 || (captured.Valid && current.Valid && captured.Int64 != current.Int64) {
+		return ErrCutOff
+	}
+	return nil
+}
