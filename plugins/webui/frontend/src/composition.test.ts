@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
@@ -82,7 +82,7 @@ describe("runtime line", () => {
     const at = "2026-10-11T23:00:00Z";
     const item = {observed_at: at, source: "codex.rollout.token_count", historical: false};
     const parts = runtimeParts({
-      harness: null, plan: null, credits: null, session_cost: null, cwd: null,
+      harness: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null,
       model: {...item, id: "gpt-x", effort: "high"},
       context: {...item, used_tokens: 103360, window_tokens: 258400},
       limits: [
@@ -98,6 +98,7 @@ describe("runtime line", () => {
   });
   it("shows used tokens when the context window is unknown", () => {
     const parts = runtimeParts({harness: null, model: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
+      subagents: null, compaction: null, title: null,
       context: {observed_at: "2026-10-11T23:00:00Z", source: "s", historical: false, used_tokens: 5000, window_tokens: null}});
     expect(parts.map((part) => part.text)).toEqual(["context 5000 tokens"]);
   });
@@ -106,7 +107,8 @@ describe("runtime line", () => {
 describe("runtime details", () => {
   const at = "2026-10-11T23:00:00Z";
   const item = {observed_at: at, source: "codex.rollout.token_count", historical: false};
-  const empty = {harness: null, model: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: []};
+  const empty = {harness: null, model: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
+    subagents: null, compaction: null, title: null};
   it("names each bucket and slot, so two weekly buckets stay distinct", () => {
     const rows = runtimeDetails({...empty, limits: [
       {...item, bucket_id: "codex", bucket_label: "Codex", slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 87, resets_at: null},
@@ -118,5 +120,37 @@ describe("runtime details", () => {
     const runtime = {...empty, harness: {...item, id: "codex", version: "0.162.1"}, cwd: {...item, historical: true, path: "/work"}};
     expect(runtimeParts(runtime)).toEqual([]);
     expect(runtimeDetails(runtime).map((row) => [row.label, row.value, row.historical])).toEqual([["Harness", "codex 0.162.1", false], ["Working directory", "/work", true]]);
+  });
+});
+
+describe("subagents, compaction and title", () => {
+  const at = "2026-10-12T04:00:00Z";
+  const item = {observed_at: at, source: "claude.hook.subagent", historical: false};
+  const empty = {harness: null, model: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
+    subagents: null, compaction: null, title: null};
+  it("shows running subagents and a compaction in progress or of unknown state, never a finished one", () => {
+    const line = (runtime: typeof empty | Record<string, unknown>) => runtimeParts(runtime as never).map((part) => part.text);
+    expect(line({...empty, subagents: {...item, running: 2}, compaction: {...item, in_progress: true, last_finished_at: null}}))
+      .toEqual(["2 subagents running", "compacting"]);
+    expect(line({...empty, subagents: {...item, running: 1}, compaction: {...item, in_progress: null, last_finished_at: at}}))
+      .toEqual(["1 subagent running", "compaction state unknown"]);
+    expect(line({...empty, subagents: {...item, running: 0}, compaction: {...item, in_progress: false, last_finished_at: at}})).toEqual([]);
+    expect(line({...empty, subagents: {...item, historical: true, running: 3}})).toEqual(["last 3 subagents running"]);
+  });
+  it("lists every S3 item in the details, with title origin and removal", () => {
+    const rows = runtimeDetails({...empty, subagents: {...item, running: 0}, compaction: {...item, in_progress: false, last_finished_at: at},
+      title: {...item, text: "Review", kind: null}});
+    expect(rows.map((row) => [row.label, row.value])).toEqual([
+      ["Subagents", "0 running, as the harness reported"],
+      ["Compaction", `not in progress, last finished ${at}`],
+      ["Title", "Review (origin not reported)"],
+    ]);
+    expect(runtimeDetails({...empty, title: {...item, text: null, kind: null}}).map((row) => row.value)).toEqual(["removed"]);
+  });
+  it("gives the title for the roster, marked when historical, and nothing for a removed title", () => {
+    expect(runtimeTitle({...empty, title: {...item, text: "Review", kind: "custom"}})).toEqual({text: "Review", historical: false});
+    expect(runtimeTitle({...empty, title: {...item, historical: true, text: "Review", kind: "generated"}})).toEqual({text: "last Review", historical: true});
+    expect(runtimeTitle({...empty, title: {...item, text: null, kind: null}})).toBeNull();
+    expect(runtimeTitle(null)).toBeNull();
   });
 });

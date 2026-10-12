@@ -100,8 +100,9 @@ export interface RuntimePart {
 
 /**
  * runtimeParts turns retained runtime items into the roster's compact line:
- * model and effort, context use, each limit window and the branch. Limit
- * windows are shared account headroom and are listed, never summed.
+ * model and effort, context use, each limit window, the branch, running
+ * subagents and a compaction in progress or of unknown state. Limit windows
+ * are shared account headroom and are listed, never summed.
  */
 export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
   if (!runtime) return [];
@@ -119,7 +120,18 @@ export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
     item(`${label} ${Math.round(window.used_percent)}%`, window, window.resets_at);
   }
   if (runtime.branch) item(`branch ${runtime.branch.name}`, runtime.branch);
+  if (runtime.subagents && runtime.subagents.running > 0)
+    item(`${runtime.subagents.running} subagent${runtime.subagents.running === 1 ? "" : "s"} running`, runtime.subagents);
+  if (runtime.compaction?.in_progress === true) item("compacting", runtime.compaction);
+  else if (runtime.compaction && runtime.compaction.in_progress === null) item("compaction state unknown", runtime.compaction);
   return parts;
+}
+
+/** The session title shown under an agent's name; null when none is known or it was removed. */
+export function runtimeTitle(runtime: Member["runtime"]): {text: string; historical: boolean} | null {
+  const title = runtime?.title;
+  if (!title || title.text === null) return null;
+  return {text: title.historical ? `last ${title.text}` : title.text, historical: title.historical};
 }
 
 /** One row of an agent's full runtime detail. */
@@ -159,5 +171,15 @@ export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
   if (runtime.session_cost) row("Session cost", `$${runtime.session_cost.usd.toFixed(2)}`, runtime.session_cost);
   if (runtime.cwd) row("Working directory", runtime.cwd.path, runtime.cwd);
   if (runtime.branch) row("Branch", runtime.branch.name, runtime.branch);
+  if (runtime.subagents) row("Subagents", `${runtime.subagents.running} running, as the harness reported`, runtime.subagents);
+  if (runtime.compaction) {
+    const {in_progress, last_finished_at} = runtime.compaction;
+    const state = in_progress === null ? "state unknown" : in_progress ? "in progress" : "not in progress";
+    row("Compaction", state + (last_finished_at ? `, last finished ${last_finished_at}` : ""), runtime.compaction);
+  }
+  if (runtime.title) {
+    const origin = runtime.title.kind === null ? "origin not reported" : runtime.title.kind;
+    row("Title", runtime.title.text === null ? "removed" : `${runtime.title.text} (${origin})`, runtime.title);
+  }
   return rows;
 }

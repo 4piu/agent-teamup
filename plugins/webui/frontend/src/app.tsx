@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, runtimeTitle} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
@@ -232,7 +232,10 @@ export function App({controller}: AppProps) {
         const condition = live ?? member;
         return <li key={member.id} className="person">
           <span className="avatar" aria-hidden="true">{initials(member)}</span>
-          <div><strong>{member.display_name}</strong><span>{member.kind}{member.profile ? ` · ${member.profile}` : ""}</span>
+          <div><strong>{member.display_name}</strong>{(() => {
+              const title = runtimeTitle(condition.runtime);
+              return title && <span className="session-title" data-historical={title.historical}>{title.text}</span>;
+            })()}<span>{member.kind}{member.profile ? ` · ${member.profile}` : ""}</span>
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
             {condition.activity && <span className="activity" data-historical={condition.activity.historical}
               title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>

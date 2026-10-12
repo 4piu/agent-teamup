@@ -157,3 +157,5 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
   .priority { background: #303834; }
   .priority-priority { background: #4b3321; color: #ffbf82; }
 }
+.person .session-title { font-style: italic; }
+.person .session-title[data-historical="true"] { opacity: .65; }

@@ -328,7 +328,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const now="2026-09-21T12:00:00Z";
   const agents=[
-    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
     {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
     {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
   ];
@@ -345,6 +345,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(runtime).toContainText("gpt-x high");
   await expect(runtime).toContainText("context 40%");
   await expect(runtime).toContainText("weekly 87%");
+  await expect(runtime).toContainText("2 subagents running");
+  await expect(runtime).toContainText("compacting");
+  await expect(busy.locator(".session-title")).toHaveText("Release review");
   await expect(runtime).toContainText("branch main");
   await busy.getByText("Runtime details",{exact:true}).click();
   await expect(busy.locator(".runtime-details")).toContainText("codex primary: weekly, 10080 min, 87% used");

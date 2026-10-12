@@ -6,7 +6,7 @@ describe("member runtime summary", () => {
   it("marks historical items visibly beside current ones and offers details", () => {
     const at = "2026-10-11T23:00:00Z";
     const markup = renderToStaticMarkup(<MemberRuntimeSummary formatTime={(value) => value} runtime={{
-      harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null,
+      harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null,
       model: {id: "gpt-x", effort: null, observed_at: at, source: "codex.rollout.turn_context", historical: false},
       limits: [{bucket_id: "codex", bucket_label: null, slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 87,
         resets_at: null, observed_at: at, source: "codex.rollout.token_count", historical: true}],

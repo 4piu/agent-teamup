@@ -60,6 +60,9 @@ export interface MemberRuntime {
   session_cost: (RuntimeItem & {usd: number}) | null;
   cwd: (RuntimeItem & {path: string}) | null;
   branch: (RuntimeItem & {name: string}) | null;
+  subagents: (RuntimeItem & {running: number}) | null;
+  compaction: (RuntimeItem & {in_progress: boolean | null; last_finished_at: string | null}) | null;
+  title: (RuntimeItem & {text: string | null; kind: "custom" | "generated" | null}) | null;
 }
 
 /** A member's one dismissal and the cleanup it owes. Dismissal is final. */
