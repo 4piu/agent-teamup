@@ -29,13 +29,14 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		return nil
 	}
 	var hook struct {
-		SessionID     string `json:"session_id"`
-		HookEventName string `json:"hook_event_name"`
-		Source        string `json:"source"`
-		AgentID       string `json:"agent_id"`
-		Error         string `json:"error"`
-		CWD           string `json:"cwd"`
-		Model         any    `json:"model"`
+		SessionID      string `json:"session_id"`
+		HookEventName  string `json:"hook_event_name"`
+		Source         string `json:"source"`
+		AgentID        string `json:"agent_id"`
+		Error          string `json:"error"`
+		CWD            string `json:"cwd"`
+		Model          any    `json:"model"`
+		TranscriptPath string `json:"transcript_path"`
 	}
 	if json.Unmarshal(data, &hook) != nil {
 		return nil
@@ -55,6 +56,14 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 			patch := connectorchat.RuntimePatch{Model: &connectorchat.RuntimeModel{ID: model, ObservedAt: observed, Source: sessionStartSource}}
 			if err := recordHookRuntime(hook.CWD, hook.SessionID, patch); err != nil {
 				fmt.Fprintf(diagnostics, "teamup: Claude runtime record not written: %v\n", err)
+			}
+		}
+		// A turn's end, or a resumed session, has its last runtime items in
+		// the transcript, which every session writes even when Claude never
+		// runs the status line.
+		if hook.HookEventName == "Stop" || hook.HookEventName == "SessionStart" {
+			if err := recordTranscriptRuntime(hook.CWD, hook.SessionID, hook.TranscriptPath); err != nil {
+				fmt.Fprintf(diagnostics, "teamup: Claude transcript runtime not recorded: %v\n", err)
 			}
 		}
 	}

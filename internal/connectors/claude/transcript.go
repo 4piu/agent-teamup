@@ -1,0 +1,177 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+)
+
+// Decision: read runtime items from the session transcript in the Stop and
+// SessionStart command hooks. Serves: sessions where Claude never runs the
+// status line (the VS Code extension, SDK), whose hooks still run. Evidence:
+// every hook input carries the documented transcript_path; each main
+// assistant record carries model, effort, version, cwd, branch and usage
+// (undocumented format, observed on 2.1.296). Alternatives: a connector
+// follower polling the file (needs the path the hook has, re-reads a large
+// file); accepting activity only. Cost: one backward read per turn, and a
+// format change shows as stale items, never invented ones.
+
+const (
+	transcriptSource    = "claude.transcript"
+	transcriptChunkSize = 64 << 10
+)
+
+// transcriptAssistant is the part of a transcript assistant record Teamup reads.
+type transcriptAssistant struct {
+	Type        string    `json:"type"`
+	SessionID   string    `json:"sessionId"`
+	IsSidechain *bool     `json:"isSidechain"`
+	Timestamp   time.Time `json:"timestamp"`
+	Version     string    `json:"version"`
+	Cwd         string    `json:"cwd"`
+	GitBranch   string    `json:"gitBranch"`
+	Effort      *string   `json:"effort"`
+	Message     struct {
+		Model string `json:"model"`
+		Usage *struct {
+			Input         *int64 `json:"input_tokens"`
+			CacheCreation *int64 `json:"cache_creation_input_tokens"`
+			CacheRead     *int64 `json:"cache_read_input_tokens"`
+		} `json:"usage"`
+	} `json:"message"`
+}
+
+// lastTranscriptAssistant reads the transcript backward to the newest
+// complete main-conversation assistant record of the session, as visible
+// when the read starts: the size is fixed then, so a concurrent append does
+// not move the scan, and a partial last line or chunk fragment is never
+// parsed as a record. Stop is a convenient boundary, not a guarantee that
+// the turn's last record is already written; an older record keeps its own
+// time. Memory holds the chunk and one line. found is false when there is
+// no such record.
+func lastTranscriptAssistant(path, sessionID string) (record transcriptAssistant, found bool, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return record, false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return record, false, err
+	}
+	end := info.Size()
+	// pending holds the bytes after the last newline seen so far: the start
+	// of a line whose beginning is in an earlier chunk.
+	var pending []byte
+	complete := false // the file's last line counts only when it ends with a newline
+	for end > 0 {
+		start := end - transcriptChunkSize
+		if start < 0 {
+			start = 0
+		}
+		chunk := make([]byte, end-start)
+		if _, err := file.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
+			return record, false, err
+		}
+		data := append(chunk, pending...)
+		if end == info.Size() {
+			complete = len(data) > 0 && data[len(data)-1] == '\n'
+			data = bytes.TrimSuffix(data, []byte{'\n'})
+			if !complete {
+				// A partial last line is still being written.
+				if index := bytes.LastIndexByte(data, '\n'); index >= 0 {
+					data = data[:index]
+				} else {
+					data = nil
+				}
+			}
+		}
+		for {
+			index := bytes.LastIndexByte(data, '\n')
+			if index < 0 && start > 0 {
+				break // the line continues in an earlier chunk
+			}
+			line := data[index+1:]
+			if candidate, ok := parseTranscriptAssistant(line, sessionID); ok {
+				return candidate, true, nil
+			}
+			if index < 0 {
+				data = nil
+				break
+			}
+			data = data[:index]
+		}
+		pending = data
+		end = start
+	}
+	return record, false, nil
+}
+
+// parseTranscriptAssistant accepts a main-conversation assistant record of
+// the session: its sessionId must match and isSidechain must be present and
+// false, so a subagent's or another session's record is never attributed.
+func parseTranscriptAssistant(line []byte, sessionID string) (transcriptAssistant, bool) {
+	if !bytes.Contains(line, []byte(`"assistant"`)) {
+		return transcriptAssistant{}, false
+	}
+	var record transcriptAssistant
+	if json.Unmarshal(line, &record) != nil || record.Type != "assistant" || record.SessionID != sessionID ||
+		record.IsSidechain == nil || *record.IsSidechain || record.Timestamp.IsZero() || record.Message.Model == "" {
+		return transcriptAssistant{}, false
+	}
+	return record, true
+}
+
+// transcriptRuntime maps a transcript assistant record to runtime items
+// dated at the record's time. The context window is not in the transcript
+// and is not inferred; a context item is whole, so a newer transcript item
+// replaces an older status-line one, window included. Usage without all
+// three input counters is unknown, so no context item is made.
+func transcriptRuntime(record transcriptAssistant) (connectorchat.RuntimePatch, error) {
+	at := record.Timestamp.UTC()
+	var patch connectorchat.RuntimePatch
+	if record.Version != "" {
+		version := record.Version
+		patch.Harness = &connectorchat.RuntimeHarness{ID: "claude", Version: &version, ObservedAt: at, Source: transcriptSource}
+	}
+	patch.Model = &connectorchat.RuntimeModel{ID: record.Message.Model, Effort: record.Effort, ObservedAt: at, Source: transcriptSource}
+	if usage := record.Message.Usage; usage != nil && usage.Input != nil && usage.CacheCreation != nil && usage.CacheRead != nil {
+		patch.Context = &connectorchat.RuntimeContext{UsedTokens: *usage.Input + *usage.CacheCreation + *usage.CacheRead, ObservedAt: at, Source: transcriptSource}
+	}
+	if record.Cwd != "" {
+		patch.Cwd = &connectorchat.RuntimeCwd{Path: record.Cwd, ObservedAt: at, Source: transcriptSource}
+	}
+	if record.GitBranch != "" {
+		patch.Branch = &connectorchat.RuntimeBranch{Name: record.GitBranch, ObservedAt: at, Source: transcriptSource}
+	}
+	return keepValidItems(patch)
+}
+
+// recordTranscriptRuntime merges the transcript's last runtime items into
+// the session's runtime record. No transcript or no assistant record yet
+// records nothing.
+func recordTranscriptRuntime(directory, sessionID, transcriptPath string) error {
+	if transcriptPath == "" {
+		return nil
+	}
+	record, found, err := lastTranscriptAssistant(transcriptPath, sessionID)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !found {
+		return nil
+	}
+	patch, problems := transcriptRuntime(record)
+	if err := recordHookRuntime(directory, sessionID, patch); err != nil {
+		return errors.Join(problems, err)
+	}
+	return problems
+}

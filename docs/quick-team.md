@@ -117,7 +117,10 @@ and weekly limits with the room, then runs your own status line unchanged
 restores). A new project status line starts with your user-scope `padding`
 and `refreshInterval`; change them later in `.claude/settings.json`. A
 `statusLine` in `.claude/settings.local.json` overrides it, and the
-installer warns about that. Review them
+installer warns about that. Claude runs the status line only in a terminal;
+in the VS Code extension and other IDE sessions the Stop hook reads the
+model, context tokens, branch and directory from the session transcript
+instead, without the context window size or the 5-hour and weekly limits. Review them
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
