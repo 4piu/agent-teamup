@@ -3,7 +3,7 @@
 Teamup supports existing chats (BYOC) and optional managed workers on
 **Linux x86-64**, with the limits below. Tested versions are examples, not an
 allowlist: Teamup reports compatibility problems when it encounters them.
-Last reviewed: **2026-10-05**. See [verification evidence](#verification-evidence)
+Last reviewed: **2026-10-12**. See [verification evidence](#verification-evidence)
 for versions and the distinction between native and model-free tests.
 
 ## Legend
@@ -12,17 +12,50 @@ for versions and the distinction between native and model-free tests.
 - ◐ **Conditional** — limited by profile, platform or verification; read the qualification.
 - 🧪 **Candidate** — integration work exists, but not a supported normal-use path.
 - ⬜ **Not offered** — no support claim.
+- ❔ **Unknown** — no recorded evidence either way.
+- — **Not applicable** to this mode.
 
 Symbols include text rather than relying on color alone.
 
 ## Available harnesses
 
-| Harness | Existing chat (BYOC) | Native delivery evidence | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
-|---|---|---|---|---|---|---|---|
-| **Codex CLI** | ✅ Room tools and stable root identity | ✅ Current queue/start/steer and grouped backlog | ✅ Live verified | ✅ Managed Pause/Stop/Resume, including busy Stop through Web UI | ✅ Same conversation and member | ✅ Explicit reacquire and automatic manager-loss recovery verified | ✅ Model and effort |
-| **Claude Code** | ✅ Room tools and root-session identity | ◐ Older native session/terminal evidence; current routing model-free tested | ✅ Older live evidence; current managed follow-up not yet verified | ◐ Pause implemented; current live follow-up pending. Stop task not offered | ⬜ Not offered | ✅ Older live exact reacquire; current follow-up pending | ⬜ No live changes |
-| **GitHub Copilot CLI** | ✅ Project-extension explicit join and room tools (model-free tested) | ◐ Prior live normal delivery/receipt; new join and instance-lifecycle composition model-free tested | ✅ Live verified | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member; exit and handback verified | ⬜ No live changes advertised by ACP |
-| **OpenCode** | ✅ Persistent project-plugin room tools after an explicit join | ✅ Older queue/steer/interrupt evidence; current routing model-free tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+Each harness has two modes: **BYOC**, an existing chat you start and control,
+and **managed**, a worker the session-manager plugin starts and owns.
+
+| Feature | Codex BYOC | Codex managed | Claude BYOC | Claude managed | Copilot BYOC | Copilot managed | OpenCode BYOC | OpenCode managed |
+|---|---|---|---|---|---|---|---|---|
+| Join / attach to the room | ✅ | ✅ | ✅ | ✅ Live verified 2026-10-12 | ◐ Model-free tested | ✅ | ✅ | ◐ First launch needs a live test |
+| Woken by new mail | ◐ Queued; does not wake an idle turn | ✅ | ✅ | ✅ Live verified 2026-10-12 | ◐ Model-free tested | ◐ Model-free tested | ◐ Model-free tested | ◐ Model-free tested |
+| Priority steer into a running turn | ⬜ | ✅ | ❔ | ⬜ Queued only | ◐ May fall back to the queue | ⬜ | ✅ Older live evidence | ❔ |
+| Stop task | — | ✅ | — | ⬜ | — | ⬜ | — | ⬜ |
+| Busy / idle status | ✅ | ✅ | ✅ | ⬜ Not published | ✅ | ✅ | ✅ | ✅ |
+| Session title | ⬜ | ⬜ Deferred | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| Subagents / compaction | ◐ Compaction only | ⬜ Deferred | ✅ Compaction not yet seen live | ❔ | ❔ | ❔ | ❔ | ❔ |
+| Model / effort | ✅ Observed | ✅ Changeable | ✅ Observed | ⬜ No live changes | ❔ | ⬜ Account offers `auto` only | ◐ Approximate | ✅ Changeable while idle |
+| Spawn / release | — | ✅ | — | ✅ Live verified 2026-10-12 | — | ✅ | — | ◐ First launch needs a live test |
+| Adopt an existing chat | — | ✅ Same conversation and member | — | ⬜ | — | ✅ | — | ✅ |
+| Exact reacquire | — | ✅ Including manager-loss recovery | — | ✅ Live verified 2026-10-12 | — | ✅ | — | ✅ |
+| Pause / resume | — | ✅ | — | ◐ Implemented; live follow-up pending | — | ⬜ | — | ⬜ |
+| Resume after a restart | ✅ | ✅ | ✅ | ◐ | ◐ Model-free tested | ✅ | ◐ Reattaches at the first prompt | ✅ |
+| Asks you by Teamup message | — | ◐ Instructed | — | ✅ Live verified 2026-10-12 | — | ◐ Instructed | — | ◐ Instructed; native question off for new sessions |
+| Web UI roster and controls | ✅ | ✅ | ◐ Not live verified | ◐ Not live verified | ◐ Not live verified | ◐ Not live verified | ◐ Not live verified | ◐ Not live verified |
+
+### Managed workers: permissions and questions
+
+Managed workers run in their harness's own full-access mode: Codex
+`approval_policy: never`, Claude `bypassPermissions`, Copilot `--allow-all`
+and OpenCode allow-all session rules. **Teamup never grants a tool
+permission itself:** a permission request that still arrives is refused, not
+approved. A live Copilot check with shell, edit, read and fetch raised no
+permission request.
+
+Questions are for you. A managed worker is told to send you a Teamup message
+when it needs a decision, and to end its turn; you answer with an ordinary
+reply. Built-in ask-the-user tools are switched off where the harness allows:
+Claude launches without `AskUserQuestion`, and new OpenCode sessions deny its
+question tool. An OpenCode session adopted from an existing chat keeps its own
+permissions. The instruction is advice to the model: a worker can still put a
+question in its own reply text, where the room does not see it.
 
 ### Existing chats and activity
 
@@ -142,9 +175,10 @@ verification is distinct from real-work dogfooding.
 | Harness / version | Native evidence and remaining limits |
 | --- | --- |
 | **Codex CLI `0.153.4`, `0.154.0`, `0.155.0-alpha.16.3`, `0.160.0`** | Older BYOC/managed checks include explicit reacquire after manager crash on `0.155.0-alpha.16.3`. Current `0.160.0`, `gpt-5.6-luna`/low checks cover spawn, priority steering, Pause/Stop/Resume, Configure, BYOC queue acceptance and same-member exact enrollment/reconnect. Real-core Web UI checks cover a send to the pinned conversation and busy Pause→queued send→Stop→release while retaining identity. Automatic recovery after killing the manager reacquired the same conversation/member; three paused messages became one native input with original texts, IDs and timestamps. Owned sessions/processes were cleaned. **Core-crash recovery and large backlog capacity remain unverified.** |
-| **Claude Code `2.1.281` managed; `2.1.277` / `2.1.278` / `2.1.280` / `2.1.288` existing chats** | Historical native session/terminal input and managed spawn/release/exact reacquire; current routing is model-free tested. An authenticated Haiku/low check on 2026-10-03 failed with 403 before inference; managed work was not attempted. Disposable Haiku probes succeeded on 2026-10-05 and confirmed the continued-Stop false-idle defect, not the later tool-start fix or current managed acceptance. A disposable `2.1.288` Haiku/low BYOC check on 2026-10-05 verified, from room records, an attached member's send, exact resume of the same native session and room member, and a resumed reply linked to its request through `send`'s `reply_to_message_id`. Current managed follow-up remains pending. |
+| **Claude Code `2.1.288` managed and existing chats; older `2.1.277`–`2.1.281`** | Managed spawn had been failing at onboarding since the bounded-text tool results of 2026-10-10; fixed 2026-10-12. Disposable `2.1.288` Haiku/low checks on 2026-10-12 then verified managed spawn, a mailbox wake, the worker's room reply, release and exact reacquire of the same conversation and member, and a worker asking the human through a Teamup message and finishing the task with the reply. Two earlier runs after the fix failed intermittently and are being re-run. A disposable `2.1.288` BYOC check on 2026-10-05 verified an attached member's send, exact resume of the same session and member, and a linked reply. |
+| **Copilot CLI `1.0.95`** | On 2026-10-12, one `--acp --allow-all` turn ran shell, edit, read and fetch tools with no permission request; the account offers only the `auto` model. |
 | **Copilot CLI `1.0.86`** | Current real-core normal delivery, exact successful receipt, separately attributed human-directed reply, spawn/release/exact reacquire and process-group absence/ownership handback. Requested `gpt-5-mini`/low; ACP did not independently report effective settings. Separate task tests retained busy/result correlation after caller departure. Internal Cancel and a supplied 30-second deadline each stopped the exact owned shell child and allowed a normal successor on the same conversation; both responses were `end_turn`, **not `cancelled` acknowledgement**. No live proof of unconfirmed-cancellation cleanup, partial writes or public ACP Pause/Stop. |
-| **OpenCode `2.0.10`** | Historical native queue/steer/interrupt receipts; current routing model-free tested. Automatic managed first launch still needs live verification. |
+| **OpenCode `2.0.10`, `2.0.22`** | Historical native queue/steer/interrupt receipts; current routing model-free tested. Automatic managed first launch still needs live verification. On `2.0.22` (free model, 2026-10-12), a session with the question permission denied offered no question tool and completed its turn normally. |
 
 Local transport/process and race tests separately cover long Codex
 notification streams, failed-Pause cleanup/recovery, automatic recovery races,
