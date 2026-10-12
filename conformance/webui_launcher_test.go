@@ -205,10 +205,13 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 
 	// The launcher never stops on its own: closing the last tab leaves it
-	// running until the user presses Ctrl-C.
-	time.Sleep(300 * time.Millisecond)
-	if err := syscall.Kill(command.Process.Pid, 0); err != nil {
+	// running until the user presses Ctrl-C. Waiting past the removed
+	// 10-second final-tab grace makes this fail if that self-exit returns.
+	select {
+	case err := <-commandDone:
+		waited = true
 		t.Fatalf("Web UI stopped on its own after the last tab closed: %v\n%s", err, commandOutput.String())
+	case <-time.After(12 * time.Second):
 	}
 	if err := command.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)

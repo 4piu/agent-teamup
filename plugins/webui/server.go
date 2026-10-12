@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -77,6 +78,7 @@ type launcher struct {
 	listen   string // the bound address as the listener reports it
 	port     string
 	anyHost  bool
+	loopback bool
 	aliases  map[string]bool
 
 	mu                sync.Mutex
@@ -137,14 +139,15 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 	launcher.listener = listener
 	launcher.listen = listener.Addr().String()
 	launcher.port = strconv.Itoa(tcpAddress.Port)
-	launcher.aliases = map[string]bool{launcher.listen: true}
+	launcher.aliases = map[string]bool{normalAuthority(launcher.listen): true}
 	launcher.host = launcher.listen
+	launcher.loopback = tcpAddress.IP.IsLoopback()
 	if tcpAddress.IP.IsUnspecified() {
 		launcher.anyHost = true
 		launcher.host = net.JoinHostPort("127.0.0.1", launcher.port)
 	} else if requested, _, splitErr := net.SplitHostPort(launcher.options.Listen); splitErr == nil && requested != "" {
 		// The name the user asked for (for example localhost) is also its host.
-		launcher.aliases[net.JoinHostPort(requested, launcher.port)] = true
+		launcher.aliases[normalAuthority(net.JoinHostPort(requested, launcher.port))] = true
 	}
 	launcher.browserCookieName = browserCookieNamePrefix + fmt.Sprint(tcpAddress.Port)
 	launcher.server = &http.Server{
@@ -194,19 +197,47 @@ func (launcher *launcher) bind() (net.Listener, error) {
 }
 
 // acceptsHost reports whether a request's Host names this listener. The
-// browser's Origin must then be the same host (see expectedOrigin).
+// browser's Origin must then be the same host (see sameOrigin).
 func (launcher *launcher) acceptsHost(host string) bool {
+	normal := normalAuthority(host)
 	if launcher.anyHost {
-		_, port, err := net.SplitHostPort(host)
+		_, port, err := net.SplitHostPort(normal)
 		return err == nil && port == launcher.port
 	}
-	return launcher.aliases[host]
+	return launcher.aliases[normal]
 }
 
-// expectedOrigin is the same-origin value a browser sends for this request's Host,
-// which ServeHTTP has already accepted.
-func expectedOrigin(request *http.Request) string {
-	return "http://" + request.Host
+// normalAuthority puts an HTTP authority in the form browsers send: host
+// names are case-insensitive and the default port 80 may be omitted, so it
+// lowercases the host and makes the port explicit. Malformed input is
+// returned unchanged and then matches nothing.
+func normalAuthority(authority string) string {
+	host, port, err := net.SplitHostPort(authority)
+	if err != nil {
+		if strings.Contains(authority, ":") && !strings.HasPrefix(authority, "[") {
+			return authority
+		}
+		host, port = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]"), "80"
+	}
+	if host == "" {
+		return authority
+	}
+	return net.JoinHostPort(strings.ToLower(host), port)
+}
+
+// sameOrigin reports whether the request's Origin is this request's own Host
+// over http, compared as browsers serialize it. allowAbsent accepts a request
+// without an Origin header.
+func sameOrigin(request *http.Request, allowAbsent bool) bool {
+	value := request.Header.Get("Origin")
+	if value == "" {
+		return allowAbsent
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" {
+		return false
+	}
+	return normalAuthority(parsed.Host) == normalAuthority(request.Host)
 }
 
 func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -262,7 +293,7 @@ func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentTy
 }
 
 func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *http.Request) {
-	if request.Header.Get("Origin") != expectedOrigin(request) || !isJSON(request.Header.Get("Content-Type")) {
+	if !sameOrigin(request, false) || !isJSON(request.Header.Get("Content-Type")) {
 		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
 		return
 	}
@@ -320,7 +351,7 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
 		return
 	}
-	if origin := request.Header.Get("Origin"); origin != "" && origin != expectedOrigin(request) {
+	if !sameOrigin(request, true) {
 		http.Error(writer, "invalid browser presence origin", http.StatusForbidden)
 		return
 	}
@@ -384,12 +415,12 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
-		if request.Header.Get("Origin") != expectedOrigin(request) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
+		if !sameOrigin(request, false) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
 			http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
 			return
 		}
 	}
-	if isSSE && request.Header.Get("Origin") != "" && request.Header.Get("Origin") != expectedOrigin(request) {
+	if isSSE && !sameOrigin(request, true) {
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}

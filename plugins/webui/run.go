@@ -68,8 +68,11 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 func writeStartup(output io.Writer, instance *launcher, launchURL string) {
 	_, _ = fmt.Fprintf(output, "Teamup Web UI is listening on %s.\nSign-in link (one use): %s\n", instance.listen, launchURL)
 	switch {
-	case instance.anyHost:
-		_, _ = fmt.Fprintf(output, "It accepts any host name on port %s: from another machine, use this machine's address in the link.\n", instance.port)
+	case !instance.loopback:
+		_, _ = fmt.Fprintf(output, "Warning: %s is not a loopback address. Anyone who can reach port %s can open this Web UI over plain HTTP; the sign-in link is its only protection.\n", instance.listen, instance.port)
+		if instance.anyHost {
+			_, _ = fmt.Fprintln(output, "It accepts any host name: from another machine, use this machine's address in the link.")
+		}
 	case instance.options.Listen == "":
 		_, _ = fmt.Fprintf(output, "On a remote machine (SSH, VS Code Remote), forward port %s and open the link as 127.0.0.1:%s; other host names are refused. Use --listen HOST:PORT to choose the address.\n", instance.port, instance.port)
 	}

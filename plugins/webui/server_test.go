@@ -1194,3 +1194,67 @@ func TestListenRejectsMalformedAddress(t *testing.T) {
 		t.Fatalf("malformed listen error = %v", err)
 	}
 }
+
+// Browsers omit the default port 80 and lowercase host names; the host and
+// origin checks compare authorities the same way.
+func TestHostAndOriginNormalization(t *testing.T) {
+	specific := &launcher{port: "80", aliases: map[string]bool{
+		normalAuthority("127.0.0.1:80"): true, normalAuthority("Box.LAN:80"): true,
+	}}
+	for host, want := range map[string]bool{
+		"127.0.0.1": true, "127.0.0.1:80": true, "box.lan": true, "BOX.lan:80": true,
+		"127.0.0.1:81": false, "other.lan": false, "": false,
+	} {
+		if got := specific.acceptsHost(host); got != want {
+			t.Errorf("specific acceptsHost(%q) = %t", host, got)
+		}
+	}
+	wildcard := &launcher{port: "80", anyHost: true}
+	for host, want := range map[string]bool{"my-box": true, "My-Box:80": true, "[::1]": true, "my-box:81": false} {
+		if got := wildcard.acceptsHost(host); got != want {
+			t.Errorf("wildcard acceptsHost(%q) = %t", host, got)
+		}
+	}
+	for _, test := range []struct {
+		host, origin string
+		absentOK     bool
+		want         bool
+	}{
+		{"127.0.0.1", "http://127.0.0.1", false, true},
+		{"127.0.0.1", "http://127.0.0.1:80", false, true},
+		{"Box.LAN:7326", "http://box.lan:7326", false, true},
+		{"127.0.0.1:7326", "http://127.0.0.1:7327", false, false},
+		{"127.0.0.1:7326", "http://evil.example:7326", false, false},
+		{"127.0.0.1:7326", "https://127.0.0.1:7326", false, false},
+		{"127.0.0.1:7326", "", false, false},
+		{"127.0.0.1:7326", "", true, true},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+		request.Host = test.host
+		if test.origin != "" {
+			request.Header.Set("Origin", test.origin)
+		}
+		if got := sameOrigin(request, test.absentOK); got != test.want {
+			t.Errorf("sameOrigin(host %q, origin %q, absentOK %t) = %t", test.host, test.origin, test.absentOK, got)
+		}
+	}
+}
+
+func TestStartupWarnsOnlyForNonLoopbackListen(t *testing.T) {
+	fixture := newCoreFixture(t)
+	for listen, warn := range map[string]bool{"": false, "127.0.0.1:0": false, "0.0.0.0:0": true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var output safeBuffer
+		err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
+			Listen: listen, ShutdownTimeout: time.Second, Output: &output,
+			OpenBrowser: func(context.Context, string) error { cancel(); return nil },
+		})
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(output.String(), "Warning:"); got != warn {
+			t.Errorf("listen %q warning = %t: %q", listen, got, output.String())
+		}
+	}
+}
