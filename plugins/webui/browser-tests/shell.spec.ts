@@ -1,0 +1,117 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// Phase 1 of the Web UI polish plan: a fixed-height shell whose regions scroll
+// on their own, on the seeded demo room (80 messages, two long ones).
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator("#message-scroller li").first()).toBeVisible();
+}
+
+const scroller = (page: Page) => page.locator("#message-scroller");
+const scrollMetrics = (page: Page) => scroller(page).evaluate((element) =>
+  ({top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight}));
+const atBottom = async (page: Page) => { const m = await scrollMetrics(page); return m.height - m.top - m.client <= 48; };
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+for (const size of [{width: 1440, height: 900}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
+  test(`the document never scrolls at ${size.width}×${size.height}`, async ({page}) => {
+    await page.setViewportSize(size);
+    await loadDemo(page);
+    const document = await page.evaluate(() => ({height: document.documentElement.scrollHeight, width: document.documentElement.scrollWidth,
+      innerHeight: window.innerHeight, innerWidth: window.innerWidth}));
+    expect(document.height).toBeLessThanOrEqual(document.innerHeight);
+    expect(document.width).toBeLessThanOrEqual(document.innerWidth);
+    await expect(page.locator("form.composer")).toBeInViewport();
+    await expect(scroller(page)).toBeInViewport();
+  });
+}
+
+test("the conversation opens at the latest message", async ({page}) => {
+  await loadDemo(page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await expect(page.locator("#message-scroller li").last()).toBeInViewport();
+});
+
+test("loading older messages keeps the reader's place", async ({page}) => {
+  await loadDemo(page);
+  await scroller(page).evaluate((element) => { element.scrollTop = 0; });
+  await scroller(page).dispatchEvent("scroll");
+  const firstBefore = page.locator("#message-scroller li").first();
+  const id = await firstBefore.getAttribute("data-message-id");
+  const topBefore = (await firstBefore.boundingBox())!.y;
+  await page.getByRole("button", {name: "Load older messages"}).click();
+  await expect(page.getByText("80 loaded")).toBeVisible();
+  const same = page.locator(`#message-scroller li[data-message-id="${id}"]`);
+  await expect.poll(async () => Math.abs((await same.boundingBox())!.y - topBefore)).toBeLessThan(8);
+});
+
+test("a new message while scrolled up neither moves the reader nor takes focus", async ({page, request}) => {
+  await loadDemo(page);
+  await scroller(page).evaluate((element) => { element.scrollTop = element.scrollHeight / 3; });
+  await scroller(page).dispatchEvent("scroll");
+  // The reader's place is a visible message staying where it was on screen.
+  const anchor = page.locator("#message-scroller li").filter({has: page.locator(":scope")}).nth(25);
+  await anchor.scrollIntoViewIfNeeded();
+  await scroller(page).dispatchEvent("scroll");
+  const anchorID = await anchor.getAttribute("data-message-id");
+  const anchorTop = (await anchor.boundingBox())!.y;
+  await page.getByRole("button", {name: "Room admin"}).focus();
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_new", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "A late arrival"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:30:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+  const jump = page.getByRole("button", {name: "1 new message ↓"});
+  await expect(jump).toBeVisible();
+  await expect(page.locator(".visually-hidden[role=status]")).toHaveText("1 new message in # global");
+  const kept = page.locator(`#message-scroller li[data-message-id="${anchorID}"]`);
+  expect(Math.abs((await kept.boundingBox())!.y - anchorTop)).toBeLessThan(2);
+  await expect(page.getByRole("button", {name: "Room admin"})).toBeFocused();
+  await jump.click();
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await expect(jump).toBeHidden();
+});
+
+test("a new message while at the bottom stays in view", async ({page, request}) => {
+  await loadDemo(page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_new2", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives at the bottom"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:31:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+  await expect(page.getByText("Arrives at the bottom")).toBeInViewport();
+  await expect(page.getByRole("button", {name: /new message/})).toHaveCount(0);
+});
+
+test("skip links reach the messages and the composer", async ({page}) => {
+  await loadDemo(page);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", {name: "Skip to messages"})).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", {name: "Skip to composer"})).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#composer-text")).toBeFocused();
+});
+
+test("choosing a channel in the phone drawer moves focus to that conversation", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "drawer exists only at phone width");
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Channels"}).click();
+  await page.getByRole("button", {name: /# ops/}).click();
+  await expect(page.getByRole("heading", {name: "# ops", exact: true})).toBeFocused();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the demo room has no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

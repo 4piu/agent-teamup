@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
+import {useConversationScroll} from "./conversation-scroll";
 import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, runtimeTitle} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
@@ -64,6 +65,8 @@ export function App({controller}: AppProps) {
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const instruction = snapshot?.instructions.find((value) => value.channel_id === selected?.id);
+  const scroll = useConversationScroll(room.messages, selected?.id, selected?.name ?? "");
+  const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const closeDrawers = () => {
 	if (channelsOpen) restoreFocus(channelsButtonRef);
 	if (rosterOpen) restoreFocus(rosterButtonRef);
@@ -105,6 +108,10 @@ export function App({controller}: AppProps) {
   };
 
   return <div className="app-shell">
+    <nav className="skip-links" aria-label="Skip links">
+      <a href="#message-scroller">Skip to messages</a>
+      <a href="#composer-text">Skip to composer</a>
+    </nav>
     <header className="topbar">
       <div>
         <p className="eyebrow">Teamup room</p>
@@ -131,7 +138,11 @@ export function App({controller}: AppProps) {
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
-            onClick={() => { draftVersion.current++; void controller.selectChannel(channel.id); setChannelsOpen(false); }}>
+            onClick={() => {
+              draftVersion.current++; void controller.selectChannel(channel.id);
+              // From the phone drawer, focus moves to the conversation it opened.
+              if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
+            }}>
             <span>{channel.global ? "# global" : `# ${channel.name}`}
               {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <span className="unread-badge" aria-label={`${room.inbox?.byChannel[channel.id]} unread`}>{room.inbox?.byChannel[channel.id]}</span>}</span>
             {channel.description && <small>{channel.description}</small>}
@@ -140,7 +151,8 @@ export function App({controller}: AppProps) {
       </ul>}
     </nav>
 
-    <main className="conversation" id="main-content">
+    <main className="conversation" id="main-content" aria-labelledby="messages-heading">
+      <div className="conversation-top" role="region" aria-label="Channel information" tabIndex={0}>
       {disconnectedNotice(room) && <div className="notice warning" role="status">{disconnectedNotice(room)}</div>}
       {room.error && <div className="notice error" role="alert"><strong>Connection issue</strong><span>{room.error}</span></div>}
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
@@ -155,18 +167,21 @@ export function App({controller}: AppProps) {
         <p>{instruction.text}</p>
         <small>Updated {formatTime(instruction.updated_at)} by {instruction.author_member_id ? memberName(memberByID, instruction.author_member_id) : instruction.author_role}</small>
       </section>}
+      </div>
+      <div className="conversation-heading">
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
+        <span>{room.messages.length} loaded</span>
+      </div>
 
-      <section aria-labelledby="messages-heading" className="messages-region">
-        <div className="conversation-heading">
-          <div><p className="eyebrow">Conversation</p><h2 id="messages-heading">{selected ? `# ${selected.name}` : "Messages"}</h2></div>
-          <span>{room.messages.length} loaded</span>
-        </div>
+      <div className="message-pane">
+      <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
+        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={scroll.onScroll} tabIndex={0}>
         {room.hasMore && <button className="load-older" type="button" disabled={room.loadingOlder} onClick={() => void controller.loadOlder()}>
           {room.loadingOlder ? "Loading…" : "Load older messages"}
         </button>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
-          : <ol className="message-list">{room.messages.map((message) => <li key={message.id}>
+          : <ol className="message-list">{room.messages.map((message) => <li key={message.id} data-message-id={message.id}>
               <article className="message-card" aria-label={`Message from ${memberName(memberByID, message.sender_member_id)}`}>
                 <header>
                   <strong>{memberName(memberByID, message.sender_member_id)}</strong>
@@ -184,9 +199,13 @@ export function App({controller}: AppProps) {
               </article>
             </li>)}</ol>}
       </section>
+      {scroll.unseen > 0 && <button type="button" className="new-messages" onClick={scroll.jumpToLatest}>
+        {scroll.unseen} new {scroll.unseen === 1 ? "message" : "messages"} ↓</button>}
+      </div>
+      <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
       {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}>
-        <div className="composer-heading"><div><p className="eyebrow">New message</p><h2 id="composer-heading">Compose in # {selected.name}</h2></div>
+        <div className="composer-heading"><h2 id="composer-heading">Compose in # {selected.name}</h2>
           {replyTo && <button type="button" disabled={composeLocked} onClick={() => setReplyTo(undefined)}>Cancel reply</button>}
         </div>
         {replyTo && <p className="reply">Replying to {replyTo}</p>}
@@ -213,7 +232,7 @@ export function App({controller}: AppProps) {
           const member = liveByMember.get(id) ?? memberByID.get(id);
           return member ? <li key={id}>{member.display_name}: {memberCondition(member)}</li> : null;
         })}</ul>}
-        <label>Plain-text message<textarea ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }} required maxLength={65536} /></label>
+        <label>Plain-text message<textarea id="composer-text" ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }} required maxLength={65536} /></label>
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {room.submission && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">

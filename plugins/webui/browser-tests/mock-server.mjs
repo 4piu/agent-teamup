@@ -2,6 +2,7 @@ import {createReadStream} from "node:fs";
 import {createServer} from "node:http";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
+import {demoRoom} from "./demo-room.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const prefix = "/test-launch";
@@ -90,7 +91,16 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false;
+    return json(response, {ok: true});
+  }
+  if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/append-message" && request.method === "POST") {
+    const message = await body(request);
+    history.push(message);
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    const event = {sequence: snapshot.through_sequence, event_type: "message.created", resource_type: "message", resource_id: message.id};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
@@ -109,7 +119,18 @@ createServer(async (request, response) => {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
-  if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: history.filter((message) => message.channel_id === url.searchParams.get("channel_id")), has_more: false});
+  if (request.method === "GET" && path === "/api/v1/messages") {
+    const inChannel = history.filter((message) => message.channel_id === url.searchParams.get("channel_id"));
+    // Only the demo room pages its history; the hand-built fixtures keep their
+    // historical whole-channel answer.
+    const limit = paginate ? Number(url.searchParams.get("limit") ?? 0) : 0;
+    const atOrBefore = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity);
+    if (!limit) return json(response, {messages: inChannel, has_more: false});
+    const eligible = inChannel.filter((message) => message.accepted_sequence <= atOrBefore);
+    const page = eligible.slice(-limit);
+    const hasMore = eligible.length > page.length;
+    return json(response, {messages: page, has_more: hasMore, next_at_or_before_sequence: hasMore ? page[0].accepted_sequence - 1 : null});
+  }
   if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
     const message = history.find((item) => item.id === path.slice("/api/v1/messages/".length));
     return message ? json(response, message) : json(response, {error: {code: "not_found"}}, 404);
@@ -160,3 +181,13 @@ createServer(async (request, response) => {
   }
   response.writeHead(404, securityHeaders); response.end();
 }).listen(4179, "127.0.0.1");
+
+let paginate = false;
+function seedDemo() {
+  paginate = true;
+  const room = demoRoom();
+  publishSnapshot(room.snapshot);
+  history = room.history;
+  inbox = room.inbox;
+}
+if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "demo") seedDemo();
