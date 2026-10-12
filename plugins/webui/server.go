@@ -94,7 +94,11 @@ type launcher struct {
 	stopping          bool
 	stopOnce          sync.Once
 	stop              chan struct{}
-	heartbeatCancel   context.CancelFunc
+	// stopped ends with stop; proxied core requests (notably the browser's
+	// event stream) are bound to it so shutdown does not wait them out.
+	stopped         context.Context
+	stopCancel      context.CancelFunc
+	heartbeatCancel context.CancelFunc
 }
 
 func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) {
@@ -115,10 +119,12 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 	if err != nil {
 		return nil, fmt.Errorf("create browser path namespace: %w", err)
 	}
+	stopped, stopCancel := context.WithCancel(context.Background())
 	return &launcher{
 		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake),
 		launchSecret: launchSecret, browserPath: "/" + browserNamespace, browserCookie: browserCookie, csrfToken: csrfToken,
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1),
+		stopped: stopped, stopCancel: stopCancel,
 	}, nil
 }
 
@@ -452,7 +458,11 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if request.ContentLength == 0 {
 		body = nil
 	}
-	response, err := launcher.core.authorizedRequest(request.Context(), request.Method, upstreamPath, body, headers, intent)
+	upstreamContext, cancelUpstream := context.WithCancel(request.Context())
+	defer cancelUpstream()
+	stopUpstream := context.AfterFunc(launcher.stopped, cancelUpstream)
+	defer stopUpstream()
+	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, body, headers, intent)
 	if err != nil {
 		var requestError *coreRequestError
 		outcome := "unknown"
@@ -566,6 +576,7 @@ func (launcher *launcher) stopLocked() {
 	launcher.stopOnce.Do(func() {
 		launcher.stopping = true
 		close(launcher.stop)
+		launcher.stopCancel()
 	})
 }
 

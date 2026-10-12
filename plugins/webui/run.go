@@ -59,7 +59,14 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 		}
 	}
 	cancelOpener()
-	return errors.Join(runErr, instance.shutdown())
+	_, _ = fmt.Fprintln(output, "Stopping the Web UI: closing browser connections and the room session...")
+	err = errors.Join(runErr, instance.shutdown())
+	if err != nil {
+		_, _ = fmt.Fprintf(output, "Web UI stopped with an error: %v\n", err)
+	} else {
+		_, _ = fmt.Fprintln(output, "Web UI stopped.")
+	}
+	return err
 }
 
 // writeStartup tells the user where the Web UI is and how to reach it. The

@@ -820,7 +820,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	})
 	const testOrigin = "http://127.0.0.1:12345"
-	instance := &launcher{core: core, browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
+	instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/snapshot", ""},
 		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
@@ -989,6 +989,9 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	if final := output.String(); !strings.Contains(final, "Stopping the Web UI") || !strings.HasSuffix(final, "Web UI stopped.\n") {
+		t.Fatalf("shutdown output = %q", final)
 	}
 }
 
@@ -1256,5 +1259,34 @@ func TestStartupWarnsOnlyForNonLoopbackListen(t *testing.T) {
 		if got := strings.Contains(output.String(), "Warning:"); got != warn {
 			t.Errorf("listen %q warning = %t: %q", listen, got, output.String())
 		}
+	}
+}
+
+// Stopping ends proxied event streams at once, so shutdown does not wait for
+// its drain timeout while a tab's event stream is open.
+func TestShutdownEndsProxiedEventStreams(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{ShutdownTimeout: 10 * time.Second})
+	cookie, _ := bootstrapBrowser(t, running)
+	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.AddCookie(cookie)
+	request.Header.Set("Origin", running.origin)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if line, err := bufio.NewReader(response.Body).ReadString('\n'); err != nil || line != "event: live.snapshot\n" {
+		t.Fatalf("first event line = %q, %v", line, err)
+	}
+	started := time.Now()
+	if err := running.instance.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("shutdown waited %v for an open event stream", elapsed)
 	}
 }
