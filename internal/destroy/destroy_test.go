@@ -727,6 +727,10 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	writeTestFile(t, lock, "")
 	writeTestFile(t, runtime, `{}`)
 	writeTestFile(t, runtimeTemporary, `{}`)
+	s3 := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.s3.json")
+	s3Temporary := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.s3.json.12345.tmp")
+	writeTestFile(t, s3, `{}`)
+	writeTestFile(t, s3Temporary, `{}`)
 	foreign := filepath.Join(directory, "notes.txt")
 	writeTestFile(t, foreign, "keep")
 	plan, err := Preview(context.Background(), root)
@@ -739,7 +743,7 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	if err := Execute(context.Background(), plan); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{record, lock, runtime, runtimeTemporary} {
+	for _, path := range []string{record, lock, runtime, runtimeTemporary, s3, s3Temporary} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("event record %s remains: %v", path, err)
 		}
