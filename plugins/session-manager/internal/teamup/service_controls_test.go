@@ -46,7 +46,8 @@ func TestServiceControlWire(t *testing.T) {
 			}
 			return response(http.StatusOK, `{"controls":[],"next_after":null}`)
 		case 3:
-			if request.Method != http.MethodPost || request.URL.Path != "/v1/service-controls/ctl_a:consume" || body != "" {
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/service-controls/ctl_a:consume" ||
+				body != `{"hold_id":"ctl:ctl_a","obligation_id":"ctl_a","obligation_revision":1}` {
 				t.Fatalf("consume: %s %s %q", request.Method, request.URL.Path, body)
 			}
 			return response(http.StatusOK, `{"control_id":"ctl_a","consumed_at":"2026-10-11T15:00:01Z","replayed":false}`)
@@ -75,7 +76,7 @@ func TestServiceControlWire(t *testing.T) {
 	if controls, next, err = client.ListServiceControls(ctx, next); err != nil || len(controls) != 0 || next != "" {
 		t.Fatalf("last page = %+v %q %v", controls, next, err)
 	}
-	if err := client.ConsumeServiceControl(ctx, "ctl_a"); err != nil {
+	if err := client.ConsumeServiceControl(ctx, "ctl_a", ObligationHandover{ID: "ctl_a", Revision: 1, HoldID: "ctl:ctl_a"}); err != nil {
 		t.Fatal(err)
 	}
 	retirement, err := client.RetireServiceBinding(ctx, "bnd_a")
@@ -114,5 +115,65 @@ func TestServiceControlWireRejectsInvalidReplies(t *testing.T) {
 	})
 	if _, err := client.RetireServiceBinding(ctx, "bnd_a"); err == nil {
 		t.Error("a retirement of a different binding was accepted")
+	}
+}
+
+// An abandon control names one exact command and its effect epochs; its
+// binding may be null. Malformed operation targets are refused.
+func TestServiceControlListsOperationAbandons(t *testing.T) {
+	ctx := context.Background()
+	client := controlTestClient(t, func(int, *http.Request, string) *http.Response {
+		return response(http.StatusOK, `{"controls":[{"control_id":"ctl_a","target_kind":"operation","kind":"abandon","options":{},"service_id":"svc_example",
+ "target_command_id":"cmd_a","effect_epoch_captured":1,"effect_epoch_after":2,"binding_id":null,"member_id":null,"member_epoch_captured":null}],"next_after":null}`)
+	})
+	controls, _, err := client.ListServiceControls(ctx, "")
+	if err != nil || len(controls) != 1 || controls[0].TargetCommandID != "cmd_a" || controls[0].BindingID != "" ||
+		controls[0].EffectEpochCaptured != 1 || controls[0].EffectEpochAfter != 2 {
+		t.Fatalf("abandon = %+v %v", controls, err)
+	}
+	for name, control := range map[string]string{
+		"no target":       `{"control_id":"ctl_a","target_kind":"operation","kind":"abandon","options":{},"effect_epoch_captured":1,"effect_epoch_after":2}`,
+		"epoch not moved": `{"control_id":"ctl_a","target_kind":"operation","kind":"abandon","options":{},"target_command_id":"cmd_a","effect_epoch_captured":2,"effect_epoch_after":2}`,
+		"mixed target":    `{"control_id":"ctl_a","target_kind":"operation","kind":"remove","options":{},"target_command_id":"cmd_a","effect_epoch_captured":1,"effect_epoch_after":2}`,
+	} {
+		client := controlTestClient(t, func(int, *http.Request, string) *http.Response {
+			return response(http.StatusOK, `{"controls":[`+control+`],"next_after":null}`)
+		})
+		if _, _, err := client.ListServiceControls(ctx, ""); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// record-cancel carries the target's effect epoch and, only for an admitted
+// decision, the cleanup obligation; not_applicable sends an explicit null.
+func TestRecordCancelWire(t *testing.T) {
+	ctx := context.Background()
+	client := controlTestClient(t, func(step int, request *http.Request, body string) *http.Response {
+		want := map[int]string{
+			1: `{"cancel_command_id":"cmd_c","decision":"admitted","target_effect_epoch":3,"obligation":{"id":"ctl_c","revision":1,"hold_id":"ctl:ctl_c"}}`,
+			2: `{"cancel_command_id":"cmd_c","decision":"not_applicable","target_effect_epoch":3,"obligation":null}`,
+		}[step]
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/service-commands/cmd_spawn:record-cancel" || body != want {
+			t.Fatalf("step %d: %s %s %s", step, request.Method, request.URL.Path, body)
+		}
+		return response(http.StatusOK, `{}`)
+	})
+	admitted := CancelRecord{TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "admitted", TargetEffectEpoch: 3,
+		Obligation: &ObligationHandover{ID: "ctl_c", Revision: 1, HoldID: "ctl:ctl_c"}}
+	if err := client.RecordCancel(ctx, admitted); err != nil {
+		t.Fatal(err)
+	}
+	notApplicable := CancelRecord{TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable", TargetEffectEpoch: 3}
+	if err := client.RecordCancel(ctx, notApplicable); err != nil {
+		t.Fatal(err)
+	}
+	for name, record := range map[string]CancelRecord{
+		"admitted without obligation": {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "admitted", TargetEffectEpoch: 3},
+		"no epoch":                    {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable"},
+	} {
+		if err := client.RecordCancel(ctx, record); err == nil {
+			t.Errorf("%s: sent", name)
+		}
 	}
 }

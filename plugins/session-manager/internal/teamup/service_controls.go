@@ -9,8 +9,10 @@ import (
 	"net/url"
 )
 
-// ServiceControl is one unconsumed remove control the core lists for this
-// service: a member dismissal's control outbox row.
+// ServiceControl is one unconsumed control the core lists for this service:
+// a member dismissal's remove (target_kind binding) or an abandon of one
+// exact command (target_kind operation). An operation target's binding and
+// member are captured facts and may be null; nothing is inferred from them.
 type ServiceControl struct {
 	ControlID           string          `json:"control_id"`
 	TargetKind          string          `json:"target_kind"`
@@ -21,6 +23,44 @@ type ServiceControl struct {
 	Options             json.RawMessage `json:"options"`
 	DismissalID         string          `json:"dismissal_id"`
 	CreatedAt           string          `json:"created_at"`
+	// Operation targets only: the exact command and its core effect epoch
+	// before and after the abandon's cutoff.
+	TargetCommandID     string `json:"target_command_id"`
+	EffectEpochCaptured int64  `json:"effect_epoch_captured"`
+	EffectEpochAfter    int64  `json:"effect_epoch_after"`
+}
+
+// validServiceControl checks one listed control's target shape.
+func validServiceControl(control ServiceControl) bool {
+	if control.ControlID == "" || !json.Valid(control.Options) {
+		return false
+	}
+	switch {
+	case control.TargetKind == "binding" && control.Kind == "remove":
+		return control.BindingID != ""
+	case control.TargetKind == "operation" && control.Kind == "abandon":
+		return control.TargetCommandID != "" && control.EffectEpochCaptured >= 1 && control.EffectEpochAfter > control.EffectEpochCaptured
+	}
+	return false
+}
+
+// ObligationHandover names the local obligation and the open successor hold
+// that take over a consumed control, or a cancel's admitted cleanup.
+type ObligationHandover struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+	HoldID   string `json:"hold_id"`
+}
+
+// CancelRecord is a worker.cancel's durable local decision, applied to the
+// target spawn by the core's record-cancel finalizer. Obligation is nil for
+// not_applicable.
+type CancelRecord struct {
+	TargetCommandID   string
+	CancelCommandID   string
+	Decision          string
+	TargetEffectEpoch int64
+	Obligation        *ObligationHandover
 }
 
 // BindingRetirement is the core's answer to a binding retirement. The owner
@@ -74,8 +114,7 @@ func (client *Client) ListServiceControls(ctx context.Context, after string) ([]
 	}
 	previous := after
 	for _, control := range page.Controls {
-		if control.ControlID == "" || control.BindingID == "" || control.Kind != "remove" || control.TargetKind != "binding" ||
-			!json.Valid(control.Options) || control.ControlID <= previous {
+		if !validServiceControl(control) || control.ControlID <= previous {
 			return nil, "", errors.New("Teamup returned an invalid or unordered service control")
 		}
 		previous = control.ControlID
@@ -90,14 +129,20 @@ func (client *Client) ListServiceControls(ctx context.Context, after string) ([]
 	return page.Controls, next, nil
 }
 
-// ConsumeServiceControl marks a control held durably by this manager. The
-// core requires this service's open ctl:<control_id> work hold on first
-// consume; a replay returns the original consumption.
-func (client *Client) ConsumeServiceControl(ctx context.Context, controlID string) error {
+// ConsumeServiceControl hands a control over to this manager's durable
+// obligation: the exact obligation, revision and open successor hold. The
+// core checks the hold is open and this service's on first consume; an
+// exact replay returns the original consumption, even after the hold was
+// released, and a changed tuple conflicts.
+func (client *Client) ConsumeServiceControl(ctx context.Context, controlID string, handover ObligationHandover) error {
+	body, err := json.Marshal(map[string]any{"obligation_id": handover.ID, "obligation_revision": handover.Revision, "hold_id": handover.HoldID})
+	if err != nil {
+		return err
+	}
 	var result struct {
 		ControlID string `json:"control_id"`
 	}
-	if err := client.request(ctx, http.MethodPost, "/v1/service-controls/"+url.PathEscape(controlID)+":consume", nil, http.StatusOK, &result); err != nil {
+	if err := client.request(ctx, http.MethodPost, "/v1/service-controls/"+url.PathEscape(controlID)+":consume", body, http.StatusOK, &result); err != nil {
 		return err
 	}
 	if result.ControlID != controlID {
@@ -151,4 +196,27 @@ func (client *Client) ReportServiceControlResult(ctx context.Context, controlID 
 		return errors.New("Teamup recorded a different service control result")
 	}
 	return nil
+}
+
+// RecordCancel applies a cancel's local decision to its target spawn through
+// the core's passive record-cancel finalizer. Replay is stable; a different
+// decision for the same cancel command conflicts.
+func (client *Client) RecordCancel(ctx context.Context, record CancelRecord) error {
+	if record.TargetCommandID == "" || record.CancelCommandID == "" || record.TargetEffectEpoch < 1 ||
+		(record.Decision == "admitted") != (record.Obligation != nil) || (record.Decision != "admitted" && record.Decision != "not_applicable") {
+		return errors.New("invalid cancel record")
+	}
+	body, err := json.Marshal(struct {
+		CancelCommandID   string              `json:"cancel_command_id"`
+		Decision          string              `json:"decision"`
+		TargetEffectEpoch int64               `json:"target_effect_epoch"`
+		Obligation        *ObligationHandover `json:"obligation"`
+	}{record.CancelCommandID, record.Decision, record.TargetEffectEpoch, record.Obligation})
+	if err != nil {
+		return err
+	}
+	// The receipt's schema is not frozen yet (core-wire r1 §6); only its
+	// success status is relied on until the real handler is pinned.
+	var receipt json.RawMessage
+	return client.request(ctx, http.MethodPost, "/v1/service-commands/"+url.PathEscape(record.TargetCommandID)+":record-cancel", body, http.StatusOK, &receipt)
 }

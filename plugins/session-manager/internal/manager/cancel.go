@@ -7,6 +7,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // CancelRecorder is the core's passive record-cancel finalizer: it applies a
@@ -14,7 +15,7 @@ import (
 // admitted). Without it the decision stays local, and the spawn's ordinary
 // report path is unchanged.
 type CancelRecorder interface {
-	RecordCancel(ctx context.Context, targetCommandID, cancelCommandID, decision, controlID string, revision int64, holdID string) error
+	RecordCancel(ctx context.Context, record teamup.CancelRecord) error
 }
 
 // Cancel admits an operator's worker.cancel. The control ID derives from the

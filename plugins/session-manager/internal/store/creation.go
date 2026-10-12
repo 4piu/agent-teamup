@@ -56,7 +56,7 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 		return Binding{}, Journal{}, false, err
 	}
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
-	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?, 'worker.spawn',?,0,'reserved','core_command',?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at,core_authority_epoch) VALUES(?,?, 'worker.spawn',?,0,'reserved','core_command',?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp, coreAuthority(ctx))
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -132,7 +132,7 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 		return Binding{}, Journal{}, false, err
 	}
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
-	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?, 'worker.enroll',?,0,'reserved','core_command',?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at,core_authority_epoch) VALUES(?,?, 'worker.enroll',?,0,'reserved','core_command',?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp, coreAuthority(ctx))
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

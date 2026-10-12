@@ -15,7 +15,7 @@ func TestReviewB2DeltaSweepKeepsUnreportedCancelDecisionHeld(t *testing.T) {
 	manager, state, holds, core := removalManager(t)
 	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 100}
 	manager.controlCore = recorder
-	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_sweep"))
+	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_cancel_sweep"))
 	if err != nil {
 		t.Fatal(err)
 	}

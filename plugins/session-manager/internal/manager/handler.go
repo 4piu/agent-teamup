@@ -113,6 +113,14 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	if command.Destructive != expectedDestructive {
 		return failure("invalid_command", "the command safety classification is invalid")
 	}
+	if authority := command.EffectAuthority; authority != nil {
+		// The command's journal records the core effect epoch it was
+		// dispatched with.
+		if authority.CommandID != command.ID || authority.Epoch < 1 {
+			return failure("invalid_command", "the command's effect authority is invalid")
+		}
+		ctx = store.WithCoreAuthority(ctx, authority.Epoch)
+	}
 
 	switch command.OperationID {
 	case "worker.spawn-options":

@@ -64,6 +64,16 @@ type Command struct {
 	TerminalCode     string          `json:"terminal_code,omitempty"`
 	TerminalSummary  string          `json:"terminal_summary,omitempty"`
 	Result           json.RawMessage `json:"result,omitempty"`
+	// EffectAuthority is the core's effect authority issued at dispatch:
+	// the command's identity and its effect epoch. It is absent from a core
+	// that issues none, and for never-dispatched work.
+	EffectAuthority *EffectAuthority `json:"effect_authority,omitempty"`
+}
+
+// EffectAuthority is one command's core effect epoch.
+type EffectAuthority struct {
+	CommandID string `json:"command_id"`
+	Epoch     int64  `json:"epoch"`
 }
 
 // Client is one bootstrap-bound public service client.

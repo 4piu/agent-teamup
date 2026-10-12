@@ -124,7 +124,7 @@ func (s *Store) ReservePause(ctx context.Context, request MutationRequest) (Bind
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at) VALUES(?,?,?,?,?,'fencing',?,?)`, request.CommandID, request.InputDigest, request.Operation, binding.ID, binding.Revision, now, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,'fencing',?,?,?)`, request.CommandID, request.InputDigest, request.Operation, binding.ID, binding.Revision, now, now, coreAuthority(ctx))
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

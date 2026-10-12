@@ -11,6 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func TestReviewB2AbandonDoesNotRetireBinding(t *testing.T) {
@@ -70,7 +71,7 @@ type reviewCancelCore struct {
 	recordCalls int
 }
 
-func (c *reviewCancelCore) RecordCancel(context.Context, string, string, string, string, int64, string) error {
+func (c *reviewCancelCore) RecordCancel(context.Context, teamup.CancelRecord) error {
 	c.recordCalls++
 	return errors.New("core temporarily unavailable")
 }
@@ -80,7 +81,7 @@ func TestReviewB2RecordCancelFailureRetriesBeforeRelease(t *testing.T) {
 	manager, state, holds, core := removalManager(t)
 	recorder := &reviewCancelCore{fakeControlCore: core}
 	manager.controlCore = recorder
-	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_record_retry"))
+	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_cancel_record_retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // An abandon of a command this manager never saw has nothing to stop: it
@@ -147,7 +148,7 @@ type flakyCancelRecorder struct {
 	failures, calls int
 }
 
-func (r *flakyCancelRecorder) RecordCancel(context.Context, string, string, string, string, int64, string) error {
+func (r *flakyCancelRecorder) RecordCancel(context.Context, teamup.CancelRecord) error {
 	r.calls++
 	if r.calls <= r.failures {
 		return errors.New("core temporarily unavailable")
@@ -162,7 +163,7 @@ func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
 	manager, state, holds, core := removalManager(t)
 	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 2}
 	manager.controlCore = recorder
-	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_handshake"))
+	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_cancel_handshake"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,5 +281,89 @@ func TestPreCutoffSuccessReplayStillHandsOffItsProcess(t *testing.T) {
 	}
 	if fenced, err := state.ResourceFenced(ctx, store.ResourceProcess, key); err != nil || !fenced {
 		t.Fatalf("the recorded process was not handed off: %v %v", fenced, err)
+	}
+}
+
+// An abandon from the core outbox is admitted as operation scope on its
+// exact command (its null binding is not filled in from the wire), consumed
+// with the exact handover tuple, and its cleanup never retires the binding.
+// A consume answer lost after the cleanup released its hold is replayed with
+// the stored tuple, without reopening that hold.
+func TestAbandonFromTheOutboxHandsOverExactly(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_outbox_abandon"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	const controlID = "ctl_outbox_abandon"
+	core.controls = []ServiceControl{{ControlID: controlID, TargetKind: "operation", Kind: "abandon", Options: json.RawMessage(`{}`),
+		TargetCommandID: j.CommandID, EffectEpochCaptured: 1, EffectEpochAfter: 2}}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := teamup.ObligationHandover{ID: controlID, Revision: 1, HoldID: store.ControlHoldID(controlID)}
+	control, _, err := state.BindingControl(ctx, controlID)
+	if err != nil || control.Scope != "operation" || control.TargetCommandID != j.CommandID || control.State != "released" ||
+		core.handovers[controlID] != want || core.retired[b.ID] != 0 {
+		t.Fatalf("abandon = %+v %v handover=%+v retired=%d", control, err, core.handovers[controlID], core.retired[b.ID])
+	}
+	var options struct {
+		Captured int64 `json:"effect_epoch_captured"`
+		After    int64 `json:"effect_epoch_after"`
+	}
+	if err := json.Unmarshal(control.Options, &options); err != nil || options.Captured != 1 || options.After != 2 {
+		t.Fatalf("abandon options = %s %v", control.Options, err)
+	}
+	// The consume answer was lost: the core lists the control again.
+	core.mu.Lock()
+	core.consumed[controlID] = 0
+	core.mu.Unlock()
+	opens := strings.Count(strings.Join(holds.events, "\n"), "open "+store.ControlHoldID(controlID))
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if core.consumed[controlID] != 1 || core.handovers[controlID] != want ||
+		strings.Count(strings.Join(holds.events, "\n"), "open "+store.ControlHoldID(controlID)) != opens {
+		t.Fatalf("replayed consume: consumed=%d handover=%+v events=%v", core.consumed[controlID], core.handovers[controlID], holds.events)
+	}
+}
+
+// A cancel whose record-cancel answer is lost keeps its hold through a
+// restart's hold restore and sweep; the replayed handshake then releases it.
+func TestCancelHandshakeSurvivesRestartAndLostAnswers(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 2}
+	manager.controlCore = recorder
+	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_cancel_restart"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome := manager.Cancel(ctx, CancelRequest{CommandID: cancelCommandID, Input: operations.CancelInput{BindingID: b.ID, CommandID: j.CommandID}}); outcome.Terminal != "succeeded" {
+		t.Fatalf("cancel = %+v", outcome)
+	}
+	if _, err := state.Complete(ctx, j.CommandID, "outcome_unknown", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	controlID, _ := operatorControlID(cancelCommandID)
+	_ = manager.RunRemovalPass(ctx)
+	if err := manager.restoreWorkHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.sweepWorkHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if control, _, _ := state.BindingControl(ctx, controlID); control.DecisionReported || !holds.isOpen(store.ControlHoldID(controlID)) {
+		t.Fatalf("after restart without the handshake: %+v holdOpen=%v", control, holds.isOpen(store.ControlHoldID(controlID)))
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if control, _, _ := state.BindingControl(ctx, controlID); !control.DecisionReported || control.State != "released" || holds.isOpen(store.ControlHoldID(controlID)) {
+		t.Fatalf("after the handshake: %+v", control)
 	}
 }

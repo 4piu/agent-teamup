@@ -259,3 +259,36 @@ func requireNotAbandonedTx(ctx context.Context, tx *sql.Tx, commandID string) er
 	}
 	return ErrCutOff
 }
+
+type coreAuthorityKey struct{}
+
+// WithCoreAuthority carries the core's effect epoch issued at a command's
+// dispatch; the command's journal records it when it is created. It is
+// request-scoped data of the dispatch, like the command's deadline.
+func WithCoreAuthority(ctx context.Context, epoch int64) context.Context {
+	return context.WithValue(ctx, coreAuthorityKey{}, epoch)
+}
+
+// coreAuthority is the epoch to record on a new journal, or NULL when the
+// core issued none.
+func coreAuthority(ctx context.Context) any {
+	if epoch, ok := ctx.Value(coreAuthorityKey{}).(int64); ok && epoch > 0 {
+		return epoch
+	}
+	return nil
+}
+
+// CoreAuthorityEpoch returns the core effect epoch a command's journal
+// recorded at creation; found is false when the journal or the epoch is
+// absent.
+func (s *Store) CoreAuthorityEpoch(ctx context.Context, commandID string) (int64, bool, error) {
+	var epoch sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT core_authority_epoch FROM journals WHERE command_id=?`, commandID).Scan(&epoch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return epoch.Int64, epoch.Valid, nil
+}

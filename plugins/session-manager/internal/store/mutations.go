@@ -86,7 +86,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 			return Binding{}, Journal{}, false, err
 		}
 		serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
-		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,report_pending,origin,source_acquisition_id,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,1,?,?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, result, b.Revision, request.Origin, request.SourceAcquisitionID, serviceID, enablementRevision, intentionalStopCount, hasContext, now, now)
+		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,report_pending,origin,source_acquisition_id,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,1,?,?,?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, result, b.Revision, request.Origin, request.SourceAcquisitionID, serviceID, enablementRevision, intentionalStopCount, hasContext, now, now, coreAuthority(ctx))
 		if err != nil {
 			return Binding{}, Journal{}, false, err
 		}
@@ -132,7 +132,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 		return Binding{}, Journal{}, false, ErrRevision
 	}
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
-	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,source_acquisition_id,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, request.Origin, request.SourceAcquisitionID, serviceID, enablementRevision, intentionalStopCount, hasContext, now, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,source_acquisition_id,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, request.Origin, request.SourceAcquisitionID, serviceID, enablementRevision, intentionalStopCount, hasContext, now, now, coreAuthority(ctx))
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

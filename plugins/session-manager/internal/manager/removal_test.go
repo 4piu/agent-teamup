@@ -27,13 +27,14 @@ type fakeControlCore struct {
 	mu        sync.Mutex
 	controls  []ServiceControl
 	consumed  map[string]int
+	handovers map[string]teamup.ObligationHandover
 	retired   map[string]int
 	results   map[string]RemovalResult
 	reportErr error
 }
 
 func newFakeControlCore(controls ...ServiceControl) *fakeControlCore {
-	return &fakeControlCore{controls: controls, consumed: map[string]int{}, retired: map[string]int{}, results: map[string]RemovalResult{}}
+	return &fakeControlCore{controls: controls, consumed: map[string]int{}, handovers: map[string]teamup.ObligationHandover{}, retired: map[string]int{}, results: map[string]RemovalResult{}}
 }
 
 func (f *fakeControlCore) ListServiceControls(context.Context, string) ([]ServiceControl, string, error) {
@@ -48,9 +49,14 @@ func (f *fakeControlCore) ListServiceControls(context.Context, string) ([]Servic
 	return open, "", nil
 }
 
-func (f *fakeControlCore) ConsumeServiceControl(_ context.Context, controlID string) error {
+func (f *fakeControlCore) ConsumeServiceControl(_ context.Context, controlID string, handover teamup.ObligationHandover) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A changed handover tuple conflicts, like the core's consume.
+	if previous, found := f.handovers[controlID]; found && previous != handover {
+		return errors.New("control_handover_conflict")
+	}
+	f.handovers[controlID] = handover
 	f.consumed[controlID]++
 	return nil
 }

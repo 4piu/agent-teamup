@@ -25,7 +25,7 @@ type (
 // ControlCoreClient is the core's service-control surface.
 type ControlCoreClient interface {
 	ListServiceControls(ctx context.Context, after string) ([]ServiceControl, string, error)
-	ConsumeServiceControl(ctx context.Context, controlID string) error
+	ConsumeServiceControl(ctx context.Context, controlID string, handover teamup.ObligationHandover) error
 	RetireServiceBinding(ctx context.Context, bindingID string) (BindingRetirement, error)
 	ReportServiceControlResult(ctx context.Context, controlID string, result RemovalResult) error
 }
@@ -115,10 +115,33 @@ func (manager *NativeManager) admitCoreControls(ctx context.Context) error {
 			return fmt.Errorf("list service controls: %w", err)
 		}
 		for _, control := range controls {
-			if err := manager.admitRemoval(ctx, control.ControlID, control.BindingID, "dismissal", control.Options, nil); err != nil {
+			// A control admitted earlier (its consume answer was lost) is
+			// consumed again with its stored tuple, without reopening a hold
+			// its finished cleanup may already have released.
+			local, found, err := manager.store.BindingControl(ctx, control.ControlID)
+			if err != nil {
 				return err
 			}
-			if err := manager.controlCore.ConsumeServiceControl(ctx, control.ControlID); err != nil {
+			if !found {
+				if control.Kind == "abandon" {
+					err = manager.admitAbandon(ctx, control)
+				} else {
+					err = manager.admitRemoval(ctx, control.ControlID, control.BindingID, "dismissal", control.Options, nil)
+				}
+				if err != nil {
+					return err
+				}
+				// The handover names the exact local obligation and open
+				// successor hold, read back from the store.
+				if local, found, err = manager.store.BindingControl(ctx, control.ControlID); err != nil {
+					return err
+				}
+				if !found {
+					return fmt.Errorf("service control %s has no local obligation", control.ControlID)
+				}
+			}
+			handover := teamup.ObligationHandover{ID: local.ControlID, Revision: local.Revision, HoldID: local.HoldID}
+			if err := manager.controlCore.ConsumeServiceControl(ctx, control.ControlID, handover); err != nil {
 				return fmt.Errorf("consume service control %s: %w", control.ControlID, err)
 			}
 		}
@@ -146,6 +169,38 @@ func (manager *NativeManager) admitRemoval(ctx context.Context, controlID, bindi
 			}
 		}
 		return fmt.Errorf("admit removal %s: %w", controlID, err)
+	}
+	return nil
+}
+
+// admitAbandon hands an abandon control over like a dismissal: the successor
+// hold first, then the operation-scope obligation. Its target is the exact
+// command; a null binding is never filled in from the wire, and the store
+// resolves the command's own records only. The core's captured and after
+// effect epochs are kept with the request.
+func (manager *NativeManager) admitAbandon(ctx context.Context, control ServiceControl) error {
+	if err := manager.openHold(ctx, controlHoldID(control.ControlID)); err != nil {
+		return err
+	}
+	options, err := json.Marshal(map[string]any{"options": control.Options,
+		"effect_epoch_captured": control.EffectEpochCaptured, "effect_epoch_after": control.EffectEpochAfter})
+	if err != nil {
+		return err
+	}
+	if _, _, _, err := manager.store.AdmitControl(ctx, store.ControlRequest{ControlID: control.ControlID, Source: "abandon",
+		TargetCommandID: control.TargetCommandID, OperationVersion: 1, Options: options}); err != nil {
+		if errors.Is(err, store.ErrCommandConflict) {
+			if client := manager.holdClient(); client != nil {
+				if _, releaseErr := client.ReleaseWorkHold(ctx, controlHoldID(control.ControlID)); releaseErr != nil {
+					err = errors.Join(err, fmt.Errorf("release refused abandon hold: %w", releaseErr))
+				}
+			}
+		}
+		return fmt.Errorf("admit abandon %s: %w", control.ControlID, err)
+	}
+	// Cancel the abandoned command's running flights at once.
+	if local, found, err := manager.store.BindingControl(ctx, control.ControlID); err == nil && found {
+		manager.cancelCaptured(ctx, local)
 	}
 	return nil
 }

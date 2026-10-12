@@ -9,6 +9,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // holdPrefixLate names the hold of a late handle that no open obligation
@@ -302,8 +303,19 @@ func (manager *NativeManager) reportCancelDecision(ctx context.Context, control 
 		return nil
 	}
 	recorder := manager.controlCore.(CancelRecorder)
-	cancelCommandID := "cmd_" + strings.TrimPrefix(control.ControlID, "ctl_")
-	if err := recorder.RecordCancel(ctx, control.TargetCommandID, cancelCommandID, control.Decision, control.ControlID, control.Revision, control.HoldID); err != nil {
+	epoch, found, err := manager.store.CoreAuthorityEpoch(ctx, control.TargetCommandID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return pending("the cancelled spawn recorded no core effect authority to record the cancel against")
+	}
+	record := teamup.CancelRecord{TargetCommandID: control.TargetCommandID, CancelCommandID: "cmd_" + strings.TrimPrefix(control.ControlID, "ctl_"),
+		Decision: control.Decision, TargetEffectEpoch: epoch}
+	if control.Decision == "admitted" {
+		record.Obligation = &teamup.ObligationHandover{ID: control.ControlID, Revision: control.Revision, HoldID: control.HoldID}
+	}
+	if err := recorder.RecordCancel(ctx, record); err != nil {
 		return pending("recording the cancel decision in the core: " + err.Error())
 	}
 	return manager.store.MarkDecisionReported(ctx, control.ControlID)

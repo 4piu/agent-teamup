@@ -74,7 +74,7 @@ func (s *Store) ReserveStopTask(ctx context.Context, request MutationRequest) (B
 	if count, _ := result.RowsAffected(); count != 1 {
 		return Binding{}, Journal{}, false, ErrReserved
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at) VALUES(?,?,?,?,?,'reserved',?,?)`, request.CommandID, request.InputDigest, request.Operation, binding.ID, binding.Revision, now, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,'reserved',?,?,?)`, request.CommandID, request.InputDigest, request.Operation, binding.ID, binding.Revision, now, now, coreAuthority(ctx))
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

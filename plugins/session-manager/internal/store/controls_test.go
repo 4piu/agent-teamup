@@ -145,3 +145,20 @@ func TestAdmitControlRefusesMalformedRequests(t *testing.T) {
 		t.Fatalf("cancel of another binding's spawn = %v", err)
 	}
 }
+
+// A journal records the core effect epoch its command was dispatched with;
+// a command dispatched without one records none.
+func TestJournalRecordsCoreAuthority(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	if _, _, _, err := s.CreateSpawn(WithCoreAuthority(ctx, 4), spawn("cmd_with_authority")); err != nil {
+		t.Fatal(err)
+	}
+	if epoch, found, err := s.CoreAuthorityEpoch(ctx, "cmd_with_authority"); err != nil || !found || epoch != 4 {
+		t.Fatalf("epoch = %d %v %v", epoch, found, err)
+	}
+	spawned(t, s, "cmd_without_authority")
+	if _, found, err := s.CoreAuthorityEpoch(ctx, "cmd_without_authority"); err != nil || found {
+		t.Fatalf("a command without authority recorded one: %v %v", found, err)
+	}
+}

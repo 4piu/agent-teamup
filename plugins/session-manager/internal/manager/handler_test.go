@@ -196,6 +196,12 @@ func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 		"version":     func(command *teamup.Command) { command.OperationVersion = 1 },
 		"operation":   func(command *teamup.Command) { command.OperationID = "worker.delete" },
 		"destructive": func(command *teamup.Command) { command.Destructive = false },
+		"authority for another command": func(command *teamup.Command) {
+			command.EffectAuthority = &teamup.EffectAuthority{CommandID: "cmd_other", Epoch: 1}
+		},
+		"authority without epoch": func(command *teamup.Command) {
+			command.EffectAuthority = &teamup.EffectAuthority{CommandID: command.ID}
+		},
 		"arguments": func(command *teamup.Command) {
 			command.Arguments = json.RawMessage(`{"harness_id":"codex","profile_id":"default","extra":true}`)
 		},
