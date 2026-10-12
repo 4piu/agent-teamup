@@ -285,9 +285,9 @@ func requireVerifiedBinary(ctx context.Context, adapterID, binary string) error 
 	return nativeprocess.WrapLaunchError(fmt.Errorf("harness %s is not a version any disposition was verified on", version), false, nativeprocess.Identity{})
 }
 
-// killProcessGroup kills a check's whole process group and waits, bounded,
-// until no member remains, so the check is finished only once its
-// descendants are gone too.
+// killProcessGroup kills a check's whole process group and waits for it to
+// vanish, bounded to one second: it normally returns once kill reports no
+// member left, and otherwise gives up after the bound without claiming so.
 func killProcessGroup(pgid int) {
 	deadline := time.Now().Add(time.Second)
 	for {
