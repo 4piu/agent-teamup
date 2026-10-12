@@ -118,6 +118,11 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		if err := captureTx(ctx, tx, controlID, "binding", bindingID, "", false, now, !removalFenced(b)); err != nil {
 			return BindingControl{}, false, err
 		}
+		// The conversation's disposition is linked and, for archive or
+		// delete, claimed in this same transaction (B4).
+		if err := linkConversationTx(ctx, tx, b, controlID, 1, RequestedConversation(options), nil, now); err != nil {
+			return BindingControl{}, false, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
 		return BindingControl{}, false, err
@@ -208,6 +213,14 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	// reservation no longer open.
 	if err := settleRecordedCreatorsTx(ctx, tx, controlID, control.Revision); err != nil {
 		return BindingControl{}, err
+	}
+	// A kept conversation is released by the exact handback the caller
+	// proved: the retain link is satisfied, the ownership released, and the
+	// fence cleared only if nothing else holds the conversation.
+	if known {
+		if err := releaseKeptTx(ctx, tx, b, controlID, control.Revision, now); err != nil {
+			return BindingControl{}, err
+		}
 	}
 	var pendingLinks int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='pending'`,

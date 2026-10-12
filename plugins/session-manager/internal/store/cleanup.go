@@ -162,8 +162,10 @@ func satisfyLinksTx(ctx context.Context, tx *sql.Tx, resourceID, action string) 
 // requested effect could not be performed; otherwise cleaned. Every
 // finalization path uses it.
 func revisionOutcomeTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64, effectUnsupported bool) (string, error) {
+	// An operator-closed link (D9) or an archive or delete that definitely
+	// did not happen leaves the revision partial.
 	var closed int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='unresolved_by_operator'`,
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition IN ('unresolved_by_operator','not_performed')`,
 		controlID, revision).Scan(&closed); err != nil {
 		return "", err
 	}
@@ -249,6 +251,11 @@ func (s *Store) FinishAttempt(ctx context.Context, attemptID, state string, prov
 			return err
 		}
 		if err := satisfyLinksTx(ctx, tx, resourceID, action); err != nil {
+			return err
+		}
+		// An archive or delete proof moves its ownership row in the same
+		// transaction, under each claim's CAS.
+		if err := resolveProvedDispositionsTx(ctx, tx, resourceID, action, now); err != nil {
 			return err
 		}
 	}

@@ -128,6 +128,13 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 	if isUnique(err) {
 		return Binding{}, Journal{}, false, ErrIdentity
 	}
+	if err == nil {
+		// Enroll claims the exact conversation it adopts with its binding.
+		var created Binding
+		if created, err = getBindingTx(ctx, tx, id); err == nil {
+			err = claimOwnershipTx(ctx, tx, created, request.NativeLocator)
+		}
+	}
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

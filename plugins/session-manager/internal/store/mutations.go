@@ -134,6 +134,13 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if n != 1 {
 		return Binding{}, Journal{}, false, ErrRevision
 	}
+	if request.Operation == "controller.acquire" {
+		// Acquire and automatic recovery re-claim the binding's own
+		// conversation; a disposition or another owner refuses it.
+		if err := claimOwnershipTx(ctx, tx, b, b.NativeLocator); err != nil {
+			return Binding{}, Journal{}, false, err
+		}
+	}
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
 	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,source_acquisition_id,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at,core_authority_epoch) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, request.Origin, request.SourceAcquisitionID, serviceID, enablementRevision, intentionalStopCount, hasContext, now, now, coreAuthority(ctx))
 	if err != nil {
@@ -230,6 +237,11 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	}
 	if count, _ := result.RowsAffected(); count != 1 {
 		return ErrPhase
+	}
+	// The exact returned conversation is claimed with its locator, before
+	// any further managed effect.
+	if e = claimOwnershipTx(ctx, tx, b, locator); e != nil {
+		return e
 	}
 	result, e = tx.ExecContext(ctx, `UPDATE journals SET phase='native_identity_recorded',resulting_revision=?,updated_at=? WHERE command_id=? AND phase='thread_start_requested' AND terminal=''`, b.Revision+1, now, commandID)
 	if e != nil {

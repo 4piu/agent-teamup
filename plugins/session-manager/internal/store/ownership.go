@@ -1,0 +1,595 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// P3b B4: one exact ownership row per native conversation, keyed by
+// adapter, durable store scope and locator. Every managed claim, every
+// archive or delete admission and the cleanup fence check serialize on it.
+
+var (
+	// ErrResourceFenced refuses adopting a conversation that a disposition
+	// holds, that a cleanup fence retains, or that is archived or deleted.
+	ErrResourceFenced = errors.New("native_resource_fenced")
+	// ErrOwnershipNotRecorded refuses archive or delete of a conversation
+	// created before P3b recorded its ownership.
+	ErrOwnershipNotRecorded = errors.New("ownership_not_recorded_before_p3b")
+	// ErrStoreScopeUnknown refuses archive or delete of a binding whose
+	// durable native store was never recorded.
+	ErrStoreScopeUnknown = errors.New("native_store_scope_unknown")
+)
+
+// Ownership states, as in schema v14.
+const (
+	OwnershipOwned     = "owned"
+	OwnershipReleased  = "released"
+	OwnershipArchiving = "archiving"
+	OwnershipArchived  = "archived"
+	OwnershipDeleting  = "deleting"
+	OwnershipDeleted   = "deleted"
+)
+
+// Ownership is one conversation's exact ownership row.
+type Ownership struct {
+	AdapterID, StoreScope, Locator string
+	State, BindingID               string
+	Revision                       int64
+	ClaimControlID                 string
+	ClaimRevision                  int64
+}
+
+// NativeSessionIdentity is the cleanup resource identity of a native
+// conversation: the same exact key as its ownership row.
+func NativeSessionIdentity(adapterID, storeScope, locator string) string {
+	return adapterID + "|" + storeScope + "|" + locator
+}
+
+// snapshotStore reads the durable native store a binding's profile
+// snapshot recorded at creation; empty when none was.
+func snapshotStore(snapshot json.RawMessage) string {
+	var captured struct {
+		NativeStore string `json:"native_store"`
+	}
+	_ = json.Unmarshal(snapshot, &captured)
+	return captured.NativeStore
+}
+
+func getOwnershipTx(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, adapterID, storeScope, locator string) (Ownership, bool, error) {
+	var o Ownership
+	var control sql.NullString
+	var revision sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT adapter_id,store_scope,locator,state,binding_id,revision,claim_control_id,claim_revision
+ FROM native_ownerships WHERE adapter_id=? AND store_scope=? AND locator=?`, adapterID, storeScope, locator).
+		Scan(&o.AdapterID, &o.StoreScope, &o.Locator, &o.State, &o.BindingID, &o.Revision, &control, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Ownership{}, false, nil
+	}
+	if err != nil {
+		return Ownership{}, false, err
+	}
+	o.ClaimControlID, o.ClaimRevision = control.String, revision.Int64
+	return o, true, nil
+}
+
+// OwnershipOf returns a binding's conversation ownership row, if it has one.
+func (s *Store) OwnershipOf(ctx context.Context, bindingID string) (Ownership, bool, error) {
+	b, err := s.Get(ctx, bindingID)
+	if err != nil {
+		return Ownership{}, false, err
+	}
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" || b.NativeLocator == "" {
+		return Ownership{}, false, nil
+	}
+	return getOwnershipTx(ctx, s.db, b.AdapterID, scope, b.NativeLocator)
+}
+
+func recordOwnershipHistoryTx(ctx context.Context, tx *sql.Tx, o Ownership, from, to, controlID string, controlRevision int64, now string) error {
+	var control, revision any
+	if controlID != "" {
+		control, revision = controlID, controlRevision
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO native_ownership_history(adapter_id,store_scope,locator,from_state,to_state,binding_id,control_id,control_revision,revision,recorded_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`, o.AdapterID, o.StoreScope, o.Locator, nullableText(from), to, o.BindingID, control, revision, o.Revision, now)
+	return err
+}
+
+// resourceFencedTx reports whether a native conversation's cleanup
+// resource is fenced, within the caller's transaction.
+func resourceFencedTx(ctx context.Context, tx *sql.Tx, identity string) (bool, error) {
+	var found int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM cleanup_resources WHERE kind='native_session' AND identity=? AND fence=1`, identity).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// claimOwnershipTx claims a binding's exact conversation for managed use,
+// in the transaction that persists the binding's locator or reserves its
+// acquisition. A binding without a recorded store scope is not tracked
+// (created before P3b recorded scopes). The same binding re-claims
+// idempotently; a released conversation passes to a successor, recorded
+// in history; anything held, archived, deleted or fenced is refused.
+func claimOwnershipTx(ctx context.Context, tx *sql.Tx, b Binding, locator string) error {
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" || locator == "" {
+		return nil
+	}
+	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, locator)
+	if err != nil {
+		return err
+	}
+	if found && o.State == OwnershipOwned && o.BindingID == b.ID {
+		return nil
+	}
+	if fenced, err := resourceFencedTx(ctx, tx, NativeSessionIdentity(b.AdapterID, scope, locator)); err != nil {
+		return err
+	} else if fenced {
+		return ErrResourceFenced
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if !found {
+		o = Ownership{AdapterID: b.AdapterID, StoreScope: scope, Locator: locator, State: OwnershipOwned, BindingID: b.ID, Revision: 1}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO native_ownerships(adapter_id,store_scope,locator,state,binding_id,revision,updated_at) VALUES(?,?,?,'owned',?,1,?)`,
+			o.AdapterID, o.StoreScope, o.Locator, o.BindingID, now); err != nil {
+			return err
+		}
+		return recordOwnershipHistoryTx(ctx, tx, o, "", OwnershipOwned, "", 0, now)
+	}
+	switch o.State {
+	case OwnershipOwned:
+		return ErrIdentity // another binding owns it
+	case OwnershipReleased:
+	default:
+		return ErrResourceFenced
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state='owned',binding_id=?,revision=revision+1,updated_at=?
+ WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=? AND state='released'`, b.ID, now, o.AdapterID, o.StoreScope, o.Locator, o.Revision); err != nil {
+		return err
+	}
+	o.BindingID, o.Revision = b.ID, o.Revision+1
+	return recordOwnershipHistoryTx(ctx, tx, o, OwnershipReleased, OwnershipOwned, "", 0, now)
+}
+
+// dispositionTargetTx resolves the exact conversation a removal disposes
+// of, refusing archive or delete when its scope or ownership is unknown.
+func dispositionTargetTx(ctx context.Context, tx *sql.Tx, b Binding) (Ownership, error) {
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" {
+		return Ownership{}, ErrStoreScopeUnknown
+	}
+	if b.NativeLocator == "" {
+		return Ownership{}, ErrOwnershipNotRecorded
+	}
+	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, b.NativeLocator)
+	if err != nil {
+		return Ownership{}, err
+	}
+	if !found {
+		return Ownership{}, ErrOwnershipNotRecorded
+	}
+	return o, nil
+}
+
+// claimDispositionTx moves an ownership row from its current state (owned
+// by this binding, released, or archived for a delete) into archiving or
+// deleting for one obligation revision, under a CAS on its revision. The
+// replaced state, owner and adoptability are kept for a definite no-effect.
+func claimDispositionTx(ctx context.Context, tx *sql.Tx, o Ownership, bindingID, action, controlID string, revision int64, expectedRevision *int64, now string) error {
+	if expectedRevision != nil && o.Revision != *expectedRevision {
+		return ErrRevision
+	}
+	allowed := (o.State == OwnershipOwned && o.BindingID == bindingID) || o.State == OwnershipReleased || (o.State == OwnershipArchived && action == ActionDelete)
+	if !allowed {
+		return ErrResourceFenced
+	}
+	to := OwnershipArchiving
+	if action == ActionDelete {
+		to = OwnershipDeleting
+	}
+	fence, err := resourceFencedTx(ctx, tx, NativeSessionIdentity(o.AdapterID, o.StoreScope, o.Locator))
+	if err != nil {
+		return err
+	}
+	priorFence := 0
+	if fence {
+		priorFence = 1
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state=?,claim_control_id=?,claim_revision=?,prior_state=?,prior_binding_id=?,prior_fence=?,prior_revision=?,
+ revision=revision+1,updated_at=? WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`,
+		to, controlID, revision, o.State, o.BindingID, priorFence, o.Revision, now, o.AdapterID, o.StoreScope, o.Locator, o.Revision)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrRevision
+	}
+	from := o.State
+	o.State, o.Revision = to, o.Revision+1
+	return recordOwnershipHistoryTx(ctx, tx, o, from, to, controlID, revision, now)
+}
+
+// fenceClearableTx reports whether a native conversation's fence may be
+// cleared: no link on it was closed by an operator (a D9 fence is kept for
+// good), and no obligation other than the excepted revision still waits on
+// it. Every fence-clearing path checks it.
+func fenceClearableTx(ctx context.Context, tx *sql.Tx, resourceID, exceptControl string, exceptRevision int64) (bool, error) {
+	var blockers int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE resource_id=? AND
+ (disposition='unresolved_by_operator' OR (disposition='pending' AND NOT (control_id=? AND revision=?)))`,
+		resourceID, exceptControl, exceptRevision).Scan(&blockers)
+	return blockers == 0, err
+}
+
+// releaseKeptTx finishes a keep: the retain link is satisfied by the exact
+// handback, the binding's ownership becomes released, and the fence is
+// cleared only when nothing else holds the conversation. It runs in the
+// removal's finishing transaction.
+func releaseKeptTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, now string) error {
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" || b.NativeLocator == "" {
+		return nil
+	}
+	identity := NativeSessionIdentity(b.AdapterID, scope, b.NativeLocator)
+	var resourceID string
+	err := tx.QueryRowContext(ctx, `SELECT r.resource_id FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session' AND r.identity=? AND l.required_action='retain' AND l.disposition='pending'`,
+		controlID, revision, identity).Scan(&resourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	seq, err := nextCleanupSeq(ctx, tx)
+	if err != nil {
+		return err
+	}
+	evidence, _ := json.Marshal(map[string]string{"retained_by": "exact handback", "binding_id": b.ID})
+	if _, err := tx.ExecContext(ctx, `INSERT INTO resource_proofs(proof_id,resource_id,action,observed_seq,evidence_json,observed_at) VALUES(?,?,'retain',?,?,?)`,
+		cleanupID("prf_"), resourceID, seq, string(evidence), now); err != nil {
+		return err
+	}
+	if err := satisfyLinksTx(ctx, tx, resourceID, ActionRetain); err != nil {
+		return err
+	}
+	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, b.NativeLocator)
+	if err != nil {
+		return err
+	}
+	if found && o.State == OwnershipOwned && o.BindingID == b.ID {
+		if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state='released',revision=revision+1,updated_at=? WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`,
+			now, o.AdapterID, o.StoreScope, o.Locator, o.Revision); err != nil {
+			return err
+		}
+		o.Revision++
+		if err := recordOwnershipHistoryTx(ctx, tx, o, OwnershipOwned, OwnershipReleased, controlID, revision, now); err != nil {
+			return err
+		}
+	}
+	return reevaluateFenceTx(ctx, tx, resourceID, b.AdapterID, scope, b.NativeLocator)
+}
+
+// reevaluateFenceTx clears a native conversation's fence when it is
+// released and nothing blocks it any more: no pending link of any
+// obligation and no operator-closed link. It is called whenever a
+// blocker finishes, never clears a D9 fence, and is idempotent.
+func reevaluateFenceTx(ctx context.Context, tx *sql.Tx, resourceID, adapterID, scope, locator string) error {
+	o, found, err := getOwnershipTx(ctx, tx, adapterID, scope, locator)
+	if err != nil || !found || o.State != OwnershipReleased {
+		return err
+	}
+	clearable, err := fenceClearableTx(ctx, tx, resourceID, "", 0)
+	if err != nil || !clearable {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE cleanup_resources SET fence=0,updated_at=? WHERE resource_id=?`, time.Now().UTC().Format(time.RFC3339Nano), resourceID)
+	return err
+}
+
+// resolveDispositionTx applies a disposition's final evidence to its
+// ownership row under the claim CAS, in the transaction that records it: a
+// proof moves archiving to archived or deleting to deleted; a definite
+// no-effect restores the prior state, owner and adoptability at a fresh
+// revision. A stale claim (a newer owner or revision) changes nothing.
+func resolveDispositionTx(ctx context.Context, tx *sql.Tx, identity, controlID string, revision int64, proved bool, now string) error {
+	var adapterID, scope, locator string
+	if err := tx.QueryRowContext(ctx, `SELECT adapter_id,store_scope,locator FROM native_ownerships WHERE claim_control_id=? AND claim_revision=?
+ AND adapter_id||'|'||store_scope||'|'||locator=?`, controlID, revision, identity).Scan(&adapterID, &scope, &locator); errors.Is(err, sql.ErrNoRows) {
+		return nil // the claim was superseded; the evidence stays evidence only
+	} else if err != nil {
+		return err
+	}
+	var state, priorState, priorBinding string
+	var current int64
+	var priorFence int
+	if err := tx.QueryRowContext(ctx, `SELECT state,revision,COALESCE(prior_state,''),COALESCE(prior_binding_id,''),COALESCE(prior_fence,1)
+ FROM native_ownerships WHERE adapter_id=? AND store_scope=? AND locator=?`, adapterID, scope, locator).Scan(&state, &current, &priorState, &priorBinding, &priorFence); err != nil {
+		return err
+	}
+	if state != OwnershipArchiving && state != OwnershipDeleting {
+		return nil
+	}
+	o := Ownership{AdapterID: adapterID, StoreScope: scope, Locator: locator, BindingID: priorBinding, Revision: current + 1}
+	if proved {
+		to := OwnershipArchived
+		if state == OwnershipDeleting {
+			to = OwnershipDeleted
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state=?,revision=revision+1,updated_at=? WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`,
+			to, now, adapterID, scope, locator, current); err != nil {
+			return err
+		}
+		return recordOwnershipHistoryTx(ctx, tx, o, state, to, controlID, revision, now)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state=?,binding_id=?,claim_control_id=NULL,claim_revision=NULL,revision=revision+1,updated_at=?
+ WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`, priorState, priorBinding, now, adapterID, scope, locator, current); err != nil {
+		return err
+	}
+	if err := recordOwnershipHistoryTx(ctx, tx, o, state, priorState, controlID, revision, now); err != nil {
+		return err
+	}
+	if priorState == OwnershipReleased && priorFence == 0 {
+		var resourceID string
+		if err := tx.QueryRowContext(ctx, `SELECT resource_id FROM cleanup_resources WHERE kind='native_session' AND identity=?`, identity).Scan(&resourceID); err != nil {
+			return err
+		}
+		return reevaluateFenceTx(ctx, tx, resourceID, adapterID, scope, locator)
+	}
+	return nil
+}
+
+// RecordDispositionNoEffect records a disposition's definite no effect: its
+// link becomes not_performed (final), and in the same transaction the
+// ownership row's prior state, owner and adoptability come back at a fresh
+// revision under the claim CAS.
+func (s *Store) RecordDispositionNoEffect(ctx context.Context, controlID string, revision int64, resourceID string, evidence json.RawMessage) error {
+	if !json.Valid(evidence) {
+		return errInvalidCleanup
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var identity string
+	if err := tx.QueryRowContext(ctx, `SELECT identity FROM cleanup_resources WHERE resource_id=? AND kind='native_session'`, resourceID).Scan(&identity); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `UPDATE obligation_links SET disposition='not_performed',updated_at=? WHERE control_id=? AND revision=? AND resource_id=?
+ AND disposition='pending' AND required_action IN ('archive','delete')`, now, controlID, revision, resourceID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrPhase
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO late_evidence(evidence_id,resource_id,control_id,kind,evidence_json,action,received_at) VALUES(?,?,?,'not_performed',?,'disposition',?)`,
+		cleanupID("evd_"), resourceID, controlID, string(evidence), now); err != nil {
+		return err
+	}
+	if err := resolveDispositionTx(ctx, tx, identity, controlID, revision, false, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// resolveProvedDispositionsTx moves the ownership rows of archive or delete
+// links a proof just satisfied, under each link's claim CAS.
+func resolveProvedDispositionsTx(ctx context.Context, tx *sql.Tx, resourceID, action, now string) error {
+	if action != ActionArchive && action != ActionDelete {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT l.control_id,l.revision,r.identity FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.resource_id=? AND r.kind='native_session' AND l.required_action=? AND l.disposition='satisfied'`, resourceID, action)
+	if err != nil {
+		return err
+	}
+	type satisfied struct {
+		control, identity string
+		revision          int64
+	}
+	var links []satisfied
+	for rows.Next() {
+		var item satisfied
+		if err := rows.Scan(&item.control, &item.revision, &item.identity); err != nil {
+			rows.Close()
+			return err
+		}
+		links = append(links, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, link := range links {
+		if err := resolveDispositionTx(ctx, tx, link.identity, link.control, link.revision, true, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Conversation dispositions a removal may request.
+const (
+	ConversationKeep    = "keep"
+	ConversationArchive = "archive"
+	ConversationDelete  = "delete"
+)
+
+// RequestedConversation reads a removal's requested disposition from its
+// options: `conversation` (worker.remove v2), or P3a's boolean
+// `delete_native_session`. Keep is the default.
+func RequestedConversation(options json.RawMessage) string {
+	var requested struct {
+		Conversation        string `json:"conversation"`
+		DeleteNativeSession bool   `json:"delete_native_session"`
+	}
+	_ = json.Unmarshal(options, &requested)
+	switch {
+	case requested.Conversation == ConversationArchive || requested.Conversation == ConversationDelete:
+		return requested.Conversation
+	case requested.DeleteNativeSession:
+		return ConversationDelete
+	}
+	return ConversationKeep
+}
+
+// DispositionSupported reports whether a route has a native archive or
+// delete (B4 §4). Claude and Copilot are deferred by the owner.
+func DispositionSupported(adapterID, conversation string) bool {
+	switch adapterID {
+	case "codex-app-server":
+		return conversation == ConversationArchive || conversation == ConversationDelete
+	case "opencode-service":
+		return conversation == ConversationDelete
+	}
+	return false
+}
+
+// DispositionRefusal names why a requested archive or delete of a binding's
+// conversation is not performed, or returns "" when it can be.
+func DispositionRefusal(b Binding, conversation string) string {
+	switch {
+	case conversation == ConversationKeep:
+		return ""
+	case !DispositionSupported(b.AdapterID, conversation):
+		if conversation == ConversationArchive {
+			return "native_archive_unsupported"
+		}
+		return "native_delete_unsupported"
+	case snapshotStore(b.ProfileSnapshot) == "":
+		return ErrStoreScopeUnknown.Error()
+	case b.NativeLocator == "":
+		return "native_locator_unknown"
+	}
+	return ""
+}
+
+// linkConversationTx links a removal revision to its exact conversation:
+// retain for keep (or for a refused archive or delete, which keeps it), or
+// archive or delete with the ownership claim in the same transaction.
+func linkConversationTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, conversation string, expectedOwnership *int64, now string) error {
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" || b.NativeLocator == "" {
+		return nil // no exact conversation to link; the result names why
+	}
+	action := ActionRetain
+	if DispositionRefusal(b, conversation) == "" && conversation != ConversationKeep {
+		o, err := dispositionTargetTx(ctx, tx, b)
+		if errors.Is(err, ErrOwnershipNotRecorded) {
+			action = ActionRetain // refused by name at the result; kept
+		} else if err != nil {
+			return err
+		} else {
+			action = ActionArchive
+			if conversation == ConversationDelete {
+				action = ActionDelete
+			}
+			if err := claimDispositionTx(ctx, tx, o, b.ID, action, controlID, revision, expectedOwnership, now); err != nil {
+				return err
+			}
+		}
+	}
+	resourceID, err := ensureResourceTx(ctx, tx, ResourceNativeSession, NativeSessionIdentity(b.AdapterID, scope, b.NativeLocator))
+	if err != nil {
+		return err
+	}
+	return linkResourceTx(ctx, tx, controlID, revision, resourceID, action)
+}
+
+// ControlRevisionHoldID is the hold of one obligation revision: revision 1
+// keeps the control's hold, and each upgrade gets its own, because a
+// released hold is never reopened.
+func ControlRevisionHoldID(controlID string, revision int64) string {
+	if revision <= 1 {
+		return ControlHoldID(controlID)
+	}
+	return fmt.Sprintf("%s:r%d", ControlHoldID(controlID), revision)
+}
+
+// AdmitDispositionUpgrade adds revision n+1 to a removal whose revision n
+// is final, for a confirmed archive or delete of its exact released (or,
+// for delete, archived) conversation. The operator's ownership revision is
+// compared in this transaction: a successor's adoption or any newer change
+// refuses with ErrRevision and claims nothing. Revision n's result and the
+// original consume tuple are untouched. A replay with the same request
+// returns the upgrade already admitted.
+func (s *Store) AdmitDispositionUpgrade(ctx context.Context, controlID string, revision, ownershipRevision int64, conversation string) (BindingControl, bool, error) {
+	if conversation != ConversationArchive && conversation != ConversationDelete {
+		return BindingControl{}, false, errInvalidControl
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return BindingControl{}, false, err
+	}
+	defer tx.Rollback()
+	control, found, err := bindingControlTx(ctx, tx, controlID)
+	if err != nil {
+		return BindingControl{}, false, err
+	}
+	if !found || control.Scope != "binding" {
+		return BindingControl{}, false, ErrNotFound
+	}
+	if control.Revision == revision+1 {
+		// Replay of this exact upgrade: the request it recorded must match.
+		var recorded string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(upgrade_request,'') FROM obligation_results WHERE control_id=? AND revision=?`, controlID, control.Revision).Scan(&recorded); err != nil {
+			return BindingControl{}, false, err
+		}
+		if recorded != upgradeRequest(conversation, ownershipRevision) {
+			return BindingControl{}, false, ErrCommandConflict
+		}
+		return control, true, nil
+	}
+	if control.Revision != revision {
+		return BindingControl{}, false, ErrRevision
+	}
+	if control.State == "pending" {
+		return BindingControl{}, false, ErrPhase
+	}
+	b, err := getBindingTx(ctx, tx, control.BindingID)
+	if err != nil {
+		return BindingControl{}, false, err
+	}
+	if refusal := DispositionRefusal(b, conversation); refusal != "" {
+		return BindingControl{}, false, fmt.Errorf("%w: %s", ErrPhase, refusal)
+	}
+	if _, err := dispositionTargetTx(ctx, tx, b); err != nil {
+		return BindingControl{}, false, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	next := revision + 1
+	if _, err := tx.ExecContext(ctx, `INSERT INTO obligation_results(control_id,revision,decision,decided_at,upgrade_request) VALUES(?,?,'admitted',?,?)`,
+		controlID, next, now, upgradeRequest(conversation, ownershipRevision)); err != nil {
+		return BindingControl{}, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET current_revision=?,state='pending',hold_id=?,pending_reason=NULL,updated_at=? WHERE control_id=? AND current_revision=?`,
+		next, ControlRevisionHoldID(controlID, next), now, controlID, revision); err != nil {
+		return BindingControl{}, false, err
+	}
+	expected := ownershipRevision
+	if err := linkConversationTx(ctx, tx, b, controlID, next, conversation, &expected, now); err != nil {
+		return BindingControl{}, false, err
+	}
+	control, _, err = bindingControlTx(ctx, tx, controlID)
+	if err != nil {
+		return BindingControl{}, false, err
+	}
+	return control, false, tx.Commit()
+}
+
+func upgradeRequest(conversation string, ownershipRevision int64) string {
+	return fmt.Sprintf("%s@%d", conversation, ownershipRevision)
+}

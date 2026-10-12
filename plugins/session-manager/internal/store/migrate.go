@@ -172,6 +172,7 @@ CREATE TABLE obligation_results (
  decision TEXT NOT NULL CHECK(decision IN ('admitted','not_applicable','no_op')),
  outcome TEXT CHECK(outcome IN ('cleaned','partial')),
  result_json TEXT, decided_at TEXT NOT NULL, finalized_at TEXT,
+ upgrade_request TEXT,
  PRIMARY KEY(control_id, revision),
  CHECK(decision = 'admitted' OR outcome IS NULL),
  CHECK((outcome IS NULL) = (finalized_at IS NULL)));
@@ -212,7 +213,7 @@ CREATE TABLE obligation_links (
  control_id TEXT NOT NULL, revision INTEGER NOT NULL,
  resource_id TEXT NOT NULL REFERENCES cleanup_resources(resource_id),
  required_action TEXT NOT NULL CHECK(required_action IN ('stop','settle','retain','archive','delete')),
- disposition TEXT NOT NULL DEFAULT 'pending' CHECK(disposition IN ('pending','satisfied','transferred','unresolved_by_operator')),
+ disposition TEXT NOT NULL DEFAULT 'pending' CHECK(disposition IN ('pending','satisfied','transferred','unresolved_by_operator','not_performed')),
  created_seq INTEGER NOT NULL,
  satisfied_by_proof_id TEXT REFERENCES resource_proofs(proof_id),
  closed_at TEXT, close_confirmation TEXT, updated_at TEXT NOT NULL,
@@ -273,6 +274,23 @@ CREATE TABLE operation_reports (
  CHECK((state = 'acknowledged') = (application IS NOT NULL)));
 CREATE UNIQUE INDEX operation_reports_ordinary ON operation_reports(command_id) WHERE kind = 'ordinary';
 ALTER TABLE binding_reservations ADD COLUMN core_authority_epoch INTEGER;
+CREATE TABLE native_ownerships (
+ adapter_id TEXT NOT NULL, store_scope TEXT NOT NULL, locator TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('owned','released','archiving','archived','deleting','deleted')),
+ binding_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0),
+ claim_control_id TEXT, claim_revision INTEGER,
+ prior_state TEXT, prior_binding_id TEXT, prior_fence INTEGER, prior_revision INTEGER,
+ updated_at TEXT NOT NULL,
+ PRIMARY KEY(adapter_id, store_scope, locator),
+ CHECK(state NOT IN ('archiving','deleting') OR claim_control_id IS NOT NULL));
+CREATE TABLE native_ownership_history (
+ history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+ adapter_id TEXT NOT NULL, store_scope TEXT NOT NULL, locator TEXT NOT NULL,
+ from_state TEXT, to_state TEXT NOT NULL, binding_id TEXT NOT NULL,
+ control_id TEXT, control_revision INTEGER, revision INTEGER NOT NULL, recorded_at TEXT NOT NULL);
+DROP INDEX bindings_native_identity;
+CREATE UNIQUE INDEX bindings_native_identity ON bindings(adapter_id,subject_namespace,native_locator)
+ WHERE native_locator IS NOT NULL AND binding_state != 'removed';
 CREATE INDEX operation_reports_due ON operation_reports(next_attempt_at) WHERE state = 'pending';
 INSERT INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,created_at)
  SELECT 'rpt_ord_'||command_id,command_id,'ordinary',core_authority_epoch,
