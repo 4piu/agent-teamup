@@ -240,8 +240,8 @@ const harnessVersionLimit = 5 * time.Second
 
 // HarnessVersion reads `<binary> --version` within ctx (and at most
 // harnessVersionLimit). The command runs in its own process group, which is
-// killed as a whole on cancellation, and output pipes are not waited on past
-// a short delay, so no check process outlives the call.
+// killed as a whole when the read ends by any path, and output pipes are not
+// waited on past a short delay, so no check process outlives the call.
 func HarnessVersion(ctx context.Context, binary string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, harnessVersionLimit)
 	defer cancel()
@@ -250,6 +250,12 @@ func HarnessVersion(ctx context.Context, binary string) (string, error) {
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
 	command.WaitDelay = 100 * time.Millisecond
 	output, err := command.Output()
+	// Whatever path ended the read (success, failure, WaitDelay after the
+	// leader exited, or cancellation), the check's own process group is
+	// killed, so no descendant survives it.
+	if command.Process != nil {
+		killProcessGroup(command.Process.Pid)
+	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -277,4 +283,17 @@ func requireVerifiedBinary(ctx context.Context, adapterID, binary string) error 
 		}
 	}
 	return nativeprocess.WrapLaunchError(fmt.Errorf("harness %s is not a version any disposition was verified on", version), false, nativeprocess.Identity{})
+}
+
+// killProcessGroup kills a check's whole process group and waits, bounded,
+// until no member remains, so the check is finished only once its
+// descendants are gone too.
+func killProcessGroup(pgid int) {
+	deadline := time.Now().Add(time.Second)
+	for {
+		if err := syscall.Kill(-pgid, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
