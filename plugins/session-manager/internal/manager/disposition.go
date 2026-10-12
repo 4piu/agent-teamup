@@ -60,6 +60,11 @@ func (manager *NativeManager) runDispositions(ctx context.Context, control store
 	if err != nil || len(links) == 0 {
 		return err
 	}
+	// Creators whose own records ended are settled first: an archive or
+	// delete waits for every worker prerequisite to be proved.
+	if err := manager.store.SettleRecordedCreators(ctx, control.ControlID, control.Revision); err != nil {
+		return err
+	}
 	initial, maximum, err := manager.config.ReconciliationBackoff()
 	if err != nil {
 		initial, maximum = config.DefaultReconciliationInitialBackoff, config.DefaultReconciliationMaxBackoff
@@ -90,6 +95,9 @@ func (manager *NativeManager) runDisposition(ctx context.Context, control store.
 		return pending("the binding's captured store does not match the conversation's")
 	}
 	attempt, err := manager.store.BeginCleanupConnection(ctx, control.ControlID, control.Revision, binding.ID)
+	if errors.Is(err, store.ErrWorkerNotProvedStopped) {
+		return pending("the old worker is not proved stopped, so the conversation's " + link.Action + " waits; an operator may close this item")
+	}
 	if err != nil {
 		return err
 	}
@@ -159,6 +167,8 @@ func (manager *NativeManager) disposeOver(ctx context.Context, control store.Bin
 	switch {
 	case errors.Is(err, store.ErrEffectReserved):
 		// An earlier effect was sent and is not proved yet: observe only.
+	case errors.Is(err, store.ErrWorkerNotProvedStopped):
+		return pending("the old worker is not proved stopped, so the conversation's " + link.Action + " waits; an operator may close this item")
 	case errors.Is(err, store.ErrPhase), errors.Is(err, store.ErrResourceFenced), errors.Is(err, store.ErrNotFound):
 		// The link was closed, the revision finished, or the claim moved:
 		// no new effect starts.

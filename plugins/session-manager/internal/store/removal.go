@@ -214,6 +214,10 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	if err := settleRecordedCreatorsTx(ctx, tx, controlID, control.Revision); err != nil {
 		return BindingControl{}, err
 	}
+	// A late native handle the revision covers is kept, fenced.
+	if err := retainLateHandlesTx(ctx, tx, controlID, control.Revision, now); err != nil {
+		return BindingControl{}, err
+	}
 	// A kept conversation is released by the exact handback the caller
 	// proved: the retain link is satisfied, the ownership released, and the
 	// fence cleared only if nothing else holds the conversation.

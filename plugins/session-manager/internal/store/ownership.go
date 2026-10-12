@@ -24,6 +24,9 @@ var (
 	// ErrStoreScopeUnknown refuses archive or delete of a binding whose
 	// durable native store was never recorded.
 	ErrStoreScopeUnknown = errors.New("native_store_scope_unknown")
+	// ErrWorkerNotProvedStopped refuses a disposition effect while any worker
+	// prerequisite is unproved, including one an operator closed (D9).
+	ErrWorkerNotProvedStopped = errors.New("the worker is not proved stopped")
 )
 
 // Ownership states, as in schema v14.
@@ -660,6 +663,9 @@ func (s *Store) BeginCleanupConnection(ctx context.Context, controlID string, re
 	if pending == 0 {
 		return InspectionAttempt{}, ErrPhase
 	}
+	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); err != nil {
+		return InspectionAttempt{}, err
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	attempt := InspectionAttempt{ID: cleanupID("ins_"), BindingID: bindingID, State: "attempted"}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO inspection_attempts(attempt_id,purpose,control_id,control_revision,binding_id,target_json,state,started_at)
@@ -802,6 +808,9 @@ func (s *Store) BeginDispositionEffect(ctx context.Context, controlID string, re
 	if disposition != "pending" {
 		return CleanupAttempt{}, ErrPhase
 	}
+	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); err != nil {
+		return CleanupAttempt{}, err
+	}
 	var claimed int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM native_ownerships WHERE adapter_id||'|'||store_scope||'|'||locator=?
  AND claim_control_id=? AND claim_revision=? AND state IN ('archiving','deleting')`, identity, controlID, revision).Scan(&claimed); err != nil {
@@ -895,5 +904,96 @@ func (s *Store) RecordLateNativeHandle(ctx context.Context, commandID, locator s
 		cleanupID("evd_"), resourceID, ResourceNativeSession, string(evidence), ActionRetain, now, resourceID); err != nil {
 		return err
 	}
+	// Every still-open obligation covering the command accounts for the
+	// conversation. With no ownership established, it can only be kept: a
+	// requested archive or delete is refused by name at the result (the
+	// link is retain). Final revisions are never rewritten.
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT l.control_id,l.revision FROM obligation_links l
+ JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ JOIN obligation_results o ON o.control_id=l.control_id AND o.revision=l.revision
+ WHERE r.kind='captured_creator' AND r.identity=? AND o.outcome IS NULL`, commandID)
+	if err != nil {
+		return err
+	}
+	type covering struct {
+		control  string
+		revision int64
+	}
+	var open []covering
+	for rows.Next() {
+		var item covering
+		if err := rows.Scan(&item.control, &item.revision); err != nil {
+			rows.Close()
+			return err
+		}
+		open = append(open, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, item := range open {
+		if err := linkResourceTx(ctx, tx, item.control, item.revision, resourceID, ActionRetain); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// retainLateHandlesTx satisfies a finishing revision's retain links on
+// late native handles (conversations a cut-off command returned, never
+// claimed): kept as they are, by doing nothing. Their fence stays: with no
+// ownership row, nothing ever clears it.
+func retainLateHandlesTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64, now string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT l.resource_id FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session' AND l.required_action='retain' AND l.disposition='pending'
+ AND EXISTS (SELECT 1 FROM late_evidence e WHERE e.resource_id=r.resource_id)
+ AND NOT EXISTS (SELECT 1 FROM native_ownerships o WHERE o.adapter_id||'|'||o.store_scope||'|'||o.locator=r.identity)`, controlID, revision)
+	if err != nil {
+		return err
+	}
+	var resources []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		resources = append(resources, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range resources {
+		seq, err := nextCleanupSeq(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_proofs(proof_id,resource_id,action,observed_seq,evidence_json,observed_at) VALUES(?,?,'retain',?,?,?)`,
+			cleanupID("prf_"), id, seq, `{"retained":"late native handle, fenced"}`, now); err != nil {
+			return err
+		}
+		if err := satisfyLinksTx(ctx, tx, id, ActionRetain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requirePrerequisitesProvedTx refuses while any worker prerequisite of a
+// revision (controller, process, creators) is not proved: a D9-closed
+// prerequisite is not evidence that the old worker stopped. The revision's
+// own cleanup connections and their processes are not prerequisites.
+func requirePrerequisitesProvedTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64) error {
+	var unproved int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=?1 AND l.revision=?2 AND l.disposition NOT IN ('satisfied','transferred')
+ AND r.kind IN ('controller','process','captured_creator','launch_attempt','reservation')
+ AND NOT (r.kind='process' AND EXISTS (SELECT 1 FROM inspection_attempts i WHERE i.purpose='disposition' AND i.control_id=?1 AND i.process_evidence=r.identity))`,
+		controlID, revision).Scan(&unproved); err != nil {
+		return err
+	}
+	if unproved != 0 {
+		return ErrWorkerNotProvedStopped
+	}
+	return nil
 }

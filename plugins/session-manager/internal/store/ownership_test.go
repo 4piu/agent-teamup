@@ -277,3 +277,43 @@ func TestFinishingABlockingSiblingMakesTheConversationAdoptable(t *testing.T) {
 		t.Fatalf("successor after the blocker finished = %v", err)
 	}
 }
+
+// A late conversation covered by an open removal is linked to it as kept;
+// the removal finishes with it retained and still fenced, and a requested
+// delete is reported refused (no ownership was established). A removal
+// already final is never rewritten.
+func TestLateNativeHandleIsKeptFencedByItsOpenRemoval(t *testing.T) {
+	ctx := context.Background()
+	s := verifiedStore(t)
+	request := spawn("cmd_late_kept")
+	request.ProfileSnapshot = scopedEnroll("unused", "unused").ProfileSnapshot
+	b, _, _, err := s.CreateSpawn(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	removeWith(t, s, "ctl_late_kept", b, ConversationDelete)
+	if err := s.SetNativeIdentity(ctx, request.CommandID, "codex", "thread-late-kept"); !errors.Is(err, ErrCutOff) {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(ctx, request.CommandID, "outcome_unknown", Patch{FailureCode: "cut_off", FailureSummary: "cut off"}); err != nil {
+		t.Fatal(err)
+	}
+	control, err := s.FinishRemoval(ctx, "ctl_late_kept", json.RawMessage(`{"deletion":"unsupported"}`))
+	if err != nil || control.Outcome != "partial" {
+		t.Fatalf("finish = %+v %v", control, err)
+	}
+	requested, action, disposition, err := s.ConversationDisposition(ctx, "ctl_late_kept", 1)
+	if err != nil || requested != ConversationDelete || action != ActionRetain || disposition != "satisfied" {
+		t.Fatalf("late item = %s %s %s %v", requested, action, disposition, err)
+	}
+	identity := NativeSessionIdentity("codex-app-server", ownershipStore, "thread-late-kept")
+	if fenced, err := s.ResourceFenced(ctx, ResourceNativeSession, identity); err != nil || !fenced {
+		t.Fatalf("late handle unfenced: %v %v", fenced, err)
+	}
+	if _, _, _, err := s.CreateEnroll(ctx, scopedEnroll("cmd_late_adopter", "thread-late-kept")); !errors.Is(err, ErrResourceFenced) {
+		t.Fatalf("adopted a late handle: %v", err)
+	}
+}
