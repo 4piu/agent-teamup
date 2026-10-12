@@ -115,6 +115,13 @@ func linkResourceTx(ctx context.Context, tx *sql.Tx, controlID string, revision 
 	if err != nil {
 		return err
 	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		// A new obligation taking the resource fences it again, whatever an
+		// earlier release cleared.
+		if _, err := tx.ExecContext(ctx, `UPDATE cleanup_resources SET fence=1,updated_at=? WHERE resource_id=?`, now, resourceID); err != nil {
+			return err
+		}
+	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		// A repeated link is unchanged; the same resource under another action
 		// in the same revision is a conflict, never silently ignored.
@@ -413,6 +420,10 @@ func (s *Store) CloseUnresolved(ctx context.Context, controlID string, revision 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE obligation_links SET disposition='unresolved_by_operator',closed_at=?,close_confirmation=?,updated_at=?
  WHERE control_id=? AND revision=? AND resource_id=?`, now, confirmation, now, controlID, revision, resourceID); err != nil {
+		return err
+	}
+	// D9 retains the fence for good: it is enforced, not assumed.
+	if _, err := tx.ExecContext(ctx, `UPDATE cleanup_resources SET fence=1,updated_at=? WHERE resource_id=?`, now, resourceID); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -191,8 +191,15 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 		return e
 	}
 	defer tx.Rollback()
-	// A cut-off command makes no further ordinary progress.
+	// A cut-off command makes no further ordinary progress; the conversation
+	// it returned is still recorded, fenced, as a late native handle.
 	if err := requireUncutTx(ctx, tx, commandID); err != nil {
+		if errors.Is(err, ErrCutOff) {
+			_ = tx.Rollback()
+			if lateErr := s.RecordLateNativeHandle(ctx, commandID, locator); lateErr != nil {
+				return errors.Join(err, lateErr)
+			}
+		}
 		return err
 	}
 	j, found, e := getJournalTx(ctx, tx, commandID)

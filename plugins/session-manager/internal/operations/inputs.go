@@ -546,6 +546,10 @@ type UpgradeInput struct {
 	ControlID         string `json:"control_id"`
 	Revision          int64  `json:"revision"`
 	OwnershipRevision int64  `json:"ownership_revision"`
+	// AcknowledgeExternalUse must be true: the operator acknowledges that the
+	// released conversation may be in use outside Teamup and that delete is
+	// irreversible. The request digest binds it.
+	AcknowledgeExternalUse bool `json:"acknowledge_external_use"`
 }
 
 func DecodeRemove(raw json.RawMessage) (RemoveInput, string, error) {
@@ -582,6 +586,9 @@ func DecodeRemove(raw json.RawMessage) (RemoveInput, string, error) {
 		}
 		if upgrade.Revision < 1 || upgrade.Revision > MaximumSafeInteger || upgrade.OwnershipRevision < 1 || upgrade.OwnershipRevision > MaximumSafeInteger {
 			return input, "", errors.New("confirm_upgrade revisions are invalid")
+		}
+		if !upgrade.AcknowledgeExternalUse {
+			return input, "", errors.New("confirm_upgrade.acknowledge_external_use must be true")
 		}
 	}
 	return input, digest, nil

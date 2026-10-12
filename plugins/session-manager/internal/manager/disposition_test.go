@@ -266,7 +266,7 @@ func TestKeepThenDeleteUpgrade(t *testing.T) {
 	runtime.proves = []bool{true}
 	outcome := manager.Remove(ctx, RemoveRequest{CommandID: "cmd_0123456789abcdefghjkmnpq06", InputDigest: "digest-upgrade",
 		Input: operations.RemoveInput{BindingID: b.ID, ExpectedRevision: b.Revision, Conversation: "delete", Confirm: operations.DeleteConversationConfirmation,
-			ConfirmUpgrade: &operations.UpgradeInput{ControlID: "ctl_0123456789abcdefghjkmnpq05", Revision: 1, OwnershipRevision: o.Revision}}})
+			ConfirmUpgrade: &operations.UpgradeInput{ControlID: "ctl_0123456789abcdefghjkmnpq05", Revision: 1, OwnershipRevision: o.Revision, AcknowledgeExternalUse: true}}})
 	if outcome.Terminal != "succeeded" || outcome.Result.(map[string]any)["revision"] != int64(2) {
 		t.Fatalf("upgrade = %+v", outcome)
 	}

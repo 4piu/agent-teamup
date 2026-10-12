@@ -221,6 +221,9 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 		if err := releaseKeptTx(ctx, tx, b, controlID, control.Revision, now); err != nil {
 			return BindingControl{}, err
 		}
+		if err := releaseRemovedOwnershipTx(ctx, tx, b, controlID, control.Revision, now); err != nil {
+			return BindingControl{}, err
+		}
 	}
 	var pendingLinks int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='pending'`,

@@ -907,7 +907,7 @@
     {
       "id": "worker.remove",
       "version": 2,
-      "description": "Remove a managed worker: stop its controller and owned process without draining, retire the binding so it never runs again, and hand the conversation back as BYOC. conversation chooses keep (the default), archive or delete; archive and delete need the exact confirmation and finish only with the harness's own proof, and an unsupported choice keeps the conversation and is reported by name. With confirm_upgrade, an earlier removal's kept conversation is archived or deleted as a new revision of that removal. The result is the admitted control; cleanup proof follows on worker.inspect.",
+      "description": "Remove a managed worker: stop its controller and owned process without draining, retire the binding so it never runs again, and hand the conversation back as BYOC. conversation chooses keep (the default), archive or delete; archive and delete need the exact confirmation and finish only with the harness's own proof, and an unsupported choice keeps the conversation and is reported by name. With confirm_upgrade, an earlier removal's kept conversation is archived or deleted as a new revision of that removal; the operator must acknowledge that a released conversation may be in use outside Teamup and that delete is irreversible. The result is the admitted control; cleanup proof follows on worker.inspect.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
@@ -923,11 +923,12 @@
           "confirm_upgrade": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["control_id", "revision", "ownership_revision"],
+            "required": ["control_id", "revision", "ownership_revision", "acknowledge_external_use"],
             "properties": {
               "control_id": {"type": "string", "pattern": "^ctl_[A-Za-z0-9_-]+$"},
               "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-              "ownership_revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+              "ownership_revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+              "acknowledge_external_use": {"const": true, "description": "The released conversation may be in use outside Teamup; archive hides it there and delete removes it irreversibly."}
             }
           }
         }

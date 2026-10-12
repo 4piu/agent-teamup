@@ -136,15 +136,33 @@ func (manager *NativeManager) runDisposition(ctx context.Context, control store.
 		cancel()
 	}
 	defer manager.finishInspection(ctx, attempt.ID, &identity, closer)
+	// The exact process is persisted and registered before any call, so a
+	// crash or hang inside the call never loses a stoppable identity.
+	key, err := processResourceKey(identity)
+	if err != nil {
+		return err
+	}
+	if err := manager.store.AttachInspectionProcess(ctx, attempt.ID, json.RawMessage(key)); err != nil {
+		return pending("the cleanup connection's process could not be recorded")
+	}
+	if _, _, err := manager.store.RegisterInspectionProcess(ctx, attempt.ID, key, json.RawMessage(key)); err != nil {
+		return pending("the cleanup connection's process could not be registered")
+	}
 	return manager.disposeOver(ctx, control, link, connection)
 }
 
 // disposeOver performs the reserved effect once, then observes.
 func (manager *NativeManager) disposeOver(ctx context.Context, control store.BindingControl, link store.DispositionLink, connection DispositionConnection) error {
-	effect, err := manager.store.BeginAttempt(ctx, link.ResourceID, link.Action, "effect")
+	// A new effect is admitted atomically with its checks: the revision is
+	// open, its link pending, and the ownership claim still its own.
+	effect, err := manager.store.BeginDispositionEffect(ctx, control.ControlID, control.Revision, link.ResourceID, link.Action)
 	switch {
 	case errors.Is(err, store.ErrEffectReserved):
-		// An earlier effect is in flight or uncertain: observe only.
+		// An earlier effect was sent and is not proved yet: observe only.
+	case errors.Is(err, store.ErrPhase), errors.Is(err, store.ErrResourceFenced), errors.Is(err, store.ErrNotFound):
+		// The link was closed, the revision finished, or the claim moved:
+		// no new effect starts.
+		return nil
 	case err != nil:
 		return err
 	default:
@@ -152,18 +170,12 @@ func (manager *NativeManager) disposeOver(ctx context.Context, control store.Bin
 		effectErr := connection.Effect(callCtx, link.Action, link.Locator)
 		cancel()
 		evidence, _ := json.Marshal(map[string]any{"action": link.Action, "error": errorText(effectErr)})
-		switch {
-		case effectErr == nil:
-			_ = manager.store.FinishAttempt(ctx, effect.ID, "succeeded", false, evidence)
-		case errors.Is(effectErr, ErrDispositionNotPerformed):
-			_ = manager.store.FinishAttempt(ctx, effect.ID, "failed", false, evidence)
-			if err := manager.store.RecordDispositionNoEffect(ctx, control.ControlID, control.Revision, link.ResourceID, evidence); err != nil {
-				return err
-			}
-			return nil
-		default:
-			_ = manager.store.FinishAttempt(ctx, effect.ID, "uncertain", false, evidence)
+		if errors.Is(effectErr, ErrDispositionNotPerformed) {
+			return manager.store.RecordDispositionEffectNoEffect(ctx, control.ControlID, control.Revision, link.ResourceID, effect.ID, evidence)
 		}
+		// Sent, answered or not: the effect stays reserved (uncertain) until
+		// an observation proves it, so it is never sent again.
+		_ = manager.store.FinishAttempt(ctx, effect.ID, "uncertain", false, evidence)
 	}
 	observation, err := manager.store.BeginAttempt(ctx, link.ResourceID, link.Action, "observation")
 	if err != nil {
