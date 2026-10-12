@@ -205,6 +205,15 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		return runClaudeAuthorization(install, dryRun, compatibility, stdout, stderr)
 	}
+	if len(args) >= 1 && args[0] == "status-line" && (len(args) == 1 || len(args) == 3 && args[1] == "--then") {
+		inner := ""
+		if len(args) == 3 {
+			inner = args[2]
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		return claude.RunStatusLine(ctx, inner, stdin, stdout, stderr)
+	}
 	if len(args) == 1 && args[0] == "session-context" {
 		_ = claude.RunSessionContext(stdin, stdout, stderr)
 		return ExitOK
@@ -407,6 +416,9 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 			changedFiles++
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
+	}
+	for _, warning := range plan.Warnings {
+		_, _ = fmt.Fprintf(stderr, "teamup: warning: %s\n", warning)
 	}
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")

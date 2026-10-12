@@ -186,10 +186,44 @@ func (connector *Connector) publishEventRecord(projectRoot string) {
 	}
 	record, found, err := readEventRecord(projectRoot, connector.expectedSubject)
 	connector.reportRecordError(err)
+	if err == nil && found {
+		_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
+	}
+	connector.publishRuntimeRecord(projectRoot, room)
+}
+
+// publishRuntimeRecord publishes the session's recorded runtime items for
+// display. localroom keeps only strictly later items and sends nothing when
+// none changed, so an unchanged record costs one file read per poll.
+func (connector *Connector) publishRuntimeRecord(projectRoot string, room Room) {
+	updater, ok := room.(interface {
+		UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
+	})
+	if !ok {
+		return
+	}
+	patch, found, err := readRuntimeRecord(projectRoot, connector.expectedSubject)
+	connector.reportRuntimeRecordError(err)
 	if err != nil || !found {
 		return
 	}
-	_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
+	_ = updater.UpdateRuntime(connector.ctx, patch)
+}
+
+// reportRuntimeRecordError writes an unusable runtime record's error to
+// diagnostics once, until the record is readable again.
+func (connector *Connector) reportRuntimeRecordError(err error) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	connector.statusMu.Lock()
+	changed := message != connector.runtimeRecordError
+	connector.runtimeRecordError = message
+	connector.statusMu.Unlock()
+	if changed && message != "" && connector.diagnostics != nil {
+		fmt.Fprintf(connector.diagnostics, "teamup: Claude runtime record unusable: %s\n", message)
+	}
 }
 
 // reportRecordError writes an unusable record's error to diagnostics once,

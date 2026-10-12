@@ -127,6 +127,8 @@ type Connector struct {
 	statusAt   time.Time
 	// recordError is the last reported unusable-record error, if any.
 	recordError string
+	// runtimeRecordError is the same for the runtime record.
+	runtimeRecordError string
 	// followStop ends the event-record follower; teardown closes it before
 	// waiting for watchWG.
 	followStop chan struct{}

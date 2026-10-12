@@ -110,7 +110,12 @@ The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
 Teamup-owned hooks to `.claude/settings.json`: a SessionStart identity check,
 a SessionStart hook that tells the agent its Teamup `session_id`, and lifecycle
 hooks that report busy, idle and permission waits. It also adds a
-`/teamup-join` project command (`.claude/commands/teamup-join.md`). Review them
+`/teamup-join` project command (`.claude/commands/teamup-join.md`), and a
+project `statusLine` that shares the session's model, context use and 5-hour
+and weekly limits with the room, then runs your own status line unchanged
+(your user-scope one, or the project's previous one, which uninstall
+restores). A `statusLine` in `.claude/settings.local.json` overrides it, and
+the installer warns about that. Review them
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own

@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
@@ -34,6 +35,7 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		AgentID       string `json:"agent_id"`
 		Error         string `json:"error"`
 		CWD           string `json:"cwd"`
+		Model         any    `json:"model"`
 	}
 	if json.Unmarshal(data, &hook) != nil {
 		return nil
@@ -46,6 +48,13 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		if record, ok := hookEventRecord(hook.HookEventName, hook.Source, hook.Error, observed); ok {
 			if err := recordHookEvent(hook.CWD, hook.SessionID, record); err != nil {
 				fmt.Fprintf(diagnostics, "teamup: Claude lifecycle record not written: %v\n", err)
+			}
+		}
+		// SessionStart's model is optional; the status line supersedes it.
+		if model, ok := hook.Model.(string); ok && hook.HookEventName == "SessionStart" && model != "" {
+			patch := connectorchat.RuntimePatch{Model: &connectorchat.RuntimeModel{ID: model, ObservedAt: observed, Source: sessionStartSource}}
+			if err := recordHookRuntime(hook.CWD, hook.SessionID, patch); err != nil {
+				fmt.Fprintf(diagnostics, "teamup: Claude runtime record not written: %v\n", err)
 			}
 		}
 	}
@@ -75,4 +84,24 @@ func recordHookEvent(directory, sessionID string, record eventRecord) error {
 		return nil
 	}
 	return writeEventRecord(selected.Root, sessionID, record)
+}
+
+// recordHookRuntime writes runtime items in the Teamup project that contains
+// the hook's working directory, waiting for the session's lock like the
+// lifecycle record. Outside a project it records nothing.
+func recordHookRuntime(directory, sessionID string, patch connectorchat.RuntimePatch) error {
+	if err := patch.Validate(); err != nil {
+		return err
+	}
+	if directory == "" {
+		var err error
+		if directory, err = os.Getwd(); err != nil {
+			return err
+		}
+	}
+	selected, err := project.Discover(context.Background(), directory)
+	if err != nil {
+		return nil
+	}
+	return writeRuntimeRecord(selected.Root, sessionID, patch, true)
 }

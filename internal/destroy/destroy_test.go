@@ -714,15 +714,19 @@ func TestRecognizedNameWithWrongTypeStopsDestroy(t *testing.T) {
 	}
 }
 
-// The Claude connector's per-session lifecycle records are derived runtime
-// state: destroy removes them, and still keeps a foreign file beside them.
+// The Claude connector's per-session lifecycle and runtime records are
+// derived runtime state: destroy removes them, and still keeps a foreign file beside them.
 func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	root := testRoot(t)
 	directory := filepath.Join(root, ".teamup", "state", "claude")
 	record := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.json")
 	lock := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.lock")
+	runtime := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.runtime.json")
+	runtimeTemporary := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.runtime.12345.tmp")
 	writeTestFile(t, record, `{"status":"idle"}`)
 	writeTestFile(t, lock, "")
+	writeTestFile(t, runtime, `{}`)
+	writeTestFile(t, runtimeTemporary, `{}`)
 	foreign := filepath.Join(directory, "notes.txt")
 	writeTestFile(t, foreign, "keep")
 	plan, err := Preview(context.Background(), root)
@@ -735,7 +739,7 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	if err := Execute(context.Background(), plan); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{record, lock} {
+	for _, path := range []string{record, lock, runtime, runtimeTemporary} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("event record %s remains: %v", path, err)
 		}

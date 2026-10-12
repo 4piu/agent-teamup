@@ -43,6 +43,8 @@ type BootstrapChange struct {
 
 type BootstrapPlan struct {
 	Changes []BootstrapChange
+	// Warnings name project settings that limit the installed integration.
+	Warnings []string
 }
 
 type BootstrapOptions struct {
@@ -107,11 +109,17 @@ func planBootstrap(projectRoot, executable, expectedRoomID string, install bool,
 		command.Delete = true
 	}
 	// A user-edited /teamup-join file is left untouched in both directions.
-	return BootstrapPlan{Changes: []BootstrapChange{
+	plan := BootstrapPlan{Changes: []BootstrapChange{
 		{Path: mcpPath, Before: mcpBefore, After: mcpAfter, Existed: mcpExisted, Mode: mcpMode},
 		{Path: settingsPath, Before: settingsBefore, After: settingsAfter, Existed: settingsExisted, Mode: settingsMode},
 		command,
-	}}, nil
+	}}
+	if install {
+		if warning := localStatusLineWarning(projectRoot); warning != "" {
+			plan.Warnings = append(plan.Warnings, warning)
+		}
+	}
+	return plan, nil
 }
 
 const joinCommandFile = "teamup-join.md"
@@ -456,6 +464,13 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 			hooks[event] = entries
 		}
 	}
+	// Teamup's status-line wrapper records runtime observations and runs the
+	// user's own status line.
+	statusLineChanged, err := renderStatusLine(document, install, executable)
+	if err != nil {
+		return nil, err
+	}
+	changed = changed || statusLineChanged
 	if !changed {
 		return append([]byte(nil), before...), nil
 	}
