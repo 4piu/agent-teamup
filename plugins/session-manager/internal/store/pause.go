@@ -24,12 +24,23 @@ func (s *Store) MarkResumeCommandUnknown(ctx context.Context, commandID, code, s
 	if code == "" || summary == "" {
 		return errors.New("resume uncertainty evidence is required")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE journals SET terminal='outcome_unknown',failure_code=?,failure_summary=?,report_pending=0,updated_at=? WHERE command_id=? AND operation='controller.acquire' AND phase='resume_attached' AND terminal=''`, code, summary, time.Now().UTC().Format(time.RFC3339Nano), commandID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE journals SET terminal='outcome_unknown',failure_code=?,failure_summary=?,report_pending=0,updated_at=? WHERE command_id=? AND operation='controller.acquire' AND phase='resume_attached' AND terminal=''`, code, summary, time.Now().UTC().Format(time.RFC3339Nano), commandID)
 	if err != nil {
 		return err
 	}
 	if count, _ := result.RowsAffected(); count == 1 {
-		return nil
+		if err := recordTerminalTx(ctx, tx, commandID, ""); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if err := tx.Rollback(); err != nil {
+		return err
 	}
 	j, found, err := s.Journal(ctx, commandID)
 	if err != nil {
@@ -234,6 +245,9 @@ func (s *Store) ConfirmPauseFence(ctx context.Context, commandID string, fencedR
 		if err != nil {
 			return Binding{}, err
 		}
+		if err = recordTerminalTx(ctx, tx, commandID, ""); err != nil {
+			return Binding{}, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
@@ -344,6 +358,9 @@ func (s *Store) MarkPauseCommandUnknown(ctx context.Context, commandID, code, su
 		return Binding{}, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE journals SET terminal='outcome_unknown',phase='terminal',failure_code=?,failure_summary=?,resulting_revision=?,updated_at=? WHERE command_id=? AND terminal=''`, code, summary, b.Revision+1, now, commandID)
+	if err == nil {
+		err = recordTerminalTx(ctx, tx, commandID, "")
+	}
 	if err != nil {
 		return Binding{}, err
 	}
@@ -407,6 +424,9 @@ func (s *Store) FinalizeResume(ctx context.Context, commandID string) (Binding, 
 	if err != nil {
 		return Binding{}, err
 	}
+	if err = recordTerminalTx(ctx, tx, commandID, ""); err != nil {
+		return Binding{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
 	}
@@ -452,6 +472,9 @@ func (s *Store) MarkResumeRecovered(ctx context.Context, commandID, recoveryToke
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE journals SET terminal='outcome_unknown',phase='terminal',result=NULL,report_pending=0,failure_code=?,failure_summary=?,resulting_revision=?,updated_at=? WHERE command_id=? AND terminal IN ('','outcome_unknown') AND phase='resume_attached' AND report_pending=0`, code, summary, b.Revision+1, now, commandID)
 	if err != nil {
+		return Binding{}, err
+	}
+	if err = recordTerminalTx(ctx, tx, commandID, ""); err != nil {
 		return Binding{}, err
 	}
 	if err = tx.Commit(); err != nil {

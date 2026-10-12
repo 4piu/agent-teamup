@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -49,6 +50,11 @@ type Document struct {
 	FormatVersion int                `json:"format_version"`
 	StatePath     string             `json:"state_path,omitempty"`
 	Profiles      map[string]Profile `json:"profiles"`
+	// ReconciliationInitialBackoff and ReconciliationMaxBackoff pace the
+	// observation of uncertain operations and the retry of unacknowledged
+	// reports, as Go durations ("5s", "10m"). Empty means the default.
+	ReconciliationInitialBackoff string `json:"reconciliation_initial_backoff,omitempty"`
+	ReconciliationMaxBackoff     string `json:"reconciliation_max_backoff,omitempty"`
 	// Workspace is derived from the canonical service config directory. It is
 	// never accepted from plugin-private JSON.
 	Workspace string `json:"-"`
@@ -198,6 +204,9 @@ func (document Document) Validate() error {
 	}
 	if document.Workspace != "" && (!filepath.IsAbs(document.Workspace) || filepath.Clean(document.Workspace) != document.Workspace) {
 		return errors.New("workspace must be canonical and absolute")
+	}
+	if _, _, err := document.ReconciliationBackoff(); err != nil {
+		return err
 	}
 	for id, profile := range document.Profiles {
 		if !profileIDPattern.MatchString(id) {
@@ -406,4 +415,36 @@ func scanJSONValue(decoder *json.Decoder) error {
 		return fmt.Errorf("unexpected delimiter %q", delimiter)
 	}
 	return nil
+}
+
+// Reconciliation backoff defaults: 5s covers a transient endpoint or
+// app-server restart without a noticeable delay; 10m bounds an endpoint that
+// stays down to six inspection launches an hour per uncertain operation.
+const (
+	DefaultReconciliationInitialBackoff = 5 * time.Second
+	DefaultReconciliationMaxBackoff     = 10 * time.Minute
+)
+
+// ReconciliationBackoff returns the configured backoff, or the defaults.
+// The initial delay must be positive and the maximum at least the initial.
+func (document Document) ReconciliationBackoff() (time.Duration, time.Duration, error) {
+	initial, maximum := DefaultReconciliationInitialBackoff, DefaultReconciliationMaxBackoff
+	var err error
+	if document.ReconciliationInitialBackoff != "" {
+		if initial, err = time.ParseDuration(document.ReconciliationInitialBackoff); err != nil {
+			return 0, 0, fmt.Errorf("reconciliation_initial_backoff: %w", err)
+		}
+	}
+	if document.ReconciliationMaxBackoff != "" {
+		if maximum, err = time.ParseDuration(document.ReconciliationMaxBackoff); err != nil {
+			return 0, 0, fmt.Errorf("reconciliation_max_backoff: %w", err)
+		}
+	}
+	if initial <= 0 {
+		return 0, 0, errors.New("reconciliation_initial_backoff must be positive")
+	}
+	if maximum < initial {
+		return 0, 0, errors.New("reconciliation_max_backoff must be at least reconciliation_initial_backoff")
+	}
+	return initial, maximum, nil
 }

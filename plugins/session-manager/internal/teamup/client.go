@@ -337,40 +337,64 @@ func (client *Client) Claim(ctx context.Context) (*Command, error) {
 	return &envelope.Command, nil
 }
 
-func (client *Client) ReportSuccess(ctx context.Context, commandID string, result any) error {
-	body, err := json.Marshal(map[string]any{"outcome": "succeeded", "result": result})
+// Report is one command result report (core wire §7): an ordinary terminal
+// or a later reconciliation proof, under a stable manager-generated key and
+// the command's captured effect authority.
+type Report struct {
+	Key, Kind       string
+	EffectAuthority *EffectAuthority
+	Outcome         string
+	Result          any
+	Code, Summary   string
+	Evidence        json.RawMessage
+}
+
+// ReportResult posts a report and returns the core's application of it
+// (applied, duplicate, late_evidence or conflict_recorded). Only a 200
+// receipt for the same key acknowledges it; any other answer, including a
+// 409 conflict, is an error and leaves the report pending until the core's
+// conflict receipt is frozen.
+func (client *Client) ReportResult(ctx context.Context, commandID string, report Report) (string, error) {
+	if commandID == "" || strings.Contains(commandID, "/") || report.Key == "" || (report.Kind != "ordinary" && report.Kind != "reconciliation") {
+		return "", errors.New("invalid command report")
+	}
+	body := map[string]any{"outcome": report.Outcome, "report_key": report.Key, "kind": report.Kind}
+	if report.EffectAuthority != nil {
+		body["effect_authority"] = report.EffectAuthority
+	}
+	switch report.Outcome {
+	case "succeeded":
+		body["result"] = report.Result
+	case "failed", "outcome_unknown":
+		body["failure_code"], body["failure_summary"] = report.Code, report.Summary
+	default:
+		return "", errors.New("invalid command report outcome")
+	}
+	if len(report.Evidence) != 0 {
+		body["evidence"] = report.Evidence
+	}
+	encoded, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return client.report(ctx, commandID, body)
-}
-
-func (client *Client) ReportFailure(ctx context.Context, commandID, code, summary string) error {
-	return client.reportNonSuccess(ctx, commandID, "failed", code, summary)
-}
-
-// ReportUnknown explicitly records a started native effect whose outcome the
-// manager cannot prove. It does not disconnect the otherwise healthy service.
-func (client *Client) ReportUnknown(ctx context.Context, commandID, code, summary string) error {
-	return client.reportNonSuccess(ctx, commandID, "outcome_unknown", code, summary)
-}
-
-func (client *Client) reportNonSuccess(ctx context.Context, commandID, outcome, code, summary string) error {
-	body, err := json.Marshal(map[string]string{
-		"outcome": outcome, "failure_code": code, "failure_summary": summary,
-	})
-	if err != nil {
-		return err
+	var receipt struct {
+		Report struct {
+			ReportKey   string `json:"report_key"`
+			Application string `json:"application"`
+		} `json:"report"`
 	}
-	return client.report(ctx, commandID, body)
-}
-
-func (client *Client) report(ctx context.Context, commandID string, body []byte) error {
-	if commandID == "" || strings.Contains(commandID, "/") {
-		return errors.New("invalid command ID")
+	if err := client.request(ctx, http.MethodPost, "/v1/service-commands/"+url.PathEscape(commandID)+":report-result", encoded, http.StatusOK, &receipt); err != nil {
+		return "", err
 	}
-	return client.request(ctx, http.MethodPost,
-		"/v1/service-commands/"+url.PathEscape(commandID)+":report-result", body, http.StatusOK, nil)
+	switch receipt.Report.Application {
+	case "applied", "duplicate", "late_evidence", "conflict_recorded":
+	default:
+		return "", errors.New("Teamup returned an unrecognized report application")
+	}
+	if receipt.Report.ReportKey != report.Key {
+		return "", errors.New("Teamup acknowledged a different report")
+	}
+	return receipt.Report.Application, nil
 }
 
 func (client *Client) request(ctx context.Context, method, path string, body []byte, wanted int, target any) error {

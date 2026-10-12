@@ -415,8 +415,12 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 		}
 		processCreated = processCreated || reservation.ProcessEvidence != nil
 	}
-	// Late handles linked to this obligation are stopped the same way.
+	// Late handles and captured inspections linked to this obligation are
+	// stopped the same way.
 	if err := manager.stopLinkedProcesses(ctx, control); err != nil {
+		return RemovalResult{}, err
+	}
+	if err := manager.stopInspections(ctx, control, closed); err != nil {
 		return RemovalResult{}, err
 	}
 	// An operator removal hands the exact owner back only now, after the

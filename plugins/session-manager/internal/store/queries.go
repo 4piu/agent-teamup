@@ -46,40 +46,6 @@ func (s *Store) ListIncompleteJournals(ctx context.Context, limit int) ([]Journa
 	return result, rows.Err()
 }
 
-// ListPendingReports returns only locally proven terminal command outcomes
-// whose acknowledgement by Teamup has not yet been recorded. Uncertain local
-// outcomes are deliberately ineligible for late proof.
-func (s *Store) ListPendingReports(ctx context.Context, limit int) ([]Journal, error) {
-	if limit < 1 || limit > 1000 {
-		return nil, errors.New("pending report limit outside 1..1000")
-	}
-	rows, err := s.db.QueryContext(ctx, journalSelect+` WHERE origin='core_command' AND report_pending=1 AND terminal IN ('succeeded','failed') ORDER BY created_at,command_id LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make([]Journal, 0)
-	for rows.Next() {
-		journal, scanErr := scanJournal(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		result = append(result, journal)
-	}
-	return result, rows.Err()
-}
-
-// MarkReportSettled durably records that Teamup accepted the exact result.
-// Commands without an eligible journal (including queries and uncertain
-// outcomes) are intentional no-ops.
-func (s *Store) MarkReportSettled(ctx context.Context, commandID string) error {
-	if !commandIDPattern.MatchString(commandID) {
-		return errors.New("invalid command ID")
-	}
-	_, err := s.db.ExecContext(ctx, `UPDATE journals SET report_pending=0 WHERE command_id=? AND report_pending=1 AND terminal IN ('succeeded','failed')`, commandID)
-	return err
-}
-
 func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, string, error) {
 	if limit <= 0 || limit > 100 {
 		return nil, "", errors.New("limit outside 1..100")

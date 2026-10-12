@@ -159,7 +159,8 @@ func TestSlowCommandDoesNotBlockUnrelatedCommandAndCancellationJoinsWork(t *test
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if len(client.reports) != 2 || len(client.settled) != 2 {
+	// These commands have no journal, hence no durable tuple to settle.
+	if len(client.reports) != 2 || len(client.settled) != 0 {
 		t.Fatalf("cancelled handler reported stale outcome: reports=%v settled=%v", client.reports, client.settled)
 	}
 }

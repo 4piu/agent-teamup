@@ -70,9 +70,16 @@ func (s *Store) AdmitControl(ctx context.Context, request ControlRequest) (Bindi
 		bindingID = journal.BindingID
 	}
 	decision := "admitted"
-	if request.Source == "cancel" && (journal.Terminal == "succeeded" || journal.Terminal == "failed") {
+	proved := false
+	if request.Source == "cancel" && found {
+		if proved, err = provedLocallyTx(ctx, tx, request.TargetCommandID); err != nil {
+			return BindingControl{}, "", false, err
+		}
+	}
+	if request.Source == "cancel" && (journal.Terminal == "succeeded" || journal.Terminal == "failed" || proved) {
 		// A spawn that already succeeded or definitely failed here keeps its
-		// result, even if its report is still pending.
+		// result, even if its report is still pending; so does one whose
+		// uncertain outcome a reconciliation proved before this cancel.
 		decision = "not_applicable"
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -172,14 +179,19 @@ func captureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindingID, tar
 			return err
 		}
 	}
+	// Their reconciliation records end: the obligation owns them now.
+	if err := supersedeReconciliationsTx(ctx, tx, commands, now); err != nil {
+		return err
+	}
 	// Existing open creators, by binding (binding scope) or by command.
 	filter, argument := `binding_id=?`, bindingID
 	if scope == "operation" {
 		filter, argument = `command_id=?`, targetCommandID
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT 'launch_attempt',attempt_id FROM worker_launch_attempts WHERE `+filter+` AND state IN ('attempted','unresolved')
- UNION ALL SELECT 'reservation',command_id FROM binding_reservations WHERE `+filter+` AND state IN ('reserved','registered','launch_attempted','launch_unresolved')`,
-		argument, argument)
+ UNION ALL SELECT 'reservation',command_id FROM binding_reservations WHERE `+filter+` AND state IN ('reserved','registered','launch_attempted','launch_unresolved')
+ UNION ALL SELECT 'inspection',attempt_id FROM inspection_attempts WHERE `+filter+` AND state IN ('attempted','unresolved')`,
+		argument, argument, argument)
 	if err != nil {
 		return err
 	}

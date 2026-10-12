@@ -45,10 +45,11 @@ func TestClientPublishClaimAndReportUnknown(t *testing.T) {
 		case 2:
 			return response(http.StatusOK, `{"command":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","service_id":"`+document.ServiceID+`","operation_id":"worker.spawn","operation_version":1,"arguments":{"profile_id":"reviewer"},"requester_role":"operator","state":"dispatched","revision":2,"future_command_field":true},"future_envelope_field":{"value":1}}`), nil
 		case 3:
-			if !bytes.Contains(body, []byte(`"outcome":"outcome_unknown"`)) || !bytes.Contains(body, []byte(`"failure_code":"native_result_unknown"`)) {
+			if !bytes.Contains(body, []byte(`"outcome":"outcome_unknown"`)) || !bytes.Contains(body, []byte(`"failure_code":"native_result_unknown"`)) ||
+				!bytes.Contains(body, []byte(`"report_key":"rpt_ord_cmd_0123456789abcdefghjkmnpqrs"`)) || !bytes.Contains(body, []byte(`"kind":"ordinary"`)) {
 				t.Fatalf("unknown report body=%s", body)
 			}
-			return response(http.StatusOK, `{}`), nil
+			return response(http.StatusOK, `{"report":{"report_key":"rpt_ord_cmd_0123456789abcdefghjkmnpqrs","application":"applied"}}`), nil
 		default:
 			t.Fatalf("unexpected request %d", steps)
 			return nil, nil
@@ -61,8 +62,10 @@ func TestClientPublishClaimAndReportUnknown(t *testing.T) {
 	if err != nil || command == nil || command.OperationID != "worker.spawn" {
 		t.Fatalf("claim = %#v, %v", command, err)
 	}
-	if err := client.ReportUnknown(context.Background(), command.ID, "native_result_unknown", "native result was not observed"); err != nil {
-		t.Fatal(err)
+	application, err := client.ReportResult(context.Background(), command.ID, Report{Key: "rpt_ord_" + command.ID, Kind: "ordinary", Outcome: "outcome_unknown",
+		Code: "native_result_unknown", Summary: "native result was not observed"})
+	if err != nil || application != "applied" {
+		t.Fatalf("report application=%q err=%v", application, err)
 	}
 }
 
@@ -123,20 +126,20 @@ func TestReportKeepsEveryConflictVisible(t *testing.T) {
 		responses = responses[1:]
 		return result, nil
 	})}}
-	if err = client.ReportSuccess(context.Background(), "cmd_terminal", map[string]bool{"ok": true}); err == nil {
+	if _, err = client.ReportResult(context.Background(), "cmd_terminal", Report{Key: "rpt_ord_cmd_terminal", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
 		t.Fatal("resource conflict was hidden")
 	}
 	var responseError *ResponseError
 	if !errors.As(err, &responseError) || responseError.Code != "resource_conflict" || responseError.Status != http.StatusConflict {
 		t.Fatalf("typed resource conflict=%#v %v", responseError, err)
 	}
-	if err = client.ReportSuccess(context.Background(), "cmd_revision", map[string]bool{"ok": true}); err == nil {
+	if _, err = client.ReportResult(context.Background(), "cmd_revision", Report{Key: "rpt_ord_cmd_revision", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
 		t.Fatalf("other conflict=%v", err)
 	}
 	if !errors.As(err, &responseError) || responseError.Code != "revision_conflict" || responseError.Status != http.StatusConflict {
 		t.Fatalf("typed conflict=%#v %v", responseError, err)
 	}
-	if err = client.ReportSuccess(context.Background(), "cmd_offline", map[string]bool{"ok": true}); err == nil {
+	if _, err = client.ReportResult(context.Background(), "cmd_offline", Report{Key: "rpt_ord_cmd_offline", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
 		t.Fatalf("service error=%v", err)
 	}
 }

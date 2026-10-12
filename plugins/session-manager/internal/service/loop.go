@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,23 +34,30 @@ var publishedOperations = []teamup.PublishedOperation{
 type Client interface {
 	Publish(context.Context, bool, []teamup.PublishedOperation) error
 	Claim(context.Context) (*teamup.Command, error)
-	ReportSuccess(context.Context, string, any) error
-	ReportFailure(context.Context, string, string, string) error
-	ReportUnknown(context.Context, string, string, string) error
+	ReportResult(context.Context, string, teamup.Report) (string, error)
 }
 
 type Handler interface {
 	Handle(context.Context, teamup.Command) Outcome
 }
 
+// PendingReport is one durable report tuple (or a pre-journal reservation
+// report): its stable key, kind, captured effect epoch and immutable body.
 type PendingReport struct {
-	CommandID string
-	Outcome   Outcome
+	CommandID   string
+	Key, Kind   string
+	EffectEpoch int64
+	Outcome     Outcome
+	Evidence    json.RawMessage
 }
 
+// ReportStore holds the manager's durable report tuples. A journaled
+// command's terminal wrote its ordinary tuple; the loop sends that tuple,
+// never a re-derived outcome.
 type ReportStore interface {
 	ListPendingReports(context.Context, int) ([]PendingReport, error)
-	MarkReportSettled(context.Context, string) error
+	OrdinaryReport(context.Context, string) (PendingReport, bool, error)
+	MarkReportSettled(context.Context, string, string) error
 }
 
 // ReservationReportStore is deliberately separate from ordinary journal
@@ -117,8 +125,8 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 		}
 	}
 	type completed struct {
-		commandID string
-		outcome   Outcome
+		command teamup.Command
+		outcome Outcome
 	}
 	results := make(chan completed)
 	claimTicker := time.NewTicker(options.ClaimInterval)
@@ -159,7 +167,7 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 					return
 				}
 				select {
-				case results <- completed{command.ID, outcome}:
+				case results <- completed{command, outcome}:
 				case <-runCtx.Done():
 				}
 			}(*command)
@@ -167,7 +175,7 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 			if runCtx.Err() != nil {
 				continue
 			}
-			if err := reportAndSettle(runCtx, client, reports, result.commandID, result.outcome); err != nil {
+			if err := reportCompleted(runCtx, client, reports, result.command, result.outcome); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -181,34 +189,49 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 }
 
 func recoverPendingReports(ctx context.Context, client Client, reports ReportStore) error {
-	for {
-		pending, err := reports.ListPendingReports(ctx, 1000)
-		if err != nil {
-			return fmt.Errorf("read pending service-command reports: %w", err)
+	pending, err := reports.ListPendingReports(ctx, 1000)
+	if err != nil {
+		return fmt.Errorf("read pending service-command reports: %w", err)
+	}
+	for _, item := range pending {
+		if item.CommandID == "" || item.Key == "" {
+			return errors.New("pending service-command report has no command ID or key")
 		}
-		if len(pending) == 0 {
-			return nil
-		}
-		for _, item := range pending {
-			if item.CommandID == "" {
-				return errors.New("pending service-command report has no command ID")
-			}
-			if item.Outcome.Terminal != "succeeded" && item.Outcome.Terminal != "failed" {
-				return fmt.Errorf("pending service-command report %s has ineligible terminal %q", item.CommandID, item.Outcome.Terminal)
-			}
-			if err := reportAndSettle(ctx, client, reports, item.CommandID, item.Outcome); err != nil {
-				return fmt.Errorf("recover pending service-command report: %w", err)
-			}
+		if err := reportAndSettle(ctx, client, reports, item); err != nil {
+			return fmt.Errorf("recover pending service-command report: %w", err)
 		}
 	}
+	return nil
 }
 
-func reportAndSettle(ctx context.Context, client Client, reports ReportStore, commandID string, outcome Outcome) error {
-	if err := report(ctx, client, commandID, outcome); err != nil {
+// reportCompleted reports a handler's outcome. A journaled command sends its
+// durable tuple; a command without one (a query or a refusal before any
+// journal) is reported live under its stable ordinary key.
+func reportCompleted(ctx context.Context, client Client, reports ReportStore, command teamup.Command, outcome Outcome) error {
+	tuple, found, err := reports.OrdinaryReport(ctx, command.ID)
+	if err != nil {
+		return fmt.Errorf("read service command %s report: %w", command.ID, err)
+	}
+	if !found {
+		tuple = PendingReport{CommandID: command.ID, Key: teamupOrdinaryKey(command.ID), Kind: "ordinary", Outcome: outcome}
+		if command.EffectAuthority != nil {
+			tuple.EffectEpoch = command.EffectAuthority.Epoch
+		}
+		_, err := report(ctx, client, tuple)
 		return err
 	}
-	if err := reports.MarkReportSettled(ctx, commandID); err != nil {
-		return fmt.Errorf("mark service command %s report settled: %w", commandID, err)
+	return reportAndSettle(ctx, client, reports, tuple)
+}
+
+func teamupOrdinaryKey(commandID string) string { return "rpt_ord_" + commandID }
+
+func reportAndSettle(ctx context.Context, client Client, reports ReportStore, item PendingReport) error {
+	application, err := report(ctx, client, item)
+	if err != nil {
+		return err
+	}
+	if err := reports.MarkReportSettled(ctx, item.Key, application); err != nil {
+		return fmt.Errorf("mark service command %s report settled: %w", item.CommandID, err)
 	}
 	return nil
 }
@@ -241,8 +264,10 @@ type commandInspector interface {
 }
 
 func reportReservation(ctx context.Context, client Client, item PendingReport) error {
+	item.Key, item.Kind = teamupOrdinaryKey(item.CommandID), "ordinary"
 	if item.Outcome.Terminal != "outcome_unknown" {
-		return report(ctx, client, item.CommandID, item.Outcome)
+		_, err := report(ctx, client, item)
+		return err
 	}
 	inspector, ok := client.(commandInspector)
 	if !ok {
@@ -261,7 +286,7 @@ func reportReservation(ctx context.Context, client Client, item PendingReport) e
 	if current.State != "dispatched" {
 		return errors.New("pre-journal uncertainty conflicts with the core command outcome")
 	}
-	err = report(ctx, client, item.CommandID, item.Outcome)
+	_, err = report(ctx, client, item)
 	// The dispatch session may have been lost between observation and report.
 	// Only a fresh observation of the same command's uncertainty covers that
 	// exact conflict. Other terminal results and transport errors stay visible.
@@ -301,29 +326,29 @@ func catalog() []teamup.PublishedOperation {
 	return result
 }
 
-func report(ctx context.Context, client Client, commandID string, outcome Outcome) error {
-	var err error
+// report sends one report and returns the core's application of it.
+func report(ctx context.Context, client Client, item PendingReport) (string, error) {
+	outcome := item.Outcome
 	switch outcome.Terminal {
 	case "succeeded":
 		if outcome.Code != "" || outcome.Summary != "" || outcome.Result == nil {
-			return errors.New("invalid successful handler outcome")
+			return "", errors.New("invalid successful handler outcome")
 		}
-		err = client.ReportSuccess(ctx, commandID, outcome.Result)
-	case "failed":
+	case "failed", "outcome_unknown":
 		if outcome.Result != nil || outcome.Code == "" || outcome.Summary == "" {
-			return errors.New("invalid failed handler outcome")
+			return "", fmt.Errorf("invalid %s handler outcome", outcome.Terminal)
 		}
-		err = client.ReportFailure(ctx, commandID, outcome.Code, outcome.Summary)
-	case "outcome_unknown":
-		if outcome.Result != nil || outcome.Code == "" || outcome.Summary == "" {
-			return errors.New("invalid uncertain handler outcome")
-		}
-		err = client.ReportUnknown(ctx, commandID, outcome.Code, outcome.Summary)
 	default:
-		return fmt.Errorf("handler returned invalid terminal %q", outcome.Terminal)
+		return "", fmt.Errorf("handler returned invalid terminal %q", outcome.Terminal)
 	}
+	wire := teamup.Report{Key: item.Key, Kind: item.Kind, Outcome: outcome.Terminal, Result: outcome.Result,
+		Code: outcome.Code, Summary: outcome.Summary, Evidence: item.Evidence}
+	if item.EffectEpoch > 0 {
+		wire.EffectAuthority = &teamup.EffectAuthority{CommandID: item.CommandID, Epoch: item.EffectEpoch}
+	}
+	application, err := client.ReportResult(ctx, item.CommandID, wire)
 	if err != nil {
-		return fmt.Errorf("report service command %s: %w", commandID, err)
+		return "", fmt.Errorf("report service command %s: %w", item.CommandID, err)
 	}
-	return nil
+	return application, nil
 }

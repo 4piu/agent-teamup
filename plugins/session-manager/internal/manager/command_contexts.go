@@ -72,6 +72,8 @@ func (manager *NativeManager) runTracked(ctx context.Context, commandID string, 
 	tracked, done := manager.commandContexts.track(ctx, commandID)
 	outcome := run(tracked)
 	done()
+	// The terminal may have written a report tuple or a reconciliation.
+	defer manager.wakeReconciler()
 	cut, err := manager.store.CommandCutOff(ctx, commandID)
 	if err != nil || !cut {
 		return outcome

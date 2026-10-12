@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -300,5 +301,37 @@ func TestFreshCreationRollsBackOnFailure(t *testing.T) {
 	objects, err := managerSchemaObjects(ctx, db)
 	if err != nil || len(objects) != 0 {
 		t.Fatalf("partial schema survived: %d objects, %v", len(objects), err)
+	}
+}
+
+// The manual migration turns v13 pending reports into ordinary tuples with
+// their exact body, and blocks v13 uncertain commands whose target was
+// never recorded.
+func TestManualV14MigrationConvertsPendingReports(t *testing.T) {
+	ctx := context.Background()
+	_, s := legacyAt(t, 13)
+	b, done := legacyEnroll(t, s, "cmd_migrated_report", "migrated-thread")
+	lost := Journal{CommandID: "cmd_migrated_unknown"}
+	if _, err := s.db.Exec(`INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at)
+ VALUES(?,?,'worker.configure',?,1,'settings_update_requested','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')`, lost.CommandID, strings.Repeat("a", 64), b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE journals SET terminal='failed',phase='terminal',failure_code='busy',failure_summary='native busy',report_pending=1 WHERE command_id=?`, done.CommandID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE journals SET terminal='outcome_unknown',phase='terminal',failure_code='state_unknown',failure_summary='lost' WHERE command_id=?`, lost.CommandID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(upgradeV14); err != nil {
+		t.Fatal(err)
+	}
+	tuple, found, err := s.OrdinaryReport(ctx, done.CommandID)
+	if err != nil || !found || tuple.Key != OrdinaryReportKey(done.CommandID) || tuple.State != "pending" ||
+		tuple.Body.Terminal != "failed" || tuple.Body.Code != "busy" || tuple.Body.Summary != "native busy" {
+		t.Fatalf("migrated tuple = %+v %v %v", tuple, found, err)
+	}
+	record, found, err := s.OperationReconciliation(ctx, lost.CommandID)
+	if err != nil || !found || record.State != ReconcileBlocked || record.Reason != "target_not_recorded_before_p3b" {
+		t.Fatalf("migrated record = %+v %v %v", record, found, err)
 	}
 }

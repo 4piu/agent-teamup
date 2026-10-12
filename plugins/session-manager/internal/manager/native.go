@@ -272,6 +272,9 @@ type NativeManager struct {
 	candidateControls map[string]*managedCandidateACPControl
 	openCodeControls  map[string]*managedOpenCodeControl
 	pauseDrained      map[string]bool
+	// reportSender and reconcileSignal serve the P3b reconciler.
+	reportSender    ReportSender
+	reconcileSignal reconcileSignal
 }
 
 type managedControl struct {

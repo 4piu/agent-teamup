@@ -89,6 +89,22 @@ func (runtime *LocalCodexRuntime) LaunchProbe(ctx context.Context, profile confi
 	return &codexCatalogProbe{controller}, err
 }
 
+// LaunchInspection launches a read-only Codex connection for the P3b
+// reconciler. Its caller records the attempt and holds before calling.
+func (runtime *LocalCodexRuntime) LaunchInspection(ctx context.Context, profile config.Profile) (CodexInspection, error) {
+	controller, err := runtime.launch(ctx, profile)
+	if controller == nil {
+		return nil, err
+	}
+	return &codexInspection{controller}, err
+}
+
+type codexInspection struct{ CodexController }
+
+func (inspection *codexInspection) ProcessID() int {
+	return inspection.CodexController.(interface{ ProcessID() int }).ProcessID()
+}
+
 func (runtime *LocalCodexRuntime) launch(ctx context.Context, profile config.Profile) (CodexController, error) {
 	if !filepath.IsAbs(profile.CodexBinary) || filepath.Clean(profile.CodexBinary) != profile.CodexBinary {
 		return nil, nativeprocess.WrapLaunchError(errors.New("prepared Codex executable is required"), false, nativeprocess.Identity{})

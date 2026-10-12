@@ -162,3 +162,117 @@ func TestJournalRecordsCoreAuthority(t *testing.T) {
 		t.Fatalf("a command without authority recorded one: %v %v", found, err)
 	}
 }
+
+// pendingUnknown leaves a spawn outcome_unknown with a record the
+// reconciler can still prove (a Codex configure with a locator).
+func pendingConfigure(t *testing.T, s *Store, command string) (Binding, Journal) {
+	t.Helper()
+	ctx := context.Background()
+	b, j := spawned(t, s, command)
+	if _, err := s.db.Exec(`INSERT INTO operation_reconciliations(command_id,route,target_json,state,next_attempt_at,created_at,updated_at)
+ VALUES(?,'codex-app-server','{}','pending',?,?,?)`, command, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(ctx, command, "outcome_unknown", Patch{FailureCode: "state_unknown", FailureSummary: "lost"}); err != nil {
+		t.Fatal(err)
+	}
+	return b, j
+}
+
+// Proof then cancel: the proof is a local terminal, so the cancel is
+// not_applicable. Cancel then proof: the proof is late evidence only.
+func TestReconciliationProofAndCancelOrder(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b, j := pendingConfigure(t, s, "cmd_proof_first")
+	body := &ReportBody{Terminal: "succeeded", Result: json.RawMessage(`{}`)}
+	if err := s.ApplyReconciliation(ctx, j.CommandID, ProvedSuccess, json.RawMessage(`{"turn":"t"}`), body); err != nil {
+		t.Fatal(err)
+	}
+	_, decision, _, err := s.AdmitControl(ctx, ControlRequest{ControlID: "ctl_after_proof", Source: "cancel", BindingID: b.ID, TargetCommandID: j.CommandID,
+		OperationVersion: 1, Options: cancelOptions})
+	if err != nil || decision != "not_applicable" {
+		t.Fatalf("cancel after proof = %s %v", decision, err)
+	}
+	b2, j2 := pendingConfigure(t, s, "cmd_cancel_first")
+	if _, decision, _, err := s.AdmitControl(ctx, ControlRequest{ControlID: "ctl_before_proof", Source: "cancel", BindingID: b2.ID, TargetCommandID: j2.CommandID,
+		OperationVersion: 1, Options: cancelOptions}); err != nil || decision != "admitted" {
+		t.Fatalf("cancel before proof = %s %v", decision, err)
+	}
+	if err := s.ApplyReconciliation(ctx, j2.CommandID, ProvedSuccess, json.RawMessage(`{"late":true}`), body); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("proof after cancel = %v", err)
+	}
+	record, _, _ := s.OperationReconciliation(ctx, j2.CommandID)
+	if record.State != ReconcileSuperseded || record.Classification != "" || string(record.Evidence) != `{"late":true}` {
+		t.Fatalf("late record = %+v", record)
+	}
+	if reports, _ := s.CommandReports(ctx, j2.CommandID); len(reports) != 1 {
+		t.Fatalf("a late proof wrote a report: %+v", reports)
+	}
+}
+
+// A core-forced abandon before a late local proof stays forced; the proof
+// is late evidence.
+func TestReconciliationLateProofAfterForcedAbandon(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	_, j := pendingConfigure(t, s, "cmd_forced_first")
+	if _, _, _, err := s.AdmitControl(ctx, ControlRequest{ControlID: "ctl_forced", Source: "abandon", TargetCommandID: j.CommandID,
+		OperationVersion: 1, Options: cancelOptions}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyReconciliation(ctx, j.CommandID, ProvedFailure, json.RawMessage(`{}`), &ReportBody{Terminal: "failed", Code: "x", Summary: "y"}); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("late proof = %v", err)
+	}
+	var outcome string
+	if err := s.db.QueryRow(`SELECT request_outcome FROM journals WHERE command_id=?`, j.CommandID).Scan(&outcome); err != nil || outcome != "forced" {
+		t.Fatalf("request outcome = %q %v", outcome, err)
+	}
+}
+
+// An inspection admitted after a removal is refused; one admitted before is
+// captured as the removal's creator and settles only once it is closed.
+func TestInspectionsAreCapturedOrRefusedByRemoval(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b, j := pendingConfigure(t, s, "cmd_inspected")
+	attempt, err := s.BeginInspection(ctx, j.CommandID, ReconciliationTarget{BindingID: b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_inspected", b.ID, "operator", json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if cut, err := s.InspectionCut(ctx, attempt.ID); err != nil || !cut {
+		t.Fatalf("inspection captured = %v %v", cut, err)
+	}
+	if _, err := s.BeginInspection(ctx, j.CommandID, ReconciliationTarget{BindingID: b.ID}); err == nil {
+		t.Fatal("an inspection was admitted after the removal")
+	}
+	settled := func() bool {
+		links, _ := s.ObligationLinks(ctx, "ctl_inspected", 1)
+		tx, _ := s.db.BeginTx(ctx, nil)
+		defer tx.Rollback()
+		if err := settleRecordedCreatorsTx(ctx, tx, "ctl_inspected", 1); err != nil {
+			t.Fatal(err)
+		}
+		_ = tx.Commit()
+		links, _ = s.ObligationLinks(ctx, "ctl_inspected", 1)
+		for _, link := range links {
+			if link.Kind == ResourceInspection {
+				return link.Disposition == "satisfied"
+			}
+		}
+		t.Fatal("no inspection link")
+		return false
+	}
+	if settled() {
+		t.Fatal("an open inspection settled")
+	}
+	if err := s.CloseInspection(ctx, attempt.ID, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	if !settled() {
+		t.Fatal("a closed inspection did not settle")
+	}
+}

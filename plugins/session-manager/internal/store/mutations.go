@@ -90,6 +90,9 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 		if err != nil {
 			return Binding{}, Journal{}, false, err
 		}
+		if err = recordTerminalTx(ctx, tx, request.CommandID, ""); err != nil {
+			return Binding{}, Journal{}, false, err
+		}
 		if err = tx.Commit(); err != nil {
 			return Binding{}, Journal{}, false, err
 		}

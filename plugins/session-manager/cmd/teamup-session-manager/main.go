@@ -36,26 +36,37 @@ type changeDirectory func(string) error
 type durableReports struct{ state *store.Store }
 
 func (reports durableReports) ListPendingReports(ctx context.Context, limit int) ([]service.PendingReport, error) {
-	journals, err := reports.state.ListPendingReports(ctx, limit)
+	tuples, err := reports.state.PendingReports(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]service.PendingReport, 0, len(journals))
-	for _, journal := range journals {
-		outcome := service.Outcome{Terminal: journal.Terminal}
-		if journal.Terminal == "succeeded" {
-			outcome.Result = journal.Result
-		} else {
-			outcome.Code = journal.FailureCode
-			outcome.Summary = journal.FailureSummary
-		}
-		result = append(result, service.PendingReport{CommandID: journal.CommandID, Outcome: outcome})
+	result := make([]service.PendingReport, 0, len(tuples))
+	for _, tuple := range tuples {
+		result = append(result, pendingReport(tuple))
 	}
 	return result, nil
 }
 
-func (reports durableReports) MarkReportSettled(ctx context.Context, commandID string) error {
-	return reports.state.MarkReportSettled(ctx, commandID)
+func (reports durableReports) OrdinaryReport(ctx context.Context, commandID string) (service.PendingReport, bool, error) {
+	tuple, found, err := reports.state.OrdinaryReport(ctx, commandID)
+	if err != nil || !found {
+		return service.PendingReport{}, found, err
+	}
+	return pendingReport(tuple), true, nil
+}
+
+func (reports durableReports) MarkReportSettled(ctx context.Context, key, application string) error {
+	return reports.state.AcknowledgeReport(ctx, key, application)
+}
+
+// pendingReport maps a durable tuple's immutable body to the loop's report.
+func pendingReport(tuple store.OperationReport) service.PendingReport {
+	outcome := service.Outcome{Terminal: tuple.Body.Terminal, Code: tuple.Body.Code, Summary: tuple.Body.Summary}
+	if tuple.Body.Result != nil {
+		outcome.Result = tuple.Body.Result
+	}
+	return service.PendingReport{CommandID: tuple.CommandID, Key: tuple.Key, Kind: tuple.Kind, EffectEpoch: tuple.EffectEpoch,
+		Outcome: outcome, Evidence: tuple.Body.Evidence}
 }
 
 func (reports durableReports) ListPendingReservationReports(ctx context.Context, limit int) ([]service.PendingReport, error) {
@@ -265,6 +276,7 @@ func runService(ctx context.Context) error {
 	native.SetControlOwnerClient(client)
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
+	native.SetReportSender(client)
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
 	}
@@ -289,17 +301,25 @@ func runService(ctx context.Context) error {
 		defer close(removalDone)
 		native.RunRemovalReconciler(removalCtx)
 	}()
+	reconcileCtx, stopReconcile := context.WithCancel(ctx)
+	reconcileDone := make(chan struct{})
+	go func() {
+		defer close(reconcileDone)
+		native.RunReconciler(reconcileCtx)
+	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
-		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval() },
+		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
 	})
 	stopPause()
 	stopRecovery()
 	stopRemoval()
+	stopReconcile()
 	<-pauseDone
 	<-recoveryDone
 	<-removalDone
+	<-reconcileDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	closeErr := native.CloseOwned(shutdownCtx)
 	cancel()

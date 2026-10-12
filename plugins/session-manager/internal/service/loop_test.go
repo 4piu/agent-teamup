@@ -93,18 +93,19 @@ func (client *fakeClient) Claim(context.Context) (*teamup.Command, error) {
 	client.command = nil
 	return command, nil
 }
-func (client *fakeClient) ReportSuccess(_ context.Context, id string, _ any) error {
-	client.record("succeeded:" + id)
-	return client.reportError()
+func (client *fakeClient) ReportResult(_ context.Context, id string, report teamup.Report) (string, error) {
+	client.record(report.Outcome + ":" + id)
+	if err := client.reportError(); err != nil {
+		return "", err
+	}
+	return "applied", nil
 }
-func (client *fakeClient) ReportFailure(_ context.Context, id, _, _ string) error {
-	client.record("failed:" + id)
-	return client.reportError()
+
+// ordinaryPending builds the durable ordinary tuple a command owes.
+func ordinaryPending(commandID string, outcome Outcome) PendingReport {
+	return PendingReport{CommandID: commandID, Key: "rpt_ord_" + commandID, Kind: "ordinary", Outcome: outcome}
 }
-func (client *fakeClient) ReportUnknown(_ context.Context, id, _, _ string) error {
-	client.record("outcome_unknown:" + id)
-	return client.reportError()
-}
+
 func (client *fakeClient) record(value string) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -123,15 +124,26 @@ func (client *fakeClient) ListPendingReports(context.Context, int) ([]PendingRep
 	return append([]PendingReport(nil), client.pending...), nil
 }
 
-func (client *fakeClient) MarkReportSettled(_ context.Context, commandID string) error {
+func (client *fakeClient) OrdinaryReport(_ context.Context, commandID string) (PendingReport, bool, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	for _, pending := range client.pending {
+		if pending.CommandID == commandID && pending.Kind == "ordinary" {
+			return pending, true, nil
+		}
+	}
+	return PendingReport{}, false, nil
+}
+
+func (client *fakeClient) MarkReportSettled(_ context.Context, key, _ string) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.settleErr != nil {
 		return client.settleErr
 	}
-	client.settled = append(client.settled, commandID)
+	client.settled = append(client.settled, key)
 	for index, pending := range client.pending {
-		if pending.CommandID == commandID {
+		if pending.Key == key {
 			client.pending = append(client.pending[:index], client.pending[index+1:]...)
 			break
 		}
@@ -187,7 +199,7 @@ func TestReportMapsAllTerminalKinds(t *testing.T) {
 		{Terminal: "failed", Code: "definite", Summary: "no effect"},
 		{Terminal: "outcome_unknown", Code: "lost", Summary: "effect uncertain"},
 	} {
-		if err := report(ctx, client, "cmd_0123456789abcdefghjkmnpqrs", outcome); err != nil {
+		if _, err := report(ctx, client, ordinaryPending("cmd_0123456789abcdefghjkmnpqrs", outcome)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +222,7 @@ func TestRunSurfacesHeartbeatFailure(t *testing.T) {
 
 func TestInvalidOutcomeIsNotReported(t *testing.T) {
 	client := &fakeClient{}
-	if err := report(context.Background(), client, "cmd", Outcome{Terminal: "failed"}); err == nil {
+	if _, err := report(context.Background(), client, ordinaryPending("cmd", Outcome{Terminal: "failed"})); err == nil {
 		t.Fatal("invalid outcome accepted")
 	}
 	if len(client.reports) != 0 {
@@ -266,7 +278,7 @@ func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *tes
 		handled++
 		outcome := Outcome{Terminal: "succeeded", Result: map[string]bool{"ok": true}}
 		client.mu.Lock()
-		client.pending = []PendingReport{{CommandID: commandID, Outcome: outcome}}
+		client.pending = []PendingReport{ordinaryPending(commandID, outcome)}
 		client.mu.Unlock()
 		return outcome
 	})
@@ -322,7 +334,7 @@ func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
 	outcome := Outcome{Terminal: "failed", Code: "definite", Summary: "no effect"}
 	conflict := errors.New("resource conflict")
-	client := &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: conflict}
+	client := &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: conflict}
 	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, conflict) {
 		t.Fatalf("conflict error=%v", err)
 	}
@@ -331,7 +343,7 @@ func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 	}
 
 	visible := errors.New("transport unavailable")
-	client = &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: visible}
+	client = &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: visible}
 	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, visible) {
 		t.Fatalf("other report error=%v", err)
 	}
@@ -340,16 +352,16 @@ func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 	}
 }
 
-func TestPendingReportRejectsUnknownWithoutSending(t *testing.T) {
-	client := &fakeClient{pending: []PendingReport{{
-		CommandID: "cmd_0123456789abcdefghjkmnpqrs",
-		Outcome:   Outcome{Terminal: "outcome_unknown", Code: "lost", Summary: "uncertain"},
-	}}}
-	if err := recoverPendingReports(context.Background(), client, client); err == nil {
-		t.Fatal("uncertain local terminal accepted as late proof")
+func TestPendingReportSendsUnknownAsOrdinaryTuple(t *testing.T) {
+	// P3b B5: an outcome_unknown terminal now owes a durable ordinary tuple
+	// like any other terminal, so recovery sends it once and settles it.
+	client := &fakeClient{pending: []PendingReport{ordinaryPending("cmd_0123456789abcdefghjkmnpqrs",
+		Outcome{Terminal: "outcome_unknown", Code: "lost", Summary: "uncertain"})}}
+	if err := recoverPendingReports(context.Background(), client, client); err != nil {
+		t.Fatal(err)
 	}
-	if len(client.reports) != 0 || len(client.settled) != 0 {
-		t.Fatalf("uncertain terminal was sent: reports=%v settled=%v", client.reports, client.settled)
+	if len(client.reports) != 1 || client.reports[0] != "outcome_unknown:cmd_0123456789abcdefghjkmnpqrs" || len(client.settled) != 1 || len(client.pending) != 0 {
+		t.Fatalf("uncertain tuple not sent and settled: reports=%v settled=%v", client.reports, client.settled)
 	}
 }
 
@@ -360,12 +372,12 @@ func (r reservationReports) ListPendingReservationReports(ctx context.Context, l
 }
 
 func (r reservationReports) MarkReservationReportSettled(ctx context.Context, commandID string) error {
-	return r.MarkReportSettled(ctx, commandID)
+	return r.MarkReportSettled(ctx, "rpt_ord_"+commandID, "applied")
 }
 
 func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
 	for _, terminal := range []string{"failed", "outcome_unknown"} {
-		client := &fakeClient{pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: terminal, Code: "launch_interrupted", Summary: "fixture"}}}}
+		client := &fakeClient{pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: terminal, Code: "launch_interrupted", Summary: "fixture"})}}
 		if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +395,7 @@ func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
 
 func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
 	transport := errors.New("lost report response")
-	client := &fakeClient{reportErr: transport, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "launch_interrupted", Summary: "fixture"}}}}
+	client := &fakeClient{reportErr: transport, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "launch_interrupted", Summary: "fixture"})}}
 	if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); !errors.Is(err, transport) {
 		t.Fatalf("report error=%v", err)
 	}
@@ -394,7 +406,7 @@ func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
 
 func TestPreJournalUncertaintyNeverRefinesAnExistingCoreOutcome(t *testing.T) {
 	for _, state := range []string{"outcome_unknown", "succeeded", "failed", "cancelled", "accepted"} {
-		client := &fakeClient{observedCommand: &teamup.Command{ID: "cmd_prejournal", State: state}, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"}}}}
+		client := &fakeClient{observedCommand: &teamup.Command{ID: "cmd_prejournal", State: state}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
 		err := recoverPendingReservationReports(context.Background(), client, reservationReports{client})
 		if len(client.reports) != 0 {
 			t.Fatalf("sent unknown over %s: %v", state, client.reports)
@@ -422,7 +434,7 @@ func (client *changingCommandClient) InspectCommand(_ context.Context, commandID
 
 func TestPreJournalSessionLossBetweenObservationAndReport(t *testing.T) {
 	for _, after := range []string{"outcome_unknown", "succeeded", "failed"} {
-		fake := &fakeClient{reportErr: &teamup.ResponseError{Status: 409, Code: "resource_conflict"}, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"}}}}
+		fake := &fakeClient{reportErr: &teamup.ResponseError{Status: 409, Code: "resource_conflict"}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
 		client := &changingCommandClient{fakeClient: fake, states: []string{"dispatched", after}}
 		err := recoverPendingReservationReports(context.Background(), client, reservationReports{fake})
 		if len(fake.reports) != 1 || len(client.states) != 0 {

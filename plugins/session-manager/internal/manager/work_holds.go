@@ -216,6 +216,14 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 			return false, nil // the core has not acknowledged the cancel yet
 		}
 		return control.State == "reported" || control.State == "released", nil
+	case strings.HasPrefix(holdID, holdPrefixInspection):
+		// An inspection's hold ends once its attempt closed; an unknown or
+		// unresolved one stays held.
+		attempt, found, err := manager.store.Inspection(ctx, strings.TrimPrefix(holdID, holdPrefixInspection))
+		if err != nil || !found {
+			return false, err
+		}
+		return attempt.State == "closed", nil
 	case strings.HasPrefix(holdID, holdPrefixLate):
 		// A late stop's hold ends once its exact stop is proved.
 		return manager.store.ResourceProved(ctx, strings.TrimPrefix(holdID, holdPrefixLate), store.ActionStop)

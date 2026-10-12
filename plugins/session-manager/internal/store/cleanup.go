@@ -33,6 +33,7 @@ const (
 	ResourceReservation     = "reservation"
 	ResourceNativeSession   = "native_session"
 	ResourceCapturedCreator = "captured_creator"
+	ResourceInspection      = "inspection"
 
 	ActionStop    = "stop"
 	ActionSettle  = "settle"
@@ -51,7 +52,7 @@ func irreversibleAction(action string) bool {
 
 func validResourceKind(kind string) bool {
 	switch kind {
-	case ResourceController, ResourceProcess, ResourceLaunchAttempt, ResourceReservation, ResourceNativeSession, ResourceCapturedCreator:
+	case ResourceController, ResourceProcess, ResourceLaunchAttempt, ResourceReservation, ResourceNativeSession, ResourceCapturedCreator, ResourceInspection:
 		return true
 	}
 	return false

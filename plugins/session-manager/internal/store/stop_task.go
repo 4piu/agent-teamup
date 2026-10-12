@@ -213,6 +213,9 @@ func (s *Store) CompleteStopTask(ctx context.Context, commandID, terminal, code,
 	if err != nil {
 		return Binding{}, err
 	}
+	if err = recordTerminalTx(ctx, tx, commandID, j.Phase); err != nil {
+		return Binding{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
 	}

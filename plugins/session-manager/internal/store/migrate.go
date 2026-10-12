@@ -188,7 +188,7 @@ CREATE TABLE cleanup_sequence (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
 INSERT INTO cleanup_sequence(singleton,next) VALUES(1,1);
 CREATE TABLE cleanup_resources (
  resource_id TEXT PRIMARY KEY,
- kind TEXT NOT NULL CHECK(kind IN ('controller','process','launch_attempt','reservation','native_session','captured_creator')),
+ kind TEXT NOT NULL CHECK(kind IN ('controller','process','launch_attempt','reservation','native_session','captured_creator','inspection')),
  identity TEXT NOT NULL,
  transferred INTEGER NOT NULL DEFAULT 0 CHECK(transferred IN (0,1)),
  fence INTEGER NOT NULL DEFAULT 1 CHECK(fence IN (0,1)),
@@ -244,7 +244,43 @@ INSERT INTO obligation_links(control_id,revision,resource_id,required_action,cre
    AND state IN ('reserved','registered','launch_attempted','launch_unresolved')))
  WHERE c.state='pending';
 CREATE TRIGGER journals_capture_local_epoch AFTER INSERT ON journals WHEN NEW.captured_local_epoch IS NULL
-BEGIN UPDATE journals SET captured_local_epoch=(SELECT local_epoch FROM bindings WHERE id=NEW.binding_id) WHERE command_id=NEW.command_id; END;`
+BEGIN UPDATE journals SET captured_local_epoch=(SELECT local_epoch FROM bindings WHERE id=NEW.binding_id) WHERE command_id=NEW.command_id; END;
+CREATE TABLE operation_reconciliations (
+ command_id TEXT PRIMARY KEY REFERENCES journals(command_id),
+ route TEXT NOT NULL, target_json TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','blocked','resolved','superseded')),
+ reason TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT,
+ classification TEXT CHECK(classification IN ('proved_success','proved_failure','definite_no_effect','unresolved')),
+ evidence_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ CHECK((state = 'resolved') = (classification IS NOT NULL)));
+CREATE INDEX operation_reconciliations_due ON operation_reconciliations(next_attempt_at) WHERE state = 'pending';
+CREATE TABLE inspection_attempts (
+ attempt_id TEXT PRIMARY KEY, command_id TEXT NOT NULL REFERENCES journals(command_id),
+ binding_id TEXT, target_json TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('attempted','closed','unresolved')),
+ launched INTEGER NOT NULL DEFAULT 0 CHECK(launched IN (0,1)),
+ process_evidence TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE operation_reports (
+ report_key TEXT PRIMARY KEY,
+ command_id TEXT NOT NULL REFERENCES journals(command_id),
+ kind TEXT NOT NULL CHECK(kind IN ('ordinary','reconciliation')),
+ effect_epoch INTEGER, body_json TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','acknowledged')),
+ application TEXT CHECK(application IN ('applied','duplicate','late_evidence','conflict_recorded')),
+ attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT,
+ created_at TEXT NOT NULL, acknowledged_at TEXT,
+ CHECK((state = 'acknowledged') = (application IS NOT NULL)));
+CREATE UNIQUE INDEX operation_reports_ordinary ON operation_reports(command_id) WHERE kind = 'ordinary';
+CREATE INDEX operation_reports_due ON operation_reports(next_attempt_at) WHERE state = 'pending';
+INSERT INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,created_at)
+ SELECT 'rpt_ord_'||command_id,command_id,'ordinary',core_authority_epoch,
+ json_object('terminal',terminal,'code',failure_code,'summary',failure_summary,
+   'result',CASE WHEN result IS NULL OR result='' THEN NULL ELSE json(CAST(result AS TEXT)) END),updated_at
+ FROM journals WHERE origin='core_command' AND report_pending=1 AND terminal IN ('succeeded','failed');
+UPDATE journals SET report_pending=0 WHERE report_pending=1;
+INSERT INTO operation_reconciliations(command_id,route,target_json,state,reason,created_at,updated_at)
+ SELECT j.command_id,b.adapter_id,'{}','blocked','target_not_recorded_before_p3b',j.updated_at,j.updated_at
+ FROM journals j JOIN bindings b ON b.id=j.binding_id WHERE j.origin='core_command' AND j.terminal='outcome_unknown';`
 
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)

@@ -38,7 +38,7 @@ func TestAutomaticRecoveryReservationConsumesExactSourceAndNeverReports(t *testi
 	if err != nil || !found || journal.ReportPending || journal.Terminal != "outcome_unknown" {
 		t.Fatalf("internal terminal became reportable: %+v found=%v err=%v", journal, found, err)
 	}
-	reports, err := state.ListPendingReports(ctx, 100)
+	reports, err := state.PendingReports(ctx, 100)
 	if err != nil || len(reports) != 0 {
 		t.Fatalf("internal recovery leaked a core report: %+v err=%v", reports, err)
 	}
@@ -156,7 +156,7 @@ func TestFailedAndUnknownRecoveryRemainConsumedAcrossReopen(t *testing.T) {
 			if _, _, _, err := state.Reserve(ctx, later); !errors.Is(err, ErrUnsafeState) {
 				t.Fatalf("later pass minted another source attempt: %v", err)
 			}
-			reports, err := state.ListPendingReports(ctx, 100)
+			reports, err := state.PendingReports(ctx, 100)
 			if err != nil || len(reports) != 0 {
 				t.Fatalf("internal terminal reports=%+v err=%v", reports, err)
 			}
@@ -386,7 +386,7 @@ func recoveryHealthyBinding(t *testing.T, state *Store, command string) Binding 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := state.MarkReportSettled(ctx, command); err != nil {
+	if err := state.AcknowledgeReport(ctx, OrdinaryReportKey(command), "applied"); err != nil {
 		t.Fatal(err)
 	}
 	return done

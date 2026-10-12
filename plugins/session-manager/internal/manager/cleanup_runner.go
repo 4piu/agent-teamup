@@ -263,6 +263,9 @@ func (manager *NativeManager) proveAbandon(ctx context.Context, control store.Bi
 	if err := manager.stopLinkedProcesses(ctx, control); err != nil {
 		return RemovalResult{}, err
 	}
+	if err := manager.stopInspections(ctx, control, closed); err != nil {
+		return RemovalResult{}, err
+	}
 	if err := manager.store.SettleRecordedCreators(ctx, control.ControlID, control.Revision); err != nil {
 		return RemovalResult{}, err
 	}

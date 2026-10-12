@@ -904,9 +904,9 @@ func TestIncompleteJournalListIsBounded(t *testing.T) {
 	}
 }
 
-func TestPendingReportsIncludeOnlyProvenUnsettledTerminals(t *testing.T) {
+func TestPendingReportsIncludeEveryUnacknowledgedCoreTerminal(t *testing.T) {
 	s := testStore(t, testProjectID)
-	succeeded := managed(t, s, "cmd_report_success")
+	managed(t, s, "cmd_report_success")
 	failedRequest := spawn("cmd_report_failure")
 	if _, _, _, err := s.CreateSpawn(context.Background(), failedRequest); err != nil {
 		t.Fatal(err)
@@ -922,37 +922,36 @@ func TestPendingReportsIncludeOnlyProvenUnsettledTerminals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pending, err := s.ListPendingReports(context.Background(), 100)
-	if err != nil || len(pending) != 2 {
+	// P3b B5: an outcome_unknown terminal owes an ordinary tuple too.
+	pending, err := s.PendingReports(context.Background(), 100)
+	if err != nil || len(pending) != 3 {
 		t.Fatalf("pending=%+v err=%v", pending, err)
 	}
-	byID := map[string]Journal{}
-	for _, journal := range pending {
-		byID[journal.CommandID] = journal
+	byID := map[string]OperationReport{}
+	for _, report := range pending {
+		byID[report.CommandID] = report
 	}
-	if journal := byID["cmd_report_success"]; journal.Terminal != "succeeded" || !journal.ReportPending || len(journal.Result) == 0 || journal.BindingID != succeeded.ID {
-		t.Fatalf("successful report=%+v", journal)
+	if report := byID["cmd_report_success"]; report.Body.Terminal != "succeeded" || report.Key != OrdinaryReportKey("cmd_report_success") || report.Kind != "ordinary" || len(report.Body.Result) == 0 {
+		t.Fatalf("successful report=%+v", report)
 	}
-	if journal := byID["cmd_report_failure"]; journal.Terminal != "failed" || !journal.ReportPending || journal.FailureCode != "no_effect" || journal.FailureSummary != "nothing happened" {
-		t.Fatalf("failed report=%+v", journal)
+	if report := byID["cmd_report_failure"]; report.Body.Terminal != "failed" || report.Body.Code != "no_effect" || report.Body.Summary != "nothing happened" {
+		t.Fatalf("failed report=%+v", report)
 	}
-	if _, exists := byID[unknownRequest.CommandID]; exists {
-		t.Fatal("uncertain terminal was eligible for late proof")
+	if report, exists := byID[unknownRequest.CommandID]; !exists || report.Body.Terminal != "outcome_unknown" || report.Kind != "ordinary" {
+		t.Fatalf("uncertain terminal has no ordinary tuple: %+v", report)
 	}
-	if err = s.MarkReportSettled(context.Background(), "cmd_report_success"); err != nil {
+	if err = s.AcknowledgeReport(context.Background(), OrdinaryReportKey("cmd_report_success"), "applied"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.MarkReportSettled(context.Background(), "cmd_query_without_journal"); err != nil {
-		t.Fatalf("untracked query settlement=%v", err)
+	if err = s.AcknowledgeReport(context.Background(), OrdinaryReportKey("cmd_query_without_journal"), "applied"); err != nil {
+		t.Fatalf("untracked query acknowledgement=%v", err)
 	}
-	pending, err = s.ListPendingReports(context.Background(), 100)
-	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_report_failure" {
-		t.Fatalf("after settlement=%+v err=%v", pending, err)
+	if _, found, err := s.OrdinaryReport(context.Background(), "cmd_query_without_journal"); err != nil || found {
+		t.Fatalf("query without journal has a tuple: found=%t err=%v", found, err)
 	}
-	for _, limit := range []int{0, 1001} {
-		if _, err = s.ListPendingReports(context.Background(), limit); err == nil {
-			t.Fatalf("accepted invalid pending report limit %d", limit)
-		}
+	pending, err = s.PendingReports(context.Background(), 100)
+	if err != nil || len(pending) != 2 || pending[0].CommandID != "cmd_report_failure" || pending[1].CommandID != "cmd_report_unknown" {
+		t.Fatalf("after acknowledgement=%+v err=%v", pending, err)
 	}
 }
 
@@ -982,11 +981,11 @@ func TestPendingReportSurvivesReopenUntilDurablySettled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := state.ListPendingReports(ctx, 100)
-	if err != nil || len(pending) != 1 || pending[0].CommandID != request.CommandID || pending[0].Terminal != "failed" {
+	pending, err := state.PendingReports(ctx, 100)
+	if err != nil || len(pending) != 1 || pending[0].CommandID != request.CommandID || pending[0].Body.Terminal != "failed" {
 		t.Fatalf("reopened pending=%+v err=%v", pending, err)
 	}
-	if err = state.MarkReportSettled(ctx, request.CommandID); err != nil {
+	if err = state.AcknowledgeReport(ctx, OrdinaryReportKey(request.CommandID), "applied"); err != nil {
 		t.Fatal(err)
 	}
 	if err = state.Close(); err != nil {
@@ -998,7 +997,7 @@ func TestPendingReportSurvivesReopenUntilDurablySettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	pending, err = state.ListPendingReports(ctx, 100)
+	pending, err = state.PendingReports(ctx, 100)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("settled report replayed after reopen: %+v %v", pending, err)
 	}

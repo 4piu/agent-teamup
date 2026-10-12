@@ -142,6 +142,9 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if e != nil {
 		return Binding{}, e
 	}
+	if e = recordTerminalTx(ctx, tx, commandID, j.Phase); e != nil {
+		return Binding{}, e
+	}
 	if e = tx.Commit(); e != nil {
 		return Binding{}, e
 	}

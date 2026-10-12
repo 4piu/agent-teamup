@@ -108,21 +108,25 @@ func TestTerminalReceiptReturnsCommittedSnapshotAfterLaterObservation(t *testing
 			if err != nil || !replay || replayed.Revision != later.Revision || !reflect.DeepEqual(replayJournal, journal) {
 				t.Fatalf("replay changed receipt: binding=%+v journal=%+v want=%+v replay=%t err=%v", replayed, replayJournal, journal, replay, err)
 			}
-			pending, err := state.ListPendingReports(ctx, 100)
+			pending, err := state.PendingReports(ctx, 100)
 			if err != nil {
 				t.Fatal(err)
 			}
+			// P3b B5: every core-command terminal, outcome_unknown included,
+			// owes a durable ordinary tuple that carries the receipt's terminal.
 			pendingFound := false
-			for _, pendingJournal := range pending {
-				if pendingJournal.CommandID == request.CommandID {
+			for _, tuple := range pending {
+				if tuple.CommandID == request.CommandID {
 					pendingFound = true
-					if !reflect.DeepEqual(pendingJournal, journal) {
-						t.Fatalf("pending report changed receipt: got=%+v want=%+v", pendingJournal, journal)
+					if tuple.Key != OrdinaryReportKey(request.CommandID) || tuple.Kind != "ordinary" || tuple.Body.Terminal != journal.Terminal ||
+						tuple.Body.Code != journal.FailureCode || tuple.Body.Summary != journal.FailureSummary ||
+						(len(journal.Result) != 0 && !jsonEquivalent(tuple.Body.Result, journal.Result)) {
+						t.Fatalf("pending report changed receipt: got=%+v want=%+v", tuple, journal)
 					}
 				}
 			}
-			if pendingFound != (test.terminal != "outcome_unknown") {
-				t.Fatalf("pending report eligibility changed for %s: found=%t", test.terminal, pendingFound)
+			if !pendingFound {
+				t.Fatalf("pending report missing for %s", test.terminal)
 			}
 		})
 	}

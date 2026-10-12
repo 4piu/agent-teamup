@@ -543,7 +543,8 @@ func settleRecordedCreatorsTx(ctx context.Context, tx *sql.Tx, controlID string,
        AND EXISTS (SELECT 1 FROM binding_controls c WHERE c.source='abandon' AND c.target_command_id=r.identity))
   OR (r.kind='launch_attempt' AND EXISTS (SELECT 1 FROM worker_launch_attempts a WHERE a.attempt_id=r.identity AND a.state NOT IN ('attempted','unresolved')))
   OR (r.kind='reservation' AND EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=r.identity
-       AND v.state NOT IN ('reserved','registered','launch_attempted','launch_unresolved'))))`, controlID, revision)
+       AND v.state NOT IN ('reserved','registered','launch_attempted','launch_unresolved')))
+  OR (r.kind='inspection' AND EXISTS (SELECT 1 FROM inspection_attempts i WHERE i.attempt_id=r.identity AND i.state='closed')))`, controlID, revision)
 	if err != nil {
 		return err
 	}
