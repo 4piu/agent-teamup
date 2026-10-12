@@ -135,18 +135,41 @@ func linkResourceTx(ctx context.Context, tx *sql.Tx, controlID string, revision 
 	return nil
 }
 
+// eligibleProof selects proofs that may satisfy a link: fresh enough for the
+// link (any proof for an irreversible action, otherwise one observed after
+// the link), and, for a reversible action, not older than an effect on the
+// same resource and action that is still in flight or uncertain.
+const eligibleProof = `p.resource_id=obligation_links.resource_id AND p.action=obligation_links.required_action
+ AND (?1 OR (p.observed_seq > obligation_links.created_seq AND NOT EXISTS (SELECT 1 FROM cleanup_attempts e
+   WHERE e.resource_id=p.resource_id AND e.action=p.action AND e.mode='effect' AND e.state IN ('in_flight','uncertain')
+   AND e.started_seq > p.observed_seq)))`
+
 // satisfyLinksTx marks pending links of a resource and action satisfied by
-// the newest proof that meets each link's freshness rule.
+// the newest eligible proof.
 func satisfyLinksTx(ctx context.Context, tx *sql.Tx, resourceID, action string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := tx.ExecContext(ctx, `UPDATE obligation_links SET disposition='satisfied',updated_at=?,
- satisfied_by_proof_id=(SELECT p.proof_id FROM resource_proofs p WHERE p.resource_id=obligation_links.resource_id AND p.action=obligation_links.required_action
-   AND (? OR p.observed_seq > obligation_links.created_seq) ORDER BY p.observed_seq DESC LIMIT 1)
- WHERE resource_id=? AND required_action=? AND disposition='pending'
- AND EXISTS (SELECT 1 FROM resource_proofs p WHERE p.resource_id=obligation_links.resource_id AND p.action=obligation_links.required_action
-   AND (? OR p.observed_seq > obligation_links.created_seq))`,
-		now, irreversibleAction(action), resourceID, action, irreversibleAction(action))
+	_, err := tx.ExecContext(ctx, `UPDATE obligation_links SET disposition='satisfied',updated_at=?2,
+ satisfied_by_proof_id=(SELECT p.proof_id FROM resource_proofs p WHERE `+eligibleProof+` ORDER BY p.observed_seq DESC LIMIT 1)
+ WHERE resource_id=?3 AND required_action=?4 AND disposition='pending'
+ AND EXISTS (SELECT 1 FROM resource_proofs p WHERE `+eligibleProof+`)`,
+		irreversibleAction(action), now, resourceID, action)
 	return err
+}
+
+// revisionOutcomeTx is the outcome of a revision with no pending link:
+// partial when an operator closed any link as unresolved (D9), or when a
+// requested effect could not be performed; otherwise cleaned. Every
+// finalization path uses it.
+func revisionOutcomeTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64, effectUnsupported bool) (string, error) {
+	var closed int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='unresolved_by_operator'`,
+		controlID, revision).Scan(&closed); err != nil {
+		return "", err
+	}
+	if closed != 0 || effectUnsupported {
+		return "partial", nil
+	}
+	return "cleaned", nil
 }
 
 // CleanupAttempt is one try at a resource: an effect or an observation.
@@ -307,17 +330,17 @@ func (s *Store) FinalizeObligation(ctx context.Context, controlID string, revisi
 	if err := requireOpenRevisionTx(ctx, tx, controlID, revision); err != nil {
 		return "", err
 	}
-	var pending, closed int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE disposition='pending'), count(*) FILTER (WHERE disposition='unresolved_by_operator')
- FROM obligation_links WHERE control_id=? AND revision=?`, controlID, revision).Scan(&pending, &closed); err != nil {
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='pending'`,
+		controlID, revision).Scan(&pending); err != nil {
 		return "", err
 	}
 	if pending != 0 {
 		return "", ErrCleanupPending
 	}
-	outcome := "cleaned"
-	if closed != 0 {
-		outcome = "partial"
+	outcome, err := revisionOutcomeTx(ctx, tx, controlID, revision, false)
+	if err != nil {
+		return "", err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE obligation_results SET outcome=?,result_json=?,finalized_at=? WHERE control_id=? AND revision=?`,

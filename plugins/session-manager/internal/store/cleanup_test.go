@@ -253,3 +253,41 @@ func TestCleanupLateCreator(t *testing.T) {
 		t.Fatalf("a final result changed: %s", control.Result)
 	}
 }
+
+// The other side of the stale-proof rule: an observation started after an
+// uncertain archive effect settles it, satisfies the link and permits
+// finalization; until then the obligation cannot finish.
+func TestCleanupLaterObservationSettlesUncertainArchive(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	cleanupControl(t, s, "ctl_archive_settle")
+	thread, err := s.LinkResource(ctx, "ctl_archive_settle", 1, ResourceNativeSession, "codex|thread_settle", ActionArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := s.BeginAttempt(ctx, thread, ActionArchive, "observation")
+	effect, _ := s.BeginAttempt(ctx, thread, ActionArchive, "effect")
+	if err := s.FinishAttempt(ctx, effect.ID, "uncertain", false, evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAttempt(ctx, stale.ID, "succeeded", true, evidence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeObligation(ctx, "ctl_archive_settle", 1, json.RawMessage(`{}`)); !errors.Is(err, ErrCleanupPending) {
+		t.Fatalf("finalized on a stale proof: %v", err)
+	}
+	covering, err := s.BeginAttempt(ctx, thread, ActionArchive, "observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAttempt(ctx, covering.ID, "succeeded", true, evidence); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := s.db.QueryRow(`SELECT state FROM cleanup_attempts WHERE attempt_id=?`, effect.ID).Scan(&state); err != nil || state != "succeeded" {
+		t.Fatalf("uncertain effect after a covering proof = %s %v", state, err)
+	}
+	if outcome, err := s.FinalizeObligation(ctx, "ctl_archive_settle", 1, json.RawMessage(`{}`)); err != nil || outcome != "cleaned" {
+		t.Fatalf("finalize after a covering proof = %s %v", outcome, err)
+	}
+}

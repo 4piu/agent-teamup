@@ -208,13 +208,15 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, control.BindingID, now); err != nil {
 		return BindingControl{}, err
 	}
-	outcome := "cleaned"
 	var summary struct {
 		Deletion string `json:"deletion"`
 	}
-	if json.Unmarshal(result, &summary) == nil && summary.Deletion == "unsupported" {
-		// A requested effect that cannot be performed ends the revision partial.
-		outcome = "partial"
+	// A requested effect that cannot be performed, or a D9-closed link, ends
+	// the revision partial.
+	unsupported := json.Unmarshal(result, &summary) == nil && summary.Deletion == "unsupported"
+	outcome, err := revisionOutcomeTx(ctx, tx, controlID, control.Revision, unsupported)
+	if err != nil {
+		return BindingControl{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE obligation_results SET outcome=?,result_json=?,finalized_at=? WHERE control_id=? AND revision=? AND outcome IS NULL`,
 		outcome, string(result), now, controlID, control.Revision); err != nil {
