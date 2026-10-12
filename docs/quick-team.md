@@ -263,10 +263,11 @@ Check the resulting setup:
 ```
 
 `members` and `channels` print aligned, headered tables, including when piped.
-Use the full value in the `ID` column for send commands. Names and IDs are
-never shortened; large rosters may need a wide terminal. Add `--json` for
-full API documents and scripting. Embedded newlines, tabs and terminal
-controls in table values are shown as escapes rather than splitting rows.
+IDs are omitted from the default tables; use `members --json` and
+`channels --json` to get the full IDs for send commands and scripting.
+Names are never shortened; large rosters may need a wide terminal.
+Embedded newlines, tabs and terminal controls in table values are shown as
+escapes rather than splitting rows.
 
 The member roster reports server-owned `presence` (`online` or `offline`) and
 an agent's last observed `activity` (`idle`, `busy`, `waiting`, `unavailable`

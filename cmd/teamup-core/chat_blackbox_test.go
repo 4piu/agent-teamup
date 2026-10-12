@@ -37,7 +37,8 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	membersOutput := harness.mustRun(t, project, "chat", "members", "--json")
 	var members struct {
 		Members []struct {
-			ID string `json:"id"`
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(membersOutput), &members); err != nil || len(members.Members) != 1 {
@@ -48,7 +49,8 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	channelsOutput := harness.mustRun(t, project, "chat", "channels", "--json")
 	var channels struct {
 		Channels []struct {
-			ID string `json:"id"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
 		} `json:"channels"`
 	}
 	if err := json.Unmarshal([]byte(channelsOutput), &channels); err != nil || len(channels.Channels) != 1 {
@@ -60,15 +62,16 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	for _, check := range []struct {
 		command string
 		id      string
+		name    string
 		headers []string
 	}{
-		{"members", human, []string{"NAME", "ID", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}},
-		{"channels", channel, []string{"NAME", "ID", "STATE", "GLOBAL"}},
+		{"members", human, members.Members[0].DisplayName, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}},
+		{"channels", channel, channels.Channels[0].Name, []string{"NAME", "STATE", "GLOBAL"}},
 	} {
 		output := harness.mustRun(t, project, "chat", check.command)
 		lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
-		if len(lines) != 2 || !strings.Contains(lines[1], check.id) {
-			t.Fatalf("%s is not a header and one full-ID row: %q", check.command, output)
+		if len(lines) != 2 || check.name == "" || !strings.Contains(lines[1], check.name) || strings.Contains(output, check.id) || strings.Contains(lines[0], "ID") {
+			t.Fatalf("%s is not a header and one name-only row: %q", check.command, output)
 		}
 		for _, header := range check.headers {
 			if !strings.Contains(lines[0], header) {

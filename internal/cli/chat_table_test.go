@@ -19,9 +19,9 @@ func TestChannelsDefaultTable(t *testing.T) {
 	if err := writeChatOutput(&out, "channels", value, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "NAME        ID          STATE     GLOBAL\n" +
-		"Global      chn_global  active    true\n" +
-		"Operations  chn_ops     archived  false\n"
+	want := "NAME        STATE     GLOBAL\n" +
+		"Global      active    true\n" +
+		"Operations  archived  false\n"
 	if got := out.String(); got != want {
 		t.Fatalf("table =\n%s\nwant =\n%s", got, want)
 	}
@@ -46,15 +46,18 @@ func TestMembersTableSeparatesMembershipPresenceAndObservationAge(t *testing.T) 
 	if len(lines) != 5 {
 		t.Fatalf("expected header and four rows: %s", out.String())
 	}
-	for _, want := range []string{"NAME", "ID", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"} {
+	for _, want := range []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"} {
 		if !strings.Contains(lines[0], want) {
 			t.Errorf("missing header %q", want)
 		}
 	}
-	for _, want := range []string{"mem_agent_full", "agent/managed", "active+paused", "offline", "last waiting; seen 3m ago", "2026-10-12 00:00Z"} {
+	for _, want := range []string{"Worker", "agent/managed", "active+paused", "offline", "last waiting; seen 3m ago", "2026-10-12 00:00Z"} {
 		if !strings.Contains(lines[2], want) {
 			t.Errorf("missing %q in %s", want, lines[2])
 		}
+	}
+	if strings.Contains(out.String(), "mem_") || strings.Contains(lines[0], "ID") {
+		t.Fatal("default roster includes IDs")
 	}
 	if strings.Contains(lines[1], "unknown") || strings.Contains(lines[1], "Not reported") || strings.Contains(lines[1], "agent/") {
 		t.Fatal("human row shows agent activity")
@@ -144,7 +147,7 @@ func TestEmptyTablesAndJSONUnchanged(t *testing.T) {
 		if err := writeChatOutput(&out, command, map[string]any{command: []any{}}, false); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "NAME") || !strings.Contains(out.String(), "ID") {
+		if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "NAME") || strings.Contains(out.String(), "ID") {
 			t.Fatalf("empty %s has no header: %q", command, out.String())
 		}
 		value := map[string]any{command: []any{map[string]any{
@@ -155,6 +158,9 @@ func TestEmptyTablesAndJSONUnchanged(t *testing.T) {
 		out.Reset()
 		if err := writeChatOutput(&out, command, value, false); err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "full_identifier") {
+			t.Fatalf("default %s table includes an ID: %q", command, out.String())
 		}
 		out.Reset()
 		if err := writeChatOutput(&out, command, value, true); err != nil {

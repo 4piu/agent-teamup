@@ -80,14 +80,19 @@ func tableWidth(cell string) int {
 	return n
 }
 
+// Decision: omit IDs from the default member and channel tables.
+// Serves: the owner's terminal-scanning use case. Evidence: the live roster
+// wrapped at about 175 characters with its ID column. Alternatives: shortened
+// IDs still consume space and cannot address commands. Cost: use --json for
+// full identifiers, including when display names are ambiguous.
 func writeHumanChannels(writer io.Writer, value any) error {
 	items, _ := value.([]any)
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
 		channel, _ := item.(map[string]any)
-		rows = append(rows, []string{tableCell(channel["name"]), tableCell(channel["id"]), tableCell(channel["status"]), tableCell(channel["global"])})
+		rows = append(rows, []string{tableCell(channel["name"]), tableCell(channel["status"]), tableCell(channel["global"])})
 	}
-	return writeHumanTable(writer, []string{"NAME", "ID", "STATE", "GLOBAL"}, rows)
+	return writeHumanTable(writer, []string{"NAME", "STATE", "GLOBAL"}, rows)
 }
 
 func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
@@ -121,10 +126,10 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 		if at, ok := tableTime(member["last_online_at"]); ok {
 			lastOnline = at.UTC().Format("2006-01-02 15:04Z")
 		}
-		rows = append(rows, []string{tableCell(member["display_name"]), tableCell(member["id"]), kind, state,
+		rows = append(rows, []string{tableCell(member["display_name"]), kind, state,
 			tableCell(member["presence"]), activityText, model, context, limits, branch, lastOnline})
 	}
-	return writeHumanTable(writer, []string{"NAME", "ID", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}, rows)
+	return writeHumanTable(writer, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}, rows)
 }
 
 func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits, branch string) {
