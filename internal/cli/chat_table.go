@@ -119,17 +119,36 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 			}
 		}
 		model, context, limits, branch := "-", "-", "-", "-"
+		subagents := "-"
 		if runtime, ok := member["runtime"].(map[string]any); ok && member["kind"] == "agent" {
 			model, context, limits, branch = runtimeCells(runtime, now)
+			if item, ok := runtime["subagents"].(map[string]any); ok {
+				subagents = runtimeHistory(tableCell(item["running"]), item)
+			}
+			if item, ok := runtime["compaction"].(map[string]any); ok {
+				text := ""
+				if progress, known := item["in_progress"].(bool); !known {
+					text = "compaction state unknown"
+				} else if progress {
+					text = "compacting"
+				}
+				if text != "" {
+					text = runtimeHistory(text, item)
+					if at, ok := tableTime(item["observed_at"]); ok {
+						text += "; seen " + relativeTime(at, now)
+					}
+					activityText += "; " + text
+				}
+			}
 		}
 		lastOnline := "-"
 		if at, ok := tableTime(member["last_online_at"]); ok {
 			lastOnline = at.UTC().Format("2006-01-02 15:04Z")
 		}
 		rows = append(rows, []string{tableCell(member["display_name"]), kind, state,
-			tableCell(member["presence"]), activityText, model, context, limits, branch, lastOnline})
+			tableCell(member["presence"]), activityText, model, context, limits, branch, subagents, lastOnline})
 	}
-	return writeHumanTable(writer, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}, rows)
+	return writeHumanTable(writer, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "SUBAGENTS", "LAST ONLINE"}, rows)
 }
 
 func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits, branch string) {

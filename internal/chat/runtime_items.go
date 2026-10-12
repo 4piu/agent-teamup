@@ -83,6 +83,11 @@ var runtimeFields = map[string]map[string]runtimeField{
 	"session_cost": {"usd": runtimeNumber(math.MaxFloat64)},
 	"cwd":          {"path": runtimeText(4096)},
 	"branch":       {"name": runtimeText(256)},
+	"subagents":    {"running": runtimeInteger(0)},
+	"compaction":   {"in_progress": runtimeNullable(runtimeBool), "last_finished_at": runtimeNullable(runtimeDate)},
+	"title": {"text": runtimeNullable(runtimeText(256)), "kind": runtimeNullable(func(v any) bool {
+		return v == "custom" || v == "generated"
+	})},
 }
 
 func prepareRuntime(data json.RawMessage, now time.Time, skew time.Duration) (map[string]runtimeItem, error) {
