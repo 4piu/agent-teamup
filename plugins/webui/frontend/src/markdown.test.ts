@@ -21,8 +21,9 @@ describe("message markdown", () => {
     expect(html).toContain("&lt;img");
   });
 
-  it("does not render images, tables or strikethrough", () => {
-    const html = renderMarkdown("![alt](https://example.com/a.png)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n~~gone~~");
+  it("does not render images, horizontal rules, tables or strikethrough", () => {
+    const html = renderMarkdown("![alt](https://example.com/a.png)\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n~~gone~~");
+    expect(html).not.toContain("<hr");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<table");
     expect(html).not.toContain("<s>");

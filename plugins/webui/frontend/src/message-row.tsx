@@ -1,4 +1,4 @@
-import {useId, useLayoutEffect, useRef, useState} from "react";
+import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Message} from "./types";
 
@@ -30,7 +30,10 @@ export interface MessageRowProps {
 export function MessageRow({message, senderName, recipientsLabel, continued, time, fullTime, replyLabel, receipts, composeLocked, onReply}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
+  const [foldable, setFoldable] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const actionsID = useId();
+  const bodyID = useId();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(message.content.text);
@@ -44,13 +47,17 @@ export function MessageRow({message, senderName, recipientsLabel, continued, tim
       <strong className="sender">{senderName}</strong>
       {message.priority === "priority" && <span className="priority priority-priority">Priority</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
+      {/* The fold toggle sits before the body, so expanding grows the body
+          below the focused control and never moves it out of view. */}
+      {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
+        {expanded ? "Show less" : "Show more"}</button>}
       <button type="button" className="actions-toggle" aria-expanded={actionsOpen} aria-controls={actionsID}
         onClick={() => { setActionsOpen(!actionsOpen); setCopied(undefined); }}>
         <span aria-hidden="true">⋯</span><span className="visually-hidden">Message actions</span>
       </button>
     </header>
     {replyLabel && <p className="reply">{replyLabel}</p>}
-    <MessageBody message={message} />
+    <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} />
     <footer><span>{recipientsLabel}</span>{receipts}</footer>
     <div id={actionsID} className="message-actions" hidden={!actionsOpen}>
       <button type="button" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, false); }}>Reply</button>
@@ -61,42 +68,67 @@ export function MessageRow({message, senderName, recipientsLabel, continued, tim
   </article>;
 }
 
+interface MessageBodyProps {
+  message: Message;
+  id: string;
+  expanded: boolean;
+  onFoldable: (foldable: boolean) => void;
+  onExpand: () => void;
+}
+
 /**
  * The message text, rendered as markdown when its format says so. A tall body
  * is folded visually (a CSS clamp); the full content stays in the document for
- * assistive technology and copying, and a real button toggles it.
+ * assistive technology and copying. Focus moving into a folded body (a link
+ * below the fold) expands it and brings the focused element into view, and a
+ * pointer can expand it from the faded edge.
  */
-function MessageBody({message}: {message: Message}) {
+function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [foldable, setFoldable] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const bodyID = useId();
-  const markdown = isMarkdown(message.content.format);
-  let html: string | undefined;
-  if (markdown) {
-    try { html = renderMarkdown(message.content.text); } catch { html = undefined; }
-  }
+  const html = useMemo(() => {
+    if (!isMarkdown(message.content.format)) return undefined;
+    try { return renderMarkdown(message.content.text); } catch { return undefined; }
+  }, [message.content.format, message.content.text]);
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
     const measure = () => {
       const lineHeight = Number.parseFloat(getComputedStyle(body).lineHeight) || 24;
-      setFoldable(body.scrollHeight > lineHeight * foldLines + 2);
+      const next = body.scrollHeight > lineHeight * foldLines + 2;
+      setFoldable(next);
+      onFoldable(next);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [message.content.text]);
+  }, [message.content.text, onFoldable]);
 
   const folded = foldable && !expanded;
-  return <>
+  const revealFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (!folded || event.target === event.currentTarget) return;
+    const target = event.target as HTMLElement;
+    onExpand();
+    requestAnimationFrame(() => {
+      if (bodyRef.current) bodyRef.current.scrollTop = 0;
+      target.scrollIntoView({block: "nearest"});
+    });
+  };
+  return <div className="message-body">
     {html !== undefined
-      ? <div ref={bodyRef} id={bodyID} className="message-content markdown" data-folded={folded} dangerouslySetInnerHTML={{__html: html}} />
-      : <div ref={bodyRef} id={bodyID} className="message-content plain" data-folded={folded}>{message.content.text}</div>}
-    {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "Show less" : "Show more"}</button>}
-  </>;
+      ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
+      : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}
+    {folded && <div className="fold-edge" aria-hidden="true" onClick={onExpand} />}
+  </div>;
 }
+
+/**
+ * The rendered markdown, isolated so a fold or focus change never rewrites the
+ * HTML: rewriting it would replace the nodes and drop focus from a link in it.
+ */
+const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
+  return <div className="markdown-body" dangerouslySetInnerHTML={{__html: html}} />;
+});

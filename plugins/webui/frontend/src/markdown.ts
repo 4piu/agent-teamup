@@ -4,14 +4,14 @@ import MarkdownIt from "markdown-it";
  * Message formatting (plan D5). The supported syntax is an allowlist:
  * paragraphs and line breaks, emphasis and strong, inline and fenced code,
  * ordered and unordered lists, block quotes, headings and links. Raw HTML,
- * images, tables, strikethrough and automatic linking are off. A link is kept
- * only for http, https and mailto URLs; any other target renders as text.
- * Links open in a new tab and say so.
+ * images, horizontal rules, tables, strikethrough and automatic linking are
+ * off. A link is kept only for http, https and mailto URLs; any other target
+ * renders as text. Links open in a new tab and say so.
  */
 const allowedLink = /^(https?:|mailto:)/i;
 
 const renderer = new MarkdownIt("commonmark", {html: false, linkify: false, typographer: false, breaks: true})
-  .disable(["image", "html_block", "html_inline"]);
+  .disable(["image", "html_block", "html_inline", "hr"]);
 
 renderer.validateLink = (url) => allowedLink.test(url.trim());
 

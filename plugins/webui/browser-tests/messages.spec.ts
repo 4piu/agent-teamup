@@ -18,28 +18,63 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("a long message is folded visually, keeps its full text, and expands in place", async ({page}) => {
+// The focused fold control stays inside the visible message pane.
+async function expectInPane(page: Page, locator: ReturnType<Page["locator"]>) {
+  const pane = (await page.locator("#message-scroller").boundingBox())!;
+  const box = (await locator.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(pane.y - 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height + 1);
+}
+
+for (const activation of ["pointer", "keyboard"] as const) {
+  test(`a long message folds, keeps its full text, and expands in place (${activation})`, async ({page}) => {
+    await loadDemo(page);
+    const message = row(page, "msg_055");
+    await message.evaluate((element) => element.scrollIntoView({block: "start"}));
+    const body = message.locator(".message-content");
+    const toggle = message.getByRole("button", {name: "Show more"});
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAttribute("aria-controls", (await body.getAttribute("id"))!);
+    // The folded body is clamped but its whole text is still in the document.
+    const folded = (await body.boundingBox())!.height;
+    expect(await body.evaluate((element) => element.textContent)).toContain("Please reply with ACCEPT or CHANGES.");
+    const headerTop = (await message.locator("header").boundingBox())!.y;
+    if (activation === "pointer") await toggle.click();
+    else { await toggle.focus(); await page.keyboard.press("Enter"); }
+    const expanded = message.getByRole("button", {name: "Show less"});
+    await expect(expanded).toHaveAttribute("aria-expanded", "true");
+    await expect(expanded).toBeFocused();
+    await expectInPane(page, expanded);
+    expect((await body.boundingBox())!.height).toBeGreaterThan(folded * 1.5);
+    expect(Math.abs((await message.locator("header").boundingBox())!.y - headerTop)).toBeLessThan(2);
+    if (activation === "pointer") await expanded.click();
+    else await page.keyboard.press("Enter");
+    const collapsed = message.getByRole("button", {name: "Show more"});
+    await expect(collapsed).toBeFocused();
+    await expectInPane(page, collapsed);
+  });
+}
+
+test("tabbing to a link below the fold expands the message and shows the link", async ({page, request}) => {
+  const text = Array.from({length: 35}, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n[link at end](https://example.com)";
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_folded_link", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:40:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
   await loadDemo(page);
-  const message = row(page, "msg_055");
+  const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
-  const body = message.locator(".message-content");
-  const toggle = message.getByRole("button", {name: "Show more"});
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(toggle).toHaveAttribute("aria-controls", (await body.getAttribute("id"))!);
-  // The folded body is clamped but its whole text is still in the document.
-  const folded = (await body.boundingBox())!.height;
-  expect(await body.evaluate((element) => element.textContent)).toContain("Please reply with ACCEPT or CHANGES.");
-  // Bring the toggle into view first, as a reader does; expanding must then
-  // leave what is above it (the message's header) where it was.
-  await toggle.scrollIntoViewIfNeeded();
-  const headerTop = (await message.locator("header").boundingBox())!.y;
-  await toggle.click();
-  const expanded = message.getByRole("button", {name: "Show less"});
-  await expect(expanded).toHaveAttribute("aria-expanded", "true");
-  expect((await body.boundingBox())!.height).toBeGreaterThan(folded * 1.5);
-  expect(Math.abs((await message.locator("header").boundingBox())!.y - headerTop)).toBeLessThan(2);
-  await expanded.click();
-  await expect(message.getByRole("button", {name: "Show more"})).toBeVisible();
+  await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "true");
+  await message.getByRole("button", {name: "Message actions"}).focus();
+  await page.keyboard.press("Tab");
+  const link = message.getByRole("link", {name: /link at end/});
+  await expect(link).toBeFocused();
+  await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "false");
+  await expect(message.getByRole("button", {name: "Show less"})).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(async () => {
+    const pane = (await page.locator("#message-scroller").boundingBox())!;
+    const box = (await link.boundingBox())!;
+    return box.y >= pane.y - 1 && box.y + box.height <= pane.y + pane.height + 1;
+  }).toBe(true);
 });
 
 test("markdown is rendered for markdown messages", async ({page}) => {
@@ -69,10 +104,11 @@ test("message actions sit behind one disclosure and Copy message copies the full
   await expect(page.locator("#composer-text")).toBeFocused();
 });
 
-test("the message list costs one keyboard stop per message plus fold toggles", async ({page}) => {
+test("the message list costs one control stop per message plus fold toggles (links aside)", async ({page}) => {
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
-    const focusable = [...scroller.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]")]
+    // Message links are expected stops of their own; this counts controls.
+    const focusable = [...scroller.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]")]
       .filter((element) => !element.closest("[hidden]") && !(element as HTMLButtonElement).disabled && element.tabIndex >= 0);
     return {focusable: focusable.length, messages: scroller.querySelectorAll("li[data-message-id]").length,
       folds: scroller.querySelectorAll(".fold-toggle").length, loadOlder: scroller.querySelectorAll(".load-older").length};
