@@ -111,8 +111,10 @@ func renderStatusLine(document map[string]any, install bool, executable string) 
 		if executable == "" {
 			executable = "teamup"
 		}
-		// The project object wins whole, so it keeps the user-scope object's
-		// display keys; the user's command stays a dynamic lookup.
+		// The project object wins whole, so it starts with the user-scope
+		// object's display keys. They are project settings from then on: a
+		// reinstall never overwrites them. The user's command stays a dynamic
+		// lookup.
 		object := map[string]any{}
 		for key, value := range userStatusLine() {
 			if key != "type" && key != "command" {
@@ -169,5 +171,5 @@ func localStatusLineWarning(projectRoot string) string {
 	if _, set := document["statusLine"]; !set {
 		return ""
 	}
-	return ".claude/settings.local.json sets statusLine, which overrides Teamup's project status line; this member will show no Claude runtime (model, context, limits) until it is removed there"
+	return ".claude/settings.local.json sets statusLine, which overrides Teamup's project status line and prevents new status-line observations (model, context, limits) until it is removed there"
 }

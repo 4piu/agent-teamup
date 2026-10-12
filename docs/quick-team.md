@@ -114,8 +114,10 @@ hooks that report busy, idle and permission waits. It also adds a
 project `statusLine` that shares the session's model, context use and 5-hour
 and weekly limits with the room, then runs your own status line unchanged
 (your user-scope one, or the project's previous one, which uninstall
-restores). A `statusLine` in `.claude/settings.local.json` overrides it, and
-the installer warns about that. Review them
+restores). A new project status line starts with your user-scope `padding`
+and `refreshInterval`; change them later in `.claude/settings.json`. A
+`statusLine` in `.claude/settings.local.json` overrides it, and the
+installer warns about that. Review them
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own

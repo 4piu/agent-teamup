@@ -18,6 +18,10 @@ import (
 
 const maxStatusLineInputBytes = 1 << 20
 
+// statusLineCancelled is the exit code of a cancelled run; Claude discards a
+// cancelled script's result.
+const statusLineCancelled = 1
+
 // RunStatusLine is Teamup's Claude status-line wrapper. It records the
 // session's runtime observations from the documented input, then runs the
 // user's own status-line command with the same input and passes its output
@@ -27,34 +31,69 @@ const maxStatusLineInputBytes = 1 << 20
 func RunStatusLine(ctx context.Context, inner string, input io.Reader, output, diagnostics io.Writer) int {
 	// Every item is dated at the wrapper's entry.
 	observed := time.Now().UTC()
-	data, err := io.ReadAll(io.LimitReader(input, maxStatusLineInputBytes+1))
-	if err != nil {
-		fmt.Fprintf(diagnostics, "teamup: Claude status-line input unreadable: %v\n", err)
+	// Reads of the input are not tied to cancellation, so they run beside
+	// it: a cancelled wrapper returns even while its input stays open.
+	type prefix struct {
+		data []byte
+		err  error
+	}
+	read := make(chan prefix, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(input, maxStatusLineInputBytes+1))
+		read <- prefix{data, err}
+	}()
+	var data []byte
+	select {
+	case <-ctx.Done():
+		return statusLineCancelled
+	case result := <-read:
+		data = result.data
+		if result.err != nil {
+			fmt.Fprintf(diagnostics, "teamup: Claude status-line input unreadable: %v\n", result.err)
+		}
 	}
 	if len(data) <= maxStatusLineInputBytes {
 		if err := recordStatusLine(data, observed); err != nil {
 			fmt.Fprintf(diagnostics, "teamup: Claude runtime record not written: %v\n", err)
 		}
 	}
-	// The inner command receives the input exactly, including any part past
-	// the recording bound.
-	stdin := io.MultiReader(bytes.NewReader(data), input)
 	if inner == "" {
 		inner = userStatusLineCommand()
 	}
 	if inner == "" {
-		_, _ = io.Copy(io.Discard, stdin)
 		return 0
 	}
 	// Claude cancels an in-flight status script on a new update. The inner
 	// command runs in its own process group, which is killed when ctx ends
 	// (the wrapper got a catchable signal); see isolateStatusLineCommand.
 	command := exec.CommandContext(ctx, "sh", "-c", inner)
-	command.Stdin, command.Stdout, command.Stderr = stdin, output, diagnostics
+	command.Stdout, command.Stderr = output, diagnostics
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		fmt.Fprintf(diagnostics, "teamup: status-line command failed: %v\n", err)
+		return 1
+	}
 	runtime.LockOSThread() // the parent-death signal follows the starting thread
 	defer runtime.UnlockOSThread()
 	isolateStatusLineCommand(command)
-	err = command.Run()
+	if err := command.Start(); err != nil {
+		fmt.Fprintf(diagnostics, "teamup: status-line command failed: %v\n", err)
+		return 1
+	}
+	// The inner command receives the input exactly, including any part past
+	// the recording bound. This copy is not waited for: Wait closes the pipe
+	// once the command exits, and a copy still blocked reading open input
+	// ends with the wrapper process.
+	go func() {
+		if _, err := stdin.Write(data); err == nil {
+			_, _ = io.Copy(stdin, input)
+		}
+		_ = stdin.Close()
+	}()
+	err = command.Wait()
+	if ctx.Err() != nil {
+		return statusLineCancelled
+	}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

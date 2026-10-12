@@ -327,3 +327,56 @@ func TestConnectorFollowsTheRuntimeRecord(t *testing.T) {
 		t.Fatal("runtime record was not published")
 	}
 }
+
+// Cancellation returns even while Claude's input stays open: during the
+// first read, and while the rest is still being copied to the inner command.
+func TestStatusLineCancellationWithOpenInput(t *testing.T) {
+	root := statusLineProject(t)
+	t.Run("before the input ends", func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan int, 1)
+		go func() {
+			_, _, code := runWrapper(t, ctx, `cat`, reader)
+			done <- code
+		}()
+		if _, err := writer.Write([]byte(`{"session_id":`)); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cancellation waited for the input to end")
+		}
+	})
+	t.Run("while copying past the bound", func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		started := filepath.Join(root, "started")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan int, 1)
+		go func() {
+			_, _, code := runWrapper(t, ctx, `touch "`+started+`"; cat > /dev/null`, reader)
+			done <- code
+		}()
+		go func() { _, _ = writer.Write(bytes.Repeat([]byte("x"), maxStatusLineInputBytes+2)) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err := os.Stat(started); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("inner command did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cancellation waited for the input copy")
+		}
+	})
+}

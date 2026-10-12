@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -149,5 +150,31 @@ func TestBootstrapWarnsAboutALocalStatusLine(t *testing.T) {
 	}
 	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "settings.local.json") {
 		t.Fatalf("warnings = %v", plan.Warnings)
+	}
+}
+
+// Copied display keys are project settings from then on: a reinstall keeps
+// the project's values even after the user-scope ones change.
+func TestBootstrapReinstallKeepsProjectDisplayKeys(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", profile)
+	write := func(interval int) {
+		settings := `{"statusLine":{"type":"command","command":"~/clock.sh","refreshInterval":` + strconv.Itoa(interval) + `}}`
+		if err := os.WriteFile(filepath.Join(profile, "settings.json"), []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1)
+	installed, err := renderClaudeSettings(nil, true, "teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(5)
+	again, err := renderClaudeSettings(installed, true, "teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object := settingsStatusLine(t, again); object["refreshInterval"] != json.Number("1") {
+		t.Fatalf("reinstall changed the project's display keys: %v", object)
 	}
 }
