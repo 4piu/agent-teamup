@@ -434,11 +434,7 @@ func (s *Store) PendingReports(ctx context.Context, limit int) ([]OperationRepor
 // DueReports lists pending tuples due by now, earliest first. Report retries
 // are scheduled per tuple, independent of any observation.
 func (s *Store) DueReports(ctx context.Context, now time.Time, limit int) ([]OperationReport, error) {
-	// A pre-journal reservation's report is sent by its own path, which
-	// first observes the core's command state.
-	return s.listReports(ctx, ` WHERE state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?)
- AND NOT EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=operation_reports.command_id AND v.report_pending=1)
- ORDER BY next_attempt_at,report_key LIMIT ?`,
+	return s.listReports(ctx, ` WHERE state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY next_attempt_at,report_key LIMIT ?`,
 		now.UTC().Format(time.RFC3339Nano), limit)
 }
 
@@ -459,13 +455,13 @@ func (s *Store) listReports(ctx context.Context, where string, args ...any) ([]O
 	return reports, rows.Err()
 }
 
-// NextDue is the earliest time any pending observation or report is due,
-// or the zero time when nothing is pending.
+// NextDue is the earliest time any pending observation, report or
+// inspection cleanup is due, or the zero time when nothing is pending.
 func (s *Store) NextDue(ctx context.Context) (time.Time, error) {
 	var next sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT MIN(t) FROM (SELECT next_attempt_at t FROM operation_reconciliations WHERE state='pending'
  UNION ALL SELECT COALESCE(next_attempt_at,created_at) FROM operation_reports WHERE state='pending'
-   AND NOT EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=operation_reports.command_id AND v.report_pending=1))`).Scan(&next)
+ UNION ALL SELECT COALESCE(next_attempt_at,started_at) FROM inspection_attempts WHERE state='unresolved' AND process_evidence IS NOT NULL)`).Scan(&next)
 	if err != nil || !next.Valid {
 		return time.Time{}, err
 	}
@@ -480,9 +476,34 @@ func (s *Store) AcknowledgeReport(ctx context.Context, key, application string) 
 	default:
 		return errInvalidCleanup
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE operation_reports SET state='acknowledged',application=?,acknowledged_at=?,next_attempt_at=NULL
- WHERE report_key=? AND state='pending'`, application, time.Now().UTC().Format(time.RFC3339Nano), key)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `UPDATE operation_reports SET state='acknowledged',application=?,acknowledged_at=?,next_attempt_at=NULL
+ WHERE report_key=? AND state='pending'`, application, now, key); err != nil {
+		return err
+	}
+	// A pre-journal reservation's report obligation ends with its tuple's
+	// receipt.
+	if _, err := tx.ExecContext(ctx, `UPDATE binding_reservations SET report_pending=0,updated_at=? WHERE report_pending=1
+ AND command_id=(SELECT command_id FROM operation_reports WHERE report_key=? AND kind='ordinary')`, now, key); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ReservationReportPending reports whether a command's report is a
+// pre-journal reservation outcome still owed to the core.
+func (s *Store) ReservationReportPending(ctx context.Context, commandID string) (bool, error) {
+	var found int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM binding_reservations WHERE command_id=? AND report_pending=1`, commandID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // DeferReport schedules a tuple's next send after a failed attempt.
@@ -576,14 +597,15 @@ func (s *Store) InspectionCut(ctx context.Context, attemptID string) (bool, erro
 type InspectionRecord struct {
 	InspectionAttempt
 	ProcessEvidence json.RawMessage
+	Attempts        int
 }
 
-const inspectionSelect = `SELECT attempt_id,command_id,COALESCE(binding_id,''),state,launched,process_evidence FROM inspection_attempts`
+const inspectionSelect = `SELECT attempt_id,command_id,COALESCE(binding_id,''),state,launched,process_evidence,attempts FROM inspection_attempts`
 
 func scanInspection(row interface{ Scan(...any) error }) (InspectionRecord, error) {
 	var r InspectionRecord
 	var evidence sql.NullString
-	if err := row.Scan(&r.ID, &r.CommandID, &r.BindingID, &r.State, &r.Launched, &evidence); err != nil {
+	if err := row.Scan(&r.ID, &r.CommandID, &r.BindingID, &r.State, &r.Launched, &evidence, &r.Attempts); err != nil {
 		return InspectionRecord{}, err
 	}
 	if evidence.Valid {
@@ -731,5 +753,48 @@ func (s *Store) RecordReport(ctx context.Context, commandID string, effectEpoch 
 		return OperationReport{}, err
 	}
 	report, _, err := s.OrdinaryReport(ctx, commandID)
+	if err == nil && report.State == "pending" {
+		s.notifyWork()
+	}
 	return report, err
+}
+
+// AttachInspectionProcess associates an exact process identity with an
+// inspection that has none yet (a failed launch that still yielded one, or
+// a lost persistence), so a deferred retry can stop it.
+func (s *Store) AttachInspectionProcess(ctx context.Context, attemptID string, processEvidence json.RawMessage) error {
+	if !json.Valid(processEvidence) {
+		return errInvalidCleanup
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE inspection_attempts SET launched=1,process_evidence=? WHERE attempt_id=? AND process_evidence IS NULL
+ AND state IN ('attempted','unresolved')`, string(processEvidence), attemptID)
+	return err
+}
+
+// DeferInspection keeps an inspection unresolved and schedules its next
+// cleanup attempt; cleanup has its own durable schedule.
+func (s *Store) DeferInspection(ctx context.Context, attemptID string, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE inspection_attempts SET state='unresolved',attempts=attempts+1,next_attempt_at=?,ended_at=COALESCE(ended_at,?)
+ WHERE attempt_id=? AND state IN ('attempted','unresolved')`, next.UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano), attemptID)
+	return err
+}
+
+// DueInspections lists unresolved inspections with a recorded process whose
+// cleanup is due.
+func (s *Store) DueInspections(ctx context.Context, now time.Time, limit int) ([]InspectionRecord, error) {
+	rows, err := s.db.QueryContext(ctx, inspectionSelect+` WHERE state='unresolved' AND process_evidence IS NOT NULL
+ AND COALESCE(next_attempt_at,started_at)<=? ORDER BY next_attempt_at,attempt_id LIMIT ?`, now.UTC().Format(time.RFC3339Nano), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var due []InspectionRecord
+	for rows.Next() {
+		r, err := scanInspection(rows)
+		if err != nil {
+			return nil, err
+		}
+		due = append(due, r)
+	}
+	return due, rows.Err()
 }

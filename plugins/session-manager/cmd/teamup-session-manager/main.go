@@ -104,13 +104,6 @@ func (reports durableReports) ListPendingReservationReports(ctx context.Context,
 	return result, nil
 }
 
-func (reports durableReports) MarkReservationReportSettled(ctx context.Context, commandID, key, application string) error {
-	if err := reports.state.AcknowledgeReport(ctx, key, application); err != nil {
-		return err
-	}
-	return reports.state.MarkReservationReportSettled(ctx, commandID)
-}
-
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory, runService serviceRunner) int {
 	if len(args) == 0 {
 		if runService == nil {
@@ -297,10 +290,6 @@ func runService(ctx context.Context) error {
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
 	native.SetReportSender(client)
-	retryInitial, retryMax, err := document.ReconciliationBackoff()
-	if err != nil {
-		return err
-	}
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
 	}
@@ -333,9 +322,8 @@ func runService(ctx context.Context) error {
 	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
-		HeartbeatInterval:  time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
-		ReportRetryInitial: retryInitial, ReportRetryMax: retryMax,
-		OnStopping: func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
+		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
+		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
 	})
 	stopPause()
 	stopRecovery()

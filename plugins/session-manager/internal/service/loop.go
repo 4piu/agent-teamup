@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -65,14 +63,12 @@ type ReportStore interface {
 	MarkReportSettled(context.Context, string, string) error
 }
 
-// ReservationReportStore is deliberately separate from ordinary journal
-// reports: an uncertain launch is not a proved refinement, whereas a definite
-// failed reservation can refine the core's uncertain command outcome.
+// ReservationReportStore lists pre-journal outcomes still owed to the core.
+// Their tuples are sent by the reconciler, which applies the pre-journal
+// rule (an uncertain launch never refines a finished command) and settles
+// the reservation only with the tuple's own receipt.
 type ReservationReportStore interface {
 	ListPendingReservationReports(context.Context, int) ([]PendingReport, error)
-	// MarkReservationReportSettled settles the reservation and acknowledges
-	// its report tuple with the core's application.
-	MarkReservationReportSettled(context.Context, string, string, string) error
 }
 
 type Outcome struct {
@@ -86,10 +82,6 @@ type Outcome struct {
 type Options struct {
 	HeartbeatInterval time.Duration
 	ClaimInterval     time.Duration
-	// ReportRetryInitial and ReportRetryMax pace retries of pre-journal
-	// reports left pending by a transient failure; zero means 5s and 10m.
-	ReportRetryInitial time.Duration
-	ReportRetryMax     time.Duration
 	// OnStopping cancels associated background work before handlers are joined.
 	OnStopping func()
 }
@@ -127,31 +119,13 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 		defer work.Done()
 		heartbeat(runCtx, client, options.HeartbeatInterval, stop)
 	}()
-	if err := recoverPendingReports(runCtx, client, reports); err != nil {
-		return err
-	}
-	reservations, _ := reports.(ReservationReportStore)
-	var reservationRetry <-chan time.Time
-	reservationAttempts := 0
-	retryReservations := func() error {
-		if reservations == nil {
-			return nil
-		}
-		deferred, err := recoverPendingReservationReports(runCtx, client, reservations, reports)
-		if err != nil {
+	// Pending tuples are sent and retried by the manager's reconciler on
+	// its durable schedule; startup only makes sure every pending
+	// pre-journal outcome has its tuple.
+	if reservations, ok := reports.(ReservationReportStore); ok {
+		if err := recordPendingReservationReports(runCtx, reservations, reports); err != nil {
 			return err
 		}
-		reservationRetry = nil
-		if deferred {
-			reservationRetry = time.After(reportRetryDelay(reservationAttempts, options))
-			reservationAttempts++
-		} else {
-			reservationAttempts = 0
-		}
-		return nil
-	}
-	if err := retryReservations(); err != nil {
-		return err
 	}
 	type completed struct {
 		command teamup.Command
@@ -167,10 +141,6 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 				return nil
 			}
 			return context.Cause(runCtx)
-		case <-reservationRetry:
-			if err := retryReservations(); err != nil {
-				return err
-			}
 		case <-claimTicker.C:
 			command, err := client.Claim(runCtx)
 			if err != nil {
@@ -221,38 +191,6 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 	}
 }
 
-// recoverPendingReports sends every unacknowledged tuple once at startup. A
-// transient reporting failure leaves the tuple pending for the reconciler's
-// retry; only a lost or fenced service session stops the service.
-func recoverPendingReports(ctx context.Context, client Client, reports ReportStore) error {
-	pending, err := reports.ListPendingReports(ctx, 1000)
-	if err != nil {
-		return fmt.Errorf("read pending service-command reports: %w", err)
-	}
-	for _, item := range pending {
-		if item.CommandID == "" || item.Key == "" {
-			return errors.New("pending service-command report has no command ID or key")
-		}
-		if err := reportAndSettle(ctx, client, reports, item); err != nil && sessionLost(err) {
-			return fmt.Errorf("recover pending service-command report: %w", err)
-		}
-	}
-	return nil
-}
-
-// transientReport reports a reporting failure that can succeed later
-// unchanged: a transport failure, a server error or rate limiting. A
-// conflict with the core's outcome is not transient.
-func transientReport(err error) bool {
-	var transport *url.Error
-	var network net.Error
-	if errors.As(err, &transport) || errors.As(err, &network) {
-		return true
-	}
-	var failure *teamup.ResponseError
-	return errors.As(err, &failure) && (failure.Status >= 500 || failure.Status == http.StatusTooManyRequests)
-}
-
 // sessionLost reports a failure that ends this service session (the core
 // refused its authentication or fenced it); any other reporting failure is
 // transient and leaves the durable tuple pending.
@@ -297,89 +235,23 @@ func reportAndSettle(ctx context.Context, client Client, reports ReportStore, it
 	return nil
 }
 
-// recoverPendingReservationReports sends pending pre-journal reports. It
-// reports deferred when a transient failure left some pending: the caller
-// retries them with backoff.
-func recoverPendingReservationReports(ctx context.Context, client Client, reports ReservationReportStore, tuples ReportStore) (bool, error) {
-	for {
-		pending, err := reports.ListPendingReservationReports(ctx, 1000)
-		if err != nil {
-			return false, fmt.Errorf("read pre-journal reports: %w", err)
-		}
-		if len(pending) == 0 {
-			return false, nil
-		}
-		deferred := false
-		for _, item := range pending {
-			if item.CommandID == "" || (item.Outcome.Terminal != "failed" && item.Outcome.Terminal != "outcome_unknown") || item.Outcome.Result != nil || item.Outcome.Code == "" || item.Outcome.Summary == "" {
-				return false, errors.New("invalid pre-journal terminal report")
-			}
-			// The tuple stored before any earlier send is the one replayed.
-			item.Key, item.Kind = teamupOrdinaryKey(item.CommandID), "ordinary"
-			tuple, err := tuples.RecordReport(ctx, item)
-			if err != nil {
-				return false, fmt.Errorf("record pre-journal report: %w", err)
-			}
-			application, err := reportReservation(ctx, client, tuple)
-			if err != nil {
-				if transientReport(err) {
-					// The reservation and its tuple stay pending for a retry.
-					deferred = true
-					continue
-				}
-				return false, err
-			}
-			if err := reports.MarkReservationReportSettled(ctx, item.CommandID, tuple.Key, application); err != nil {
-				return false, fmt.Errorf("settle pre-journal report: %w", err)
-			}
-		}
-		if deferred {
-			return true, nil
-		}
-	}
-}
-
-type commandInspector interface {
-	InspectCommand(context.Context, string) (teamup.Command, error)
-}
-
-// reportReservation sends a pre-journal tuple and returns the core's
-// application; a core that already holds the command's uncertainty needs no
-// send, and that is recorded as a duplicate.
-func reportReservation(ctx context.Context, client Client, item PendingReport) (string, error) {
-	if item.Outcome.Terminal != "outcome_unknown" {
-		return report(ctx, client, item)
-	}
-	inspector, ok := client.(commandInspector)
-	if !ok {
-		return "", errors.New("pre-journal uncertainty requires exact command observation")
-	}
-	current, err := inspector.InspectCommand(ctx, item.CommandID)
+// recordPendingReservationReports stores the tuple of every pre-journal
+// outcome still owed to the core, with its captured epoch, before any send.
+func recordPendingReservationReports(ctx context.Context, reports ReservationReportStore, tuples ReportStore) error {
+	pending, err := reports.ListPendingReservationReports(ctx, 1000)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("read pre-journal reports: %w", err)
 	}
-	if current.ID != item.CommandID {
-		return "", errors.New("pre-journal report observed a different command")
-	}
-	if current.State == "outcome_unknown" {
-		return "duplicate", nil
-	}
-	if current.State != "dispatched" {
-		return "", errors.New("pre-journal uncertainty conflicts with the core command outcome")
-	}
-	application, err := report(ctx, client, item)
-	// The dispatch session may have been lost between observation and report.
-	// Only a fresh observation of the same command's uncertainty covers that
-	// exact conflict. Other terminal results and transport errors stay visible.
-	var conflict *teamup.ResponseError
-	if errors.As(err, &conflict) && conflict.Status == http.StatusConflict && conflict.Code == "resource_conflict" {
-		observed, observeErr := inspector.InspectCommand(ctx, item.CommandID)
-		if observeErr == nil && observed.ID == item.CommandID && observed.State == "outcome_unknown" {
-			return "duplicate", nil
+	for _, item := range pending {
+		if item.CommandID == "" || (item.Outcome.Terminal != "failed" && item.Outcome.Terminal != "outcome_unknown") || item.Outcome.Result != nil || item.Outcome.Code == "" || item.Outcome.Summary == "" {
+			return errors.New("invalid pre-journal terminal report")
 		}
-		return "", errors.Join(err, observeErr)
+		item.Key, item.Kind = teamupOrdinaryKey(item.CommandID), "ordinary"
+		if _, err := tuples.RecordReport(ctx, item); err != nil {
+			return fmt.Errorf("record pre-journal report: %w", err)
+		}
 	}
-	return application, err
+	return nil
 }
 
 func heartbeat(ctx context.Context, client Client, interval time.Duration, cancel context.CancelCauseFunc) {
@@ -432,27 +304,4 @@ func report(ctx context.Context, client Client, item PendingReport) (string, err
 		return "", fmt.Errorf("report service command %s: %w", item.CommandID, err)
 	}
 	return application, nil
-}
-
-// reportRetryDelay doubles the initial delay per attempt, saturating at the
-// maximum.
-func reportRetryDelay(attempts int, options Options) time.Duration {
-	initial, maximum := options.ReportRetryInitial, options.ReportRetryMax
-	if initial <= 0 {
-		initial = 5 * time.Second
-	}
-	if maximum < initial {
-		maximum = 10 * time.Minute
-		if maximum < initial {
-			maximum = initial
-		}
-	}
-	delay := initial
-	for i := 0; i < attempts && delay < maximum; i++ {
-		if delay > maximum/2 {
-			return maximum
-		}
-		delay *= 2
-	}
-	return min(delay, maximum)
 }

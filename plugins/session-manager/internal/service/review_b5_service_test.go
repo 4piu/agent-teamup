@@ -33,32 +33,23 @@ func TestReviewB5PreJournalReportReplayKeepsAuthority(t *testing.T) {
 	if err := reportCompleted(ctx, c, c.fakeClient, command, outcome); err != nil {
 		t.Fatal(err)
 	}
-	// Production durableReports.ListPendingReservationReports constructs the
-	// reservation's outcome (adapted to the fix: the retry goes through the
-	// reservation path, which replays the tuple stored before the first send).
+	// The reservation's startup recording reconstructs only CommandID and
+	// Outcome; the tuple stored before the live send (with epoch 3) wins.
 	reservations := &b5Reservations{items: []PendingReport{{CommandID: cmd, Outcome: outcome}}}
-	if _, err := recoverPendingReservationReports(ctx, c, reservations, c.fakeClient); err != nil {
-		t.Fatalf("pre-journal retry changed the frozen live report tuple: %v", err)
+	if err := recordPendingReservationReports(ctx, reservations, c.fakeClient); err != nil {
+		t.Fatal(err)
 	}
-	if len(reservations.settled) != 1 {
-		t.Fatalf("reservation not settled: %+v", reservations.settled)
+	if stored := c.fakeClient.recorded[cmd]; stored.EffectEpoch != 3 || stored.Key != "rpt_ord_"+cmd {
+		t.Fatalf("pre-journal tuple lost its captured authority: %+v", stored)
 	}
 }
 
 type b5Reservations struct {
-	items   []PendingReport
-	settled []string
+	items []PendingReport
 }
 
 func (r *b5Reservations) ListPendingReservationReports(context.Context, int) ([]PendingReport, error) {
-	items := r.items
-	r.items = nil
-	return items, nil
-}
-
-func (r *b5Reservations) MarkReservationReportSettled(_ context.Context, commandID, _, _ string) error {
-	r.settled = append(r.settled, commandID)
-	return nil
+	return r.items, nil
 }
 
 func TestReviewB5TransientPendingReportDoesNotKillService(t *testing.T) {

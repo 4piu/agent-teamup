@@ -259,7 +259,8 @@ CREATE TABLE inspection_attempts (
  binding_id TEXT, target_json TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('attempted','closed','unresolved')),
  launched INTEGER NOT NULL DEFAULT 0 CHECK(launched IN (0,1)),
- process_evidence TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+ process_evidence TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT,
+ started_at TEXT NOT NULL, ended_at TEXT);
 CREATE TABLE operation_reports (
  report_key TEXT PRIMARY KEY,
  command_id TEXT NOT NULL,

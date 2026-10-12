@@ -87,6 +87,8 @@ func backoffDelay(attempts int, initial, maximum time.Duration) time.Duration {
 // due observation or report, or when a terminal signals new work; it adds
 // no fixed scan interval.
 func (manager *NativeManager) RunReconciler(ctx context.Context) {
+	manager.store.SetWorkNotifier(manager.wakeReconciler)
+	defer manager.store.SetWorkNotifier(nil)
 	manager.settleInterruptedInspections(ctx)
 	for {
 		manager.ReconcilePass(ctx)
@@ -121,12 +123,10 @@ func (manager *NativeManager) ReconcilePass(ctx context.Context) {
 			}
 		}
 	}
-	// Unresolved inspections with a recorded process are retried each pass.
-	if open, err := manager.store.OpenInspections(ctx); err == nil {
-		for _, attempt := range open {
-			if attempt.State == "unresolved" && len(attempt.ProcessEvidence) != 0 {
-				manager.retryInspection(ctx, attempt)
-			}
+	// Inspection cleanup has its own durable schedule.
+	if due, err := manager.store.DueInspections(ctx, now, reconcileBatch); err == nil {
+		for _, attempt := range due {
+			manager.retryInspection(ctx, attempt)
 		}
 	}
 	due, err := manager.store.DueReconciliations(ctx, now, reconcileBatch)
@@ -141,7 +141,43 @@ func (manager *NativeManager) ReconcilePass(ctx context.Context) {
 	}
 }
 
+// commandInspector reads the core's current command state.
+type commandInspector interface {
+	InspectCommand(context.Context, string) (teamup.Command, error)
+}
+
+// reservationMaySend applies the pre-journal rule: an uncertain launch
+// outcome never refines a command the core has already finished; it is
+// sent only while the core still holds the command dispatched or
+// uncertain. The core's state is never taken as this tuple's receipt.
+func (manager *NativeManager) reservationMaySend(ctx context.Context, tuple store.OperationReport) (bool, error) {
+	if tuple.Kind != "ordinary" || tuple.Body.Terminal != "outcome_unknown" {
+		return true, nil
+	}
+	pending, err := manager.store.ReservationReportPending(ctx, tuple.CommandID)
+	if err != nil || !pending {
+		return err == nil, err
+	}
+	inspector, ok := manager.reportSender.(commandInspector)
+	if !ok {
+		return false, errors.New("pre-journal uncertainty requires exact command observation")
+	}
+	current, err := inspector.InspectCommand(ctx, tuple.CommandID)
+	if err != nil {
+		return false, err
+	}
+	if current.ID != tuple.CommandID {
+		return false, errors.New("pre-journal report observed a different command")
+	}
+	return current.State == "dispatched" || current.State == "outcome_unknown", nil
+}
+
 func (manager *NativeManager) sendReport(ctx context.Context, tuple store.OperationReport, initial, maximum time.Duration) {
+	if send, err := manager.reservationMaySend(ctx, tuple); err != nil || !send {
+		// Kept pending and visible; a finished core command is never refined.
+		_ = manager.store.DeferReport(ctx, tuple.Key, time.Now().Add(backoffDelay(tuple.Attempts, initial, maximum)))
+		return
+	}
 	wire := teamup.Report{Key: tuple.Key, Kind: tuple.Kind, Outcome: tuple.Body.Terminal, Code: tuple.Body.Code,
 		Summary: tuple.Body.Summary, Evidence: tuple.Body.Evidence}
 	if tuple.Body.Result != nil {
@@ -341,8 +377,10 @@ func (manager *NativeManager) withCodexInspection(ctx context.Context, record st
 		defer manager.finishInspection(ctx, attempt.ID, &identity, closer)
 	} else {
 		// Without an identity the process can be neither proved stopped nor
-		// fenced: the attempt stays unresolved, holding its hold.
-		defer func() { closer(); manager.keepInspectionUnresolved(attempt.ID) }()
+		// fenced, and its Close (which may signal) cannot run under an exact
+		// stop reservation: it is not called. The attempt stays unresolved,
+		// holding its hold.
+		defer manager.keepInspectionUnresolved(attempt.ID)
 	}
 	if launchErr != nil || captureErr != nil {
 		return fmt.Errorf("native_observation_unavailable: %v", errors.Join(launchErr, captureErr))
@@ -364,10 +402,20 @@ func decodeSnapshot(raw json.RawMessage) (profileSnapshot, error) {
 	return snapshot, nil
 }
 
+// keepInspectionUnresolved keeps an inspection unresolved, with its hold,
+// and schedules its next cleanup attempt by its own backoff.
 func (manager *NativeManager) keepInspectionUnresolved(attemptID string) {
 	persistCtx, cancel := persistenceContext(context.Background())
-	_ = manager.store.CloseInspection(persistCtx, attemptID, "unresolved")
-	cancel()
+	defer cancel()
+	initial, maximum, err := manager.config.ReconciliationBackoff()
+	if err != nil {
+		initial, maximum = config.DefaultReconciliationInitialBackoff, config.DefaultReconciliationMaxBackoff
+	}
+	attempts := 0
+	if record, found, err := manager.store.Inspection(persistCtx, attemptID); err == nil && found {
+		attempts = record.Attempts
+	}
+	_ = manager.store.DeferInspection(persistCtx, attemptID, time.Now().Add(backoffDelay(attempts, initial, maximum)))
 }
 
 // finishInspection hands an inspection's exact process to the cleanup
@@ -387,6 +435,12 @@ func (manager *NativeManager) finishInspection(ctx context.Context, attemptID st
 	defer cancel()
 	key, err := processResourceKey(*identity)
 	if err != nil {
+		manager.keepInspectionUnresolved(attemptID)
+		return
+	}
+	// The identity is associated with the attempt before anything relies on
+	// a deferred retry.
+	if err := manager.store.AttachInspectionProcess(persistCtx, attemptID, json.RawMessage(key)); err != nil {
 		manager.keepInspectionUnresolved(attemptID)
 		return
 	}

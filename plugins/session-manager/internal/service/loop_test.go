@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -285,7 +284,7 @@ func TestFatalHandlerOutcomeStopsWithoutTerminalReport(t *testing.T) {
 	}
 }
 
-func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *testing.T) {
+func TestReportLossKeepsTheServiceAndItsTupleWithoutReplayingHandler(t *testing.T) {
 	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
 	reportLost := errors.New("report response lost")
 	client := &fakeClient{command: &teamup.Command{ID: commandID}, reportErr: reportLost}
@@ -330,88 +329,9 @@ func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *tes
 	}
 	_ = reportLost
 
-	client.mu.Lock()
-	client.reportErr = nil
-	client.mu.Unlock()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, client, handler, client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond})
-	}()
-	deadline := time.Now().Add(time.Second)
-	for {
-		client.mu.Lock()
-		settled := len(client.settled) == 1 && len(client.pending) == 0
-		client.mu.Unlock()
-		if settled {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("restart did not settle the pending report")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if handled != 1 {
-		t.Fatalf("recovery replayed handler: calls=%d", handled)
-	}
-	client.mu.Lock()
-	reportsAfterRecovery := len(client.reports)
-	client.mu.Unlock()
-	if err := recoverPendingReports(context.Background(), client, client); err != nil {
-		t.Fatal(err)
-	}
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	if len(client.reports) != reportsAfterRecovery {
-		t.Fatalf("settled historical result was replayed: before=%d after=%d", reportsAfterRecovery, len(client.reports))
-	}
-}
+	// The pending tuple is retried by the manager's reconciler on its
+	// durable schedule (B5), not by restarting this loop.
 
-func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
-	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
-	outcome := Outcome{Terminal: "failed", Code: "definite", Summary: "no effect"}
-	conflict := errors.New("resource conflict")
-	client := &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: conflict}
-	// A durable tuple's failed send never stops the service (B5 R6); it
-	// stays pending and visible for the retry scheduler.
-	if err := recoverPendingReports(context.Background(), client, client); err != nil {
-		t.Fatalf("conflict error=%v", err)
-	}
-	if len(client.settled) != 0 || len(client.pending) != 1 {
-		t.Fatalf("conflict was settled: settled=%v pending=%v", client.settled, client.pending)
-	}
-
-	visible := errors.New("transport unavailable")
-	client = &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: visible}
-	if err := recoverPendingReports(context.Background(), client, client); err != nil {
-		t.Fatalf("other report error=%v", err)
-	}
-	// Only a lost or fenced session stops the service.
-	lost := &teamup.ResponseError{Status: 401, Code: "unauthorized"}
-	client = &fakeClient{pending: []PendingReport{ordinaryPending(commandID, outcome)}, reportErr: lost}
-	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, lost) {
-		t.Fatalf("session loss error=%v", err)
-	}
-	if len(client.settled) != 0 || len(client.pending) != 1 {
-		t.Fatalf("failed attempt was settled: settled=%v pending=%v", client.settled, client.pending)
-	}
-}
-
-func TestPendingReportSendsUnknownAsOrdinaryTuple(t *testing.T) {
-	// P3b B5: an outcome_unknown terminal now owes a durable ordinary tuple
-	// like any other terminal, so recovery sends it once and settles it.
-	client := &fakeClient{pending: []PendingReport{ordinaryPending("cmd_0123456789abcdefghjkmnpqrs",
-		Outcome{Terminal: "outcome_unknown", Code: "lost", Summary: "uncertain"})}}
-	if err := recoverPendingReports(context.Background(), client, client); err != nil {
-		t.Fatal(err)
-	}
-	if len(client.reports) != 1 || client.reports[0] != "outcome_unknown:cmd_0123456789abcdefghjkmnpqrs" || len(client.settled) != 1 || len(client.pending) != 0 {
-		t.Fatalf("uncertain tuple not sent and settled: reports=%v settled=%v", client.reports, client.settled)
-	}
 }
 
 type reservationReports struct{ *fakeClient }
@@ -424,55 +344,6 @@ func (r reservationReports) MarkReservationReportSettled(ctx context.Context, _ 
 	return r.MarkReportSettled(ctx, key, application)
 }
 
-func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
-	for _, terminal := range []string{"failed", "outcome_unknown"} {
-		client := &fakeClient{pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: terminal, Code: "launch_interrupted", Summary: "fixture"})}}
-		if _, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client); err != nil {
-			t.Fatal(err)
-		}
-		if len(client.reports) != 1 || len(client.settled) != 1 || len(client.pending) != 0 {
-			t.Fatalf("report not settled exactly once: %+v", client)
-		}
-		if _, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client); err != nil {
-			t.Fatal(err)
-		}
-		if len(client.reports) != 1 {
-			t.Fatal("settled report replayed")
-		}
-	}
-}
-
-func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
-	transport := &url.Error{Op: "Post", URL: "http://teamup.invalid", Err: errors.New("lost report response")}
-	client := &fakeClient{reportErr: transport, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "launch_interrupted", Summary: "fixture"})}}
-	// A transport failure is transient: the report stays pending and is
-	// deferred for a retry, without failing the service.
-	deferred, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client)
-	if err != nil || !deferred {
-		t.Fatalf("report deferred=%v error=%v, want a deferred retry for %v", deferred, err, transport)
-	}
-	if len(client.pending) != 1 || len(client.settled) != 0 {
-		t.Fatal("uncertain report was forgotten")
-	}
-}
-
-func TestPreJournalUncertaintyNeverRefinesAnExistingCoreOutcome(t *testing.T) {
-	for _, state := range []string{"outcome_unknown", "succeeded", "failed", "cancelled", "accepted"} {
-		client := &fakeClient{observedCommand: &teamup.Command{ID: "cmd_prejournal", State: state}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
-		_, err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}, client)
-		if len(client.reports) != 0 {
-			t.Fatalf("sent unknown over %s: %v", state, client.reports)
-		}
-		if state == "outcome_unknown" {
-			if err != nil || len(client.settled) != 1 {
-				t.Fatalf("existing uncertainty not covered: %v", err)
-			}
-		} else if err == nil || len(client.settled) != 0 {
-			t.Fatalf("conflict %s hidden: %v", state, err)
-		}
-	}
-}
-
 type changingCommandClient struct {
 	*fakeClient
 	states []string
@@ -482,22 +353,4 @@ func (client *changingCommandClient) InspectCommand(_ context.Context, commandID
 	state := client.states[0]
 	client.states = client.states[1:]
 	return teamup.Command{ID: commandID, State: state}, nil
-}
-
-func TestPreJournalSessionLossBetweenObservationAndReport(t *testing.T) {
-	for _, after := range []string{"outcome_unknown", "succeeded", "failed"} {
-		fake := &fakeClient{reportErr: &teamup.ResponseError{Status: 409, Code: "resource_conflict"}, pending: []PendingReport{ordinaryPending("cmd_prejournal", Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"})}}
-		client := &changingCommandClient{fakeClient: fake, states: []string{"dispatched", after}}
-		_, err := recoverPendingReservationReports(context.Background(), client, reservationReports{fake}, fake)
-		if len(fake.reports) != 1 || len(client.states) != 0 {
-			t.Fatalf("did not verify the reporting race: reports=%v states=%v", fake.reports, client.states)
-		}
-		if after == "outcome_unknown" {
-			if err != nil || len(fake.settled) != 1 {
-				t.Fatalf("core uncertainty not covered: %v", err)
-			}
-		} else if err == nil || len(fake.settled) != 0 {
-			t.Fatalf("different core outcome hidden: %v", err)
-		}
-	}
 }

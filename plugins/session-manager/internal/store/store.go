@@ -42,6 +42,26 @@ type Store struct {
 	// Optional test barrier after a terminal receipt commits and before its
 	// transaction snapshot is returned to the caller.
 	afterReceiptCommit func(string)
+	// workNotifier wakes the reconciler after new reconciliation work
+	// commits outside a command's terminal.
+	workMu       sync.Mutex
+	workNotifier func()
+}
+
+// SetWorkNotifier registers the reconciler's wake for new due work.
+func (s *Store) SetWorkNotifier(notify func()) {
+	s.workMu.Lock()
+	s.workNotifier = notify
+	s.workMu.Unlock()
+}
+
+func (s *Store) notifyWork() {
+	s.workMu.Lock()
+	notify := s.workNotifier
+	s.workMu.Unlock()
+	if notify != nil {
+		notify()
+	}
 }
 
 func Open(ctx context.Context, path, projectID string) (*Store, error) {
