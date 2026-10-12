@@ -207,7 +207,7 @@ func TestCursorControllerHelper(t *testing.T) {
 			permissionID := id + 1000
 			_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "id": permissionID, "method": "session/request_permission",
 				"params": map[string]any{"options": []any{map[string]any{"optionId": "allow", "kind": "allow_always"}}}})
-			if !reader.Scan() || !strings.Contains(reader.Text(), `"optionId":"allow"`) {
+			if !reader.Scan() || !strings.Contains(reader.Text(), `"result":{"outcome":{"outcome":"cancelled"}}`) || strings.Contains(reader.Text(), "optionId") {
 				os.Exit(5)
 			}
 			_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "cursor/update_todos", "params": map[string]any{"todos": []any{}}})

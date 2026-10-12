@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -196,7 +195,7 @@ func TestACPHelperProcess(t *testing.T) {
 				os.Exit(7)
 			}
 			var permission envelope
-			if json.Unmarshal(reader.Bytes(), &permission) != nil || string(permission.ID) != fmt.Sprint(permissionID) || !strings.Contains(string(permission.Result), `"optionId":"allow"`) {
+			if json.Unmarshal(reader.Bytes(), &permission) != nil || string(permission.ID) != fmt.Sprint(permissionID) || string(permission.Result) != `{"outcome":{"outcome":"cancelled"}}` {
 				os.Exit(6)
 			}
 			writeFixtureResult(writer, id, map[string]string{"stopReason": "end_turn"})

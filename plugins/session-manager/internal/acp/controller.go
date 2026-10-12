@@ -577,10 +577,7 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			continue
 		}
 		if len(message.ID) > 0 && message.Method != "" {
-			// Capture the native turn before asynchronous dispatch can wait
-			// behind a write and a later turn can replace it in the session.
-			task := controller.requestTask(message)
-			go controller.handleTaskRequest(message, task)
+			go controller.handleRequest(message)
 			continue
 		}
 		if message.Method == "session/update" {
@@ -619,57 +616,15 @@ func (controller *Controller) recordUpdate(value json.RawMessage) {
 	}
 }
 
+// handleRequest answers agent-to-client requests. Teamup never grants a
+// tool permission: managed agents run in their harness's own full-access
+// mode, so a permission request that still arrives is refused with the
+// protocol's generic cancelled outcome, never an allow option.
 func (controller *Controller) handleRequest(request envelope) {
-	controller.handleTaskRequest(request, controller.requestTask(request))
-}
-
-func (controller *Controller) requestTask(request envelope) *PromptTask {
-	if request.Method != "session/request_permission" {
-		return nil
-	}
-	var params struct {
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal(request.Params, &params) != nil {
-		return nil
-	}
-	controller.mu.Lock()
-	defer controller.mu.Unlock()
-	return controller.tasks[params.SessionID]
-}
-
-func (controller *Controller) handleTaskRequest(request envelope, task *PromptTask) {
 	controller.writeMu.Lock()
 	defer controller.writeMu.Unlock()
-	result := map[string]any{}
 	if request.Method == "session/request_permission" {
-		var params struct {
-			Options []struct {
-				ID   string `json:"optionId"`
-				Kind string `json:"kind"`
-			} `json:"options"`
-		}
-		if json.Unmarshal(request.Params, &params) == nil {
-			controller.mu.Lock()
-			cancelled := controller.closing || task != nil && (task.cancellationReason != "" || task.finished)
-			controller.mu.Unlock()
-			if cancelled {
-				result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-				_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
-				return
-			}
-			for _, kind := range []string{"allow_always", "allow_once"} {
-				for _, option := range params.Options {
-					if option.Kind == kind && option.ID != "" {
-						result = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option.ID}}
-						_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
-						return
-					}
-				}
-			}
-		}
-		result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-		_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+		_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(map[string]any{"outcome": map[string]string{"outcome": "cancelled"}})})
 		return
 	}
 	_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Error: &rpcError{Code: -32601, Message: "client method is not supported"}})

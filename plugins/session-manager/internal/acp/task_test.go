@@ -349,37 +349,30 @@ func TestPromptTaskFailedCleanupRetainsThenSettlesLaterEvidence(t *testing.T) {
 	}
 }
 
-func TestPromptTaskPermissionCancellationMatchesItsSession(t *testing.T) {
+func TestPermissionRequestIsNeverGranted(t *testing.T) {
 	controller, frames := newTaskTestController(t)
 	task, err := controller.StartPrompt(testContext(t), fixtureSessionID, "permission boundary", PromptOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	receiveTaskFrame(t, frames, "session/prompt")
-	task.requestCancel("explicit")
-	receiveTaskFrame(t, frames, "session/cancel")
-	for _, sessionID := range []string{fixtureSessionID, "22222222-2222-4222-8222-222222222222"} {
+	// A live turn, an unrelated session and a cancelled turn all get the
+	// same refusal; no allow option is ever selected.
+	check := func(sessionID string) {
+		t.Helper()
 		controller.handleRequest(envelope{JSONRPC: "2.0", ID: mustJSON(123), Method: "session/request_permission", Params: mustJSON(map[string]any{
-			"sessionId": sessionID, "options": []map[string]string{{"optionId": "allow", "kind": "allow_always"}},
+			"sessionId": sessionID, "options": []map[string]string{{"optionId": "always", "kind": "allow_always"}, {"optionId": "once", "kind": "allow_once"}},
 		})})
 		frame := receiveTaskFrame(t, frames, "")
-		var result struct {
-			Outcome struct {
-				Outcome  string
-				OptionID string
-			}
-		}
-		if err := json.Unmarshal(frame.Result, &result); err != nil {
-			t.Fatal(err)
-		}
-		if sessionID == fixtureSessionID {
-			if result.Outcome.Outcome != "cancelled" || result.Outcome.OptionID != "" {
-				t.Fatalf("cancelled task permission=%s", frame.Result)
-			}
-		} else if result.Outcome.Outcome != "selected" || result.Outcome.OptionID != "allow" {
-			t.Fatalf("independent permission=%s", frame.Result)
+		if string(frame.Result) != `{"outcome":{"outcome":"cancelled"}}` {
+			t.Fatalf("session %s permission=%s", sessionID, frame.Result)
 		}
 	}
+	check(fixtureSessionID)
+	check("22222222-2222-4222-8222-222222222222")
+	task.requestCancel("explicit")
+	receiveTaskFrame(t, frames, "session/cancel")
+	check(fixtureSessionID)
 	completeTestTask(task, "cancelled")
 	waitTaskRetired(t, task)
 }
@@ -482,79 +475,6 @@ func TestPromptTaskBufferedTerminalWinsConcurrentCleanupFailure(t *testing.T) {
 			t.Fatalf("buffered native result lost to cleanup: %+v,%v", result, err)
 		}
 		waitTaskRetired(t, task)
-	}
-}
-
-func TestPromptTaskQueuedPermissionKeepsOriginalTurnAssociation(t *testing.T) {
-	controller, frames := newTaskTestController(t)
-	first, err := controller.StartPrompt(testContext(t), fixtureSessionID, "old native turn", PromptOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	receiveTaskFrame(t, frames, "session/prompt")
-	controller.writeMu.Lock()
-	reader, writer := io.Pipe()
-	readDone := make(chan struct{})
-	go func() { controller.readLoop(reader); close(readDone) }()
-	request := envelope{JSONRPC: "2.0", ID: mustJSON(123), Method: "session/request_permission", Params: mustJSON(map[string]any{
-		"sessionId": fixtureSessionID, "options": []map[string]string{{"optionId": "allow", "kind": "allow_always"}},
-	})}
-	// The marker response is a read-loop barrier after permission dispatch.
-	marker := make(chan response, 1)
-	controller.mu.Lock()
-	controller.pending[999] = marker
-	controller.mu.Unlock()
-	encoder := json.NewEncoder(writer)
-	if err := encoder.Encode(request); err != nil {
-		controller.writeMu.Unlock()
-		t.Fatal(err)
-	}
-	if err := encoder.Encode(envelope{JSONRPC: "2.0", ID: mustJSON(999), Result: mustJSON(map[string]any{})}); err != nil {
-		controller.writeMu.Unlock()
-		t.Fatal(err)
-	}
-	select {
-	case <-marker:
-	case <-time.After(time.Second):
-		controller.writeMu.Unlock()
-		t.Fatal("read-loop barrier missing")
-	}
-	// Cancellation/completion retire the original turn while its permission
-	// handler is still queued behind the write mutex.
-	controller.mu.Lock()
-	first.cancellationReason = "explicit"
-	controller.mu.Unlock()
-	completeTestTask(first, "cancelled")
-	waitTaskRetired(t, first)
-	second, err := controller.StartPrompt(testContext(t), fixtureSessionID, "successor native turn", PromptOptions{})
-	if err != nil {
-		controller.writeMu.Unlock()
-		t.Fatal(err)
-	}
-	controller.writeMu.Unlock()
-	var permission envelope
-	for count := 0; count < 2; count++ {
-		select {
-		case frame := <-frames:
-			if len(frame.Result) > 0 {
-				permission = frame
-			} else if frame.Method != "session/prompt" {
-				t.Fatalf("unexpected frame=%+v", frame)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("missing permission/successor frame")
-		}
-	}
-	if !strings.Contains(string(permission.Result), `"outcome":"cancelled"`) || strings.Contains(string(permission.Result), "allow") {
-		t.Fatalf("old permission approved against successor: %s", permission.Result)
-	}
-	completeTestTask(second, "end_turn")
-	waitTaskRetired(t, second)
-	_ = writer.Close()
-	select {
-	case <-readDone:
-	case <-time.After(time.Second):
-		t.Fatal("read-loop fixture did not exit")
 	}
 }
 

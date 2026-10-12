@@ -85,10 +85,11 @@ func cursorArguments(profile config.Profile) ([]string, error) {
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Cursor managed v1 requires the disclosed full-access profile")
 	}
-	// Cursor's ACP permission callback is also answered allow-always by the
-	// controller. These root flags align terminal/MCP execution with the same
-	// explicit full-access profile; model and effort are applied and observed
-	// through session-scoped ACP operations after creation or load.
+	// Teamup never grants a tool permission (the ACP controller refuses any
+	// permission callback), so these root flags carry Cursor's own explicit
+	// full-access profile for terminal/MCP execution; model and effort are
+	// applied and observed through session-scoped ACP operations after
+	// creation or load.
 	return []string{"--force", "--sandbox", "disabled", "--approve-mcps"}, nil
 }
 
