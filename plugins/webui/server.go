@@ -24,22 +24,22 @@ const (
 	maximumBrowserBodyBytes = 8 << 20
 )
 
+// Options configure one Web UI client. The client never stops on its own:
+// it runs until its context ends (Ctrl-C) or an explicit stop.
 type Options struct {
-	InitialBootstrapTimeout time.Duration
-	FinalStreamGrace        time.Duration
-	HeartbeatInterval       time.Duration
-	ShutdownTimeout         time.Duration
-	Entropy                 io.Reader
-	OpenBrowser             func(context.Context, string) error
+	HeartbeatInterval time.Duration
+	ShutdownTimeout   time.Duration
+	Entropy           io.Reader
+	OpenBrowser       func(context.Context, string) error
+	// Wake starts the on-demand project server when a human using the Web UI
+	// finds it stopped; nil never wakes it.
+	Wake func(context.Context) error
+	// Output receives the startup information (address and sign-in link)
+	// and notices; nil discards them.
+	Output io.Writer
 }
 
 func (options *Options) defaults() {
-	if options.InitialBootstrapTimeout <= 0 {
-		options.InitialBootstrapTimeout = 30 * time.Second
-	}
-	if options.FinalStreamGrace <= 0 {
-		options.FinalStreamGrace = 10 * time.Second
-	}
 	if options.HeartbeatInterval <= 0 {
 		options.HeartbeatInterval = 30 * time.Second
 	}
@@ -68,9 +68,8 @@ type launcher struct {
 	browserCookie     string
 	csrfToken         string
 	bootstrapUsed     bool
-	activeStreams     int
-	initialTimer      *time.Timer
-	finalTimer        *time.Timer
+	liveTabs          int
+	tabConnected      chan struct{}
 	stopping          bool
 	stopOnce          sync.Once
 	stop              chan struct{}
@@ -96,9 +95,9 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 		return nil, fmt.Errorf("create browser path namespace: %w", err)
 	}
 	return &launcher{
-		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath),
+		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake),
 		launchSecret: launchSecret, browserPath: "/" + browserNamespace, browserCookie: browserCookie, csrfToken: csrfToken,
-		stop: make(chan struct{}),
+		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -130,9 +129,6 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		IdleTimeout:       75 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
-	launcher.mu.Lock()
-	launcher.initialTimer = time.AfterFunc(launcher.options.InitialBootstrapTimeout, launcher.initialBootstrapExpired)
-	launcher.mu.Unlock()
 	serveErrors := make(chan error, 1)
 	go func() {
 		err := launcher.server.Serve(listener)
@@ -227,13 +223,9 @@ func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *
 	}
 	launcher.bootstrapUsed = true
 	launcher.launchSecret = ""
-	if launcher.initialTimer != nil {
-		launcher.initialTimer.Stop()
-	}
-	launcher.armFinalGraceLocked()
 	heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
 	launcher.heartbeatCancel = heartbeatCancel
-	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
+	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval, launcher.heartbeatIntent, launcher.tabConnected)
 
 	http.SetCookie(writer, &http.Cookie{
 		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: launcher.browserPath + "/",
@@ -250,10 +242,10 @@ func (launcher *launcher) browserSession(writer http.ResponseWriter, request *ht
 	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
 }
 
-// browserPresence is a launcher-local tab lease. It deliberately does not
-// depend on the core Unix server: an open browser must be able to keep this
-// client alive while the room is temporarily unavailable and being restarted
-// externally. Core event streams remain separate public-API projections.
+// browserPresence is a launcher-local stream that tells an open tab the
+// client is still running. It deliberately does not depend on the core Unix
+// server, so a tab can tell "client gone" from "room temporarily unavailable".
+// It no longer keeps the client alive: the client never stops on its own.
 func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *http.Request) {
 	if !launcher.authenticatedBrowser(request) {
 		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
@@ -268,8 +260,8 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
 		return
 	}
-	launcher.streamOpened()
-	defer launcher.streamClosed()
+	launcher.tabOpened()
+	defer launcher.tabClosed()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
@@ -413,51 +405,33 @@ func copySSE(writer http.ResponseWriter, reader io.Reader) {
 	}
 }
 
-func (launcher *launcher) streamOpened() {
+// tabOpened records a live browser connection, a human using the Web UI, and
+// asks for an immediate heartbeat so a stopped on-demand server wakes now.
+func (launcher *launcher) tabOpened() {
 	launcher.mu.Lock()
-	defer launcher.mu.Unlock()
-	if launcher.stopping {
-		return
-	}
-	launcher.activeStreams++
-	if launcher.finalTimer != nil {
-		launcher.finalTimer.Stop()
-		launcher.finalTimer = nil
+	launcher.liveTabs++
+	launcher.mu.Unlock()
+	select {
+	case launcher.tabConnected <- struct{}{}:
+	default:
 	}
 }
 
-func (launcher *launcher) streamClosed() {
+func (launcher *launcher) tabClosed() {
 	launcher.mu.Lock()
-	defer launcher.mu.Unlock()
-	if launcher.activeStreams > 0 {
-		launcher.activeStreams--
+	if launcher.liveTabs > 0 {
+		launcher.liveTabs--
 	}
-	if launcher.activeStreams == 0 && !launcher.stopping {
-		launcher.armFinalGraceLocked()
-	}
+	launcher.mu.Unlock()
 }
 
-func (launcher *launcher) armFinalGraceLocked() {
-	if launcher.finalTimer != nil {
-		launcher.finalTimer.Stop()
-	}
-	launcher.finalTimer = time.AfterFunc(launcher.options.FinalStreamGrace, launcher.finalGraceExpired)
-}
-
-func (launcher *launcher) initialBootstrapExpired() {
+func (launcher *launcher) heartbeatIntent() string {
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
-	if !launcher.bootstrapUsed && !launcher.stopping {
-		launcher.stopLocked()
+	if launcher.liveTabs > 0 {
+		return intentUse
 	}
-}
-
-func (launcher *launcher) finalGraceExpired() {
-	launcher.mu.Lock()
-	defer launcher.mu.Unlock()
-	if launcher.bootstrapUsed && launcher.activeStreams == 0 && !launcher.stopping {
-		launcher.stopLocked()
-	}
+	return intentPassive
 }
 
 func (launcher *launcher) requestStop() {
@@ -480,12 +454,6 @@ func (launcher *launcher) stopLocked() {
 func (launcher *launcher) shutdown() error {
 	launcher.requestStop()
 	launcher.mu.Lock()
-	if launcher.initialTimer != nil {
-		launcher.initialTimer.Stop()
-	}
-	if launcher.finalTimer != nil {
-		launcher.finalTimer.Stop()
-	}
 	if launcher.heartbeatCancel != nil {
 		launcher.heartbeatCancel()
 	}

@@ -22,7 +22,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := webui.Run(ctx, bootstrap, webui.Options{}); err != nil {
+	if err := webui.Run(ctx, bootstrap, webui.Options{Output: os.Stdout, Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

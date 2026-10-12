@@ -35,6 +35,8 @@ type coreClient struct {
 	mu     sync.Mutex
 	handle string
 	closed bool
+	wake   func(context.Context) error
+	wakeMu sync.Mutex
 }
 
 // A failed operator bootstrap cannot have sent the requested API mutation.
@@ -47,14 +49,38 @@ type coreRequestError struct {
 func (err *coreRequestError) Error() string { return err.cause.Error() }
 func (err *coreRequestError) Unwrap() error { return err.cause }
 
-func newCoreClient(socketPath string) *coreClient {
+// wakeContextKey marks a request made on behalf of a human using the Web UI.
+// Only such a request may wake an on-demand server that has idled out.
+type wakeContextKey struct{}
+
+func withWake(ctx context.Context) context.Context {
+	return context.WithValue(ctx, wakeContextKey{}, true)
+}
+
+// newCoreClient dials the core's Unix socket. When a use finds no listener
+// there (the on-demand server idled out), wake starts the server and the dial
+// is repeated once. A failed dial never reached the core, so repeating it
+// cannot duplicate an effect.
+func newCoreClient(socketPath string, wake func(context.Context) error) *coreClient {
+	client := &coreClient{wake: wake}
 	transport := &http.Transport{
 		DisableCompression: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			connection, err := dialVerifiedCore(ctx, socketPath)
+			if err == nil || !coreGone(err) || client.wake == nil || ctx.Value(wakeContextKey{}) == nil {
+				return connection, err
+			}
+			client.wakeMu.Lock()
+			wakeErr := client.wake(ctx)
+			client.wakeMu.Unlock()
+			if wakeErr != nil {
+				return nil, errors.Join(err, fmt.Errorf("wake the project server: %w", wakeErr))
+			}
 			return dialVerifiedCore(ctx, socketPath)
 		},
 	}
-	return &coreClient{httpClient: &http.Client{Transport: transport}}
+	client.httpClient = &http.Client{Transport: transport}
+	return client
 }
 
 // bootstrapOperator opens the session when a human launches the Web UI, which
@@ -62,7 +88,7 @@ func newCoreClient(socketPath string) *coreClient {
 func (client *coreClient) bootstrapOperator(ctx context.Context) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	return client.bootstrapOperatorLocked(ctx, intentUse)
+	return client.bootstrapOperatorLocked(withWake(ctx), intentUse)
 }
 
 // bootstrapOperatorLocked inherits the intent of the request that needs the
@@ -100,8 +126,8 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 	return nil
 }
 
-func (client *coreClient) heartbeat(ctx context.Context) error {
-	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intentPassive)
+func (client *coreClient) heartbeat(ctx context.Context, intent string) error {
+	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intent)
 	if err != nil {
 		return err
 	}
@@ -147,6 +173,9 @@ func (client *coreClient) close(ctx context.Context) error {
 }
 
 func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header, intent string) (*http.Response, error) {
+	if intent == intentUse {
+		ctx = withWake(ctx)
+	}
 	handle, err := client.operatorHandle(ctx, intent)
 	if err != nil {
 		return nil, &coreRequestError{cause: err}
@@ -198,7 +227,12 @@ func (client *coreClient) invalidateRejectedHandle(rejected string) {
 	}
 }
 
-func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {
+// heartbeatLoop renews the operator session. While a browser tab holds a live
+// connection, a human is using the Web UI, so the heartbeat is a use: it keeps
+// the on-demand server awake and wakes it if it has stopped. Without a live
+// tab it stays passive and lets the server idle out. now asks for one
+// immediate heartbeat, for example when a tab connects.
+func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration, intent func() string, now <-chan struct{}) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -206,10 +240,11 @@ func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			heartbeatContext, cancel := context.WithTimeout(ctx, interval)
-			_ = client.heartbeat(heartbeatContext)
-			cancel()
+		case <-now:
 		}
+		heartbeatContext, cancel := context.WithTimeout(ctx, interval)
+		_ = client.heartbeat(heartbeatContext, intent())
+		cancel()
 	}
 }
 

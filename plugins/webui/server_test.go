@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,7 +155,7 @@ func (fixture *coreFixture) authorized(request *http.Request) bool {
 
 func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 	fixture := newCoreFixture(t)
-	client := newCoreClient(fixture.socketPath)
+	client := newCoreClient(fixture.socketPath, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := client.bootstrapOperator(ctx); err != nil {
@@ -203,12 +205,6 @@ type runningLauncher struct {
 
 func startTestLauncher(t *testing.T, fixture *coreFixture, options Options) runningLauncher {
 	t.Helper()
-	if options.InitialBootstrapTimeout == 0 {
-		options.InitialBootstrapTimeout = 2 * time.Second
-	}
-	if options.FinalStreamGrace == 0 {
-		options.FinalStreamGrace = time.Second
-	}
 	if options.HeartbeatInterval == 0 {
 		options.HeartbeatInterval = time.Hour
 	}
@@ -509,9 +505,9 @@ func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
 	}
 }
 
-func TestCoreSSEFlushesButDoesNotLeaseLauncher(t *testing.T) {
+func TestCoreSSEFlushes(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{FinalStreamGrace: 80 * time.Millisecond})
+	running := startTestLauncher(t, fixture, Options{})
 	cookie, _ := bootstrapBrowser(t, running)
 
 	type stream struct {
@@ -543,18 +539,13 @@ func TestCoreSSEFlushesButDoesNotLeaseLauncher(t *testing.T) {
 	if fixture.streams.Load() != 1 {
 		t.Fatalf("core streams = %d", fixture.streams.Load())
 	}
-	select {
-	case <-running.instance.stop:
-	case <-time.After(time.Second):
-		t.Fatal("core event stream incorrectly leased the launcher")
-	}
 	opened.cancel()
 	_ = opened.response.Body.Close()
 }
 
-func TestBrowserPresenceKeepsTabAliveAcrossCoreOutage(t *testing.T) {
+func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{FinalStreamGrace: 60 * time.Millisecond})
+	running := startTestLauncher(t, fixture, Options{})
 	cookie, _ := bootstrapBrowser(t, running)
 
 	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence", cookie, nil)
@@ -598,24 +589,33 @@ func TestBrowserPresenceKeepsTabAliveAcrossCoreOutage(t *testing.T) {
 
 	cancel()
 	_ = response.Body.Close()
+	time.Sleep(120 * time.Millisecond)
 	select {
 	case <-running.instance.stop:
-	case <-time.After(time.Second):
-		t.Fatal("launcher did not stop after the browser-presence stream closed")
+		t.Fatal("launcher stopped on its own after its last tab closed")
+	default:
 	}
 }
 
-func TestInitialBootstrapTimeout(t *testing.T) {
+// The client never stops on its own: neither while no browser has signed in
+// nor after a signed-in browser has no open stream.
+func TestLauncherNeverStopsOnItsOwn(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{InitialBootstrapTimeout: 40 * time.Millisecond})
-	select {
-	case <-running.instance.stop:
-	case <-time.After(time.Second):
-		t.Fatal("launcher did not stop after initial bootstrap timeout")
+	running := startTestLauncher(t, fixture, Options{})
+	stillRunning := func(phase string) {
+		t.Helper()
+		select {
+		case <-running.instance.stop:
+			t.Fatalf("launcher stopped on its own %s", phase)
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
+	stillRunning("before any browser signed in")
 	if fixture.bootstraps.Load() != 0 {
 		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
 	}
+	_, _ = bootstrapBrowser(t, running)
+	stillRunning("after sign-in with no open stream")
 }
 
 func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
@@ -663,7 +663,7 @@ func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 
 func TestHeartbeatRunsUntilShutdown(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond, FinalStreamGrace: time.Second})
+	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond})
 	_, _ = bootstrapBrowser(t, running)
 	waitFor(t, time.Second, func() bool { return fixture.heartbeats.Load() >= 2 })
 	if err := running.instance.shutdown(); err != nil {
@@ -680,8 +680,7 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	defer cancel()
 	opened := make(chan string, 1)
 	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
-		InitialBootstrapTimeout: time.Second,
-		ShutdownTimeout:         time.Second,
+		ShutdownTimeout: time.Second,
 		OpenBrowser: func(_ context.Context, target string) error {
 			opened <- target
 			cancel()
@@ -701,13 +700,14 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	}
 }
 
-func TestRunCancelsHungBrowserOpenerAtBootstrapTimeout(t *testing.T) {
+func TestRunCancelsHungBrowserOpenerOnStop(t *testing.T) {
 	fixture := newCoreFixture(t)
 	openerStopped := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
 	started := time.Now()
-	err := Run(context.Background(), testBootstrap(t, fixture.socketPath), Options{
-		InitialBootstrapTimeout: 40 * time.Millisecond,
-		ShutdownTimeout:         time.Second,
+	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
+		ShutdownTimeout: time.Second,
 		OpenBrowser: func(ctx context.Context, _ string) error {
 			<-ctx.Done()
 			close(openerStopped)
@@ -718,7 +718,7 @@ func TestRunCancelsHungBrowserOpenerAtBootstrapTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	if time.Since(started) > time.Second {
-		t.Fatal("Run did not honor the initial bootstrap timeout")
+		t.Fatal("Run did not stop when its context ended")
 	}
 	select {
 	case <-openerStopped:
@@ -798,7 +798,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		bodiless bool
 	}
 	seen := map[string]observed{}
-	core := newCoreClient("unused")
+	core := newCoreClient("unused", nil)
 	core.handle = testCoreHandle
 	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
 		if _, bounded := request.Context().Deadline(); bounded {
@@ -875,7 +875,7 @@ func TestMainPackageBuildInputsRemainCredentialFree(t *testing.T) {
 
 func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	fixture := newCoreFixture(t)
-	client := newCoreClient(fixture.socketPath)
+	client := newCoreClient(fixture.socketPath, nil)
 	client.httpClient.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", fixture.socketPath)
 	}}
@@ -884,7 +884,7 @@ func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	if err := client.bootstrapOperator(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.heartbeat(ctx); err != nil {
+	if err := client.heartbeat(ctx, intentPassive); err != nil {
 		t.Fatal(err)
 	}
 	// A passive read after a 401 bootstraps again as passive.
@@ -942,7 +942,7 @@ func TestCoreGoneOnlyForVerifiedAbsence(t *testing.T) {
 		}
 	}
 	// close keeps a non-absence dial failure as an error.
-	client := newCoreClient("unused")
+	client := newCoreClient("unused", nil)
 	client.handle = testCoreHandle
 	client.httpClient.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, dial(syscall.EACCES)
@@ -950,4 +950,125 @@ func TestCoreGoneOnlyForVerifiedAbsence(t *testing.T) {
 	if err := client.close(context.Background()); err == nil {
 		t.Fatal("a permission failure on close was treated as a clean close")
 	}
+}
+
+func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
+	fixture := newCoreFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var output safeBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, testBootstrap(t, fixture.socketPath), Options{
+			ShutdownTimeout: time.Second,
+			Output:          &output,
+			OpenBrowser:     func(context.Context, string) error { return errors.New("no display") },
+		})
+	}()
+	waitFor(t, time.Second, func() bool { return strings.Contains(output.String(), "Could not open a browser") })
+	select {
+	case err := <-done:
+		t.Fatalf("Run stopped after the browser could not open: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	text := output.String()
+	link := regexp.MustCompile(`Sign-in link \(one use\): (http://127\.0\.0\.1:(\d+)/\S+#\S{43})`).FindStringSubmatch(text)
+	if !strings.Contains(text, "Teamup Web UI is running on http://127.0.0.1:") || link == nil ||
+		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") {
+		t.Fatalf("startup output = %q", text)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type safeBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
+// A use finds the on-demand core stopped, wakes it and is served; a passive
+// request never wakes it.
+func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
+	fixture := newCoreFixture(t)
+	if err := fixture.server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = fixture.listener.Close()
+	var wakes atomic.Int32
+	wake := func(context.Context) error {
+		wakes.Add(1)
+		listener, err := net.Listen("unix", fixture.socketPath)
+		if err != nil {
+			return err
+		}
+		server := &http.Server{Handler: http.HandlerFunc(fixture.handle)}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(func() { _ = server.Close() })
+		return nil
+	}
+	client := newCoreClient(fixture.socketPath, wake)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive); err == nil {
+		t.Fatal("passive request reached a stopped core")
+	}
+	if wakes.Load() != 0 {
+		t.Fatalf("passive request woke the core %d times", wakes.Load())
+	}
+	if err := client.bootstrapOperator(ctx); err != nil {
+		t.Fatalf("use did not wake the stopped core: %v", err)
+	}
+	if wakes.Load() != 1 || fixture.bootstraps.Load() != 1 {
+		t.Fatalf("wakes=%d bootstraps=%d", wakes.Load(), fixture.bootstraps.Load())
+	}
+
+	failing := newCoreClient(filepath.Join(t.TempDir(), "absent.sock"), func(context.Context) error { return errors.New("no core") })
+	if err := failing.bootstrapOperator(ctx); err == nil || !strings.Contains(err.Error(), "wake the project server") {
+		t.Fatalf("failed wake error = %v", err)
+	}
+}
+
+// A live tab makes the heartbeat a use, at once; without a live tab it is
+// passive again.
+func TestLiveTabMakesHeartbeatAUse(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: time.Hour})
+	cookie, _ := bootstrapBrowser(t, running)
+	if running.instance.heartbeatIntent() != intentPassive {
+		t.Fatal("heartbeat is a use before any tab connected")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.AddCookie(cookie)
+	request.Header.Set("Origin", running.origin)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	waitFor(t, time.Second, func() bool {
+		fixture.intentMu.Lock()
+		defer fixture.intentMu.Unlock()
+		return slices.Contains(fixture.intents, "POST /v1/session:heartbeat use")
+	})
+	cancel()
+	_ = response.Body.Close()
+	waitFor(t, time.Second, func() bool { return running.instance.heartbeatIntent() == intentPassive })
 }

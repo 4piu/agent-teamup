@@ -90,8 +90,14 @@ The Web UI is a foreground client, not an enabled service:
 ./scripts/dev.sh teamup webui
 ```
 
-Closing its last browser session ends the launcher after a short grace
-period; `Ctrl-C` also stops it.
+At startup it prints its address and a one-use sign-in link, and tries to
+open your browser. It keeps running until you press `Ctrl-C`, even if no
+browser opens or you close the tab; reloading a signed-in tab keeps working.
+While a tab is connected, you are using the project, so the Web UI keeps an
+on-demand server awake and starts it again if it has stopped; with no tab
+connected, the server can stop as usual.
+On a remote machine (SSH, VS Code Remote), forward the printed port and open
+the link as `127.0.0.1:<port>`; other host names are refused.
 Its listener is an unguessable per-launch IPv4 loopback URL. Do not expose it
 through a LAN bind or reverse proxy. Worker controls appear only when the
 session-manager service is installed, enabled, and ready. The Web UI displays
