@@ -18,6 +18,11 @@ import (
 	"time"
 )
 
+// minimumIdleTimeout is the core's lowest allowed idle_timeout_ms (10 s). The
+// launcher cannot read the configured value, so a connected tab pulses a use
+// every third of this minimum, which keeps the room awake under any setting.
+const minimumIdleTimeout = 10 * time.Second
+
 const (
 	browserCookieNamePrefix = "teamup_webui_session_"
 	bootstrapSecretBytes    = 32
@@ -28,9 +33,11 @@ const (
 // it runs until its context ends (Ctrl-C) or an explicit stop.
 type Options struct {
 	HeartbeatInterval time.Duration
-	ShutdownTimeout   time.Duration
-	Entropy           io.Reader
-	OpenBrowser       func(context.Context, string) error
+	// ActivityInterval paces the use pulses sent while a tab is connected.
+	ActivityInterval time.Duration
+	ShutdownTimeout  time.Duration
+	Entropy          io.Reader
+	OpenBrowser      func(context.Context, string) error
 	// Wake starts the on-demand project server when a human using the Web UI
 	// finds it stopped; nil never wakes it.
 	Wake func(context.Context) error
@@ -42,6 +49,9 @@ type Options struct {
 func (options *Options) defaults() {
 	if options.HeartbeatInterval <= 0 {
 		options.HeartbeatInterval = 30 * time.Second
+	}
+	if options.ActivityInterval <= 0 {
+		options.ActivityInterval = minimumIdleTimeout / 3
 	}
 	if options.ShutdownTimeout <= 0 {
 		options.ShutdownTimeout = 3 * time.Second
@@ -69,6 +79,7 @@ type launcher struct {
 	csrfToken         string
 	bootstrapUsed     bool
 	liveTabs          int
+	activityCancel    context.CancelFunc
 	tabConnected      chan struct{}
 	stopping          bool
 	stopOnce          sync.Once
@@ -129,6 +140,11 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		IdleTimeout:       75 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
+	activityContext, activityCancel := context.WithCancel(context.Background())
+	launcher.mu.Lock()
+	launcher.activityCancel = activityCancel
+	launcher.mu.Unlock()
+	go launcher.activityLoop(activityContext)
 	serveErrors := make(chan error, 1)
 	go func() {
 		err := launcher.server.Serve(listener)
@@ -225,7 +241,7 @@ func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *
 	launcher.launchSecret = ""
 	heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
 	launcher.heartbeatCancel = heartbeatCancel
-	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval, launcher.heartbeatIntent, launcher.tabConnected)
+	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
 
 	http.SetCookie(writer, &http.Cookie{
 		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: launcher.browserPath + "/",
@@ -406,7 +422,7 @@ func copySSE(writer http.ResponseWriter, reader io.Reader) {
 }
 
 // tabOpened records a live browser connection, a human using the Web UI, and
-// asks for an immediate heartbeat so a stopped on-demand server wakes now.
+// asks for an immediate use pulse so a stopped on-demand server wakes now.
 func (launcher *launcher) tabOpened() {
 	launcher.mu.Lock()
 	launcher.liveTabs++
@@ -425,13 +441,33 @@ func (launcher *launcher) tabClosed() {
 	launcher.mu.Unlock()
 }
 
-func (launcher *launcher) heartbeatIntent() string {
+func (launcher *launcher) tabLive() bool {
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
-	if launcher.liveTabs > 0 {
-		return intentUse
+	return launcher.liveTabs > 0 && !launcher.stopping
+}
+
+// activityLoop posts a use while any tab is connected, at once when a tab
+// connects and then every ActivityInterval, so the on-demand room stays awake
+// (and wakes if it stopped). Without a live tab it sends nothing. It ends with
+// ctx, which shutdown cancels.
+func (launcher *launcher) activityLoop(ctx context.Context) {
+	ticker := time.NewTicker(launcher.options.ActivityInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-launcher.tabConnected:
+		}
+		if !launcher.tabLive() {
+			continue
+		}
+		pulseContext, cancel := context.WithTimeout(ctx, launcher.options.ActivityInterval+minimumIdleTimeout)
+		_ = launcher.core.activity(pulseContext)
+		cancel()
 	}
-	return intentPassive
 }
 
 func (launcher *launcher) requestStop() {
@@ -440,10 +476,8 @@ func (launcher *launcher) requestStop() {
 	launcher.stopLocked()
 }
 
-// stopLocked makes the liveness predicate and the transition to stopping one
-// atomic operation. Timer callbacks must not decide that the launcher is idle,
-// release mu, and then stop a browser that successfully bootstrapped or opened
-// a stream in the meantime.
+// stopLocked marks the launcher stopping and closes stop exactly once. Only
+// an explicit stop or shutdown calls it: the launcher never stops on its own.
 func (launcher *launcher) stopLocked() {
 	launcher.stopOnce.Do(func() {
 		launcher.stopping = true
@@ -454,6 +488,9 @@ func (launcher *launcher) stopLocked() {
 func (launcher *launcher) shutdown() error {
 	launcher.requestStop()
 	launcher.mu.Lock()
+	if launcher.activityCancel != nil {
+		launcher.activityCancel()
+	}
 	if launcher.heartbeatCancel != nil {
 		launcher.heartbeatCancel()
 	}

@@ -10,14 +10,16 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 // The intent header; these literals mirror internal/activity in the core. A
-// human action (opening the Web UI, a browser write) is a use. Viewing,
-// polling, the event stream and the heartbeat are passive, so an open but
-// unused tab never keeps the room up.
+// human action (opening the Web UI, a browser write) is a use, and so is a
+// connected tab: while one is live the launcher posts activity pulses.
+// Viewing, polling, the event stream and the session heartbeat are passive;
+// with no tab connected the room can idle out.
 const (
 	intentHeader  = "Teamup-Intent"
 	intentUse     = "use"
@@ -36,7 +38,9 @@ type coreClient struct {
 	handle string
 	closed bool
 	wake   func(context.Context) error
-	wakeMu sync.Mutex
+	// wakeSlot serializes wakes; waiting for it honours the caller's context.
+	wakeSlot chan struct{}
+	closing  atomic.Bool
 }
 
 // A failed operator bootstrap cannot have sent the requested API mutation.
@@ -50,11 +54,13 @@ func (err *coreRequestError) Error() string { return err.cause.Error() }
 func (err *coreRequestError) Unwrap() error { return err.cause }
 
 // wakeContextKey marks a request made on behalf of a human using the Web UI.
-// Only such a request may wake an on-demand server that has idled out.
+// Only such a request may wake an on-demand server that has idled out. The
+// value is the request's own context: http.Transport detaches cancellation
+// from the context it passes to DialContext, so the wake is bound to this one.
 type wakeContextKey struct{}
 
 func withWake(ctx context.Context) context.Context {
-	return context.WithValue(ctx, wakeContextKey{}, true)
+	return context.WithValue(ctx, wakeContextKey{}, ctx)
 }
 
 // newCoreClient dials the core's Unix socket. When a use finds no listener
@@ -62,25 +68,65 @@ func withWake(ctx context.Context) context.Context {
 // is repeated once. A failed dial never reached the core, so repeating it
 // cannot duplicate an effect.
 func newCoreClient(socketPath string, wake func(context.Context) error) *coreClient {
-	client := &coreClient{wake: wake}
+	client := &coreClient{wake: wake, wakeSlot: make(chan struct{}, 1)}
 	transport := &http.Transport{
 		DisableCompression: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			connection, err := dialVerifiedCore(ctx, socketPath)
-			if err == nil || !coreGone(err) || client.wake == nil || ctx.Value(wakeContextKey{}) == nil {
+			origin, _ := ctx.Value(wakeContextKey{}).(context.Context)
+			if err == nil || !coreGone(err) || client.wake == nil || origin == nil {
 				return connection, err
 			}
-			client.wakeMu.Lock()
-			wakeErr := client.wake(ctx)
-			client.wakeMu.Unlock()
-			if wakeErr != nil {
+			if wakeErr := client.wakeOnce(origin); wakeErr != nil {
 				return nil, errors.Join(err, fmt.Errorf("wake the project server: %w", wakeErr))
 			}
-			return dialVerifiedCore(ctx, socketPath)
+			return dialVerifiedCore(origin, socketPath)
 		},
 	}
 	client.httpClient = &http.Client{Transport: transport}
 	return client
+}
+
+// wakeOnce runs one serialized wake bound to the originating request. Waiting
+// for another wake and the wake itself both end with ctx, and a closed client
+// never wakes the server.
+func (client *coreClient) wakeOnce(ctx context.Context) error {
+	select {
+	case client.wakeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-client.wakeSlot }()
+	// Not client.mu: an operator bootstrap holds it across the request whose
+	// dial is waking the server.
+	if client.closing.Load() {
+		return errors.New("Teamup operator client is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return client.wake(ctx)
+}
+
+// activity records one use for a connected tab: POST /v1/activity is always
+// a use and needs no session. It wakes a server that has idled out.
+func (client *coreClient) activity(ctx context.Context) error {
+	ctx = withWake(ctx)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/activity", nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set(intentHeader, intentUse)
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("Teamup activity returned %s", response.Status)
+	}
+	return nil
 }
 
 // bootstrapOperator opens the session when a human launches the Web UI, which
@@ -126,8 +172,8 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 	return nil
 }
 
-func (client *coreClient) heartbeat(ctx context.Context, intent string) error {
-	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intent)
+func (client *coreClient) heartbeat(ctx context.Context) error {
+	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intentPassive)
 	if err != nil {
 		return err
 	}
@@ -140,6 +186,7 @@ func (client *coreClient) heartbeat(ctx context.Context, intent string) error {
 }
 
 func (client *coreClient) close(ctx context.Context) error {
+	client.closing.Store(true)
 	client.mu.Lock()
 	handle := client.handle
 	client.handle = ""
@@ -227,12 +274,9 @@ func (client *coreClient) invalidateRejectedHandle(rejected string) {
 	}
 }
 
-// heartbeatLoop renews the operator session. While a browser tab holds a live
-// connection, a human is using the Web UI, so the heartbeat is a use: it keeps
-// the on-demand server awake and wakes it if it has stopped. Without a live
-// tab it stays passive and lets the server idle out. now asks for one
-// immediate heartbeat, for example when a tab connects.
-func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration, intent func() string, now <-chan struct{}) {
+// heartbeatLoop renews the operator session. The session heartbeat is a
+// passive finalizer: it never counts as a use, so it never keeps the room up.
+func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -240,11 +284,10 @@ func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-now:
+			heartbeatContext, cancel := context.WithTimeout(ctx, interval)
+			_ = client.heartbeat(heartbeatContext)
+			cancel()
 		}
-		heartbeatContext, cancel := context.WithTimeout(ctx, interval)
-		_ = client.heartbeat(heartbeatContext, intent())
-		cancel()
 	}
 }
 

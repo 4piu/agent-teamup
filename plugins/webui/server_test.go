@@ -35,6 +35,7 @@ type coreFixture struct {
 	bootstraps              atomic.Int32
 	heartbeats              atomic.Int32
 	closes                  atomic.Int32
+	activities              atomic.Int32
 	messages                atomic.Int32
 	streams                 atomic.Int32
 	rejectAuth              atomic.Bool
@@ -91,6 +92,13 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		fixture.heartbeats.Add(1)
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(writer, `{"session":{"expires_at":"2030-01-01T00:00:00Z"}}`)
+	case request.Method == http.MethodPost && request.URL.Path == "/v1/activity":
+		if request.Header.Get(intentHeader) != intentUse || request.ContentLength > 0 {
+			http.Error(writer, "bad activity", http.StatusBadRequest)
+			return
+		}
+		fixture.activities.Add(1)
+		writer.WriteHeader(http.StatusNoContent)
 	case request.Method == http.MethodDelete && request.URL.Path == "/v1/session":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)
@@ -884,7 +892,7 @@ func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	if err := client.bootstrapOperator(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.heartbeat(ctx, intentPassive); err != nil {
+	if err := client.heartbeat(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// A passive read after a 401 bootstraps again as passive.
@@ -1042,14 +1050,16 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 	}
 }
 
-// A live tab makes the heartbeat a use, at once; without a live tab it is
-// passive again.
-func TestLiveTabMakesHeartbeatAUse(t *testing.T) {
+// A connected tab is a use: it pulses activity at once and then on every
+// interval; the session heartbeat stays passive; after the tab closes no
+// further use is sent.
+func TestLiveTabPulsesActivity(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: time.Hour})
+	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 10 * time.Millisecond, ActivityInterval: 20 * time.Millisecond})
 	cookie, _ := bootstrapBrowser(t, running)
-	if running.instance.heartbeatIntent() != intentPassive {
-		t.Fatal("heartbeat is a use before any tab connected")
+	time.Sleep(60 * time.Millisecond)
+	if fixture.activities.Load() != 0 {
+		t.Fatalf("activity sent with no tab connected: %d", fixture.activities.Load())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence", nil)
@@ -1063,12 +1073,61 @@ func TestLiveTabMakesHeartbeatAUse(t *testing.T) {
 		cancel()
 		t.Fatal(err)
 	}
-	waitFor(t, time.Second, func() bool {
-		fixture.intentMu.Lock()
-		defer fixture.intentMu.Unlock()
-		return slices.Contains(fixture.intents, "POST /v1/session:heartbeat use")
-	})
+	waitFor(t, time.Second, func() bool { return fixture.activities.Load() >= 3 })
 	cancel()
 	_ = response.Body.Close()
-	waitFor(t, time.Second, func() bool { return running.instance.heartbeatIntent() == intentPassive })
+	waitFor(t, time.Second, func() bool { return !running.instance.tabLive() })
+	settled := fixture.activities.Load()
+	time.Sleep(80 * time.Millisecond)
+	if fixture.activities.Load() > settled+1 {
+		t.Fatalf("activity continued after the tab closed: %d -> %d", settled, fixture.activities.Load())
+	}
+	fixture.intentMu.Lock()
+	defer fixture.intentMu.Unlock()
+	if slices.Contains(fixture.intents, "POST /v1/session:heartbeat use") {
+		t.Fatal("session heartbeat was sent as a use")
+	}
+}
+
+// A wake is bound to the request that needed it: cancelling the request
+// cancels the wake and frees the next one, and a closed client never wakes.
+func TestWakeHonorsCallerCancellation(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent.sock")
+	wakeCancelled := make(chan struct{})
+	var wakes atomic.Int32
+	client := newCoreClient(absent, func(ctx context.Context) error {
+		wakes.Add(1)
+		<-ctx.Done()
+		close(wakeCancelled)
+		return ctx.Err()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if err := client.bootstrapOperator(ctx); err == nil {
+		t.Fatal("bootstrap succeeded without a core")
+	}
+	select {
+	case <-wakeCancelled:
+	case <-time.After(time.Second):
+		t.Fatalf("hung wake outlived its request (wakes=%d)", wakes.Load())
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("request did not end with its context")
+	}
+	// The slot is free again: a new, already-cancelled request does not wait.
+	cancelled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if err := client.wakeOnce(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wake = %v", err)
+	}
+	closeContext, cancelClose := context.WithTimeout(context.Background(), time.Second)
+	defer cancelClose()
+	_ = client.close(closeContext)
+	if err := client.wakeOnce(context.Background()); err == nil {
+		t.Fatal("closed client woke the server")
+	}
+	if wakes.Load() != 1 {
+		t.Fatalf("wakes = %d", wakes.Load())
+	}
 }
