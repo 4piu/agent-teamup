@@ -61,6 +61,9 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	}
 	var createdNativeSessionID string
 	t.Cleanup(func() {
+		if t.Failed() {
+			evidence.retain("test failed")
+		}
 		if _, downErr := runLiveCommand(workspace, teamupBinary, "server", "down", "--force"); downErr != nil {
 			evidence.retain("Teamup server teardown failed")
 			t.Errorf("stop disposable Claude project server; retained %s: %v", artifacts, downErr)
@@ -127,8 +130,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
 	marker := "teamup-managed-live-reply-7c3d"
 	prompt := "Use the Teamup room_snapshot tool to identify the human member, then call the Teamup send tool in the global channel to send that human exactly this text: " + marker + ". Do not merely answer this native prompt."
-	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, *managed.MemberID,
-		prompt, "normal", "claude-managed-live-normal", "queued", "native", "", "")
+	sendLiveMessage(t, workspace, teamupBinary, channelID, *managed.MemberID, prompt, "claude-managed-live-normal")
 	waitForLiveEvidence(t, gateCtx, "Claude Teamup reply", func() bool {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "history", "--limit", "100", "--json")
 		return commandErr == nil && strings.Count(output, marker) >= 2
@@ -454,4 +456,27 @@ func waitForLiveEvidence(t *testing.T, ctx context.Context, description string, 
 		case <-ticker.C:
 		}
 	}
+}
+
+// sendLiveMessage sends one directed room message as the operator and checks
+// its durable admission. Since the P2 mailbox model, admission is the whole
+// send contract: delivery is the recipient's own wake and inbox read.
+func sendLiveMessage(t *testing.T, workspace, teamupBinary, channelID, memberID, text, idempotencyKey string) string {
+	t.Helper()
+	output, err := runLiveCommand(workspace, teamupBinary, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", text, "--idempotency-key", idempotencyKey, "--json")
+	if err != nil {
+		t.Fatalf("send live message: %v (%s)", err, output)
+	}
+	var admission struct {
+		Message struct {
+			ID         string   `json:"id"`
+			Recipients []string `json:"recipient_member_ids"`
+		} `json:"message"`
+	}
+	if json.Unmarshal([]byte(output), &admission) != nil || admission.Message.ID == "" ||
+		len(admission.Message.Recipients) != 1 || admission.Message.Recipients[0] != memberID {
+		t.Fatalf("live message admission = %s", output)
+	}
+	return admission.Message.ID
 }

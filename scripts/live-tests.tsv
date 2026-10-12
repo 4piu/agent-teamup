@@ -9,6 +9,7 @@
 #harness	class	tier	status	fault_injection	turns	model	module	package	test	gates
 claude	supported	smoke	runnable	no	3	haiku	.	./cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume	TEAMUP_RUN_CLAUDE_BYOC_LIVE=1
 claude	supported	smoke	runnable	no	3	haiku	plugins/session-manager	./internal/manager	TestLiveClaudeManagedRoundTrip	TEAMUP_RUN_CLAUDE_MANAGER_LIVE=1
+claude	supported	extended	runnable	no	3	haiku	plugins/session-manager	./internal/manager	TestLiveClaudeManagedAsksUserByMessage	TEAMUP_RUN_CLAUDE_MANAGER_LIVE=1
 claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery	TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1;TEAMUP_CLAUDE_TRUSTED_DIR=
 claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery	TEAMUP_RUN_CLAUDE_COMPATIBILITY_LIVE=1
 claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt	TEAMUP_RUN_CLAUDE_CROSS_SESSION_PROBE=1
