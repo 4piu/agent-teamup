@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -357,19 +358,37 @@ func (observer *rpcObserver) response(line []byte) (AttachEvidence, bool) {
 		return AttachEvidence{}, false
 	}
 	var result struct {
-		IsError           bool `json:"isError"`
-		StructuredContent struct {
-			Attached      bool   `json:"attached"`
-			MemberID      string `json:"member_id"`
-			NativeSubject string `json:"native_subject"`
-		} `json:"structuredContent"`
+		IsError           bool          `json:"isError"`
+		StructuredContent attachReceipt `json:"structuredContent"`
+		Content           []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
 	}
-	if json.Unmarshal(response.Result, &result) != nil || result.IsError || !result.StructuredContent.Attached ||
-		!validMemberID(result.StructuredContent.MemberID) || !threadIDPattern.MatchString(result.StructuredContent.NativeSubject) {
+	if json.Unmarshal(response.Result, &result) != nil || result.IsError {
+		return AttachEvidence{}, false
+	}
+	receipt := result.StructuredContent
+	// Connectors whose model-facing results are bounded text (Claude) carry
+	// the receipt as the leading JSON value of the first text block; any
+	// instruction updates follow it.
+	if !receipt.Attached && len(result.Content) > 0 && result.Content[0].Type == "text" {
+		receipt = attachReceipt{}
+		if json.NewDecoder(strings.NewReader(result.Content[0].Text)).Decode(&receipt) != nil {
+			return AttachEvidence{}, false
+		}
+	}
+	if !receipt.Attached || !validMemberID(receipt.MemberID) || !threadIDPattern.MatchString(receipt.NativeSubject) {
 		return AttachEvidence{}, false
 	}
 	return AttachEvidence{Version: lifecycleVersion, BindingID: observer.bindingID,
-		MemberID: result.StructuredContent.MemberID, NativeSubject: result.StructuredContent.NativeSubject}, true
+		MemberID: receipt.MemberID, NativeSubject: receipt.NativeSubject}, true
+}
+
+type attachReceipt struct {
+	Attached      bool   `json:"attached"`
+	MemberID      string `json:"member_id"`
+	NativeSubject string `json:"native_subject"`
 }
 
 func (observer *rpcObserver) completeEvidence() {

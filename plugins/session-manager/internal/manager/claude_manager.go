@@ -202,7 +202,7 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 			}
 			terminal = true
 		case <-ctx.Done():
-			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: "the Claude onboarding evidence deadline elapsed", outcomeUnknown: true}
+			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: fmt.Sprintf("the Claude onboarding evidence deadline elapsed (fenced=%t attached=%t turn_finished=%t)", armed, attached, terminal), outcomeUnknown: true}
 		}
 	}
 	return member, nil

@@ -3,6 +3,7 @@ package codexproxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -474,4 +475,43 @@ func (buffer *lockedBuffer) String() string {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
 	return buffer.b.String()
+}
+
+// Claude's attach result is bounded text: the receipt is the leading JSON
+// value of the first text block, and instruction updates may follow it.
+func TestObserverAcceptsTextAttachReceipt(t *testing.T) {
+	receipt := `{"attached":true,"member_id":"` + testMemberID + `","authority_epoch":1,"native_subject":"` + testThreadID + `"}`
+	for name, text := range map[string]string{
+		"plain":     receipt,
+		"decorated": receipt + "\n\n# Channel instruction updates\n[{\"channel_id\":\"chn_x\",\"state\":\"current\"}]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			observer := newObserver(testBindingID)
+			observer.request([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"attach"}}`))
+			encoded, _ := json.Marshal(text)
+			evidence, emit := observer.response([]byte(`{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":` + string(encoded) + `}]}}`))
+			if !emit || evidence.MemberID != testMemberID || evidence.NativeSubject != testThreadID || evidence.BindingID != testBindingID {
+				t.Fatalf("text receipt evidence=%+v emit=%t", evidence, emit)
+			}
+		})
+	}
+}
+
+func TestObserverRejectsUnprovenTextAttachReceipt(t *testing.T) {
+	for name, result := range map[string]string{
+		"error":        `{"isError":true,"content":[{"type":"text","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
+		"not-attached": `{"content":[{"type":"text","text":"{\"attached\":false,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
+		"prose":        `{"content":[{"type":"text","text":"attached as ` + testMemberID + `"}]}`,
+		"oversized":    `{"content":[{"type":"text","text":"[oversized result: exceeds max_tool_result_bytes; returned whole]\n{\"attached\":true}"}]}`,
+		"bad-subject":  `{"content":[{"type":"text","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"other\"}"}]}`,
+		"not-text":     `{"content":[{"type":"image","text":"{\"attached\":true,\"member_id\":\"` + testMemberID + `\",\"native_subject\":\"` + testThreadID + `\"}"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			observer := newObserver(testBindingID)
+			observer.request([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"attach"}}`))
+			if evidence, emit := observer.response([]byte(`{"jsonrpc":"2.0","id":7,"result":` + result + `}`)); emit {
+				t.Fatalf("unproven text receipt emitted evidence %+v", evidence)
+			}
+		})
+	}
 }
