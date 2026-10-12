@@ -86,6 +86,9 @@ func TestACPManagedOnboardingHasNoDefaultTaskDeadline(t *testing.T) {
 					if deadline || !strings.Contains(texts[i], "finish this onboarding turn") || strings.Contains(texts[i], "wait for a directed task") {
 						t.Fatalf("onboarding %d inherited a task deadline or waits for future work: deadline=%t text=%q", i, deadline, texts[i])
 					}
+					if harness == "copilot" && !strings.Contains(texts[i], askUserInstruction) {
+						t.Fatalf("Copilot onboarding %d omits the ask-the-user instruction: %q", i, texts[i])
+					}
 				}
 			})
 		}

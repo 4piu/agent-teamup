@@ -248,14 +248,19 @@ func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpC
 		"--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions",
 		"--setting-sources", "", "--strict-mcp-config", "--mcp-config", mcpConfig,
 		"--allowedTools", "mcp__teamup__attach",
+		// Questions go to the user as Teamup messages; the native ask tool
+		// would wait on a terminal nobody watches.
+		"--disallowedTools", "AskUserQuestion",
 		"--no-chrome",
 	}
 	if profile.Model != "" {
 		arguments = append(arguments, "--model", profile.Model, "--effort", profile.ReasoningEffort)
 	}
+	systemPrompt := askUserInstruction
 	if profile.BaseInstructions != "" {
-		arguments = append(arguments, "--append-system-prompt", profile.BaseInstructions)
+		systemPrompt += "\n\n" + profile.BaseInstructions
 	}
+	arguments = append(arguments, "--append-system-prompt", systemPrompt)
 	if resume {
 		arguments = append(arguments, "--resume", sessionID)
 	} else {

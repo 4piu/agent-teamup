@@ -209,7 +209,7 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 }
 
 func claudeOnboardingText(sessionID string) string {
-	return fmt.Sprintf("Call the Teamup attach tool exactly once with native_subject set to %s. After attachment succeeds, review the room's current context and wait for a directed task.", sessionID)
+	return fmt.Sprintf("Call the Teamup attach tool exactly once with native_subject set to %s. After attachment succeeds, review the room's current context and wait for a directed task. %s", sessionID, askUserInstruction)
 }
 
 func classifyClaudeOnboardingError(err error) *onboardingError {

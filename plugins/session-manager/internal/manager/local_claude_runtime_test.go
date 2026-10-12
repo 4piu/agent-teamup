@@ -2,6 +2,7 @@ package manager
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -19,10 +20,16 @@ func TestClaudeArgumentsPinManagedStreamControls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, required := range []string{"--print", "--verbose", "stream-json", "--replay-user-messages", "bypassPermissions", "--allow-dangerously-skip-permissions", "--strict-mcp-config", "--no-chrome", "Work through Teamup."} {
+		for _, required := range []string{"--print", "--verbose", "stream-json", "--replay-user-messages", "bypassPermissions", "--allow-dangerously-skip-permissions", "--strict-mcp-config", "--no-chrome", "AskUserQuestion"} {
 			if !slices.Contains(arguments, required) {
 				t.Fatalf("arguments omit %q: %v", required, arguments)
 			}
+		}
+		if index := slices.Index(arguments, "--disallowedTools"); index < 0 || arguments[index+1] != "AskUserQuestion" {
+			t.Fatalf("native ask tool is not disallowed: %v", arguments)
+		}
+		if index := slices.Index(arguments, "--append-system-prompt"); index < 0 || arguments[index+1] != askUserInstruction+"\n\nWork through Teamup." {
+			t.Fatalf("system prompt lacks the ask-the-user instruction or profile instructions: %v", arguments)
 		}
 		mode := "--session-id"
 		other := "--resume"
@@ -43,6 +50,17 @@ func TestClaudeArgumentsAllowNativeDefaultWithoutInventedFlags(t *testing.T) {
 	arguments, err := claudeArguments(profile, "11111111-1111-4111-8111-111111111111", false, `{}`)
 	if err != nil || slices.Contains(arguments, "--model") || slices.Contains(arguments, "--effort") {
 		t.Fatalf("native-default Claude arguments=%v err=%v", arguments, err)
+	}
+	if index := slices.Index(arguments, "--append-system-prompt"); index < 0 || arguments[index+1] != askUserInstruction {
+		t.Fatalf("system prompt without profile instructions = %v", arguments)
+	}
+}
+
+func TestManagedOnboardingTellsWorkersToAskTheUserByMessage(t *testing.T) {
+	for name, text := range map[string]string{"codex": onboardingText, "claude": claudeOnboardingText("11111111-1111-4111-8111-111111111111")} {
+		if !strings.HasSuffix(text, " "+askUserInstruction) {
+			t.Fatalf("%s onboarding omits the ask-the-user instruction: %q", name, text)
+		}
 	}
 }
 

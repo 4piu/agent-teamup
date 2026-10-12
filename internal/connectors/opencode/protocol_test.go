@@ -262,6 +262,9 @@ func TestManagedBridgePresentsInstructionsWithTheFirstToolResult(t *testing.T) {
 	if err := json.Unmarshal(responses["onboard"].Payload, &onboard); err != nil || strings.Contains(string(responses["onboard"].Payload), "coordinate") {
 		t.Fatalf("onboard = %s", responses["onboard"].Payload)
 	}
+	if hint, _ := onboard["hint"].(string); !strings.Contains(hint, "send a Teamup message to the room's human member") || !strings.Contains(hint, "built-in ask-the-user tool") {
+		t.Fatalf("managed onboard hint omits the ask-the-user guidance: %q", hint)
+	}
 	bridge := &managedBridge{room: r}
 	if _, err := bridge.dispatch(context.Background(), "chat.onboard", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)

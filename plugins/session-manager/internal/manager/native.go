@@ -25,7 +25,11 @@ import (
 
 const (
 	codexSubjectNamespace = codex.SubjectNamespace
-	onboardingText        = "Call the configured Teamup MCP room_snapshot or status tool once for this conversation, review the room's current context, then finish this onboarding turn. Do not call the continuous chat watch command; future directed tasks will be delivered separately."
+	onboardingText        = "Call the configured Teamup MCP room_snapshot or status tool once for this conversation, review the room's current context, then finish this onboarding turn. Do not call the continuous chat watch command; future directed tasks will be delivered separately. " + askUserInstruction
+	// askUserInstruction is how a managed worker reaches the user: questions
+	// are for the human user, sent as ordinary Teamup messages, never through
+	// a native ask-the-user tool that nobody in the room would see.
+	askUserInstruction = "When you need a decision or information from the user, send a Teamup message to the room's human member and end your turn; do not use your harness's built-in ask-the-user tool."
 )
 
 // CodexController is the exact native surface used by the first manager

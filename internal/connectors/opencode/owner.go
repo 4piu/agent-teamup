@@ -484,7 +484,10 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 
 const mailboxHint = " Recipients are explicit. Channel instructions accompany the first successful Teamup tool result. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled."
 
-const managedOnboardHint = "Teamup project chat is attached through this managed OpenCode session." + mailboxHint
+// managedOnboardHint also tells a managed worker how to reach the user:
+// questions go to the room's human member as Teamup messages, never through a
+// native question tool that nobody in the room would see.
+const managedOnboardHint = "Teamup project chat is attached through this managed OpenCode session." + mailboxHint + " When you need a decision or information from the user, send a Teamup message to the room's human member and end your turn; do not use your harness's built-in ask-the-user tool."
 
 const onboardHint = "Teamup tools are available in this OpenCode session. A conversation joins deliberately: call the teamup join tool with a new idempotency_key. A joined conversation reconnects automatically." + mailboxHint
 

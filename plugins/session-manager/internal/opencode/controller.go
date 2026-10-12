@@ -241,8 +241,10 @@ func (controller *Controller) Done() <-chan struct{} { return controller.done }
 
 func (controller *Controller) CreateSession(ctx context.Context, options CreateOptions) (Session, error) {
 	body := map[string]any{
-		"location":    map[string]any{"directory": controller.workspace},
-		"permissions": []map[string]string{{"action": "*", "resource": "*", "effect": "allow"}},
+		"location": map[string]any{"directory": controller.workspace},
+		// Full access, except the question tool: questions go to the user as
+		// Teamup messages, and a native question form would wait unseen.
+		"permissions": []map[string]string{{"action": "*", "resource": "*", "effect": "allow"}, {"action": "question", "resource": "*", "effect": "deny"}},
 	}
 	if options.Title != "" {
 		body["title"] = options.Title

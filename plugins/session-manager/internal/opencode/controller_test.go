@@ -101,8 +101,8 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 				t.Fatal(err)
 			}
 			location := body["location"].(map[string]any)
-			permissions := body["permissions"].([]any)
-			if location["directory"] != workspace || len(permissions) != 1 {
+			permissions, _ := json.Marshal(body["permissions"])
+			if location["directory"] != workspace || string(permissions) != `[{"action":"*","effect":"allow","resource":"*"},{"action":"question","effect":"deny","resource":"*"}]` {
 				t.Fatalf("create body = %#v", body)
 			}
 			_, _ = writer.Write([]byte(`{"data":{"id":"` + sessionID + `","projectID":"project","location":{"directory":"` + workspace + `"}}}`))

@@ -498,7 +498,7 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
 		return "", &onboardingError{err: err, code: "state_unknown", summary: "the Copilot onboarding correlation could not be recorded", outcomeUnknown: true}
 	}
-	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and finish this onboarding turn with a brief READY response. Do not wait for future messages or begin project work in this turn."
+	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and finish this onboarding turn with a brief READY response. Do not wait for future messages or begin project work in this turn. " + askUserInstruction
 	if baseInstructions != "" {
 		text += " Project instructions: " + baseInstructions
 	}
