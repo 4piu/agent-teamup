@@ -600,7 +600,7 @@ type InspectionRecord struct {
 	Attempts        int
 }
 
-const inspectionSelect = `SELECT attempt_id,command_id,COALESCE(binding_id,''),state,launched,process_evidence,attempts FROM inspection_attempts`
+const inspectionSelect = `SELECT attempt_id,COALESCE(command_id,''),COALESCE(binding_id,''),state,launched,process_evidence,attempts FROM inspection_attempts`
 
 func scanInspection(row interface{ Scan(...any) error }) (InspectionRecord, error) {
 	var r InspectionRecord

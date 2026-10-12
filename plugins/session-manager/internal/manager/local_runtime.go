@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
@@ -394,4 +396,55 @@ func (deferred *deferredCodexController) RuntimeObservation(ctx context.Context,
 		return codex.RuntimeObservation{}, nil
 	}
 	return source.RuntimeObservation(ctx, threadID)
+}
+
+// ConnectDisposition launches a cleanup-owned app-server on the exact
+// captured CODEX_HOME for a P3b B4 archive or delete.
+func (runtime *LocalCodexRuntime) ConnectDisposition(ctx context.Context, profile config.Profile, nativeStore, _ string) (DispositionConnection, error) {
+	inspection, err := runtime.LaunchInspection(ctx, profile, nativeStore)
+	if inspection == nil {
+		return nil, err
+	}
+	controller, ok := inspection.(*codexInspection).CodexController.(*codex.Controller)
+	if !ok {
+		_ = inspection.Close(context.Background())
+		return nil, errors.New("the Codex cleanup connection has no native controller")
+	}
+	return &codexDisposition{codexInspection: inspection.(*codexInspection), controller: controller}, err
+}
+
+type codexDisposition struct {
+	*codexInspection
+	controller *codex.Controller
+}
+
+func (connection *codexDisposition) Effect(ctx context.Context, action, locator string) error {
+	var err error
+	switch action {
+	case store.ActionArchive:
+		err = connection.controller.ArchiveThread(ctx, locator)
+	case store.ActionDelete:
+		err = connection.controller.DeleteThread(ctx, locator)
+	default:
+		return errors.New("unsupported Codex disposition")
+	}
+	if native, ok := codex.AsControllerError(err); ok && native.DefiniteNoEffect {
+		return fmt.Errorf("%w: %v", ErrDispositionNotPerformed, err)
+	}
+	return err
+}
+
+func (connection *codexDisposition) Observe(ctx context.Context, action, locator string) (bool, map[string]any, error) {
+	switch action {
+	case store.ActionArchive:
+		listed, err := connection.controller.ArchivedThreadListed(ctx, locator)
+		return listed, map[string]any{"source": "codex thread/list archived", "listed": listed}, err
+	case store.ActionDelete:
+		_, err := connection.controller.Read(ctx, locator, false)
+		if codex.ThreadAbsent(err) {
+			return true, map[string]any{"source": "codex thread/read", "not_found": true}, nil
+		}
+		return false, map[string]any{"source": "codex thread/read", "readable": err == nil}, err
+	}
+	return false, nil, errors.New("unsupported Codex disposition")
 }

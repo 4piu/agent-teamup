@@ -41,6 +41,15 @@ func removeWith(t *testing.T, s *Store, controlID string, b Binding, conversatio
 	}
 }
 
+// verifiedStore is a store with every candidate disposition registered as
+// verified, as a fake-backed route is in tests.
+func verifiedStore(t *testing.T) *Store {
+	t.Helper()
+	s := testStore(t, testProjectID)
+	s.SetDispositionSupport(func(string, string) bool { return true })
+	return s
+}
+
 func ownership(t *testing.T, s *Store, locator string) Ownership {
 	t.Helper()
 	o, found, err := getOwnershipTx(context.Background(), s.db, "codex-app-server", ownershipStore, locator)
@@ -64,7 +73,7 @@ func nativeResource(t *testing.T, s *Store, locator string) string {
 // fence, so a successor can adopt it; the history records the hand-over.
 func TestKeptConversationPassesToASuccessor(t *testing.T) {
 	ctx := context.Background()
-	s := testStore(t, testProjectID)
+	s := verifiedStore(t)
 	b := ownedConversation(t, s, "cmd_keep_owner", "thread-keep")
 	if o := ownership(t, s, "thread-keep"); o.State != OwnershipOwned || o.BindingID != b.ID {
 		t.Fatalf("enroll did not claim: %+v", o)
@@ -100,7 +109,7 @@ func TestKeptConversationPassesToASuccessor(t *testing.T) {
 // revision and leaves the revision partial.
 func TestDeleteProofAndDefiniteNoEffect(t *testing.T) {
 	ctx := context.Background()
-	s := testStore(t, testProjectID)
+	s := verifiedStore(t)
 	b := ownedConversation(t, s, "cmd_delete_owner", "thread-delete")
 	removeWith(t, s, "ctl_delete", b, ConversationDelete)
 	if o := ownership(t, s, "thread-delete"); o.State != OwnershipDeleting || o.ClaimControlID != "ctl_delete" {
@@ -148,7 +157,7 @@ func TestDeleteProofAndDefiniteNoEffect(t *testing.T) {
 // sibling still holds it.
 func TestUpgradeAfterKeep(t *testing.T) {
 	ctx := context.Background()
-	s := testStore(t, testProjectID)
+	s := verifiedStore(t)
 	b := ownedConversation(t, s, "cmd_upgrade_owner", "thread-upgrade")
 	removeWith(t, s, "ctl_upgrade", b, ConversationKeep)
 	if _, err := s.FinishRemoval(ctx, "ctl_upgrade", json.RawMessage(`{}`)); err != nil {
@@ -191,7 +200,7 @@ func TestUpgradeAfterKeep(t *testing.T) {
 // clearing path: the successor stays refused after keep.
 func TestD9ClosedSiblingKeepsTheFence(t *testing.T) {
 	ctx := context.Background()
-	s := testStore(t, testProjectID)
+	s := verifiedStore(t)
 	b := ownedConversation(t, s, "cmd_d9_owner", "thread-d9")
 	removeWith(t, s, "ctl_d9_keep", b, ConversationKeep)
 	cleanupControl(t, s, "ctl_d9_sibling")
@@ -210,5 +219,61 @@ func TestD9ClosedSiblingKeepsTheFence(t *testing.T) {
 	}
 	if _, _, _, err := s.CreateEnroll(ctx, scopedEnroll("cmd_d9_successor", "thread-d9")); !errors.Is(err, ErrResourceFenced) {
 		t.Fatalf("successor over a D9 fence = %v", err)
+	}
+}
+
+// Until a disposition is verified, a requested delete keeps the
+// conversation: no claim, a retain link, and the refusal named.
+func TestUnverifiedDispositionKeepsTheConversation(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := ownedConversation(t, s, "cmd_unverified_owner", "thread-unverified")
+	if refusal := s.DispositionRefusal(b, ConversationDelete); refusal != "native_delete_unsupported" {
+		t.Fatalf("refusal = %q", refusal)
+	}
+	removeWith(t, s, "ctl_unverified", b, ConversationDelete)
+	if o := ownership(t, s, "thread-unverified"); o.State != OwnershipOwned || o.ClaimControlID != "" {
+		t.Fatalf("an unverified delete claimed the conversation: %+v", o)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_unverified", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if o := ownership(t, s, "thread-unverified"); o.State != OwnershipReleased {
+		t.Fatalf("kept = %+v", o)
+	}
+}
+
+// A sibling obligation that kept a released conversation fenced re-evaluates
+// adoptability when it finishes.
+func TestFinishingABlockingSiblingMakesTheConversationAdoptable(t *testing.T) {
+	ctx := context.Background()
+	s := verifiedStore(t)
+	b := ownedConversation(t, s, "cmd_sibling_owner", "thread-sibling")
+	removeWith(t, s, "ctl_sibling_keep", b, ConversationKeep)
+	cleanupControl(t, s, "ctl_sibling_blocker")
+	// The blocker waits on another action, so the keep's retain proof does
+	// not also satisfy it.
+	if _, err := s.LinkResource(ctx, "ctl_sibling_blocker", 1, ResourceNativeSession, NativeSessionIdentity("codex-app-server", ownershipStore, "thread-sibling"), ActionArchive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_sibling_keep", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.CreateEnroll(ctx, scopedEnroll("cmd_sibling_early", "thread-sibling")); !errors.Is(err, ErrResourceFenced) {
+		t.Fatalf("adoption while the sibling waits = %v", err)
+	}
+	resource := nativeResource(t, s, "thread-sibling")
+	attempt, err := s.BeginAttempt(ctx, resource, ActionArchive, "observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAttempt(ctx, attempt.ID, "succeeded", true, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeObligation(ctx, "ctl_sibling_blocker", 1, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.CreateEnroll(ctx, scopedEnroll("cmd_sibling_successor", "thread-sibling")); err != nil {
+		t.Fatalf("successor after the blocker finished = %v", err)
 	}
 }

@@ -1,0 +1,195 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+// P3b B4: a removal revision's archive or delete runs over a connection the
+// revision itself owns, launched on the conversation's captured store after
+// the worker's own processes are proved stopped. The effect is reserved and
+// recorded before the call; after an unknown outcome only observation
+// follows.
+
+// ErrDispositionNotPerformed marks a definite no-effect of an archive or
+// delete call: nothing changed natively.
+var ErrDispositionNotPerformed = errors.New("the native disposition definitely did not happen")
+
+// DispositionConnection is one cleanup-owned native connection.
+type DispositionConnection interface {
+	catalogProbeLifecycle
+	// Effect archives or deletes the exact conversation. A definite
+	// no-effect wraps ErrDispositionNotPerformed.
+	Effect(ctx context.Context, action, locator string) error
+	// Observe reports whether the action is proved on the exact
+	// conversation of this connection's store, with bounded evidence.
+	Observe(ctx context.Context, action, locator string) (bool, map[string]any, error)
+}
+
+// DispositionConnector launches a cleanup connection on an exact captured
+// store; the runtime of each supported route implements it.
+type DispositionConnector interface {
+	ConnectDisposition(ctx context.Context, profile config.Profile, nativeStore, location string) (DispositionConnection, error)
+}
+
+func (manager *NativeManager) dispositionConnector(adapterID string) DispositionConnector {
+	switch adapterID {
+	case config.CodexAdapterID:
+		if connector, ok := manager.runtime.(DispositionConnector); ok && manager.runtime != nil {
+			return connector
+		}
+	case config.OpenCodeAdapterID:
+		if connector, ok := manager.openCodeRuntime.(DispositionConnector); ok && manager.openCodeRuntime != nil {
+			return connector
+		}
+	}
+	return nil
+}
+
+// runDispositions advances every pending archive or delete link of a
+// removal revision. It returns a pending reason while any is unproved.
+func (manager *NativeManager) runDispositions(ctx context.Context, control store.BindingControl, binding store.Binding) error {
+	links, err := manager.store.PendingDispositions(ctx, control.ControlID, control.Revision)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	initial, maximum, err := manager.config.ReconciliationBackoff()
+	if err != nil {
+		initial, maximum = config.DefaultReconciliationInitialBackoff, config.DefaultReconciliationMaxBackoff
+	}
+	for _, link := range links {
+		attempts := link.Effects + link.Observations
+		if attempts > 0 && time.Since(link.LastEnded) < backoffDelay(attempts-1, initial, maximum) {
+			return pending("the conversation's " + link.Action + " is waiting for its next observation")
+		}
+		if err := manager.runDisposition(ctx, control, binding, link); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runDisposition runs one link over a fresh cleanup connection: the
+// recorded, held, marked and captured launch, the reserved effect (or only
+// an observation when an earlier effect is in flight or uncertain), and the
+// coordinated shutdown of the connection.
+func (manager *NativeManager) runDisposition(ctx context.Context, control store.BindingControl, binding store.Binding, link store.DispositionLink) error {
+	connector := manager.dispositionConnector(link.AdapterID)
+	if connector == nil {
+		return pending("no disposition connector for " + link.AdapterID)
+	}
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(binding.ProfileSnapshot, &snapshot); err != nil || snapshot.NativeStore != link.StoreScope {
+		return pending("the binding's captured store does not match the conversation's")
+	}
+	attempt, err := manager.store.BeginCleanupConnection(ctx, control.ControlID, control.Revision, binding.ID)
+	if err != nil {
+		return err
+	}
+	closeNeverLaunched := func() {
+		persistCtx, cancel := persistenceContext(context.Background())
+		_ = manager.store.CloseInspection(persistCtx, attempt.ID, "closed")
+		cancel()
+	}
+	if err := manager.openHold(ctx, inspectionHoldID(attempt.ID)); err != nil {
+		closeNeverLaunched()
+		return pending("the cleanup connection was not admitted: " + err.Error())
+	}
+	defer manager.sweepQuietly()
+	profile := snapshot.Profile
+	profile.Workspace = snapshot.NativeLocation
+	if profile.Workspace == "" {
+		profile.Workspace = manager.config.Workspace
+	}
+	if err := manager.store.MarkInspectionLaunching(ctx, attempt.ID); err != nil {
+		closeNeverLaunched()
+		return err
+	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	connection, launchErr := connector.ConnectDisposition(launchCtx, profile, link.StoreScope, snapshot.NativeLocation)
+	cancelLaunch()
+	if connection == nil {
+		if identity, ok := nativeprocess.FailedLaunchIdentity(launchErr); ok {
+			manager.finishInspection(ctx, attempt.ID, &identity, nil)
+		} else if nativeprocess.NeverStarted(launchErr) {
+			closeNeverLaunched()
+		} else {
+			manager.keepInspectionUnresolved(attempt.ID)
+		}
+		return pending(fmt.Sprintf("the cleanup connection could not start: %v", launchErr))
+	}
+	identity, captureErr := manager.processObserver.Capture(connection.ProcessID())
+	if captureErr != nil {
+		manager.keepInspectionUnresolved(attempt.ID)
+		return pending("the cleanup connection's process could not be captured")
+	}
+	closer := func() {
+		closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+		_ = connection.Close(closeCtx)
+		cancel()
+	}
+	defer manager.finishInspection(ctx, attempt.ID, &identity, closer)
+	return manager.disposeOver(ctx, control, link, connection)
+}
+
+// disposeOver performs the reserved effect once, then observes.
+func (manager *NativeManager) disposeOver(ctx context.Context, control store.BindingControl, link store.DispositionLink, connection DispositionConnection) error {
+	effect, err := manager.store.BeginAttempt(ctx, link.ResourceID, link.Action, "effect")
+	switch {
+	case errors.Is(err, store.ErrEffectReserved):
+		// An earlier effect is in flight or uncertain: observe only.
+	case err != nil:
+		return err
+	default:
+		callCtx, cancel := boundedContext(ctx, configurationStepTimeout)
+		effectErr := connection.Effect(callCtx, link.Action, link.Locator)
+		cancel()
+		evidence, _ := json.Marshal(map[string]any{"action": link.Action, "error": errorText(effectErr)})
+		switch {
+		case effectErr == nil:
+			_ = manager.store.FinishAttempt(ctx, effect.ID, "succeeded", false, evidence)
+		case errors.Is(effectErr, ErrDispositionNotPerformed):
+			_ = manager.store.FinishAttempt(ctx, effect.ID, "failed", false, evidence)
+			if err := manager.store.RecordDispositionNoEffect(ctx, control.ControlID, control.Revision, link.ResourceID, evidence); err != nil {
+				return err
+			}
+			return nil
+		default:
+			_ = manager.store.FinishAttempt(ctx, effect.ID, "uncertain", false, evidence)
+		}
+	}
+	observation, err := manager.store.BeginAttempt(ctx, link.ResourceID, link.Action, "observation")
+	if err != nil {
+		return err
+	}
+	callCtx, cancel := boundedContext(ctx, configurationStepTimeout)
+	proved, facts, observeErr := connection.Observe(callCtx, link.Action, link.Locator)
+	cancel()
+	if facts == nil {
+		facts = map[string]any{}
+	}
+	facts["action"], facts["store"], facts["locator"] = link.Action, link.StoreScope, link.Locator
+	if observeErr != nil {
+		facts["error"] = observeErr.Error()
+	}
+	evidence, _ := json.Marshal(facts)
+	if observeErr == nil && proved {
+		return manager.store.FinishAttempt(ctx, observation.ID, "succeeded", true, evidence)
+	}
+	_ = manager.store.FinishAttempt(ctx, observation.ID, "failed", false, evidence)
+	return pending("the conversation's " + link.Action + " is not proved yet")
+}
+
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

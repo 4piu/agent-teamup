@@ -423,6 +423,13 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	if err := manager.stopInspections(ctx, control, closed); err != nil {
 		return RemovalResult{}, err
 	}
+	// The conversation's archive or delete runs only now, over its own
+	// cleanup connection, after the worker's processes are proved stopped.
+	if known {
+		if err := manager.runDispositions(ctx, control, binding); err != nil {
+			return RemovalResult{}, err
+		}
+	}
 	// An operator removal hands the exact owner back only now, after the
 	// controller, its recorded process group and every creator are proved
 	// gone. A dismissal keeps the retired owner row as history.
@@ -433,20 +440,31 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	}
 	result := RemovalResult{ControllerProcess: "proved", Deletion: "not_requested",
 		Creators: RemovalCreators{State: "resolved", Count: len(attempts) + len(reservations)}}
-	var options struct {
-		DeleteNativeSession bool `json:"delete_native_session"`
-	}
-	if err := json.Unmarshal(control.Options, &options); err != nil {
+	requested, action, disposition, err := manager.store.ConversationDisposition(ctx, control.ControlID, control.Revision)
+	if err != nil {
 		return RemovalResult{}, err
 	}
-	if options.DeleteNativeSession {
-		// Owner decision: P3a cannot delete; the request ends final-partial.
-		result.Deletion = "unsupported"
+	conversation := "retained"
+	if requested != store.ConversationKeep {
+		// The disposition's outcome (provisional result JSON, B4 §2):
+		// performed only with the route's proof, otherwise named.
+		switch {
+		case disposition == "satisfied" && (action == store.ActionArchive || action == store.ActionDelete):
+			result.Deletion, conversation = "performed", map[string]string{store.ActionArchive: "archived", store.ActionDelete: "deleted"}[action]
+		case disposition == "not_performed":
+			result.Deletion, conversation = "not_performed", "not_performed"
+		case disposition == "unresolved_by_operator" && action != store.ActionRetain:
+			result.Deletion, conversation = "unresolved_by_operator", "unresolved_by_operator"
+		default:
+			// Refused (unsupported, unverified, scope or ownership unknown):
+			// the conversation is kept and the request ends partial.
+			result.Deletion = "unsupported"
+		}
 	}
 	switch {
 	case known && binding.NativeLocator != "":
 		namespace, locator := binding.SubjectNamespace, binding.NativeLocator
-		result.NativeSession = RemovalNativeSession{State: "retained", SubjectNamespace: &namespace, SubjectValue: &locator}
+		result.NativeSession = RemovalNativeSession{State: conversation, SubjectNamespace: &namespace, SubjectValue: &locator}
 	case len(closed) != 0:
 		result.NativeSession = RemovalNativeSession{State: "unknown"}
 	case !processCreated:

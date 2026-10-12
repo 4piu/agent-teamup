@@ -256,12 +256,16 @@ CREATE TABLE operation_reconciliations (
  CHECK((state = 'resolved') = (classification IS NOT NULL)));
 CREATE INDEX operation_reconciliations_due ON operation_reconciliations(next_attempt_at) WHERE state = 'pending';
 CREATE TABLE inspection_attempts (
- attempt_id TEXT PRIMARY KEY, command_id TEXT NOT NULL REFERENCES journals(command_id),
+ attempt_id TEXT PRIMARY KEY, command_id TEXT REFERENCES journals(command_id),
+ purpose TEXT NOT NULL DEFAULT 'observation' CHECK(purpose IN ('observation','disposition')),
+ control_id TEXT, control_revision INTEGER,
  binding_id TEXT, target_json TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('attempted','closed','unresolved')),
  launched INTEGER NOT NULL DEFAULT 0 CHECK(launched IN (0,1)),
  process_evidence TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT,
- started_at TEXT NOT NULL, ended_at TEXT);
+ started_at TEXT NOT NULL, ended_at TEXT,
+ CHECK((purpose = 'observation') = (command_id IS NOT NULL)),
+ CHECK((purpose = 'disposition') = (control_id IS NOT NULL)));
 CREATE TABLE operation_reports (
  report_key TEXT PRIMARY KEY,
  command_id TEXT NOT NULL,

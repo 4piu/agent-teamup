@@ -922,6 +922,9 @@ type profileSnapshot struct {
 	// (Codex: its CODEX_HOME). Reconciliation reads only that store; a
 	// snapshot without it cannot be reconciled.
 	NativeStore string `json:"native_store,omitempty"`
+	// NativeLocation is the OpenCode session's location directory at
+	// creation; a cleanup serve runs there (B4).
+	NativeLocation string `json:"native_location,omitempty"`
 }
 
 // encodeCodexProfileSnapshot records a binding's profile with the exact
@@ -936,6 +939,9 @@ func encodeCodexProfileSnapshot(profile config.Profile, account, nativeStore str
 		return nil, err
 	}
 	snapshot.NativeStore = nativeStore
+	if profile.Adapter == config.OpenCodeAdapterID {
+		snapshot.NativeLocation = profile.Workspace
+	}
 	return json.Marshal(snapshot)
 }
 

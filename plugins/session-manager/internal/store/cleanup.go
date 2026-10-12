@@ -359,6 +359,9 @@ func (s *Store) FinalizeObligation(ctx context.Context, controlID string, revisi
 		now, controlID, revision); err != nil {
 		return "", err
 	}
+	if err := reevaluateRevisionFencesTx(ctx, tx, controlID, revision); err != nil {
+		return "", err
+	}
 	return outcome, tx.Commit()
 }
 

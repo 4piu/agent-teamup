@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -446,9 +447,10 @@ func RequestedConversation(options json.RawMessage) string {
 	return ConversationKeep
 }
 
-// DispositionSupported reports whether a route has a native archive or
-// delete (B4 §4). Claude and Copilot are deferred by the owner.
-func DispositionSupported(adapterID, conversation string) bool {
+// DispositionCandidate reports whether a route has a candidate native
+// archive or delete (B4 §4). Claude and Copilot are deferred by the owner;
+// OpenCode has no archive API.
+func DispositionCandidate(adapterID, conversation string) bool {
 	switch adapterID {
 	case "codex-app-server":
 		return conversation == ConversationArchive || conversation == ConversationDelete
@@ -458,13 +460,35 @@ func DispositionSupported(adapterID, conversation string) bool {
 	return false
 }
 
+// SetDispositionSupport registers which candidate dispositions are verified
+// for production use. A candidate stays unsupported until an owner-approved
+// disposable probe verifies its proof on the pinned version; until then a
+// requested archive or delete keeps the conversation and is refused by name,
+// so no unprovable native effect is ever sent.
+func (s *Store) SetDispositionSupport(supported func(adapterID, conversation string) bool) {
+	s.workMu.Lock()
+	s.dispositionSupport = supported
+	s.workMu.Unlock()
+}
+
+func (s *Store) dispositionSupported(adapterID, conversation string) bool {
+	s.workMu.Lock()
+	supported := s.dispositionSupport
+	s.workMu.Unlock()
+	return supported != nil && DispositionCandidate(adapterID, conversation) && supported(adapterID, conversation)
+}
+
 // DispositionRefusal names why a requested archive or delete of a binding's
 // conversation is not performed, or returns "" when it can be.
-func DispositionRefusal(b Binding, conversation string) string {
+func (s *Store) DispositionRefusal(b Binding, conversation string) string {
+	return dispositionRefusal(b, conversation, s.dispositionSupported)
+}
+
+func dispositionRefusal(b Binding, conversation string, supported func(string, string) bool) string {
 	switch {
 	case conversation == ConversationKeep:
 		return ""
-	case !DispositionSupported(b.AdapterID, conversation):
+	case !supported(b.AdapterID, conversation):
 		if conversation == ConversationArchive {
 			return "native_archive_unsupported"
 		}
@@ -480,13 +504,13 @@ func DispositionRefusal(b Binding, conversation string) string {
 // linkConversationTx links a removal revision to its exact conversation:
 // retain for keep (or for a refused archive or delete, which keeps it), or
 // archive or delete with the ownership claim in the same transaction.
-func linkConversationTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, conversation string, expectedOwnership *int64, now string) error {
+func linkConversationTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, conversation string, expectedOwnership *int64, supported func(string, string) bool, now string) error {
 	scope := snapshotStore(b.ProfileSnapshot)
 	if scope == "" || b.NativeLocator == "" {
 		return nil // no exact conversation to link; the result names why
 	}
 	action := ActionRetain
-	if DispositionRefusal(b, conversation) == "" && conversation != ConversationKeep {
+	if dispositionRefusal(b, conversation, supported) == "" && conversation != ConversationKeep {
 		o, err := dispositionTargetTx(ctx, tx, b)
 		if errors.Is(err, ErrOwnershipNotRecorded) {
 			action = ActionRetain // refused by name at the result; kept
@@ -563,7 +587,7 @@ func (s *Store) AdmitDispositionUpgrade(ctx context.Context, controlID string, r
 	if err != nil {
 		return BindingControl{}, false, err
 	}
-	if refusal := DispositionRefusal(b, conversation); refusal != "" {
+	if refusal := s.DispositionRefusal(b, conversation); refusal != "" {
 		return BindingControl{}, false, fmt.Errorf("%w: %s", ErrPhase, refusal)
 	}
 	if _, err := dispositionTargetTx(ctx, tx, b); err != nil {
@@ -580,7 +604,7 @@ func (s *Store) AdmitDispositionUpgrade(ctx context.Context, controlID string, r
 		return BindingControl{}, false, err
 	}
 	expected := ownershipRevision
-	if err := linkConversationTx(ctx, tx, b, controlID, next, conversation, &expected, now); err != nil {
+	if err := linkConversationTx(ctx, tx, b, controlID, next, conversation, &expected, s.dispositionSupported, now); err != nil {
 		return BindingControl{}, false, err
 	}
 	control, _, err = bindingControlTx(ctx, tx, controlID)
@@ -592,4 +616,143 @@ func (s *Store) AdmitDispositionUpgrade(ctx context.Context, controlID string, r
 
 func upgradeRequest(conversation string, ownershipRevision int64) string {
 	return fmt.Sprintf("%s@%d", conversation, ownershipRevision)
+}
+
+// BeginCleanupConnection records a connection a disposition revision owns
+// (a separately launched app-server or serve on the captured store), before
+// any launch. It is admitted only while the revision is open and its
+// archive or delete link is pending, and it is linked to that revision as an
+// inspection creator, so the revision cannot finish cleaned while its
+// process is unsettled.
+func (s *Store) BeginCleanupConnection(ctx context.Context, controlID string, revision int64, bindingID string) (InspectionAttempt, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return InspectionAttempt{}, err
+	}
+	defer tx.Rollback()
+	if err := requireOpenRevisionTx(ctx, tx, controlID, revision); err != nil {
+		return InspectionAttempt{}, err
+	}
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session' AND l.required_action IN ('archive','delete') AND l.disposition='pending'`,
+		controlID, revision).Scan(&pending); err != nil {
+		return InspectionAttempt{}, err
+	}
+	if pending == 0 {
+		return InspectionAttempt{}, ErrPhase
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	attempt := InspectionAttempt{ID: cleanupID("ins_"), BindingID: bindingID, State: "attempted"}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO inspection_attempts(attempt_id,purpose,control_id,control_revision,binding_id,target_json,state,started_at)
+ VALUES(?,'disposition',?,?,?,'{}','attempted',?)`, attempt.ID, controlID, revision, nullableText(bindingID), now); err != nil {
+		return InspectionAttempt{}, err
+	}
+	resourceID, err := ensureResourceTx(ctx, tx, ResourceInspection, attempt.ID)
+	if err != nil {
+		return InspectionAttempt{}, err
+	}
+	if err := linkResourceTx(ctx, tx, controlID, revision, resourceID, ActionSettle); err != nil {
+		return InspectionAttempt{}, err
+	}
+	return attempt, tx.Commit()
+}
+
+// DispositionLink is one pending archive or delete link of a revision.
+type DispositionLink struct {
+	ResourceID, Action, AdapterID, StoreScope, Locator string
+	Effects, Observations                              int
+	LastEnded                                          time.Time
+}
+
+// PendingDispositions lists a revision's pending archive and delete links,
+// with how many effect and observation attempts each has had.
+func (s *Store) PendingDispositions(ctx context.Context, controlID string, revision int64) ([]DispositionLink, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT l.resource_id,l.required_action,r.identity,
+ (SELECT count(*) FROM cleanup_attempts a WHERE a.resource_id=l.resource_id AND a.action=l.required_action AND a.mode='effect'),
+ (SELECT count(*) FROM cleanup_attempts a WHERE a.resource_id=l.resource_id AND a.action=l.required_action AND a.mode='observation'),
+ COALESCE((SELECT MAX(COALESCE(a.ended_at,a.started_at)) FROM cleanup_attempts a WHERE a.resource_id=l.resource_id AND a.action=l.required_action),'')
+ FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session' AND l.required_action IN ('archive','delete') AND l.disposition='pending'`, controlID, revision)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var links []DispositionLink
+	for rows.Next() {
+		var link DispositionLink
+		var identity, ended string
+		if err := rows.Scan(&link.ResourceID, &link.Action, &identity, &link.Effects, &link.Observations, &ended); err != nil {
+			return nil, err
+		}
+		parts := strings.SplitN(identity, "|", 3)
+		if len(parts) != 3 {
+			return nil, errInvalidCleanup
+		}
+		link.AdapterID, link.StoreScope, link.Locator = parts[0], parts[1], parts[2]
+		if ended != "" {
+			if link.LastEnded, err = time.Parse(time.RFC3339Nano, ended); err != nil {
+				return nil, err
+			}
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
+}
+
+// ConversationDisposition reports what a removal revision requested for
+// its conversation and how its link stands: the action linked (retain,
+// archive or delete; empty when no exact conversation was linked) and that
+// link's disposition.
+func (s *Store) ConversationDisposition(ctx context.Context, controlID string, revision int64) (requested, action, disposition string, err error) {
+	var options, upgrade string
+	if err = s.db.QueryRowContext(ctx, `SELECT c.options_json,COALESCE(r.upgrade_request,'') FROM binding_controls c
+ JOIN obligation_results r ON r.control_id=c.control_id AND r.revision=? WHERE c.control_id=?`, revision, controlID).Scan(&options, &upgrade); err != nil {
+		return "", "", "", err
+	}
+	requested = RequestedConversation(json.RawMessage(options))
+	if upgrade != "" {
+		requested, _, _ = strings.Cut(upgrade, "@")
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT l.required_action,l.disposition FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session'`, controlID, revision).Scan(&action, &disposition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return requested, "", "", nil
+	}
+	return requested, action, disposition, err
+}
+
+// reevaluateRevisionFencesTx re-evaluates the adoptability of every native
+// conversation a finishing revision linked: a released conversation whose
+// fence was held only by this revision becomes adoptable. A D9 fence is
+// never cleared (reevaluateFenceTx refuses it).
+func reevaluateRevisionFencesTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT r.resource_id,r.identity FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND r.kind='native_session'`, controlID, revision)
+	if err != nil {
+		return err
+	}
+	type linked struct{ resource, identity string }
+	var resources []linked
+	for rows.Next() {
+		var item linked
+		if err := rows.Scan(&item.resource, &item.identity); err != nil {
+			rows.Close()
+			return err
+		}
+		resources = append(resources, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, item := range resources {
+		parts := strings.SplitN(item.identity, "|", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		if err := reevaluateFenceTx(ctx, tx, item.resource, parts[0], parts[1], parts[2]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

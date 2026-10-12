@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 const maximumOpenCodePluginBytes = 1 << 20
@@ -123,3 +124,50 @@ func openCodeModel(profile config.Profile) (*managedopencode.ModelRef, error) {
 }
 
 var _ OpenCodeRuntime = (*LocalOpenCodeRuntime)(nil)
+
+// ConnectDisposition launches a cleanup-owned OpenCode serve on the exact
+// captured data directory and location for a P3b B4 delete. Its --port 0
+// URL is routing only.
+func (runtime *LocalOpenCodeRuntime) ConnectDisposition(ctx context.Context, profile config.Profile, nativeStore, location string) (DispositionConnection, error) {
+	if !filepath.IsAbs(nativeStore) || filepath.Base(nativeStore) != "opencode" || !filepath.IsAbs(location) {
+		return nil, nativeprocess.WrapLaunchError(errors.New("an exact OpenCode data directory and location are required"), false, nativeprocess.Identity{})
+	}
+	prepared, err := runtime.Prepare(profile)
+	if err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	environment := append(append([]string(nil), runtime.environment...), "XDG_DATA_HOME="+filepath.Dir(nativeStore))
+	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
+		Executable: prepared.OpenCodeBinary, Directory: location, Environment: environment, CloseGrace: runtime.closeGrace,
+	})
+	if controller == nil {
+		return nil, err
+	}
+	return &openCodeDisposition{controller: controller}, err
+}
+
+type openCodeDisposition struct{ controller *managedopencode.Controller }
+
+func (connection *openCodeDisposition) Close(ctx context.Context) error {
+	return connection.controller.Close(ctx)
+}
+func (connection *openCodeDisposition) Done() <-chan struct{} { return connection.controller.Done() }
+func (connection *openCodeDisposition) ProcessID() int        { return connection.controller.ProcessID() }
+
+func (connection *openCodeDisposition) Effect(ctx context.Context, action, locator string) error {
+	if action != store.ActionDelete {
+		return errors.New("unsupported OpenCode disposition")
+	}
+	return connection.controller.DeleteSession(ctx, locator)
+}
+
+func (connection *openCodeDisposition) Observe(ctx context.Context, action, locator string) (bool, map[string]any, error) {
+	if action != store.ActionDelete {
+		return false, nil, errors.New("unsupported OpenCode disposition")
+	}
+	_, err := connection.controller.GetSession(ctx, locator)
+	if errors.Is(err, managedopencode.ErrSessionNotFound) {
+		return true, map[string]any{"source": "opencode session read", "not_found": true}, nil
+	}
+	return false, map[string]any{"source": "opencode session read", "readable": err == nil}, err
+}

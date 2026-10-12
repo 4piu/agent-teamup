@@ -44,8 +44,9 @@ type Store struct {
 	afterReceiptCommit func(string)
 	// workNotifier wakes the reconciler after new reconciliation work
 	// commits outside a command's terminal.
-	workMu       sync.Mutex
-	workNotifier func()
+	workMu             sync.Mutex
+	workNotifier       func()
+	dispositionSupport func(adapterID, conversation string) bool
 }
 
 // SetWorkNotifier registers the reconciler's wake for new due work.

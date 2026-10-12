@@ -120,7 +120,7 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		}
 		// The conversation's disposition is linked and, for archive or
 		// delete, claimed in this same transaction (B4).
-		if err := linkConversationTx(ctx, tx, b, controlID, 1, RequestedConversation(options), nil, now); err != nil {
+		if err := linkConversationTx(ctx, tx, b, controlID, 1, RequestedConversation(options), nil, s.dispositionSupported, now); err != nil {
 			return BindingControl{}, false, err
 		}
 	}
@@ -253,6 +253,10 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 		return BindingControl{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET state='final',pending_reason=NULL,updated_at=? WHERE control_id=?`, now, controlID); err != nil {
+		return BindingControl{}, err
+	}
+	// A conversation this revision alone still held becomes adoptable.
+	if err := reevaluateRevisionFencesTx(ctx, tx, controlID, control.Revision); err != nil {
 		return BindingControl{}, err
 	}
 	control, _, err = bindingControlTx(ctx, tx, controlID)
