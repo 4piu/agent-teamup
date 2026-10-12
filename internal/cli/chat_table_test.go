@@ -119,6 +119,25 @@ func TestTableEscapesControlsAndAlignsUnicodeWithoutTruncation(t *testing.T) {
 	}
 }
 
+func TestTableLimitPercentagesUseAtMostOneDecimal(t *testing.T) {
+	for _, test := range []struct {
+		used any
+		want string
+	}{
+		{float64(13.333333333333334), "13.3%"},
+		{json.Number("13.333333333333334"), "13.3%"},
+		{float64(0), "0%"}, {json.Number("100"), "100%"},
+		{float64(99.96), "100%"}, {float64(0.1), "0.1%"},
+	} {
+		item := map[string]any{"kind": "weekly", "used_percent": test.used}
+		runtime := map[string]any{"limits": []any{item}}
+		_, _, got, _ := runtimeCells(runtime, time.Now())
+		if got != "weekly "+test.want || item["used_percent"] != test.used {
+			t.Errorf("percent %v rendered as %q or changed canonical value", test.used, got)
+		}
+	}
+}
+
 func TestEmptyTablesAndJSONUnchanged(t *testing.T) {
 	for _, command := range []string{"members", "channels"} {
 		var out bytes.Buffer

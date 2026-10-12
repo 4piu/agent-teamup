@@ -166,7 +166,11 @@ func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits
 				identity, _ := json.Marshal([]any{item["bucket_id"], item["slot"]})
 				label += " " + string(identity)
 			}
-			text := label + " " + tableCell(item["used_percent"]) + "%"
+			percent := tableCell(item["used_percent"])
+			if used, ok := runtimeValue(item["used_percent"]); ok {
+				percent = strings.TrimSuffix(strconv.FormatFloat(used, 'f', 1, 64), ".0")
+			}
+			text := label + " " + percent + "%"
 			if at, ok := tableTime(item["resets_at"]); ok {
 				if at.After(now) {
 					text += " resets " + relativeTime(at, now)
