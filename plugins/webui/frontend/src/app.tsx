@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
+import {MessageRow} from "./message-row";
 import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, runtimeTitle} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
@@ -162,11 +163,11 @@ export function App({controller}: AppProps) {
           }}>Retry exact request in original channel</button>}
         </div>)}
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
-      {instruction && <section className="instruction" aria-labelledby="instruction-heading">
-        <div><p className="eyebrow">Pinned channel instruction</p><h2 id="instruction-heading">Current instruction</h2></div>
+      {instruction && <details className="instruction">
+        <summary><span className="eyebrow">Pinned channel instruction</span><span className="instruction-summary">{instruction.text}</span></summary>
         <p>{instruction.text}</p>
         <small>Updated {formatTime(instruction.updated_at)} by {instruction.author_member_id ? memberName(memberByID, instruction.author_member_id) : instruction.author_role}</small>
-      </section>}
+      </details>}
       </div>
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
@@ -181,23 +182,22 @@ export function App({controller}: AppProps) {
         </button>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
-          : <ol className="message-list">{room.messages.map((message) => <li key={message.id} data-message-id={message.id}>
-              <article className="message-card" aria-label={`Message from ${memberName(memberByID, message.sender_member_id)}`}>
-                <header>
-                  <strong>{memberName(memberByID, message.sender_member_id)}</strong>
-                  <span className={`priority priority-${message.priority}`}>{message.priority}</span>
-                  <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
-                </header>
-                {message.reply_to_message_id && <p className="reply">Reply to {message.reply_to_message_id}</p>}
-                <p className="message-content">{message.content.text}</p>
-                <footer>To {message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ") || "no recipients"}</footer>
-                <div className="message-actions">
-                  <button type="button" disabled={composeLocked} onClick={() => prepareReply(message, false)}>Reply</button>
-                  <button type="button" disabled={composeLocked} onClick={() => prepareReply(message, true)}>Reply all</button>
-                </div>
-                <ReadReceipts message={message} memberByID={memberByID} />
-              </article>
-            </li>)}</ol>}
+          : <ol className="message-list">{room.messages.map((message, index) => {
+              const previous = room.messages[index - 1];
+              const day = dayLabel(message.created_at);
+              const newDay = !previous || dayLabel(previous.created_at) !== day;
+              const continued = !newDay && previous?.sender_member_id === message.sender_member_id &&
+                Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60_000;
+              return <li key={message.id} data-message-id={message.id}>
+                {newDay && <h3 className="day-separator">{day}</h3>}
+                <MessageRow message={message} senderName={memberName(memberByID, message.sender_member_id)}
+                  recipientsLabel={`To ${message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ") || "no recipients"}`}
+                  continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
+                  replyLabel={message.reply_to_message_id ? `Reply to ${message.reply_to_message_id}` : undefined}
+                  receipts={<ReadReceipts message={message} memberByID={memberByID} />}
+                  composeLocked={composeLocked} onReply={prepareReply} />
+              </li>;
+            })}</ol>}
       </section>
       {scroll.unseen > 0 && <button type="button" className="new-messages" onClick={scroll.jumpToLatest}>
         {scroll.unseen} new {scroll.unseen === 1 ? "message" : "messages"} ↓</button>}
@@ -205,10 +205,11 @@ export function App({controller}: AppProps) {
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
       {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}>
-        <div className="composer-heading"><h2 id="composer-heading">Compose in # {selected.name}</h2>
+        <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
           {replyTo && <button type="button" disabled={composeLocked} onClick={() => setReplyTo(undefined)}>Cancel reply</button>}
         </div>
         {replyTo && <p className="reply">Replying to {replyTo}</p>}
+        <div className="composer-meta">
         <fieldset disabled={composeLocked}><legend>Recipients</legend><div className="recipient-grid">
           {activeRecipientMembers.map((member) => <label key={member.id}>
             <input type="checkbox" checked={recipients.includes(member.id)} onChange={(event) => { markDraft(); setRecipients(event.target.checked
@@ -217,6 +218,11 @@ export function App({controller}: AppProps) {
             <span>{member.display_name} <small>({member.kind})</small></span>
           </label>)}
         </div></fieldset>
+        <label className="priority-field">Priority<select disabled={composeLocked} value={priority} onChange={(event) => { markDraft(); setPriority(event.target.value as MessageCreateRequest["priority"]); }}>
+          <option value="normal">Normal</option><option value="priority">Priority</option>
+        </select></label>
+        </div>
+        {priority === "priority" && <p className="hint">Priority requests steering first where supported; it may queue and does not guarantee cancellation.</p>}
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => setRecipients((current) => current.filter((id) => id !== memberID))} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
@@ -224,15 +230,19 @@ export function App({controller}: AppProps) {
           <p>Recipients: {recipients.map((id) => memberName(memberByID, id)).join(", ") || "none selected"}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        <label>Priority<select disabled={composeLocked} value={priority} onChange={(event) => { markDraft(); setPriority(event.target.value as MessageCreateRequest["priority"]); }}>
-          <option value="normal">Normal</option><option value="priority">Priority</option>
-        </select></label>
-        <p>Priority requests steering first where supported; it may queue and does not guarantee cancellation.</p>
-        {recipients.length > 0 && <ul aria-label="Recipient conditions">{recipients.map((id) => {
+        {recipients.length > 0 && <ul className="recipient-conditions" aria-label="Recipient conditions">{recipients.map((id) => {
           const member = liveByMember.get(id) ?? memberByID.get(id);
           return member ? <li key={id}>{member.display_name}: {memberCondition(member)}</li> : null;
         })}</ul>}
-        <label>Plain-text message<textarea id="composer-text" ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }} required maxLength={65536} /></label>
+        <label>Plain-text message<textarea id="composer-text" ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }}
+          onKeyDown={(event) => {
+            // Enter adds a line; Ctrl/Cmd+Enter sends, but never while an IME is composing (plan D2).
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (canSubmit) event.currentTarget.form?.requestSubmit();
+            }
+          }}
+          aria-describedby="composer-keys" required maxLength={65536} /></label>
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {room.submission && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
@@ -240,7 +250,8 @@ export function App({controller}: AppProps) {
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
-        <button className="send-button" type="submit" disabled={!canSubmit}>Send message</button>
+        <div className="composer-actions"><p id="composer-keys" className="hint">Enter adds a line · Ctrl+Enter (⌘+Enter) sends</p>
+          <button className="send-button" type="submit" disabled={!canSubmit}>Send message</button></div>
       </form>}
     </main>
 
@@ -402,6 +413,14 @@ function activityLabel(activity: MemberActivity): string {
   return `${activity.historical ? "Last seen " : ""}${humanize(activity.status)}`;
 }
 function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
+function shortTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(date);
+}
+function dayLabel(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? "Unknown day" : new Intl.DateTimeFormat(undefined, {dateStyle: "full"}).format(date);
+}
 function formatTime(value?: string): string {
   if (!value) return "unknown time";
   const date = new Date(value);

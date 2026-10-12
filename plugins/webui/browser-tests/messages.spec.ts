@@ -1,0 +1,122 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// Phase 2 of the Web UI polish plan: compact message rows, formatting,
+// folding, the per-message actions disclosure and composer keys.
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
+}
+const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("a long message is folded visually, keeps its full text, and expands in place", async ({page}) => {
+  await loadDemo(page);
+  const message = row(page, "msg_055");
+  await message.evaluate((element) => element.scrollIntoView({block: "start"}));
+  const body = message.locator(".message-content");
+  const toggle = message.getByRole("button", {name: "Show more"});
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAttribute("aria-controls", (await body.getAttribute("id"))!);
+  // The folded body is clamped but its whole text is still in the document.
+  const folded = (await body.boundingBox())!.height;
+  expect(await body.evaluate((element) => element.textContent)).toContain("Please reply with ACCEPT or CHANGES.");
+  // Bring the toggle into view first, as a reader does; expanding must then
+  // leave what is above it (the message's header) where it was.
+  await toggle.scrollIntoViewIfNeeded();
+  const headerTop = (await message.locator("header").boundingBox())!.y;
+  await toggle.click();
+  const expanded = message.getByRole("button", {name: "Show less"});
+  await expect(expanded).toHaveAttribute("aria-expanded", "true");
+  expect((await body.boundingBox())!.height).toBeGreaterThan(folded * 1.5);
+  expect(Math.abs((await message.locator("header").boundingBox())!.y - headerTop)).toBeLessThan(2);
+  await expanded.click();
+  await expect(message.getByRole("button", {name: "Show more"})).toBeVisible();
+});
+
+test("markdown is rendered for markdown messages", async ({page}) => {
+  await loadDemo(page);
+  const message = row(page, "msg_055");
+  await expect(message.locator(".markdown strong").first()).toHaveText("Plan r2 ready for review.");
+  await expect(message.locator(".markdown li code").first()).toHaveText("code_1()");
+  await expect(message.locator(".markdown pre code")).toContainText("func example() error {");
+});
+
+test("message actions sit behind one disclosure and Copy message copies the full text", async ({page, context}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "clipboard permission is granted on the desktop project");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await loadDemo(page);
+  const message = row(page, "msg_055");
+  await message.evaluate((element) => element.scrollIntoView({block: "start"}));
+  await expect(message.getByRole("button", {name: "Reply", exact: true})).toBeHidden();
+  const toggle = message.getByRole("button", {name: "Message actions"});
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
+  await message.getByRole("button", {name: "Copy message"}).click();
+  await expect(message.getByRole("status")).toHaveText("Message copied.");
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.endsWith("Please reply with ACCEPT or CHANGES.")).toBe(true);
+  await message.getByRole("button", {name: "Reply", exact: true}).click();
+  await expect(page.locator("#composer-text")).toBeFocused();
+});
+
+test("the message list costs one keyboard stop per message plus fold toggles", async ({page}) => {
+  await loadDemo(page);
+  const counts = await page.locator("#message-scroller").evaluate((scroller) => {
+    const focusable = [...scroller.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]")]
+      .filter((element) => !element.closest("[hidden]") && !(element as HTMLButtonElement).disabled && element.tabIndex >= 0);
+    return {focusable: focusable.length, messages: scroller.querySelectorAll("li[data-message-id]").length,
+      folds: scroller.querySelectorAll(".fold-toggle").length, loadOlder: scroller.querySelectorAll(".load-older").length};
+  });
+  expect(counts.focusable).toBeLessThanOrEqual(counts.messages + counts.folds + counts.loadOlder);
+});
+
+test("only priority messages carry a priority badge", async ({page}) => {
+  await loadDemo(page);
+  await expect(row(page, "msg_068").getByText("Priority", {exact: true})).toBeVisible();
+  await expect(page.locator("#message-scroller").getByText("Normal", {exact: true})).toHaveCount(0);
+});
+
+test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, request}) => {
+  await loadDemo(page);
+  await page.getByRole("checkbox", {name: /Codex 01a0b89d/}).check();
+  const text = page.locator("#composer-text");
+  await text.fill("Line one");
+  await text.press("Enter");
+  await text.pressSequentially("Line two");
+  await expect(text).toHaveValue("Line one\nLine two");
+  await text.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ctrlKey: true, isComposing: true, bubbles: true})));
+  await page.waitForTimeout(200);
+  expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
+  await text.press("Control+Enter");
+  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Line one\nLine two");
+});
+
+test("on touch screens the actions button is always visible", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "touch project only");
+  await loadDemo(page);
+  const toggle = row(page, "msg_079").getByRole("button", {name: "Message actions"});
+  expect(await toggle.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`expanded messages and open actions have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    const message = row(page, "msg_055");
+    await message.evaluate((element) => element.scrollIntoView({block: "start"}));
+    await message.getByRole("button", {name: "Show more"}).click();
+    await message.getByRole("button", {name: "Message actions"}).click();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

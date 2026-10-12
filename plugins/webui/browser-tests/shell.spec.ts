@@ -8,7 +8,7 @@ const mock = "http://127.0.0.1:4179";
 async function loadDemo(page: Page) {
   await page.goto("./#test-secret");
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  await expect(page.locator("#message-scroller li").first()).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 
 const scroller = (page: Page) => page.locator("#message-scroller");
@@ -58,7 +58,7 @@ test("a resize keeps a reader at the latest message there", async ({page}) => {
 test("a resize keeps a scrolled-up reader on the same message", async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await loadDemo(page);
-  const anchor = page.locator("#message-scroller li").nth(20);
+  const anchor = page.locator("#message-scroller li[data-message-id]").nth(20);
   await anchor.evaluate((element) => element.scrollIntoView({block: "start"}));
   await scroller(page).dispatchEvent("scroll");
   const id = await anchor.getAttribute("data-message-id");
@@ -88,19 +88,21 @@ test("a reconnect that brings new history is not announced as a live arrival", a
 test("the conversation opens at the latest message", async ({page}) => {
   await loadDemo(page);
   await expect.poll(() => atBottom(page)).toBe(true);
-  await expect(page.locator("#message-scroller li").last()).toBeInViewport();
+  await expect(page.locator("#message-scroller li[data-message-id]").last()).toBeInViewport();
 });
 
 test("loading older messages keeps the reader's place", async ({page}) => {
   await loadDemo(page);
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
   await scroller(page).dispatchEvent("scroll");
-  const firstBefore = page.locator("#message-scroller li").first();
+  const firstBefore = page.locator("#message-scroller li[data-message-id]").first();
   const id = await firstBefore.getAttribute("data-message-id");
-  const topBefore = (await firstBefore.boundingBox())!.y;
+  // The message itself (not its row, whose day heading may move to an
+  // earlier message once older history is loaded) stays where it was.
+  const topBefore = (await firstBefore.locator("article").boundingBox())!.y;
   await page.getByRole("button", {name: "Load older messages"}).click();
   await expect(page.getByText("80 loaded")).toBeVisible();
-  const same = page.locator(`#message-scroller li[data-message-id="${id}"]`);
+  const same = page.locator(`#message-scroller li[data-message-id="${id}"] article`);
   await expect.poll(async () => Math.abs((await same.boundingBox())!.y - topBefore)).toBeLessThan(8);
 });
 
@@ -109,7 +111,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await scroller(page).evaluate((element) => { element.scrollTop = element.scrollHeight / 3; });
   await scroller(page).dispatchEvent("scroll");
   // The reader's place is a visible message staying where it was on screen.
-  const anchor = page.locator("#message-scroller li").filter({has: page.locator(":scope")}).nth(25);
+  const anchor = page.locator("#message-scroller li[data-message-id]").filter({has: page.locator(":scope")}).nth(25);
   await anchor.scrollIntoViewIfNeeded();
   await scroller(page).dispatchEvent("scroll");
   const anchorID = await anchor.getAttribute("data-message-id");
@@ -175,6 +177,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
   const row = page.locator('#message-scroller li[data-message-id="msg_010"]');
   await row.evaluate((element) => element.scrollIntoView({block: "center"}));
   await scroller(page).dispatchEvent("scroll");
+  await row.getByRole("button", {name: "Message actions"}).click();
   const reply = row.getByRole("button", {name: "Reply", exact: true});
   await reply.focus();
   const offset = async () => (await row.boundingBox())!.y - (await scroller(page).boundingBox())!.y;
