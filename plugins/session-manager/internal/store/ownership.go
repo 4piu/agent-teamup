@@ -259,7 +259,19 @@ func releaseKeptTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string,
 	if err != nil {
 		return err
 	}
-	evidence, _ := json.Marshal(map[string]string{"retained_by": "exact handback", "binding_id": b.ID})
+	// The evidence says what actually happened: an exact handback only when
+	// the old worker is proved stopped; otherwise kept, fenced, and why.
+	proved := true
+	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); errors.Is(err, ErrWorkerNotProvedStopped) {
+		proved = false
+	} else if err != nil {
+		return err
+	}
+	facts := map[string]string{"retained_by": "exact handback", "binding_id": b.ID}
+	if !proved {
+		facts = map[string]string{"retained_by": "kept, fenced", "reason": "old worker not proved stopped", "binding_id": b.ID}
+	}
+	evidence, _ := json.Marshal(facts)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO resource_proofs(proof_id,resource_id,action,observed_seq,evidence_json,observed_at) VALUES(?,?,'retain',?,?,?)`,
 		cleanupID("prf_"), resourceID, seq, string(evidence), now); err != nil {
 		return err
@@ -270,10 +282,8 @@ func releaseKeptTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string,
 	// An unproved old worker (a D9-closed controller, process or creator)
 	// means the handback is not safe: the conversation stays kept but owned
 	// by the removed binding and fenced, so no successor can adopt it.
-	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); errors.Is(err, ErrWorkerNotProvedStopped) {
+	if !proved {
 		return nil
-	} else if err != nil {
-		return err
 	}
 	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, b.NativeLocator)
 	if err != nil {
