@@ -1,34 +1,94 @@
-import {useEffect, useId, useRef, useState} from "react";
+import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 
-export function RoomAdministration({room, controller}: {room: RoomView; controller: RoomController}) {
-  const snapshot = room.snapshot;
+type Perform = (action: () => Promise<void>) => Promise<boolean>;
+
+/** One administration surface's busy flag, last error, and action runner. */
+function useAdministration(): {busy: boolean; error?: string; perform: Perform} {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  if (!snapshot || !roomPermissions(snapshot).roomAdministration) return null;
-  const permissions = roomPermissions(snapshot);
   const perform = async (action: () => Promise<void>): Promise<boolean> => {
     setBusy(true); setError(undefined);
     try { await action(); return true; } catch (cause) { setError(cause instanceof Error ? cause.message : "Room administration failed."); return false; }
     finally { setBusy(false); }
   };
+  return {busy, error, perform};
+}
+
+export function RoomAdministration({room, controller}: {room: RoomView; controller: RoomController}) {
+  const snapshot = room.snapshot;
+  const {busy, error, perform} = useAdministration();
+  if (!snapshot || !roomPermissions(snapshot).roomAdministration) return null;
+  const permissions = roomPermissions(snapshot);
   return <section className="admin-section" aria-labelledby="room-admin-heading">
     <p className="eyebrow">Room administration</p><h2 id="room-admin-heading">Channels and members</h2>
     <p>These actions change Teamup room organization and access only. They never create, acquire, release, or stop a provider-native worker.</p>
     {error && <p className="validation-error" role="alert">{error}</p>}
+    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
+    <h3>Channels</h3>
+    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
+    <h3>Members</h3>
+    {snapshot.members.map((member) => <MemberAdministration key={member.id} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
+  </section>;
+}
+
+function ChannelCreation({room, controller, busy, perform}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform}) {
+  return <>
     {room.channelCreation && <div className="notice warning" role="status">
       <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
       {room.channelCreation.state === "uncertain" && <button disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</button>}
     </div>}
     <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
-    <h3>Channels</h3>
-    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
-    <h3>Members</h3>
-    {snapshot.members.map((member) => <MemberAdministration key={member.id} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
-  </section>;
+  </>;
+}
+
+/** "New channel" from the channel list: the room-administration create form in its own dialog. */
+export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
+  const {busy, error, perform} = useAdministration();
+  return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="new-channel-heading">
+    <div className="region-heading"><div><p className="eyebrow">Room administration</p><h2 id="new-channel-heading">New channel</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
+  </aside>;
+}
+
+/**
+ * "Channel details" from the conversation header: what the channel is, who
+ * is in its cohort and its full pinned instruction for everyone; for a room
+ * administrator, the same settings as Room admin (metadata, instruction,
+ * cohort, archive, delete).
+ */
+export function ChannelPanel({room, controller, channelID, close, panelRef}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
+  const {busy, error, perform} = useAdministration();
+  const snapshot = room.snapshot;
+  const channel = snapshot?.channels.find((value) => value.id === channelID);
+  const permissions = snapshot ? roomPermissions(snapshot) : undefined;
+  const name = (id: string) => snapshot?.members.find((member) => member.id === id)?.display_name ?? id;
+  const instruction = snapshot?.instructions.find((value) => value.channel_id === channelID);
+  const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
+  const archived = channel && (channel.status === "archived" || Boolean(channel.archived_at));
+  return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="channel-panel-heading">
+    <div className="region-heading"><div><p className="eyebrow">Channel details</p><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
+    {!channel ? <p role="status">This channel no longer exists.</p> : <>
+      <section aria-labelledby="channel-about-heading"><h3 id="channel-about-heading">About</h3>
+        <dl className="detail-grid">
+          <dt>Description</dt><dd>{channel.description || "none"}</dd>
+          <dt>Status</dt><dd>{archived ? "archived (read-only)" : channel.global ? "active · global" : "active"}</dd>
+          <dt>Agent cohort</dt><dd>{channel.global ? "The global channel has no cohort." : cohort.map(name).join(", ") || "none"}</dd>
+          <dt>Pinned instruction</dt><dd className="instruction-text">{instruction?.text || "none"}</dd>
+          {instruction && <><dt>Instruction updated</dt><dd>{new Date(instruction.updated_at).toLocaleString()} by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}</dd></>}
+        </dl>
+      </section>
+      {permissions?.roomAdministration && <section aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">Settings</h3>
+        <p>These actions change Teamup room organization and access only.</p>
+        {error && <p className="validation-error" role="alert">{error}</p>}
+        <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />
+      </section>}
+    </>}
+  </aside>;
 }
 
 function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string) => Promise<boolean>}) {
@@ -40,7 +100,18 @@ function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending:
   </form>;
 }
 
-function ChannelAdministration({channel, room, owner, disabled, perform, controller}: {channel: Channel; room: RoomView; owner: boolean; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
+function ChannelAdministration(props: ChannelSettingsProps) {
+  const {channel} = props;
+  const archived = channel.status === "archived" || Boolean(channel.archived_at);
+  return <details className="admin-card"><summary># {channel.name}{channel.global ? " · global" : ""}{archived ? " · archived" : ""}</summary>
+    <ChannelSettings {...props} />
+  </details>;
+}
+
+interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; disabled: boolean; perform: Perform; controller: RoomController}
+
+/** A channel's administration controls, shown in Room admin and in Channel details. */
+function ChannelSettings({channel, room, owner, disabled, perform, controller}: ChannelSettingsProps) {
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
@@ -75,7 +146,7 @@ function ChannelAdministration({channel, room, owner, disabled, perform, control
   const instructionStale = (instruction?.revision ?? 0) !== instructionBase.current.revision;
   const cohortStale = channel.revision !== cohortBase.current.revision;
   const archived = channel.status === "archived" || Boolean(channel.archived_at);
-  return <details className="admin-card"><summary># {channel.name}{channel.global ? " · global" : ""}{archived ? " · archived" : ""}</summary>
+  return <div className="channel-settings">
     {archived ? <p>This channel is read-only. Channel restoration is not in the v1 public API; history remains available.</p> : <>
       <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: metadataBase.current.revision}, channel.global ? channel.name : name, description))); }}>
         <label>Name<input disabled={disabled || channel.global} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
@@ -90,7 +161,7 @@ function ChannelAdministration({channel, room, owner, disabled, perform, control
       {channel.global ? <p>The global channel cannot be archived.</p> : <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Archive #${channel.name}? It becomes read-only and has no v1 restore action.`)) void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>Archive channel</button>}
     </>}
     {owner && !channel.global && <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Delete #${channel.name} and its Teamup-local messages, deliveries, instructions, and cohort? This cannot be undone. Messages already delivered outside Teamup cannot be recalled. If an external send is still running, deletion may report busy.`)) void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>Delete channel and local history</button>}
-  </details>;
+  </div>;
 }
 
 function MemberAdministration({member, owner, disabled, perform, controller}: {member: Member; owner: boolean; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {

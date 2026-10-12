@@ -1,0 +1,115 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// Phase 5 of the Web UI polish plan: channel details and settings from the
+// conversation header, and a new channel from the channel list.
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+}
+async function openChannel(page: Page, name: string) {
+  const phone = page.viewportSize()!.width < 600;
+  if (phone) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
+  await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
+}
+async function openDetails(page: Page) {
+  await page.getByRole("button", {name: "Channel details"}).click();
+  const dialog = page.getByRole("dialog", {name: /^# /});
+  await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+  return dialog;
+}
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("Channel details shows what the channel is and returns focus on Escape", async ({page}) => {
+  await loadDemo(page);
+  const dialog = await openDetails(page);
+  await expect(dialog.getByRole("heading", {name: "# global"})).toBeVisible();
+  const about = dialog.locator("section").filter({has: page.getByRole("heading", {name: "About"})});
+  await expect(about).toContainText("Room-wide coordination");
+  await expect(about).toContainText("Coordinate clearly. Reply with reply_to.");
+  await expect(about).toContainText("The global channel has no cohort.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Channel details"})).toBeFocused();
+});
+
+test("an administrator edits the description and instruction from Channel details", async ({page}) => {
+  await loadDemo(page);
+  await openChannel(page, "webui");
+  const dialog = await openDetails(page);
+  const settings = dialog.locator("section").filter({has: page.getByRole("heading", {name: "Settings"})});
+  await settings.getByRole("textbox", {name: "Description"}).fill("Web UI polish, phases 1–6");
+  await settings.getByRole("button", {name: "Update channel metadata"}).click();
+  await expect(dialog.locator("dd").first()).toHaveText("Web UI polish, phases 1–6");
+  await settings.getByRole("textbox", {name: "Current pinned instruction"}).fill("Post screenshots with every UI change.");
+  await settings.getByRole("button", {name: "Replace current instruction"}).click();
+  await expect(dialog.locator(".instruction-text")).toHaveText("Post screenshots with every UI change.");
+  await dialog.getByRole("button", {name: "Close"}).click();
+  await expect(page.locator(".instruction-summary")).toHaveText("Post screenshots with every UI change.");
+});
+
+test("archiving keeps the dialog on the channel it was opened for", async ({page}) => {
+  await loadDemo(page);
+  await openChannel(page, "ops");
+  const dialog = await openDetails(page);
+  page.once("dialog", (confirm) => void confirm.accept());
+  await dialog.getByRole("button", {name: "Archive channel"}).click();
+  await expect(dialog.getByRole("heading", {name: "# ops"})).toBeVisible();
+  await expect(dialog).toContainText("archived (read-only)");
+  await expect(dialog).toContainText("This channel is read-only.");
+});
+
+test("New channel opens from the channel list and the channel appears there", async ({page}) => {
+  await loadDemo(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: "New channel"}).click();
+  const dialog = page.getByRole("dialog", {name: "New channel"});
+  await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+  await dialog.getByRole("textbox", {name: "Name"}).fill("design");
+  await dialog.getByRole("button", {name: "Create channel"}).click();
+  await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("");
+  await dialog.getByRole("button", {name: "Close"}).click();
+  // On a phone the list sat in the closed drawer, so focus returns to its button.
+  const opener = page.viewportSize()!.width < 600 ? page.getByRole("button", {name: "Channels", exact: true}) : page.getByRole("button", {name: "New channel"});
+  await expect(opener).toBeFocused();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await expect(page.locator(".channel-button").filter({hasText: "# design"})).toBeVisible();
+});
+
+for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
+  test(`the conversation header and Channel details fit at ${size.width}×${size.height}`, async ({page}) => {
+    await page.setViewportSize(size);
+    await loadDemo(page);
+    const button = page.getByRole("button", {name: "Channel details"});
+    await expect(button).toBeVisible();
+    const box = (await button.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    const dialog = await openDetails(page);
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`channel dialogs have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    await openChannel(page, "webui");
+    const details = await openDetails(page);
+    const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    await details.getByRole("button", {name: "Close"}).click();
+    if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+    await page.getByRole("button", {name: "New channel"}).click();
+    await expect(page.getByRole("dialog", {name: "New channel"})).toBeVisible();
+    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+  });
+}

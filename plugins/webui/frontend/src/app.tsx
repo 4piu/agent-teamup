@@ -6,7 +6,7 @@ import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
-import {RoomAdministration} from "./admin-ui";
+import {ChannelPanel, NewChannelPanel, RoomAdministration} from "./admin-ui";
 import {RuntimePanel} from "./runtime-ui";
 import "./styles.css";
 
@@ -18,6 +18,8 @@ export function App({controller}: AppProps) {
   const [rosterOpen, setRosterOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
+  // The channel dialogs: details of the open channel, or a new channel.
+  const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
   const [priority, setPriority] = useState<MessageCreateRequest["priority"]>("normal");
   const [content, setContent] = useState("");
@@ -32,6 +34,9 @@ export function App({controller}: AppProps) {
   const rosterCloseRef = useRef<HTMLButtonElement>(null);
   const adminButtonRef = useRef<HTMLButtonElement>(null);
   const runtimeButtonRef = useRef<HTMLButtonElement>(null);
+  const channelDetailsButtonRef = useRef<HTMLButtonElement>(null);
+  const newChannelButtonRef = useRef<HTMLButtonElement>(null);
+  const channelDialogRef = useRef<HTMLElement>(null);
 	const channelsPanelRef = useRef<HTMLElement>(null);
 	const rosterPanelRef = useRef<HTMLElement>(null);
 	const adminPanelRef = useRef<HTMLElement>(null);
@@ -40,6 +45,7 @@ export function App({controller}: AppProps) {
 	useFocusTrap(rosterOpen, rosterPanelRef);
 	useFocusTrap(adminOpen, adminPanelRef);
 	useFocusTrap(runtimeOpen, runtimePanelRef);
+	useFocusTrap(channelDialog !== null, channelDialogRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const visible = useDocumentVisible();
   // Acknowledge on presentation: what this view rendered while visible.
@@ -51,10 +57,11 @@ export function App({controller}: AppProps) {
 	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
 	  if (adminOpen) { setAdminOpen(false); restoreFocus(adminButtonRef); }
 	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
+	  if (channelDialog) closeChannelDialog();
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [adminOpen, channelsOpen, rosterOpen, runtimeOpen]);
+  }, [adminOpen, channelsOpen, rosterOpen, runtimeOpen, channelDialog]);
   useEffect(() => { if (channelsOpen) channelsCloseRef.current?.focus(); }, [channelsOpen]);
   useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);
 
@@ -72,6 +79,13 @@ export function App({controller}: AppProps) {
 	if (channelsOpen) restoreFocus(channelsButtonRef);
 	if (rosterOpen) restoreFocus(rosterButtonRef);
     setChannelsOpen(false); setRosterOpen(false);
+  };
+  // Focus returns to the control that opened the dialog, or, when that sat in
+  // the now-closed phone drawer, to the drawer's own button.
+  const closeChannelDialog = () => {
+    const opener = channelDialog?.kind === "details" ? channelDetailsButtonRef : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
+    setChannelDialog(null);
+    restoreFocus(opener);
   };
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
@@ -135,7 +149,9 @@ export function App({controller}: AppProps) {
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
 	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
-	  <div className="region-heading"><h2 id="channels-heading">Channels</h2><button ref={channelsCloseRef} className="drawer-close" type="button" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }}>Close</button></div>
+	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
+	    {permissions?.roomAdministration && <button ref={newChannelButtonRef} type="button" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }}>New channel</button>}
+	    <button ref={channelsCloseRef} className="drawer-close" type="button" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }}>Close</button></div>
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
@@ -172,6 +188,7 @@ export function App({controller}: AppProps) {
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
         <span>{room.messages.length} loaded</span>
+        {selected && <button ref={channelDetailsButtonRef} type="button" aria-haspopup="dialog" onClick={() => { setAdminOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }}>Channel details</button>}
       </div>
 
       <div className="message-pane">
@@ -288,6 +305,8 @@ export function App({controller}: AppProps) {
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
 	{adminOpen && <aside ref={adminPanelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-heading"><div className="region-heading"><h2 id="admin-panel-heading">Room administration</h2><button autoFocus type="button" onClick={() => { setAdminOpen(false); restoreFocus(adminButtonRef); }}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
+	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} />}
+	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }} />}
   </div>;
 }
@@ -321,6 +340,10 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		};
 		document.addEventListener("keydown", trap);
 		document.addEventListener("focusin", contain);
+		// A dialog opened as another closes (New channel from the phone drawer)
+		// had its autofocus pulled back by the closing trap; its first control
+		// takes focus once this trap is the only one.
+		if (!container.contains(document.activeElement)) (focusable()[0] ?? container).focus();
 		return () => {
 			document.removeEventListener("keydown", trap);
 			document.removeEventListener("focusin", contain);

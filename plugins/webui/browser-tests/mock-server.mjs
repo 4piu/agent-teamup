@@ -188,6 +188,25 @@ createServer(async (request, response) => {
         global: false, status: "active", revision: 1, created_at: now, updated_at: now}]});
     return json(response, {channel: snapshot.channels.at(-1), idempotency_replayed: false}, 201);
   }
+  // Channel administration: metadata, the pinned instruction and archiving
+  // apply at once and bump the revision.
+  const channelPath = path.match(/^\/api\/v1\/channels\/([^/:]+)(:archive|\/instructions)?$/);
+  if (channelPath && (request.method === "PATCH" || request.method === "PUT" || request.method === "POST")) {
+    const [, id, suffix] = channelPath;
+    const input = await body(request);
+    const channel = snapshot.channels.find((item) => item.id === id);
+    if (!channel) return json(response, {error: {code: "not_found"}}, 404);
+    const through_sequence = snapshot.through_sequence + 1;
+    if (suffix === "/instructions") {
+      const instruction = {channel_id: id, text: input.text, revision: input.expected_revision + 1, author_role: "operator", author_member_id: "human_self", updated_at: now};
+      publishSnapshot({...snapshot, through_sequence, instructions: [...snapshot.instructions.filter((item) => item.channel_id !== id), instruction]});
+      return json(response, {instruction});
+    }
+    const changed = suffix === ":archive" ? {...channel, status: "archived", archived_at: now, revision: channel.revision + 1}
+      : {...channel, name: input.name, description: input.description, revision: channel.revision + 1};
+    publishSnapshot({...snapshot, through_sequence, channels: snapshot.channels.map((item) => item.id === id ? changed : item)});
+    return json(response, {channel: changed});
+  }
   response.writeHead(404, securityHeaders); response.end();
 }).listen(4179, "127.0.0.1");
 
