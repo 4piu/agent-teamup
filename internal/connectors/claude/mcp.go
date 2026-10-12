@@ -132,6 +132,8 @@ type Connector struct {
 	// followStop ends the event-record follower; teardown closes it before
 	// waiting for watchWG.
 	followStop chan struct{}
+	// recordRoot is the project whose records the follower publishes.
+	recordRoot string
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
@@ -944,6 +946,7 @@ func (connector *Connector) readyBYOCPassive() (Room, error) {
 }
 
 func (connector *Connector) readyBYOCIntent(passive bool) (Room, error) {
+	fresh := !connector.hasRoom()
 	room, err := connector.bindIntent(passive)
 	if err != nil {
 		return nil, err
@@ -953,6 +956,9 @@ func (connector *Connector) readyBYOCIntent(passive bool) (Room, error) {
 	}
 	if err = connector.commitAttachment(room); err != nil {
 		return nil, err
+	}
+	if fresh {
+		connector.publishRecordsNow()
 	}
 	return room, nil
 }

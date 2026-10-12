@@ -157,6 +157,7 @@ func (connector *Connector) followEventRecord(projectRoot string) {
 	}
 	stop := make(chan struct{})
 	connector.followStop = stop
+	connector.recordRoot = projectRoot
 	connector.watchWG.Add(1)
 	connector.mu.Unlock()
 	go func() {
@@ -174,6 +175,18 @@ func (connector *Connector) followEventRecord(projectRoot string) {
 			}
 		}
 	}()
+}
+
+// publishRecordsNow publishes the session's records at once, after a room
+// call bound a new room: that call's own result and the room then show the
+// last known state instead of an unreported one until the next poll.
+func (connector *Connector) publishRecordsNow() {
+	connector.mu.Lock()
+	root := connector.recordRoot
+	connector.mu.Unlock()
+	if root != "" {
+		connector.publishEventRecord(root)
+	}
 }
 
 func (connector *Connector) publishEventRecord(projectRoot string) {
