@@ -388,6 +388,8 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	case known && binding.NativeLocator != "":
 		namespace, locator := binding.SubjectNamespace, binding.NativeLocator
 		result.NativeSession = RemovalNativeSession{State: "retained", SubjectNamespace: &namespace, SubjectValue: &locator}
+	case len(closed) != 0:
+		result.NativeSession = RemovalNativeSession{State: "unknown"}
 	case !processCreated:
 		// No creator ever started a process, so no native conversation can
 		// exist for this binding.
@@ -395,7 +397,22 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	default:
 		return RemovalResult{}, pending("a native process ran but no conversation identity was recorded")
 	}
+	markOperatorClosed(&result, closed)
 	return result, nil
+}
+
+// markOperatorClosed keeps a D9 close visible in the result: closing a wait
+// proves nothing, so a closed item leaves the controller process and the
+// creators unresolved (and, above, the conversation unknown unless its
+// identity is recorded), never proved, resolved or no_effect. A core that
+// cannot take these values refuses the report, which then stays pending
+// with its hold until the P3b result contract accepts them.
+func markOperatorClosed(result *RemovalResult, closed map[string]bool) {
+	if len(closed) == 0 {
+		return
+	}
+	result.ControllerProcess = "unresolved_by_operator"
+	result.Creators.State = "unresolved_by_operator"
 }
 
 // terminateRecorded stops a recorded owned process group with no controller

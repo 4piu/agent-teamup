@@ -212,6 +212,9 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 		if err != nil || !found {
 			return false, err
 		}
+		if manager.decisionOwed(control) {
+			return false, nil // the core has not acknowledged the cancel yet
+		}
 		return control.State == "reported" || control.State == "released", nil
 	case strings.HasPrefix(holdID, holdPrefixLate):
 		// A late stop's hold ends once its exact stop is proved.

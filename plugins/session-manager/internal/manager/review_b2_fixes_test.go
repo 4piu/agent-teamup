@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
@@ -178,11 +179,106 @@ func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
 		!strings.Contains(control.PendingReason, "recording the cancel decision") {
 		t.Fatalf("after a failed handshake: %+v holdOpen=%v", control, holds.isOpen(store.ControlHoldID(controlID)))
 	}
+	// The general sweep keeps the hold while the decision is unacknowledged.
+	if err := manager.sweepWorkHolds(ctx); err != nil || !holds.isOpen(store.ControlHoldID(controlID)) {
+		t.Fatalf("sweep before the handshake: %v holdOpen=%v", err, holds.isOpen(store.ControlHoldID(controlID)))
+	}
 	if err := manager.RunRemovalPass(ctx); err != nil {
 		t.Fatal(err)
 	}
 	control, _, _ = state.BindingControl(ctx, controlID)
 	if !control.DecisionReported || control.State != "released" || holds.isOpen(store.ControlHoldID(controlID)) || recorder.calls != 3 {
 		t.Fatalf("after the handshake: %+v calls=%d", control, recorder.calls)
+	}
+}
+
+// An abandon whose captured flight an operator closed (D9) reports the
+// closed facts as unresolved and the conversation as unknown, never as
+// resolved or no_effect.
+func TestAbandonClosedByOperatorReportsUnresolved(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, core := removalManager(t)
+	_, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_abandon_closed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Advance(ctx, j.CommandID, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.AdmitControl(ctx, store.ControlRequest{ControlID: "ctl_abandon_closed", Source: "abandon", TargetCommandID: j.CommandID,
+		OperationVersion: 1, Options: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	_ = manager.RunRemovalPass(ctx)
+	if control, _, _ := state.BindingControl(ctx, "ctl_abandon_closed"); control.State != "pending" {
+		t.Fatalf("an abandon with an unreturned flight = %+v", control)
+	}
+	links, err := state.ObligationLinks(ctx, "ctl_abandon_closed", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range links {
+		if link.Kind == store.ResourceCapturedCreator {
+			if err := state.CloseUnresolved(ctx, "ctl_abandon_closed", 1, link.ResourceID, store.CloseUnresolvedConfirmation); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, reported := core.result("ctl_abandon_closed")
+	if !reported || result.NativeSession.State != "unknown" || result.Creators.State != "unresolved_by_operator" || result.ControllerProcess != "unresolved_by_operator" {
+		t.Fatalf("closed abandon report = %+v %v", result, reported)
+	}
+	if control, _, _ := state.BindingControl(ctx, "ctl_abandon_closed"); control.Outcome != "partial" {
+		t.Fatalf("closed abandon outcome = %+v", control)
+	}
+}
+
+// A success committed before a cutoff keeps its result on replay, while a
+// live process it recorded is still handed to the coordinator (fenced).
+func TestPreCutoffSuccessReplayStillHandsOffItsProcess(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, _ := removalManager(t)
+	manager.processObserver = processObserverFixture(t)
+	const command = "cmd_success_with_process"
+	b, _, _, err := state.CreateSpawn(ctx, holdsSpawn(command))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Advance(ctx, command, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetNativeIdentity(ctx, command, "codex", "thread-"+command); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := manager.processObserver.Capture(301)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordNativeProcess(ctx, b.ID, command, identity); err != nil {
+		t.Fatal(err)
+	}
+	member := "member-" + command
+	if _, err := state.Complete(ctx, command, "succeeded", store.Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := state.AdmitRemoval(ctx, "ctl_after_success_process", b.ID, "operator", keepRemoval, nil); err != nil {
+		t.Fatal(err)
+	}
+	outcome := manager.runTracked(ctx, "cmd_success_with_process", func(ctx context.Context) service.Outcome {
+		j, _, _ := state.Journal(ctx, "cmd_success_with_process")
+		return service.Outcome{Terminal: j.Terminal, Result: j.Result}
+	})
+	if outcome.Terminal != "succeeded" {
+		t.Fatalf("replay = %+v", outcome)
+	}
+	key, err := processResourceKey(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fenced, err := state.ResourceFenced(ctx, store.ResourceProcess, key); err != nil || !fenced {
+		t.Fatalf("the recorded process was not handed off: %v %v", fenced, err)
 	}
 }

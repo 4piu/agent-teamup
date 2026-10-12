@@ -78,6 +78,9 @@ func (manager *NativeManager) runTracked(ctx context.Context, commandID string, 
 	}
 	journal, found, err := manager.store.Journal(ctx, commandID)
 	if err == nil && found && (journal.Terminal == "succeeded" || journal.Terminal == "failed") {
+		// The final result stays, but a final result never proves its
+		// process gone: a live recorded process is still handed off.
+		manager.stopLateProcess(ctx, journal)
 		return outcome
 	}
 	if err == nil && found && journal.Terminal == "" {

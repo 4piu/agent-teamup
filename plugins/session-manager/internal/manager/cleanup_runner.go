@@ -271,12 +271,26 @@ func (manager *NativeManager) proveAbandon(ctx context.Context, control store.Bi
 		// The conversation belongs to the binding, which an abandon keeps.
 		namespace, locator := binding.SubjectNamespace, binding.NativeLocator
 		result.NativeSession = RemovalNativeSession{State: "retained", SubjectNamespace: &namespace, SubjectValue: &locator}
+	case len(closed) != 0:
+		result.NativeSession = RemovalNativeSession{State: "unknown"}
 	case !processCreated:
 		result.NativeSession = RemovalNativeSession{State: "no_effect"}
 	default:
 		return RemovalResult{}, pending("the abandoned operation ran a native process but no conversation identity was recorded")
 	}
+	markOperatorClosed(&result, closed)
 	return result, nil
+}
+
+// decisionOwed reports a cancel whose decision the core has not yet
+// acknowledged while a record-cancel recorder is configured. Every hold
+// release path (the removal pass and the sweep) checks it.
+func (manager *NativeManager) decisionOwed(control store.BindingControl) bool {
+	if control.Source != "cancel" || control.DecisionReported {
+		return false
+	}
+	_, ok := manager.controlCore.(CancelRecorder)
+	return ok
 }
 
 // reportCancelDecision is the durable record-cancel handshake: until the
@@ -284,13 +298,10 @@ func (manager *NativeManager) proveAbandon(ctx context.Context, control store.Bi
 // cancel's hold is not released. Without a recorder the decision stays
 // local.
 func (manager *NativeManager) reportCancelDecision(ctx context.Context, control store.BindingControl) error {
-	if control.Source != "cancel" || control.DecisionReported {
+	if !manager.decisionOwed(control) {
 		return nil
 	}
-	recorder, ok := manager.controlCore.(CancelRecorder)
-	if !ok {
-		return nil
-	}
+	recorder := manager.controlCore.(CancelRecorder)
 	cancelCommandID := "cmd_" + strings.TrimPrefix(control.ControlID, "ctl_")
 	if err := recorder.RecordCancel(ctx, control.TargetCommandID, cancelCommandID, control.Decision, control.ControlID, control.Revision, control.HoldID); err != nil {
 		return pending("recording the cancel decision in the core: " + err.Error())
