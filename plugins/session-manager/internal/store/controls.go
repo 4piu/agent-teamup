@@ -70,7 +70,7 @@ func (s *Store) AdmitControl(ctx context.Context, request ControlRequest) (Bindi
 		bindingID = journal.BindingID
 	}
 	decision := "admitted"
-	if request.Source == "cancel" && journal.Terminal != "" {
+	if request.Source == "cancel" && (journal.Terminal == "succeeded" || journal.Terminal == "failed") {
 		// A spawn that already succeeded or definitely failed here keeps its
 		// result, even if its report is still pending.
 		decision = "not_applicable"
@@ -118,10 +118,17 @@ func controlDecisionTx(ctx context.Context, tx *sql.Tx, controlID string, revisi
 func cutOffAndCaptureTx(ctx context.Context, tx *sql.Tx, controlID, scope, bindingID, targetCommandID string, targetKnown bool, now string) error {
 	var commands []string
 	if scope == "binding" {
-		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET local_epoch=local_epoch+1,revision=revision+1,updated_at=? WHERE id=?`, now, bindingID); err != nil {
+		// The binding is fenced for good at admission: removing, no desired
+		// running, and tombstoned, so a new command can never capture the
+		// new epoch and act on it.
+		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET binding_state='removing',desired_running=0,desired_source_acquisition_id=NULL,
+ local_epoch=local_epoch+1,revision=revision+1,updated_at=? WHERE id=?`, now, bindingID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT command_id FROM journals WHERE binding_id=? AND terminal='' ORDER BY created_at,command_id`, bindingID)
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT command_id FROM journals WHERE binding_id=? AND terminal NOT IN ('succeeded','failed') ORDER BY created_at,command_id`, bindingID)
 		if err != nil {
 			return err
 		}
@@ -205,10 +212,14 @@ func (s *Store) CommandCutOff(ctx context.Context, commandID string) (bool, erro
 	return false, err
 }
 
-// requireUncutTx returns ErrCutOff when the command's authority was cut off.
-// A journal written before schema v14 captured no epoch and is cut off only
-// by its own operation epoch.
+// requireUncutTx returns ErrCutOff when the command's authority was cut off:
+// an abandon names it (even one admitted before its journal existed), its
+// operation epoch advanced, or its binding's epoch moved past the one it
+// captured (journals migrated from v13 captured the epoch at migration).
 func requireUncutTx(ctx context.Context, tx *sql.Tx, commandID string) error {
+	if err := requireNotAbandonedTx(ctx, tx, commandID); err != nil {
+		return err
+	}
 	var captured sql.NullInt64
 	var current sql.NullInt64
 	var operation int64
@@ -224,4 +235,18 @@ func requireUncutTx(ctx context.Context, tx *sql.Tx, commandID string) error {
 		return ErrCutOff
 	}
 	return nil
+}
+
+// requireNotAbandonedTx refuses any effect, including creating the journal or
+// reservation, of a command an abandon already names.
+func requireNotAbandonedTx(ctx context.Context, tx *sql.Tx, commandID string) error {
+	var found int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM binding_controls WHERE source='abandon' AND target_command_id=? LIMIT 1`, commandID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrCutOff
 }

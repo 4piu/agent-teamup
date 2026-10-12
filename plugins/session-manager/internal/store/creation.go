@@ -27,6 +27,9 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 		return Binding{}, Journal{}, false, err
 	}
 	defer tx.Rollback()
+	if err := requireNotAbandonedTx(ctx, tx, request.CommandID); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
 	if journal, found, err := getJournalTx(ctx, tx, request.CommandID); err != nil {
 		return Binding{}, Journal{}, false, err
 	} else if found {
@@ -90,6 +93,9 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 		return Binding{}, Journal{}, false, err
 	}
 	defer tx.Rollback()
+	if err := requireNotAbandonedTx(ctx, tx, request.CommandID); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
 	if journal, found, err := getJournalTx(ctx, tx, request.CommandID); err != nil {
 		return Binding{}, Journal{}, false, err
 	} else if found {

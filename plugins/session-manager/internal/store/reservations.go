@@ -73,6 +73,9 @@ func (s *Store) ReserveBinding(ctx context.Context, request BindingReservationRe
 		return BindingReservation{}, false, err
 	}
 	defer tx.Rollback()
+	if err := requireNotAbandonedTx(ctx, tx, request.CommandID); err != nil {
+		return BindingReservation{}, false, err
+	}
 	previous, found, err := reservationTx(ctx, tx, request.CommandID)
 	if err != nil {
 		return BindingReservation{}, false, err

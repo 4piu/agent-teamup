@@ -110,6 +110,10 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 			return BindingControl{}, false, err
 		}
 	}
+	// Binding scope fences for good at admission (P3b manager wire §4).
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
+		return BindingControl{}, false, err
+	}
 	control, _, err := bindingControlTx(ctx, tx, controlID)
 	if err != nil {
 		return BindingControl{}, false, err
@@ -162,6 +166,7 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	b, err := getBindingTx(ctx, tx, control.BindingID)
+	known := err == nil
 	switch {
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
@@ -180,6 +185,22 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 		if open != 0 {
 			return BindingControl{}, ErrReserved
 		}
+	}
+	// Every linked creator must be settled by its own record, never by the
+	// removal's say-so: a command whose flight ended, an attempt or
+	// reservation no longer open.
+	if err := settleRecordedCreatorsTx(ctx, tx, controlID, control.Revision); err != nil {
+		return BindingControl{}, err
+	}
+	var pendingLinks int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM obligation_links WHERE control_id=? AND revision=? AND disposition='pending'`,
+		controlID, control.Revision).Scan(&pendingLinks); err != nil {
+		return BindingControl{}, err
+	}
+	if pendingLinks != 0 {
+		return BindingControl{}, ErrCleanupPending
+	}
+	if known {
 		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET binding_state='removed',desired_running=0,desired_source_acquisition_id=NULL,revision=revision+1,updated_at=? WHERE id=?`, now, control.BindingID); err != nil {
 			return BindingControl{}, err
 		}
@@ -486,3 +507,53 @@ func (s *Store) BindingRemoval(ctx context.Context, bindingID string) (*RemovalV
 // ControlHoldID is the exact successor hold that covers a control's
 // cleanup: one hold per control.
 func ControlHoldID(controlID string) string { return "ctl:" + controlID }
+
+// settleRecordedCreatorsTx proves, from the store's own records, the pending
+// creator links of an obligation revision whose creator has ended: a captured
+// command whose journal is terminal and no longer active, a launch attempt no
+// longer in flight or unresolved, a reservation no longer open. A creator
+// still running stays pending.
+func settleRecordedCreatorsTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT r.resource_id,r.kind,r.identity FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND l.disposition='pending' AND l.required_action='settle'
+ AND ((r.kind='captured_creator' AND EXISTS (SELECT 1 FROM journals j WHERE j.command_id=r.identity AND j.terminal!=''
+       AND NOT EXISTS (SELECT 1 FROM bindings b WHERE b.active_command_id=j.command_id)))
+  OR (r.kind='launch_attempt' AND EXISTS (SELECT 1 FROM worker_launch_attempts a WHERE a.attempt_id=r.identity AND a.state NOT IN ('attempted','unresolved')))
+  OR (r.kind='reservation' AND EXISTS (SELECT 1 FROM binding_reservations v WHERE v.command_id=r.identity
+       AND v.state NOT IN ('reserved','registered','launch_attempted','launch_unresolved'))))`, controlID, revision)
+	if err != nil {
+		return err
+	}
+	type settled struct{ resource, kind, identity string }
+	var ended []settled
+	for rows.Next() {
+		var item settled
+		if err := rows.Scan(&item.resource, &item.kind, &item.identity); err != nil {
+			rows.Close()
+			return err
+		}
+		ended = append(ended, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, item := range ended {
+		seq, err := nextCleanupSeq(ctx, tx)
+		if err != nil {
+			return err
+		}
+		evidence, err := json.Marshal(map[string]string{"settled_by_record": item.kind, "identity": item.identity})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_proofs(proof_id,resource_id,action,observed_seq,evidence_json,observed_at) VALUES(?,?,'settle',?,?,?)`,
+			cleanupID("prf_"), item.resource, seq, string(evidence), now); err != nil {
+			return err
+		}
+		if err := satisfyLinksTx(ctx, tx, item.resource, ActionSettle); err != nil {
+			return err
+		}
+	}
+	return nil
+}

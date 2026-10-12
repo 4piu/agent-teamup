@@ -227,6 +227,21 @@ ALTER TABLE journals ADD COLUMN captured_local_epoch INTEGER;
 ALTER TABLE journals ADD COLUMN core_authority_epoch INTEGER;
 ALTER TABLE journals ADD COLUMN request_outcome TEXT
  CHECK(request_outcome IS NULL OR request_outcome IN ('succeeded','failed','cancelled','forced'));
+UPDATE journals SET captured_local_epoch=(SELECT local_epoch FROM bindings WHERE id=journals.binding_id);
+INSERT OR IGNORE INTO cleanup_resources(resource_id,kind,identity,updated_at)
+ SELECT 'res_'||lower(hex(randomblob(16))),'captured_creator',j.command_id,c.updated_at FROM binding_controls c
+ JOIN journals j ON j.binding_id=c.binding_id AND j.terminal NOT IN ('succeeded','failed') WHERE c.state='pending'
+ UNION ALL SELECT 'res_'||lower(hex(randomblob(16))),'launch_attempt',a.attempt_id,c.updated_at FROM binding_controls c
+ JOIN worker_launch_attempts a ON a.binding_id=c.binding_id AND a.state IN ('attempted','unresolved') WHERE c.state='pending'
+ UNION ALL SELECT 'res_'||lower(hex(randomblob(16))),'reservation',r.command_id,c.updated_at FROM binding_controls c
+ JOIN binding_reservations r ON r.binding_id=c.binding_id AND r.state IN ('reserved','registered','launch_attempted','launch_unresolved') WHERE c.state='pending';
+INSERT INTO obligation_links(control_id,revision,resource_id,required_action,created_seq,updated_at)
+ SELECT c.control_id,1,x.resource_id,'settle',0,c.updated_at FROM binding_controls c JOIN cleanup_resources x ON
+ (x.kind='captured_creator' AND x.identity IN (SELECT command_id FROM journals WHERE binding_id=c.binding_id AND terminal NOT IN ('succeeded','failed')))
+ OR (x.kind='launch_attempt' AND x.identity IN (SELECT attempt_id FROM worker_launch_attempts WHERE binding_id=c.binding_id AND state IN ('attempted','unresolved')))
+ OR (x.kind='reservation' AND x.identity IN (SELECT command_id FROM binding_reservations WHERE binding_id=c.binding_id
+   AND state IN ('reserved','registered','launch_attempted','launch_unresolved')))
+ WHERE c.state='pending';
 CREATE TRIGGER journals_capture_local_epoch AFTER INSERT ON journals WHEN NEW.captured_local_epoch IS NULL
 BEGIN UPDATE journals SET captured_local_epoch=(SELECT local_epoch FROM bindings WHERE id=NEW.binding_id) WHERE command_id=NEW.command_id; END;`
 

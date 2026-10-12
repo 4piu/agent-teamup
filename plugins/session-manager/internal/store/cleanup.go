@@ -217,9 +217,11 @@ func (s *Store) FinishAttempt(ctx context.Context, attemptID, state string, prov
 			cleanupID("prf_"), resourceID, action, attemptID, seq, string(evidence), now); err != nil {
 			return err
 		}
-		// A proof settles an earlier uncertain effect on the same action.
-		if _, err := tx.ExecContext(ctx, `UPDATE cleanup_attempts SET state='succeeded',ended_at=? WHERE resource_id=? AND action=? AND mode='effect' AND state='uncertain'`,
-			now, resourceID, action); err != nil {
+		// A proof settles only uncertain effects that started before the
+		// proving attempt did: an older observation says nothing about a
+		// newer effect.
+		if _, err := tx.ExecContext(ctx, `UPDATE cleanup_attempts SET state='succeeded',ended_at=? WHERE resource_id=? AND action=? AND mode='effect' AND state='uncertain' AND started_seq < ?`,
+			now, resourceID, action, seq); err != nil {
 			return err
 		}
 		if err := satisfyLinksTx(ctx, tx, resourceID, action); err != nil {
@@ -402,8 +404,9 @@ type LateCreator struct {
 
 // RegisterLateCreator records a handle obtained by a cut-off command. In one
 // transaction with finalization's check, it becomes a fenced resource linked
-// (with the given action) to every open obligation whose captured creator is
-// that command; if every covering obligation is final, the resource is still
+// (with the given action) to every open obligation whose link to that
+// command's captured creator is still pending (a D9-closed link no longer
+// covers it); if no obligation covers it, the resource is still
 // created, fenced, and recorded as late evidence: the caller stops it by exact
 // identity, and no final result is rewritten.
 func (s *Store) RegisterLateCreator(ctx context.Context, commandID, kind, identity, action string, evidence json.RawMessage) (LateCreator, error) {
@@ -422,7 +425,7 @@ func (s *Store) RegisterLateCreator(ctx context.Context, commandID, kind, identi
 	rows, err := tx.QueryContext(ctx, `SELECT l.control_id,l.revision FROM obligation_links l
  JOIN cleanup_resources r ON r.resource_id=l.resource_id
  JOIN obligation_results o ON o.control_id=l.control_id AND o.revision=l.revision
- WHERE r.kind='captured_creator' AND r.identity=? AND o.outcome IS NULL`, commandID)
+ WHERE r.kind='captured_creator' AND r.identity=? AND l.disposition='pending' AND o.outcome IS NULL`, commandID)
 	if err != nil {
 		return LateCreator{}, err
 	}
