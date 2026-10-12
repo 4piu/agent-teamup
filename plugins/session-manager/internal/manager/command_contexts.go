@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 
@@ -66,6 +67,9 @@ func (manager *NativeManager) runTracked(ctx context.Context, commandID string, 
 		_, _ = manager.store.Complete(ctx, commandID, "outcome_unknown", store.Patch{FailureCode: "cut_off",
 			FailureSummary: "a cleanup control cut this operation off; its native effects are owned by that cleanup"})
 	}
+	if err == nil && found {
+		manager.stopLateProcess(ctx, journal)
+	}
 	return service.Outcome{Terminal: "outcome_unknown", Code: "cut_off",
 		Summary: "a cleanup control cut this operation off; its native effects are owned by that cleanup"}
 }
@@ -84,4 +88,36 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
 	return manager.runTracked(ctx, request.CommandID, func(ctx context.Context) service.Outcome { return manager.mutate(ctx, request) })
+}
+
+// stopLateProcess handles a process a cut-off command left running after
+// every control on its binding finished: nothing else will stop it, so it is
+// registered as a late creator (fenced, with late evidence when no
+// obligation still covers its command) and stopped by exact identity. While
+// a control on the binding is open, its removal pass stops the process.
+func (manager *NativeManager) stopLateProcess(ctx context.Context, journal store.Journal) {
+	record, recorded, err := manager.store.NativeProcess(ctx, journal.BindingID)
+	if err != nil || !recorded || record.Exited || record.CommandID != journal.CommandID {
+		return
+	}
+	controls, err := manager.store.OpenBindingControls(ctx)
+	if err != nil {
+		return
+	}
+	for _, control := range controls {
+		if control.BindingID == journal.BindingID && control.State == "pending" {
+			return
+		}
+	}
+	identity, err := json.Marshal(record.Identity)
+	if err != nil {
+		return
+	}
+	if _, err := manager.store.RegisterLateCreator(ctx, journal.CommandID, store.ResourceProcess, string(identity), store.ActionStop, identity); err != nil {
+		return
+	}
+	if err := manager.terminateRecorded(record.Identity); err != nil {
+		return
+	}
+	_ = manager.store.MarkNativeProcessExited(ctx, journal.BindingID, record.AcquisitionID)
 }

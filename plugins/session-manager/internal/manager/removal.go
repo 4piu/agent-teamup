@@ -248,17 +248,7 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	// Preemption (P3b D2): the cutoff is already committed, so the captured
 	// commands are cancelled and their controller and process stopped now,
 	// without waiting for them to finish on their own.
-	links, err := manager.store.ObligationLinks(ctx, control.ControlID, control.Revision)
-	if err != nil {
-		return RemovalResult{}, err
-	}
-	var captured []string
-	for _, link := range links {
-		if link.Kind == store.ResourceCapturedCreator && link.Disposition == "pending" {
-			captured = append(captured, link.Identity)
-		}
-	}
-	manager.commandContexts.cancel(captured...)
+	manager.cancelCaptured(ctx, control)
 	if known {
 		if err := manager.closeBindingControls(ctx, binding.ID); err != nil {
 			return RemovalResult{}, pending("stopping the controller: " + err.Error())
@@ -279,7 +269,11 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	// A cut-off command must return (its journal terminal) before its
 	// creators are known; until then the obligation waits, with a reason. An
 	// operator can close that wait as unresolved (D9).
-	if known && binding.ActiveCommandID != "" {
+	closed, err := manager.closedCreators(ctx, control)
+	if err != nil {
+		return RemovalResult{}, err
+	}
+	if known && binding.ActiveCommandID != "" && !closed[store.ResourceCapturedCreator+":"+binding.ActiveCommandID] {
 		return RemovalResult{}, pending("a cut-off operation has not returned yet; its native call was cancelled")
 	}
 	attempts, reservations, err := manager.store.BindingCreators(ctx, control.BindingID)
@@ -288,6 +282,9 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	}
 	processCreated := false
 	for _, attempt := range attempts {
+		if closed[store.ResourceLaunchAttempt+":"+attempt.ID] {
+			continue // closed as unresolved by the operator; stays fenced
+		}
 		switch attempt.State {
 		case "attempted":
 			return RemovalResult{}, pending("a launch attempt is still owned by an operation")
@@ -305,6 +302,9 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 		processCreated = processCreated || attempt.ProcessEvidence != nil
 	}
 	for _, reservation := range reservations {
+		if closed[store.ResourceReservation+":"+reservation.CommandID] {
+			continue // closed as unresolved by the operator; stays fenced
+		}
 		switch reservation.State {
 		case "reserved", "registered", "launch_attempted":
 			return RemovalResult{}, pending("creating reservation " + reservation.CommandID + " is still in progress")
@@ -512,4 +512,20 @@ func operatorControlID(commandID string) (string, error) {
 		return "", errors.New("invalid command ID")
 	}
 	return "ctl_" + commandID[len(prefix):], nil
+}
+
+// closedCreators lists the creators whose link the operator closed as
+// unresolved, keyed kind:identity.
+func (manager *NativeManager) closedCreators(ctx context.Context, control store.BindingControl) (map[string]bool, error) {
+	links, err := manager.store.ObligationLinks(ctx, control.ControlID, control.Revision)
+	if err != nil {
+		return nil, err
+	}
+	closed := map[string]bool{}
+	for _, link := range links {
+		if link.Disposition == "unresolved_by_operator" {
+			closed[link.Kind+":"+link.Identity] = true
+		}
+	}
+	return closed, nil
 }

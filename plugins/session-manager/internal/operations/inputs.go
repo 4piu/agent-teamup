@@ -464,3 +464,61 @@ func scanValue(decoder *json.Decoder) error {
 	}
 	return nil
 }
+
+// CancelInput names an unfinished spawn to cancel: its exact command and
+// binding.
+type CancelInput struct {
+	BindingID string `json:"binding_id"`
+	CommandID string `json:"command_id"`
+}
+
+func DecodeCancel(raw json.RawMessage) (CancelInput, string, error) {
+	var input CancelInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if !commandIDPattern.MatchString(input.CommandID) {
+		return input, "", errors.New("command_id is invalid")
+	}
+	return input, digest, nil
+}
+
+// CloseUnresolvedConfirmation is the exact confirmation worker.close-unresolved
+// requires.
+const CloseUnresolvedConfirmation = "close-unresolved"
+
+var cleanupIDPattern = regexp.MustCompile(`^(ctl|res)_[A-Za-z0-9_-]{1,124}$`)
+
+// CloseUnresolvedInput closes one exact cleanup item of an obligation
+// revision as unresolved (P3b D9).
+type CloseUnresolvedInput struct {
+	ControlID  string `json:"control_id"`
+	Revision   int64  `json:"revision"`
+	ResourceID string `json:"resource_id"`
+	Confirm    string `json:"confirm"`
+}
+
+func DecodeCloseUnresolved(raw json.RawMessage) (CloseUnresolvedInput, string, error) {
+	var input CloseUnresolvedInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !cleanupIDPattern.MatchString(input.ControlID) || input.ControlID[:4] != "ctl_" {
+		return input, "", errors.New("control_id is invalid")
+	}
+	if !cleanupIDPattern.MatchString(input.ResourceID) || input.ResourceID[:4] != "res_" {
+		return input, "", errors.New("resource_id is invalid")
+	}
+	if input.Revision < 1 || input.Revision > MaximumSafeInteger {
+		return input, "", errors.New("revision is invalid")
+	}
+	if input.Confirm != CloseUnresolvedConfirmation {
+		return input, "", errors.New(`confirm must be "close-unresolved"`)
+	}
+	return input, digest, nil
+}

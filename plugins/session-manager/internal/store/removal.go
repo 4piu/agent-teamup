@@ -173,15 +173,20 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return BindingControl{}, err
-	case b.ActiveCommandID != "":
+	case b.ActiveCommandID != "" && !closedLinkTx(ctx, tx, controlID, control.Revision, ResourceCapturedCreator, b.ActiveCommandID):
 		return BindingControl{}, ErrReserved
 	default:
 		// The proof's creator snapshot is rechecked under this transaction:
-		// a creator that is still open was not accounted for.
+		// a creator that is still open was not accounted for, unless an
+		// operator closed its link as unresolved (D9).
 		var open int
-		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM worker_launch_attempts WHERE binding_id=? AND state IN ('attempted','unresolved'))
- + (SELECT count(*) FROM binding_reservations WHERE binding_id=? AND state IN ('reserved','registered','launch_attempted','launch_unresolved'))`,
-			control.BindingID, control.BindingID).Scan(&open); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM worker_launch_attempts a WHERE a.binding_id=?1 AND a.state IN ('attempted','unresolved')
+   AND NOT EXISTS (SELECT 1 FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+     WHERE l.control_id=?2 AND l.revision=?3 AND l.disposition='unresolved_by_operator' AND r.kind='launch_attempt' AND r.identity=a.attempt_id))
+ + (SELECT count(*) FROM binding_reservations v WHERE v.binding_id=?1 AND v.state IN ('reserved','registered','launch_attempted','launch_unresolved')
+   AND NOT EXISTS (SELECT 1 FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+     WHERE l.control_id=?2 AND l.revision=?3 AND l.disposition='unresolved_by_operator' AND r.kind='reservation' AND r.identity=v.command_id))`,
+			control.BindingID, controlID, control.Revision).Scan(&open); err != nil {
 			return BindingControl{}, err
 		}
 		if open != 0 {
@@ -560,4 +565,13 @@ func settleRecordedCreatorsTx(ctx context.Context, tx *sql.Tx, controlID string,
 		}
 	}
 	return nil
+}
+
+// closedLinkTx reports whether the obligation revision's link to this
+// creator was closed as unresolved by the operator (D9).
+func closedLinkTx(ctx context.Context, tx *sql.Tx, controlID string, revision int64, kind, identity string) bool {
+	var found int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
+ WHERE l.control_id=? AND l.revision=? AND l.disposition='unresolved_by_operator' AND r.kind=? AND r.identity=?`, controlID, revision, kind, identity).Scan(&found)
+	return err == nil
 }

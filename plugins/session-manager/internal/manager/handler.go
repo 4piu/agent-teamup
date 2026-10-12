@@ -63,6 +63,20 @@ type Mutator interface {
 	Mutate(context.Context, MutationRequest) service.Outcome
 	ConfigureOptions(context.Context, ConfigureOptionsRequest) service.Outcome
 	Configure(context.Context, ConfigureRequest) service.Outcome
+	Cancel(context.Context, CancelRequest) service.Outcome
+	CloseUnresolved(context.Context, CloseUnresolvedRequest) service.Outcome
+}
+
+// CancelRequest is an operator's worker.cancel of an unfinished spawn.
+type CancelRequest struct {
+	CommandID, InputDigest string
+	Input                  operations.CancelInput
+}
+
+// CloseUnresolvedRequest is an operator's worker.close-unresolved (P3b D9).
+type CloseUnresolvedRequest struct {
+	CommandID, InputDigest string
+	Input                  operations.CloseUnresolvedInput
 }
 
 type Handler struct {
@@ -151,6 +165,18 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.Configure(ctx, ConfigureRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "worker.cancel":
+		input, digest, err := operations.DecodeCancel(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.Cancel(ctx, CancelRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "worker.close-unresolved":
+		input, digest, err := operations.DecodeCloseUnresolved(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.CloseUnresolved(ctx, CloseUnresolvedRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
@@ -164,7 +190,8 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 
 func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
-	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove":
+	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove",
+		"worker.cancel", "worker.close-unresolved":
 		return true, true
 	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates":
 		return false, true

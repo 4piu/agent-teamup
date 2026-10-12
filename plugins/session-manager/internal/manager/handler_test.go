@@ -44,6 +44,8 @@ type mutationRecorder struct {
 	configureOptions []ConfigureOptionsRequest
 	configure        []ConfigureRequest
 	outcome          service.Outcome
+	cancel           []CancelRequest
+	closeUnresolved  []CloseUnresolvedRequest
 }
 
 func (recorder *mutationRecorder) SpawnOptions(_ context.Context, request SpawnOptionsRequest) service.Outcome {
@@ -73,6 +75,14 @@ func (recorder *mutationRecorder) ConfigureOptions(_ context.Context, request Co
 }
 func (recorder *mutationRecorder) Configure(_ context.Context, request ConfigureRequest) service.Outcome {
 	recorder.configure = append(recorder.configure, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) Cancel(_ context.Context, request CancelRequest) service.Outcome {
+	recorder.cancel = append(recorder.cancel, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) CloseUnresolved(_ context.Context, request CloseUnresolvedRequest) service.Outcome {
+	recorder.closeUnresolved = append(recorder.closeUnresolved, request)
 	return recorder.outcome
 }
 

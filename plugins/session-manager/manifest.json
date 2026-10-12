@@ -877,6 +877,34 @@
       }
     },
     {
+      "id": "worker.cancel",
+      "version": 1,
+      "description": "Cancel an unfinished worker spawn: commit a cutoff that refuses the spawn's further steps, cancel its native call, stop its controller and owned process, and retire the binding. The result is the admission decision: admitted, or not_applicable when the spawn already succeeded or definitely failed (its result stands). Cleanup proof follows on worker.inspect; the spawn is reported cancelled only once cleanup is proved.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "command_id"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control_id", "decision", "revision"],
+        "properties": {
+          "control_id": {"type": "string", "pattern": "^ctl_[0-9a-hjkmnp-tv-z]{26}$"},
+          "decision": {"enum": ["admitted", "not_applicable"]},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      }
+    },
+    {
       "id": "worker.remove",
       "version": 1,
       "description": "Remove a managed worker: stop its controller and owned process without draining, retire the binding so it never runs again, and hand the conversation back as BYOC. The native conversation is kept. The result is the admitted binding; cleanup proof follows on worker.inspect.",
@@ -975,6 +1003,37 @@
               }
             ]
           }
+        }
+      }
+    },
+    {
+      "id": "worker.close-unresolved",
+      "version": 1,
+      "description": "Close one cleanup item that can never be proved (a lost locator, an unobservable result) as unresolved by the operator. Only that obligation's wait ends and its hold can be released; the native resource may still exist and stays fenced, so no managed worker can adopt it, and a process that appears later is still stopped. The obligation then finishes partial, never cleaned.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control_id", "revision", "resource_id", "confirm"],
+        "properties": {
+          "control_id": {"type": "string", "minLength": 5, "maxLength": 128},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "resource_id": {"type": "string", "minLength": 5, "maxLength": 128},
+          "confirm": {"const": "close-unresolved"}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control_id", "revision", "resource_id", "disposition"],
+        "properties": {
+          "control_id": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "resource_id": {"type": "string"},
+          "disposition": {"const": "unresolved_by_operator"}
         }
       }
     },
