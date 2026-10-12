@@ -35,7 +35,7 @@ func TestReviewB5PreJournalReportReplayKeepsAuthority(t *testing.T) {
 	}
 	// The reservation's startup recording reconstructs only CommandID and
 	// Outcome; the tuple stored before the live send (with epoch 3) wins.
-	reservations := &b5Reservations{items: []PendingReport{{CommandID: cmd, Outcome: outcome}}}
+	reservations := &b5Reservations{items: []PendingReport{{CommandID: cmd, Outcome: outcome}}, tuples: c.fakeClient}
 	if err := recordPendingReservationReports(ctx, reservations, c.fakeClient); err != nil {
 		t.Fatal(err)
 	}
@@ -44,12 +44,20 @@ func TestReviewB5PreJournalReportReplayKeepsAuthority(t *testing.T) {
 	}
 }
 
+// b5Reservations lists, like the store, only reservations without a tuple.
 type b5Reservations struct {
-	items []PendingReport
+	items  []PendingReport
+	tuples *fakeClient
 }
 
 func (r *b5Reservations) ListPendingReservationReports(context.Context, int) ([]PendingReport, error) {
-	return r.items, nil
+	var untupled []PendingReport
+	for _, item := range r.items {
+		if _, recorded := r.tuples.recorded[item.CommandID]; !recorded {
+			untupled = append(untupled, item)
+		}
+	}
+	return untupled, nil
 }
 
 func TestReviewB5TransientPendingReportDoesNotKillService(t *testing.T) {

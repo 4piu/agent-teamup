@@ -424,11 +424,17 @@ func (s *Store) claimReservationRecovery(ctx context.Context) ([]ReservationReco
 	return result, nil
 }
 
+// ListPendingReservationReports lists pre-journal outcomes still owed to
+// the core that have no report tuple yet. Recording a tuple removes a
+// reservation from this list whether or not its receipt has arrived, so a
+// caller drains it page by page; the tuple then carries the obligation.
 func (s *Store) ListPendingReservationReports(ctx context.Context, limit int) ([]BindingReservation, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, errors.New("pending reservation report limit outside 1..1000")
 	}
-	return s.listReservations(ctx, ` WHERE report_pending=1 AND state IN ('failed','launch_unresolved') ORDER BY created_at,command_id LIMIT ?`, []any{limit})
+	return s.listReservations(ctx, ` WHERE report_pending=1 AND state IN ('failed','launch_unresolved')
+ AND NOT EXISTS (SELECT 1 FROM operation_reports o WHERE o.command_id=binding_reservations.command_id AND o.kind='ordinary')
+ ORDER BY created_at,command_id LIMIT ?`, []any{limit})
 }
 
 func (s *Store) listReservations(ctx context.Context, suffix string, arguments []any) ([]BindingReservation, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -274,5 +275,28 @@ func TestInspectionsAreCapturedOrRefusedByRemoval(t *testing.T) {
 	}
 	if !settled() {
 		t.Fatal("a closed inspection did not settle")
+	}
+}
+
+// The pending reservation listing excludes reservations whose tuple is
+// recorded, receipt or not, so it can be drained past any page size.
+func TestPendingReservationListingSkipsRecordedTuples(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	for _, command := range []string{"cmd_reservation_a", "cmd_reservation_b"} {
+		if _, _, err := s.ReserveBinding(ctx, BindingReservationRequest{CommandID: command, InputDigest: strings.Repeat("a", 64), Operation: "worker.spawn",
+			ProfileID: "default", AdapterID: "codex-app-server", SubjectNamespace: "codex"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishReservation(ctx, command, ReservationAttempt{}, "interrupted", "fixture", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.RecordReport(ctx, "cmd_reservation_a", 0, ReportBody{Terminal: "failed", Code: "interrupted", Summary: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.ListPendingReservationReports(ctx, 1)
+	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_reservation_b" {
+		t.Fatalf("pending = %+v %v", pending, err)
 	}
 }

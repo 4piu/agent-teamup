@@ -237,11 +237,30 @@ func reportAndSettle(ctx context.Context, client Client, reports ReportStore, it
 
 // recordPendingReservationReports stores the tuple of every pre-journal
 // outcome still owed to the core, with its captured epoch, before any send.
+// The listing returns only reservations without a tuple, so it is drained
+// page by page independently of any receipt; a page that records nothing
+// new is an error rather than a spin.
 func recordPendingReservationReports(ctx context.Context, reports ReservationReportStore, tuples ReportStore) error {
-	pending, err := reports.ListPendingReservationReports(ctx, 1000)
-	if err != nil {
-		return fmt.Errorf("read pre-journal reports: %w", err)
+	previous := ""
+	for {
+		pending, err := reports.ListPendingReservationReports(ctx, 1000)
+		if err != nil {
+			return fmt.Errorf("read pre-journal reports: %w", err)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		if pending[0].CommandID == previous {
+			return errors.New("pre-journal report listing did not advance after recording its tuples")
+		}
+		previous = pending[0].CommandID
+		if err := recordReservationPage(ctx, pending, tuples); err != nil {
+			return err
+		}
 	}
+}
+
+func recordReservationPage(ctx context.Context, pending []PendingReport, tuples ReportStore) error {
 	for _, item := range pending {
 		if item.CommandID == "" || (item.Outcome.Terminal != "failed" && item.Outcome.Terminal != "outcome_unknown") || item.Outcome.Result != nil || item.Outcome.Code == "" || item.Outcome.Summary == "" {
 			return errors.New("invalid pre-journal terminal report")
