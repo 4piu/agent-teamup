@@ -234,7 +234,7 @@ func TestRemovalReportRetryKeepsTheFrozenResult(t *testing.T) {
 		t.Fatal("a failed report was not surfaced")
 	}
 	control, _, err := state.BindingControl(ctx, "ctl_retry")
-	if err != nil || control.State != "proved" {
+	if err != nil || control.State != "final" {
 		t.Fatalf("control after a failed report = %+v, %v", control, err)
 	}
 	if !holds.isOpen(controlHoldID("ctl_retry")) {

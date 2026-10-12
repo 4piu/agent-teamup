@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -56,89 +57,6 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 const releasedUpgradeV10 = `ALTER TABLE bindings ADD COLUMN local_epoch INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE journals ADD COLUMN captured_epochs BLOB;
 ALTER TABLE journals ADD COLUMN op_epoch INTEGER NOT NULL DEFAULT 0;`
-
-func TestManagerMigrationV10ToV11ConvergesWithFresh(t *testing.T) {
-	ctx := context.Background()
-	path, old := legacyManager(t)
-	binding, journal := legacyEnroll(t, old, "cmd_v10", "v10-native-thread")
-	if _, err := old.db.Exec(releasedUpgradeV10 + ` PRAGMA user_version=10;`); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := Open(ctx, path, testProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	got, err := upgraded.Get(ctx, binding.ID)
-	if err != nil || !reflect.DeepEqual(binding, got) {
-		t.Fatalf("v10 binding changed: %+v err=%v", got, err)
-	}
-	gotJournal, found, err := upgraded.Journal(ctx, journal.CommandID)
-	if err != nil || !found || !reflect.DeepEqual(journal, gotJournal) {
-		t.Fatalf("v10 journal changed: %+v err=%v", gotJournal, err)
-	}
-	actual, err := managerSchemaObjects(ctx, upgraded.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := managerSchemaObjects(ctx, testStore(t, testProjectID).db)
-	if err != nil || !reflect.DeepEqual(want, actual) {
-		t.Fatalf("v10 upgrade/fresh schema differs: %v", err)
-	}
-}
-
-// upgradeV11 is part of the released migration chain and validates v11
-// stores, so it is used as is for the v11 fixture.
-func TestManagerMigrationV11ToV12RenamesAttemptOwnerColumns(t *testing.T) {
-	ctx := context.Background()
-	path, old := legacyManager(t)
-	binding, journal := legacyEnroll(t, old, "cmd_v11", "v11-native-thread")
-	if _, err := old.db.Exec(releasedUpgradeV10 + upgradeV11 + ` PRAGMA user_version=11;`); err != nil {
-		t.Fatal(err)
-	}
-	stored := strings.Repeat("c", 64)
-	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := old.db.Exec(`INSERT INTO binding_reservations(binding_id,command_id,input_digest,operation,profile_id,adapter_id,subject_namespace,state,attempt_started_at,attempt_hash,terminal_code,terminal_summary,created_at,updated_at)
-VALUES('bnd_v11_reservation','cmd_v11_reservation',?,'worker.spawn','profile','adapter','namespace','launch_unresolved',?,?,'code','summary',?,?)`,
-		strings.Repeat("d", 64), stamp, stored, stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := old.db.Exec(`INSERT INTO worker_launch_attempts(attempt_id,binding_id,command_id,purpose,owner_hash,state,started_at)
-VALUES('wla_v11',?,?,'worker',?,'unresolved',?)`, binding.ID, journal.CommandID, stored, stamp); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := Open(ctx, path, testProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	var attempt, owner string
-	if err := upgraded.db.QueryRow(`SELECT attempt_nonce FROM binding_reservations WHERE command_id='cmd_v11_reservation'`).Scan(&attempt); err != nil || attempt != stored {
-		t.Fatalf("attempt_nonce=%q err=%v", attempt, err)
-	}
-	if err := upgraded.db.QueryRow(`SELECT owner_nonce FROM worker_launch_attempts WHERE attempt_id='wla_v11'`).Scan(&owner); err != nil || owner != stored {
-		t.Fatalf("owner_nonce=%q err=%v", owner, err)
-	}
-	actual, err := managerSchemaObjects(ctx, upgraded.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := managerSchemaObjects(ctx, testStore(t, testProjectID).db)
-	if err != nil || !reflect.DeepEqual(want, actual) {
-		t.Fatalf("v11 upgrade/fresh schema differs: %v", err)
-	}
-	for _, object := range actual {
-		if strings.Contains(object.SQL, "attempt_hash") || strings.Contains(object.SQL, "owner_hash") {
-			t.Fatalf("%s still names a hash column: %s", object.Name, object.SQL)
-		}
-	}
-}
 
 func legacyManager(t *testing.T) (string, *Store) {
 	t.Helper()
@@ -196,79 +114,13 @@ func legacyEnroll(t *testing.T, state *Store, command, locator string) (Binding,
 	return b, j
 }
 
-func TestManagerMigrationPreservesV9AndConvergesWithFresh(t *testing.T) {
-	ctx := context.Background()
-	path, old := legacyManager(t)
-	binding, journal := legacyEnroll(t, old, "cmd_legacy", "legacy-native-thread")
-	identity := nativeIdentity(12345)
-	if err := old.RecordNativeProcess(ctx, binding.ID, journal.CommandID, identity); err != nil {
-		t.Fatal(err)
-	}
-	before, err := managerSchemaObjects(ctx, old.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := Open(ctx, path, testProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	got, err := upgraded.Get(ctx, binding.ID)
-	if err != nil || !reflect.DeepEqual(binding, got) {
-		t.Fatalf("binding changed: got=%+v want=%+v err=%v", got, binding, err)
-	}
-	gotJournal, found, err := upgraded.Journal(ctx, journal.CommandID)
-	if err != nil || !found || !reflect.DeepEqual(journal, gotJournal) {
-		t.Fatalf("journal changed: got=%+v want=%+v err=%v", gotJournal, journal, err)
-	}
-	assertNativeProcess(t, upgraded, NativeProcessRecord{BindingID: binding.ID, CommandID: journal.CommandID, AcquisitionID: AcquisitionID(journal), Identity: identity})
-	var version, local, operation int
-	var captured []byte
-	if err := upgraded.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != managerSchemaVersion {
-		t.Fatalf("version=%d err=%v", version, err)
-	}
-	if err := upgraded.db.QueryRow(`SELECT local_epoch FROM bindings WHERE id=?`, binding.ID).Scan(&local); err != nil || local != 0 {
-		t.Fatalf("local epoch=%d err=%v", local, err)
-	}
-	if err := upgraded.db.QueryRow(`SELECT op_epoch,captured_epochs FROM journals WHERE command_id=?`, journal.CommandID).Scan(&operation, &captured); err != nil || operation != 0 || captured != nil {
-		t.Fatalf("op epoch=%d captured=%q err=%v", operation, captured, err)
-	}
-	after, err := managerSchemaObjects(ctx, upgraded.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reflect.DeepEqual(before, after) {
-		t.Fatal("migration did not change the schema")
-	}
-	fresh := testStore(t, testProjectID)
-	freshSchema, err := managerSchemaObjects(ctx, fresh.db)
-	if err != nil || !reflect.DeepEqual(after, freshSchema) {
-		t.Fatalf("fresh/upgraded schemas differ: err=%v", err)
-	}
-	if err := upgraded.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(ctx, path, testProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	reopenedSchema, err := managerSchemaObjects(ctx, reopened.db)
-	if err != nil || !reflect.DeepEqual(after, reopenedSchema) {
-		t.Fatalf("v10 reopen changed schema: %v", err)
-	}
-}
-
 func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 	for _, tc := range []struct {
 		name, sql string
 		truncate  bool
 	}{
 		{"older", `PRAGMA user_version=8`, false},
-		{"newer", `PRAGMA user_version=13`, false},
+		{"newer", `PRAGMA user_version=15`, false},
 		{"nonempty_zero", `PRAGMA user_version=0`, false},
 		{"nonempty_zero_near_reserved", `DROP TABLE native_processes; DROP TABLE journals; DROP TABLE bindings; DROP TABLE manager_meta; CREATE TABLE sqliteXhidden(x); PRAGMA user_version=0`, false},
 		{"wrong_project", `UPDATE manager_meta SET project_id='prj_another'`, false},
@@ -316,57 +168,137 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 	}
 }
 
-func TestManagerMigrationFailureRollsBackAndRevalidates(t *testing.T) {
+// legacyAt returns a store fixture at schema version (9..13), built from the
+// released v9 schema and the released upgrade steps.
+func legacyAt(t *testing.T, version int) (string, *Store) {
+	t.Helper()
+	path, old := legacyManager(t)
+	steps := []string{releasedUpgradeV10, upgradeV11, upgradeV12, upgradeV13}
+	for v := 10; v <= version; v++ {
+		if _, err := old.db.Exec(steps[v-10] + fmt.Sprintf(" PRAGMA user_version=%d;", v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path, old
+}
+
+// D8: a store from before P3b is refused, read-only, and left byte for byte
+// unchanged; the owner migrates it by hand.
+func TestManagerRefusesPreV14StoresUnchanged(t *testing.T) {
+	for version := 9; version <= 13; version++ {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			path, old := legacyAt(t, version)
+			legacyEnroll(t, old, "cmd_refused", "refused-native-thread")
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened, err := Open(context.Background(), path, testProjectID)
+			if opened != nil {
+				opened.Close()
+				t.Fatal("a pre-v14 store opened")
+			}
+			var manual ErrManualMigration
+			if !errors.As(err, &manual) || manual.From != version || manual.To != managerSchemaVersion {
+				t.Fatalf("error = %v", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("refused store modified: %v", err)
+			}
+		})
+	}
+}
+
+// The manual procedure applies upgradeV14 to a v13 store (after a backup, on
+// a copy first). This rehearsal pins that the result validates as the
+// canonical v14 schema and preserves every control's history.
+func TestManualV14MigrationPreservesV13History(t *testing.T) {
 	ctx := context.Background()
-	_, old := legacyManager(t)
-	binding, _ := legacyEnroll(t, old, "cmd_rollback", "rollback-native-thread")
-	before, err := managerSchemaObjects(ctx, old.db)
+	path, old := legacyAt(t, 13)
+	binding, journal := legacyEnroll(t, old, "cmd_manual", "manual-native-thread")
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	partial := `{"controller_process":"proved","deletion":"unsupported"}`
+	cleaned := `{"controller_process":"proved","deletion":"not_requested"}`
+	if _, err := old.db.Exec(`INSERT INTO binding_controls(control_id,binding_id,source,options_json,received_at,core_retired,state,result_json,updated_at) VALUES
+ ('ctl_partial',?,'dismissal','{"delete_native_session":true}',?,1,'proved',?,?),
+ ('ctl_released',?,'operator','{"delete_native_session":false}',?,1,'released',?,?)`,
+		binding.ID, stamp, partial, stamp, binding.ID, stamp, cleaned, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + ` PRAGMA user_version=14; COMMIT;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatalf("a manually migrated store did not validate: %v", err)
+	}
+	defer migrated.Close()
+	got, err := migrated.Get(ctx, binding.ID)
+	if err != nil || got.ID != binding.ID || got.Revision != binding.Revision {
+		t.Fatalf("binding changed: %+v %v", got, err)
+	}
+	if gotJournal, found, err := migrated.Journal(ctx, journal.CommandID); err != nil || !found || gotJournal.CommandID != journal.CommandID {
+		t.Fatalf("journal lost: %v %v", found, err)
+	}
+	for id, want := range map[string]struct{ state, outcome, result string }{
+		"ctl_partial":  {"final", "partial", partial},
+		"ctl_released": {"released", "cleaned", cleaned},
+	} {
+		control, found, err := migrated.BindingControl(ctx, id)
+		if err != nil || !found || control.State != want.state || control.Outcome != want.outcome || !jsonEquivalent(control.Result, json.RawMessage(want.result)) ||
+			control.Scope != "binding" || control.HoldID != "ctl:"+id || control.Revision != 1 {
+			t.Fatalf("%s = %+v %v %v", id, control, found, err)
+		}
+	}
+	fresh := testStore(t, testProjectID)
+	freshSchema, err := managerSchemaObjects(ctx, fresh.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	injected := errors.New("injected migration failure")
-	err = old.migrateWith(ctx, []managerMigration{{9, 10, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, upgradeV10); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET profile_id='must-roll-back' WHERE id=?`, binding.ID); err != nil {
-			return err
-		}
-		return injected
-	}}})
-	if !errors.Is(err, injected) {
-		t.Fatalf("error=%v", err)
+	migratedSchema, err := managerSchemaObjects(ctx, migrated.db)
+	if err != nil || !reflect.DeepEqual(freshSchema, migratedSchema) {
+		t.Fatalf("manual migration and fresh creation differ: %v", err)
 	}
-	assertLegacy := func() {
-		t.Helper()
-		var version int
-		if err := old.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 9 {
-			t.Fatalf("version=%d err=%v", version, err)
-		}
-		after, err := managerSchemaObjects(ctx, old.db)
-		if err != nil || !reflect.DeepEqual(before, after) {
-			t.Fatalf("partial schema survived: %v", err)
-		}
-		got, err := old.Get(ctx, binding.ID)
-		if err != nil || !reflect.DeepEqual(got, binding) {
-			t.Fatalf("data changed on rollback: got=%+v err=%v", got, err)
-		}
-	}
-	assertLegacy()
-	// A step claiming success without constructing the canonical schema must
-	// fail the final validation and roll back the version bump too.
-	err = old.migrateWith(ctx, []managerMigration{{9, 10, func(context.Context, *sql.Tx) error { return nil }}})
-	if err == nil {
-		t.Fatal("incomplete successful step accepted")
-	}
-	assertLegacy()
-	// Revalidation under write ownership catches mutations after preflight.
-	if _, err := old.db.Exec(`CREATE TABLE unexpected(x)`); err != nil {
+}
+
+// Fresh creation runs the whole chain in one transaction: a failing step
+// leaves an empty, unversioned store.
+func TestFreshCreationRollsBackOnFailure(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	called := false
-	err = old.migrateWith(ctx, []managerMigration{{9, 10, func(context.Context, *sql.Tx) error { called = true; return nil }}})
-	if err == nil || called {
-		t.Fatalf("invalid schema reached migration: called=%v err=%v", called, err)
+	path := filepath.Join(dir, "state.sqlite3")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", managerDSN(path, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	s := &Store{db: db, projectID: testProjectID}
+	steps := managerMigrations()
+	injected := errors.New("injected migration failure")
+	steps[len(steps)-1].apply = func(context.Context, *sql.Tx) error { return injected }
+	if err := s.migrateWith(ctx, steps); !errors.Is(err, injected) {
+		t.Fatalf("error = %v", err)
+	}
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 0 {
+		t.Fatalf("version=%d err=%v", version, err)
+	}
+	objects, err := managerSchemaObjects(ctx, db)
+	if err != nil || len(objects) != 0 {
+		t.Fatalf("partial schema survived: %d objects, %v", len(objects), err)
 	}
 }

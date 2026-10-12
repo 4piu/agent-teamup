@@ -3,7 +3,9 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -12,17 +14,39 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
-// BindingControl is one remove obligation for a worker binding, from a member
-// dismissal (consumed from the core's control outbox) or an operator.
+// BindingControl is one cleanup obligation: a member dismissal (consumed
+// from the core's control outbox), an operator remove, a spawn cancel
+// (binding scope) or an abandon (operation scope). Result and Outcome are
+// those of its current revision.
 type BindingControl struct {
 	ControlID, BindingID, Source string
+	Scope, TargetCommandID       string
+	OperationVersion             int
+	RequestDigest, HoldID        string
 	Options                      json.RawMessage
+	Revision                     int64
 	CoreRetired                  bool
-	State                        string // pending, proved, reported or released
+	State                        string // pending, final, reported or released
+	Outcome                      string // cleaned or partial once final
 	Result                       json.RawMessage
 	// PendingReason says why a pending control cannot advance yet.
 	PendingReason         string
 	ReceivedAt, UpdatedAt time.Time
+}
+
+// controlRequestDigest is the canonical digest of a control's request, which
+// separates an exact replay from a conflicting reuse of its control ID.
+func controlRequestDigest(source, scope, bindingID, targetCommandID string, version int, options json.RawMessage) (string, error) {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, options); err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal([]any{source, scope, bindingID, targetCommandID, version, json.RawMessage(compact.Bytes())})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 var errInvalidControl = errors.New("invalid binding control")
@@ -48,7 +72,7 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		return BindingControl{}, false, err
 	}
 	if found {
-		if existing.BindingID != bindingID || existing.Source != source || !jsonEquivalent(existing.Options, options) {
+		if existing.BindingID != bindingID || existing.Source != source || existing.Scope != "binding" || !jsonEquivalent(existing.Options, options) {
 			return BindingControl{}, false, ErrCommandConflict
 		}
 		return existing, true, nil
@@ -63,8 +87,15 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO binding_controls(control_id,binding_id,source,options_json,received_at,state,updated_at) VALUES(?,?,?,?,?,'pending',?)`,
-		controlID, bindingID, source, string(options), now, now); err != nil {
+	digest, err := controlRequestDigest(source, "binding", bindingID, "", 1, options)
+	if err != nil {
+		return BindingControl{}, false, errInvalidControl
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO binding_controls(control_id,source,scope,binding_id,operation_version,request_digest,options_json,hold_id,received_at,state,updated_at)
+ VALUES(?,?,'binding',?,1,?,?,?,?,'pending',?)`, controlID, source, bindingID, digest, string(options), ControlHoldID(controlID), now, now); err != nil {
+		return BindingControl{}, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO obligation_results(control_id,revision,decision,decided_at) VALUES(?,1,'admitted',?)`, controlID, now); err != nil {
 		return BindingControl{}, false, err
 	}
 	b, err := getBindingTx(ctx, tx, bindingID)
@@ -100,7 +131,7 @@ func (s *Store) MarkControlCoreRetired(ctx context.Context, controlID string) er
 	return nil
 }
 
-// FinishRemoval records a proved removal: the binding becomes removed and is
+// FinishRemoval records a final removal: the binding becomes removed and is
 // tombstoned, and the control keeps its result. The caller has proved the
 // cleanup; the store refuses while an operation is still in flight or before
 // the core-side fence. Repeating the same result is idempotent.
@@ -156,7 +187,19 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, control.BindingID, now); err != nil {
 		return BindingControl{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET state='proved',result_json=?,pending_reason=NULL,updated_at=? WHERE control_id=?`, string(result), now, controlID); err != nil {
+	outcome := "cleaned"
+	var summary struct {
+		Deletion string `json:"deletion"`
+	}
+	if json.Unmarshal(result, &summary) == nil && summary.Deletion == "unsupported" {
+		// A requested effect that cannot be performed ends the revision partial.
+		outcome = "partial"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE obligation_results SET outcome=?,result_json=?,finalized_at=? WHERE control_id=? AND revision=? AND outcome IS NULL`,
+		outcome, string(result), now, controlID, control.Revision); err != nil {
+		return BindingControl{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE binding_controls SET state='final',pending_reason=NULL,updated_at=? WHERE control_id=?`, now, controlID); err != nil {
 		return BindingControl{}, err
 	}
 	control, _, err = bindingControlTx(ctx, tx, controlID)
@@ -191,7 +234,7 @@ func (s *Store) RecordRemovalPending(ctx context.Context, controlID, reason stri
 
 // MarkControlReported records that the core accepted the control's result.
 func (s *Store) MarkControlReported(ctx context.Context, controlID string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET state='reported',pending_reason=NULL,updated_at=? WHERE control_id=? AND state IN ('proved','reported')`,
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET state='reported',pending_reason=NULL,updated_at=? WHERE control_id=? AND state IN ('final','reported')`,
 		time.Now().UTC().Format(time.RFC3339Nano), controlID)
 	if err != nil {
 		return err
@@ -218,7 +261,7 @@ func (s *Store) MarkControlReleased(ctx context.Context, controlID string) error
 
 // OpenBindingControls lists controls not yet released, oldest first.
 func (s *Store) OpenBindingControls(ctx context.Context) ([]BindingControl, error) {
-	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE state != 'released' ORDER BY received_at,control_id`)
+	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE c.state != 'released' ORDER BY c.received_at,c.control_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -255,12 +298,14 @@ func bindingTombstonedTx(ctx context.Context, q interface {
 	return err == nil, err
 }
 
-const bindingControlSelect = `SELECT control_id,binding_id,source,options_json,core_retired,state,result_json,pending_reason,received_at,updated_at FROM binding_controls`
+const bindingControlSelect = `SELECT c.control_id,c.binding_id,c.source,c.scope,c.target_command_id,c.operation_version,c.request_digest,c.hold_id,c.options_json,
+ c.current_revision,c.core_retired,c.state,r.outcome,r.result_json,c.pending_reason,c.received_at,c.updated_at
+ FROM binding_controls c JOIN obligation_results r ON r.control_id=c.control_id AND r.revision=c.current_revision`
 
 func bindingControlTx(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, controlID string) (BindingControl, bool, error) {
-	control, err := scanBindingControl(q.QueryRowContext(ctx, bindingControlSelect+` WHERE control_id=?`, controlID))
+	control, err := scanBindingControl(q.QueryRowContext(ctx, bindingControlSelect+` WHERE c.control_id=?`, controlID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return BindingControl{}, false, nil
 	}
@@ -270,11 +315,13 @@ func bindingControlTx(ctx context.Context, q interface {
 func scanBindingControl(row interface{ Scan(...any) error }) (BindingControl, error) {
 	var c BindingControl
 	var options string
-	var result, reason sql.NullString
+	var binding, target, outcome, result, reason sql.NullString
 	var received, updated string
-	if err := row.Scan(&c.ControlID, &c.BindingID, &c.Source, &options, &c.CoreRetired, &c.State, &result, &reason, &received, &updated); err != nil {
+	if err := row.Scan(&c.ControlID, &binding, &c.Source, &c.Scope, &target, &c.OperationVersion, &c.RequestDigest, &c.HoldID, &options,
+		&c.Revision, &c.CoreRetired, &c.State, &outcome, &result, &reason, &received, &updated); err != nil {
 		return BindingControl{}, err
 	}
+	c.BindingID, c.TargetCommandID, c.Outcome = binding.String, target.String, outcome.String
 	c.PendingReason = reason.String
 	c.Options = json.RawMessage(options)
 	if result.Valid {
@@ -395,7 +442,7 @@ type RemovalCreatorView struct {
 // BindingRemoval returns a binding's removal detail, or nil when no removal
 // was ever admitted for it.
 func (s *Store) BindingRemoval(ctx context.Context, bindingID string) (*RemovalView, error) {
-	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE binding_id=? ORDER BY received_at,control_id`, bindingID)
+	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE c.binding_id=? ORDER BY c.received_at,c.control_id`, bindingID)
 	if err != nil {
 		return nil, err
 	}
@@ -435,3 +482,7 @@ func (s *Store) BindingRemoval(ctx context.Context, bindingID string) (*RemovalV
 	}
 	return view, nil
 }
+
+// ControlHoldID is the exact successor hold that covers a control's
+// cleanup: one hold per control.
+func ControlHoldID(controlID string) string { return "ctl:" + controlID }

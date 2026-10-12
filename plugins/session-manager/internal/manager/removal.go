@@ -57,7 +57,7 @@ func (manager *NativeManager) RunRemovalReconciler(ctx context.Context) {
 	}
 }
 
-func controlHoldID(controlID string) string { return holdPrefixControl + controlID }
+func controlHoldID(controlID string) string { return store.ControlHoldID(controlID) }
 
 // SetControlCoreClient enables the dismissal control path.
 func (manager *NativeManager) SetControlCoreClient(client ControlCoreClient) {
@@ -167,7 +167,7 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 			return err
 		}
 	}
-	if control.State == "proved" {
+	if control.State == "final" {
 		if control.Source == "dismissal" {
 			var result RemovalResult
 			if err := json.Unmarshal(control.Result, &result); err != nil {

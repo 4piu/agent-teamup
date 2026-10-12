@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 13
+const managerSchemaVersion = 14
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -138,6 +138,96 @@ const upgradeV13 = `CREATE TABLE binding_controls (
 CREATE INDEX binding_controls_open ON binding_controls(binding_id) WHERE state != 'released';
 CREATE TABLE binding_tombstones (binding_id TEXT PRIMARY KEY, removed_at TEXT NOT NULL);`
 
+// upgradeV14 adds P3b cleanup (plan 2026-10-11-p3b, B0 manager wire). A
+// control is an obligation with a scope: binding (dismissal, operator remove,
+// cancel) or operation (abandon). Each revision has an immutable decision and
+// result. Cleanup resources are keyed by identity, shared by the obligations
+// linked to them; each link carries its own required action and disposition,
+// so closing one link never closes another obligation. Proofs come from exact
+// attempts; an effect attempt in flight or uncertain reserves its resource
+// and action. cleanup_sequence orders links, attempts and proofs without
+// wall-clock comparison. A v13 store is never upgraded by this binary: the
+// owner migrates it by hand (D8), and fresh stores are created directly.
+const upgradeV14 = `CREATE TABLE binding_controls_v14 (
+ control_id TEXT PRIMARY KEY,
+ source TEXT NOT NULL CHECK(source IN ('dismissal','operator','cancel','abandon')),
+ scope TEXT NOT NULL CHECK(scope IN ('binding','operation')),
+ binding_id TEXT, target_command_id TEXT,
+ operation_version INTEGER NOT NULL CHECK(operation_version >= 1),
+ request_digest TEXT NOT NULL, options_json TEXT NOT NULL, hold_id TEXT NOT NULL,
+ current_revision INTEGER NOT NULL DEFAULT 1 CHECK(current_revision >= 1),
+ core_retired INTEGER NOT NULL DEFAULT 0 CHECK(core_retired IN (0,1)),
+ state TEXT NOT NULL CHECK(state IN ('pending','final','reported','released')),
+ pending_reason TEXT, received_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ CHECK(scope = 'operation' OR binding_id IS NOT NULL),
+ CHECK(source NOT IN ('cancel','abandon') OR target_command_id IS NOT NULL),
+ CHECK((source = 'abandon') = (scope = 'operation')));
+INSERT INTO binding_controls_v14(control_id,source,scope,binding_id,target_command_id,operation_version,request_digest,options_json,hold_id,
+ current_revision,core_retired,state,pending_reason,received_at,updated_at)
+ SELECT control_id,source,'binding',binding_id,NULL,1,'',options_json,'ctl:'||control_id,1,core_retired,
+ CASE state WHEN 'proved' THEN 'final' ELSE state END,pending_reason,received_at,updated_at FROM binding_controls;
+CREATE TABLE obligation_results (
+ control_id TEXT NOT NULL REFERENCES binding_controls_v14(control_id), revision INTEGER NOT NULL CHECK(revision >= 1),
+ decision TEXT NOT NULL CHECK(decision IN ('admitted','not_applicable','no_op')),
+ outcome TEXT CHECK(outcome IN ('cleaned','partial')),
+ result_json TEXT, decided_at TEXT NOT NULL, finalized_at TEXT,
+ PRIMARY KEY(control_id, revision),
+ CHECK(decision = 'admitted' OR outcome IS NULL),
+ CHECK((outcome IS NULL) = (finalized_at IS NULL)));
+INSERT INTO obligation_results(control_id,revision,decision,outcome,result_json,decided_at,finalized_at)
+ SELECT control_id,1,'admitted',
+ CASE WHEN state='pending' THEN NULL WHEN json_extract(result_json,'$.deletion')='unsupported' THEN 'partial' ELSE 'cleaned' END,
+ result_json,received_at,CASE WHEN state='pending' THEN NULL ELSE updated_at END FROM binding_controls;
+DROP INDEX binding_controls_open;
+DROP TABLE binding_controls;
+ALTER TABLE binding_controls_v14 RENAME TO binding_controls;
+CREATE INDEX binding_controls_open ON binding_controls(binding_id) WHERE state != 'released';
+CREATE INDEX binding_controls_target ON binding_controls(target_command_id) WHERE target_command_id IS NOT NULL;
+CREATE TABLE cleanup_sequence (singleton INTEGER PRIMARY KEY CHECK(singleton=1), next INTEGER NOT NULL CHECK(next >= 1));
+INSERT INTO cleanup_sequence(singleton,next) VALUES(1,1);
+CREATE TABLE cleanup_resources (
+ resource_id TEXT PRIMARY KEY,
+ kind TEXT NOT NULL CHECK(kind IN ('controller','process','launch_attempt','reservation','native_session','captured_creator')),
+ identity TEXT NOT NULL,
+ transferred INTEGER NOT NULL DEFAULT 0 CHECK(transferred IN (0,1)),
+ fence INTEGER NOT NULL DEFAULT 1 CHECK(fence IN (0,1)),
+ pending_reason TEXT, updated_at TEXT NOT NULL,
+ UNIQUE(kind, identity));
+CREATE TABLE cleanup_attempts (
+ attempt_id TEXT PRIMARY KEY, resource_id TEXT NOT NULL REFERENCES cleanup_resources(resource_id),
+ action TEXT NOT NULL CHECK(action IN ('stop','settle','retain','archive','delete')),
+ mode TEXT NOT NULL CHECK(mode IN ('effect','observation')),
+ state TEXT NOT NULL CHECK(state IN ('in_flight','succeeded','failed','uncertain')),
+ started_seq INTEGER NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, evidence_json TEXT);
+CREATE UNIQUE INDEX cleanup_attempts_effect_reserved ON cleanup_attempts(resource_id, action)
+ WHERE mode = 'effect' AND state IN ('in_flight','uncertain');
+CREATE TABLE resource_proofs (
+ proof_id TEXT PRIMARY KEY, resource_id TEXT NOT NULL REFERENCES cleanup_resources(resource_id),
+ action TEXT NOT NULL CHECK(action IN ('stop','settle','retain','archive','delete')),
+ attempt_id TEXT REFERENCES cleanup_attempts(attempt_id),
+ observed_seq INTEGER NOT NULL, evidence_json TEXT NOT NULL, observed_at TEXT NOT NULL);
+CREATE INDEX resource_proofs_lookup ON resource_proofs(resource_id, action, observed_seq);
+CREATE TABLE obligation_links (
+ control_id TEXT NOT NULL, revision INTEGER NOT NULL,
+ resource_id TEXT NOT NULL REFERENCES cleanup_resources(resource_id),
+ required_action TEXT NOT NULL CHECK(required_action IN ('stop','settle','retain','archive','delete')),
+ disposition TEXT NOT NULL DEFAULT 'pending' CHECK(disposition IN ('pending','satisfied','transferred','unresolved_by_operator')),
+ created_seq INTEGER NOT NULL,
+ satisfied_by_proof_id TEXT REFERENCES resource_proofs(proof_id),
+ closed_at TEXT, close_confirmation TEXT, updated_at TEXT NOT NULL,
+ PRIMARY KEY(control_id, revision, resource_id),
+ FOREIGN KEY(control_id, revision) REFERENCES obligation_results(control_id, revision),
+ CHECK((disposition = 'satisfied') = (satisfied_by_proof_id IS NOT NULL)),
+ CHECK((disposition = 'unresolved_by_operator') = (closed_at IS NOT NULL)));
+CREATE INDEX obligation_links_resource ON obligation_links(resource_id) WHERE disposition = 'pending';
+CREATE TABLE late_evidence (
+ evidence_id TEXT PRIMARY KEY, resource_id TEXT, control_id TEXT,
+ kind TEXT NOT NULL, evidence_json TEXT NOT NULL, action TEXT NOT NULL, received_at TEXT NOT NULL);
+ALTER TABLE journals ADD COLUMN captured_local_epoch INTEGER;
+ALTER TABLE journals ADD COLUMN core_authority_epoch INTEGER;
+ALTER TABLE journals ADD COLUMN request_outcome TEXT
+ CHECK(request_outcome IS NULL OR request_outcome IN ('succeeded','failed','cancelled','forced'));`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -196,7 +286,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v13, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV14); err != nil {
+		return nil, err
+	}
+	v14, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -264,7 +361,11 @@ func preflightManager(ctx context.Context, path, projectID string) error {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	_, err = validateManagerStore(ctx, db, projectID)
+	version, err := validateManagerStore(ctx, db, projectID)
+	if err == nil && version != 0 && version < managerSchemaVersion {
+		// Refused here, read-only, before Open changes the journal mode.
+		return ErrManualMigration{From: version, To: managerSchemaVersion}
+	}
 	return err
 }
 
@@ -273,7 +374,7 @@ func validateManagerStore(ctx context.Context, q migrationQuery, projectID strin
 	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return 0, err
 	}
-	if version != 0 && version != 9 && version != 10 && version != 11 && version != 12 && version != managerSchemaVersion {
+	if version != 0 && (version < 9 || version > managerSchemaVersion) {
 		return 0, errors.New("state database schema is incompatible with this manager")
 	}
 	rows, err := q.QueryContext(ctx, `PRAGMA integrity_check`)
@@ -354,6 +455,9 @@ func managerMigrations() []managerMigration {
 	}}, {12, 13, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV13)
 		return err
+	}}, {13, 14, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV14)
+		return err
 	}}}
 }
 
@@ -369,6 +473,10 @@ func (s *Store) migrateWith(ctx context.Context, steps []managerMigration) error
 	version, err := validateManagerStore(ctx, tx, s.projectID)
 	if err != nil {
 		return err
+	}
+	if version != 0 && version < managerSchemaVersion {
+		// D8: an existing store is never upgraded by this binary.
+		return ErrManualMigration{From: version, To: managerSchemaVersion}
 	}
 	if version == 0 {
 		if _, err := tx.ExecContext(ctx, schemaV9); err != nil {
@@ -408,4 +516,13 @@ func (s *Store) migrateWith(ctx context.Context, steps []managerMigration) error
 		return err
 	}
 	return tx.Commit()
+}
+
+// ErrManualMigration refuses a store whose schema predates this manager. The
+// owner migrates it by hand (backup, rehearsal on a copy, then the live
+// store), following the P3b manager migration procedure; nothing is changed.
+type ErrManualMigration struct{ From, To int }
+
+func (e ErrManualMigration) Error() string {
+	return fmt.Sprintf("state database schema %d predates this manager (schema %d); migrate it by hand following the P3b manager store procedure, after a backup", e.From, e.To)
 }

@@ -93,10 +93,10 @@ func TestFinishRemovalNeedsBothFencesAndTombstones(t *testing.T) {
 		t.Fatalf("reported before proof: %v", err)
 	}
 	proved, err := s.FinishRemoval(ctx, "ctl_finish", result)
-	if err != nil || proved.State != "proved" || !jsonEquivalent(proved.Result, result) {
+	if err != nil || proved.State != "final" || proved.Outcome != "cleaned" || !jsonEquivalent(proved.Result, result) {
 		t.Fatalf("finish = %+v, %v", proved, err)
 	}
-	if again, err := s.FinishRemoval(ctx, "ctl_finish", result); err != nil || again.State != "proved" {
+	if again, err := s.FinishRemoval(ctx, "ctl_finish", result); err != nil || again.State != "final" {
 		t.Fatalf("identical proof is not idempotent: %+v, %v", again, err)
 	}
 	if _, err := s.FinishRemoval(ctx, "ctl_finish", json.RawMessage(`{"controller_process":"pending"}`)); !errors.Is(err, ErrCommandConflict) {
