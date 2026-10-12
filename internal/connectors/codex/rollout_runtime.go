@@ -94,7 +94,7 @@ func parseRolloutRuntime(line []byte) (connectorchat.RuntimePatch, error) {
 	var patch connectorchat.RuntimePatch
 	// Skip message bodies before decoding; telemetry has its own parser and
 	// errors never feed the lifecycle-confidence state machine.
-	if !bytes.Contains(line, []byte(`"session_meta"`)) && !bytes.Contains(line, []byte(`"turn_context"`)) && !bytes.Contains(line, []byte(`"token_count"`)) {
+	if !bytes.Contains(line, []byte(`"session_meta"`)) && !bytes.Contains(line, []byte(`"turn_context"`)) && !bytes.Contains(line, []byte(`"token_count"`)) && !bytes.Contains(line, []byte(`"compacted"`)) {
 		return patch, nil
 	}
 	var record struct {
@@ -105,7 +105,7 @@ func parseRolloutRuntime(line []byte) (connectorchat.RuntimePatch, error) {
 	if err := json.Unmarshal(line, &record); err != nil {
 		return patch, errors.New("Codex runtime record is not valid JSON")
 	}
-	if record.Type != "session_meta" && record.Type != "turn_context" && record.Type != "event_msg" {
+	if record.Type != "session_meta" && record.Type != "turn_context" && record.Type != "event_msg" && record.Type != "compacted" {
 		return patch, nil
 	}
 	if record.Timestamp.IsZero() {
@@ -113,6 +113,16 @@ func parseRolloutRuntime(line []byte) (connectorchat.RuntimePatch, error) {
 	}
 	at := record.Timestamp.UTC()
 	switch record.Type {
+	case "compacted":
+		// A complete native compacted record proves a finish, not a start.
+		// Its replacement history is deliberately neither decoded nor retained.
+		// The ordinary bounded line/tail reader controls which records we see.
+		payload := bytes.TrimSpace(record.Payload)
+		if len(payload) == 0 || payload[0] != '{' {
+			return patch, errors.New("Codex runtime compaction payload is not an object")
+		}
+		finished := false
+		patch.Compaction = &connectorchat.RuntimeCompaction{InProgress: &finished, LastFinishedAt: &at, ObservedAt: at, Source: "codex.rollout.compacted"}
 	case "session_meta":
 		var payload struct {
 			CLIVersion *string `json:"cli_version"`
