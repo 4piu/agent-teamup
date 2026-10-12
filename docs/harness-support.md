@@ -8,7 +8,8 @@ for versions and the distinction between native and model-free tests.
 
 ## Legend
 
-- ✅ **Available** — enabled in the normal product path, with the stated evidence.
+- ✅ **Available** — enabled in the normal product path and seen working in a live run.
+- ☑ **Built** — enabled, tested without a live model; no live run yet.
 - ◐ **Conditional** — limited by profile, platform or verification; read the qualification.
 - 🧪 **Candidate** — integration work exists, but not a supported normal-use path.
 - ⬜ **Not offered** — no support claim.
@@ -22,24 +23,61 @@ Symbols include text rather than relying on color alone.
 Each harness has two modes: **BYOC**, an existing chat you start and control,
 and **managed**, a worker the session-manager plugin starts and owns.
 
-| Feature | Codex BYOC | Codex managed | Claude BYOC | Claude managed | Copilot BYOC | Copilot managed | OpenCode BYOC | OpenCode managed |
-|---|---|---|---|---|---|---|---|---|
-| Join / attach to the room | ✅ | ✅ | ✅ | ✅ Live verified 2026-10-12 | ◐ Model-free tested | ✅ | ✅ | ◐ First launch needs a live test |
-| Woken by new mail | ◐ Queued; does not wake an idle turn | ✅ | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ✅ Live verified 2026-10-12 | ◐ Model-free tested | ◐ Model-free tested | ◐ Model-free tested | ◐ Model-free tested |
-| Priority steer into a running turn | ⬜ | ✅ | ❔ | ⬜ Queued only | ⬜ Queued only | ⬜ | ◐ Best effort; model-free tested | ◐ Best effort; model-free tested |
-| Stop task | — | ✅ | — | ⬜ | — | ⬜ | — | ⬜ |
-| Busy / idle status | ✅ | ✅ | ✅ | ⬜ Not published | ✅ | ✅ | ✅ | ✅ |
-| Session title | ⬜ | ⬜ Deferred | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
-| Subagents / compaction | ◐ Compaction completion only; no subagent count | ⬜ Deferred | ✅ Compaction not yet seen live | ❔ | ❔ | ❔ | ❔ | ❔ |
-| Model / effort | ✅ Observed | ✅ Changeable | ✅ Observed | ⬜ No live changes | ❔ | ⬜ Live changes not offered | ◐ Approximate | ✅ Changeable while idle |
-| Spawn / release | — | ✅ | — | ✅ Live verified 2026-10-12 | — | ✅ | — | ◐ First launch needs a live test |
-| Adopt an existing chat | — | ✅ Same conversation and member | — | ⬜ | — | ✅ | — | ✅ |
-| Exact reacquire | — | ✅ Including manager-loss recovery | — | ✅ Live verified 2026-10-12 | — | ✅ | — | ✅ |
-| Pause / resume | — | ✅ | — | ◐ Implemented; live follow-up pending | — | ⬜ | — | ⬜ |
-| Same member after the harness or its connector restarts | ✅ Reattaches on session start or the next room call | ✅ Manager-crash recovery verified; core crash unverified | ✅ Exact resume verified | ◐ Exact reacquire verified; some startup failures need a new acquire | ◐ Model-free tested | ✅ Exact reacquire | ◐ Reattaches at the first prompt | ✅ Exact acquire |
-| Asks you by Teamup message | — | ◐ Instructed | — | ✅ Live verified 2026-10-12 | — | ◐ Instructed | — | ◐ Instructed; native question off for new sessions |
-| Web UI roster (member, status, title, runtime) | ✅ | ✅ | ◐ Shown; not live verified | ◐ Shown; not live verified | ◐ Shown; not live verified | ◐ Shown; not live verified | ◐ Shown; not live verified | ◐ Shown; not live verified |
-| Web UI managed Pause / Stop task | — | ✅ Both | — | ◐ Pause implemented; Stop not offered | — | ⬜ Not offered | — | ⬜ Not offered |
+### BYOC (existing chats)
+
+| Feature | Codex | Claude Code | Copilot CLI | OpenCode |
+|---|---|---|---|---|
+| **Room connection** | | | | |
+| Explicit join | ✅ | ✅ | ☑ | ✅ |
+| Same member after the harness restarts | ✅ On session start or the next room call | ✅ Exact resume | ◐ Model-free tested | ◐ At the first prompt |
+| Room tools: send, inbox, acknowledge, history | ✅ | ✅ | ☑ | ✅ |
+| Linked reply (`reply_to_message_id`) | ☑ | ✅ | ☑ | ☑ |
+| **New mail** | | | | |
+| Hint wakes an idle chat | ⬜ Read at the next turn | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ☑ | ☑ |
+| Priority steer into a running turn | ⬜ | ❔ | ⬜ Queued only | ◐ Best effort |
+| **Member card (runtime)** | | | | |
+| Busy / idle | ✅ | ✅ | ☑ | ☑ |
+| Model | ☑ | ☑ | ❔ | ◐ Approximate |
+| Reasoning effort | ☑ | ☑ | ❔ | ❔ |
+| Context use | ☑ Estimate | ◐ Terminal sessions show the window size; IDE sessions only usage | ❔ | ❔ |
+| Usage limits (5-hour, weekly) | ◐ Weekly window only seen | ◐ Terminal sessions only | ❔ | ❔ |
+| Session title | ⬜ | ✅ | ❔ | ❔ |
+| Running subagents | ⬜ | ✅ | ❔ | ❔ |
+| Compaction | ◐ Completion only | ☑ Not yet seen live | ❔ | ❔ |
+| **Web UI** | | | | |
+| Roster shows the member and its card | ✅ | ☑ | ☑ | ☑ |
+
+### Managed workers
+
+| Feature | Codex | Claude Code | Copilot CLI | OpenCode |
+|---|---|---|---|---|
+| **Lifecycle** | | | | |
+| Spawn a new worker | ✅ | ✅ Since the 2026-10-12 fix | ✅ | ◐ First launch needs a live test |
+| Adopt an existing chat | ✅ Same conversation and member | ⬜ | ✅ | ✅ |
+| Release and exact reacquire | ✅ | ✅ | ✅ | ✅ |
+| Automatic recovery after a manager crash | ✅ | ❔ | ❔ | ❔ |
+| Recovery after a core crash | ❔ | ❔ | ❔ | ❔ |
+| Pause / resume | ✅ | ◐ Implemented; live check pending | ⬜ | ⬜ |
+| Stop the running task | ✅ | ⬜ | ⬜ | ⬜ |
+| Remove the worker | ☑ | ☑ | ☑ | ☑ |
+| Archive or delete its native conversation | ⬜ In progress | ⬜ | ⬜ | ⬜ In progress |
+| **New mail** | | | | |
+| Hint wakes the worker | ✅ | ✅ | ☑ | ☑ |
+| Priority steer into a running turn | ✅ | ⬜ Queued only | ⬜ | ◐ Best effort |
+| **Settings** | | | | |
+| Change model / effort | ✅ Both | ⬜ | ⬜ Live changes not offered | ✅ Model and variant, while idle |
+| **Member card (runtime)** | | | | |
+| Busy / idle | ✅ | ⬜ Not published | ☑ | ☑ |
+| Session title | ⬜ Deferred | ❔ | ❔ | ❔ |
+| Running subagents | ⬜ Deferred | ❔ | ❔ | ❔ |
+| Compaction | ⬜ Deferred | ❔ | ❔ | ❔ |
+| **Permissions and questions** | | | | |
+| Runs in the harness's full-access mode | ✅ `approval_policy: never` | ✅ `bypassPermissions` | ✅ `--allow-all` | ◐ Allow-all on sessions Teamup creates |
+| Asks you by Teamup message | ☑ | ✅ | ☑ | ☑ |
+| Built-in ask-the-user tool switched off | — Only offered in plan mode, which workers never use | ✅ | — Not offered over ACP | ◐ On sessions Teamup creates |
+| **Web UI** | | | | |
+| Roster shows the worker and its card | ✅ | ☑ | ☑ | ☑ |
+| Pause / Stop task buttons | ✅ Both | ◐ Pause only | ⬜ | ⬜ |
 
 ### Managed workers: permissions and questions
 
