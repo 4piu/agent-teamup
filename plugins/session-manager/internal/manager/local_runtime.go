@@ -405,7 +405,7 @@ func (runtime *LocalCodexRuntime) ConnectDisposition(ctx context.Context, profil
 	if err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	if err := requireVerifiedBinary(config.CodexAdapterID, prepared.CodexBinary); err != nil {
+	if err := requireVerifiedBinary(ctx, config.CodexAdapterID, prepared.CodexBinary); err != nil {
 		return nil, err
 	}
 	inspection, err := runtime.LaunchInspection(ctx, prepared, nativeStore)

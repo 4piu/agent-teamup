@@ -136,7 +136,7 @@ func (runtime *LocalOpenCodeRuntime) ConnectDisposition(ctx context.Context, pro
 	if err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	if err := requireVerifiedBinary(config.OpenCodeAdapterID, prepared.OpenCodeBinary); err != nil {
+	if err := requireVerifiedBinary(ctx, config.OpenCodeAdapterID, prepared.OpenCodeBinary); err != nil {
 		return nil, err
 	}
 	environment := append(append([]string(nil), runtime.environment...), "XDG_DATA_HOME="+filepath.Dir(nativeStore))

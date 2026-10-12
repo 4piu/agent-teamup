@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -233,15 +234,43 @@ func VerifiedDisposition(adapterID, conversation string, version func(adapterID 
 	return ok && version(adapterID) == want
 }
 
+// harnessVersionLimit bounds one `--version` read; a harness that does not
+// answer by then is treated as unverified.
+const harnessVersionLimit = 5 * time.Second
+
+// HarnessVersion reads `<binary> --version` within ctx (and at most
+// harnessVersionLimit). The command runs in its own process group, which is
+// killed as a whole on cancellation, and output pipes are not waited on past
+// a short delay, so no check process outlives the call.
+func HarnessVersion(ctx context.Context, binary string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, harnessVersionLimit)
+	defer cancel()
+	command := exec.CommandContext(ctx, binary, "--version")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+	command.WaitDelay = 100 * time.Millisecond
+	output, err := command.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(output)), nil
+}
+
 // requireVerifiedBinary refuses a cleanup connection whose exact harness
 // binary does not report a version every disposition of the route was
-// verified on; nothing is launched.
-func requireVerifiedBinary(adapterID, binary string) error {
-	output, err := exec.Command(binary, "--version").Output()
+// verified on, or whose check outlived the cleanup deadline; nothing is
+// launched.
+func requireVerifiedBinary(ctx context.Context, adapterID, binary string) error {
+	version, err := HarnessVersion(ctx, binary)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return nativeprocess.WrapLaunchError(fmt.Errorf("read harness version: %w", err), false, nativeprocess.Identity{})
 	}
-	version := strings.TrimSpace(string(output))
 	for _, want := range verifiedDispositions[adapterID] {
 		if version == want {
 			return nil

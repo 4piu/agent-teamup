@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -360,5 +363,35 @@ func TestVerifiedDispositionIsVersionMatched(t *testing.T) {
 	versions[config.CodexAdapterID] = "codex-cli 0.163.0"
 	if VerifiedDisposition(config.CodexAdapterID, store.ConversationArchive, installed) {
 		t.Error("an unprobed Codex version was supported")
+	}
+}
+
+// A version check that outlives its deadline returns at once, kills its
+// whole process group (including a child holding the output pipe), and no
+// cleanup controller is launched after it.
+func TestHarnessVersionTimeoutLeavesNoProcess(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-alive")
+	binary := filepath.Join(dir, "hung-codex")
+	script := "#!/bin/sh\n(/bin/sleep 30; touch " + marker + ") &\n/bin/sleep 30\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launches := 0
+	runtime := &LocalCodexRuntime{launchStdio: func(ctx context.Context, _ codex.LaunchOptions) (*codex.Controller, error) {
+		launches++
+		return nil, ctx.Err()
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := runtime.ConnectDisposition(ctx, config.Profile{CodexBinary: binary, TeamupBinary: "/bin/true"}, dir, ""); err == nil {
+		t.Fatal("a timed-out version check connected")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second || launches != 0 {
+		t.Fatalf("elapsed=%v launches=%d", elapsed, launches)
+	}
+	if out, _ := exec.Command("pgrep", "-f", binary).Output(); len(out) != 0 {
+		t.Fatalf("version check processes survived: %s", out)
 	}
 }

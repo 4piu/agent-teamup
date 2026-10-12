@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -293,9 +291,11 @@ func runService(ctx context.Context) error {
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
 	// Archive/delete routes run only where an owner-approved probe verified
-	// their proof on the installed harness version (P3b B4).
+	// their proof on the installed harness version (P3b B4). The versions are
+	// read once here, bounded, so admission never runs a subprocess.
+	installed := installedHarnessVersions(ctx)
 	state.SetDispositionSupport(func(adapterID, conversation string) bool {
-		return manager.VerifiedDisposition(adapterID, conversation, installedHarnessVersion)
+		return manager.VerifiedDisposition(adapterID, conversation, func(adapter string) string { return installed[adapter] })
 	})
 	native.SetReportSender(client)
 	if err = native.ReconcileRestart(ctx); err != nil {
@@ -360,27 +360,19 @@ func ensureStateDirectory(statePath string) error {
 	return nil
 }
 
-// installedHarnessVersion reports `<binary> --version` of a route's harness
-// on PATH, once per adapter; empty when it cannot be read.
-var installedHarnessVersion = func() func(string) string {
-	var mu sync.Mutex
-	cache := map[string]string{}
-	return func(adapterID string) string {
-		mu.Lock()
-		defer mu.Unlock()
-		if version, ok := cache[adapterID]; ok {
-			return version
+// installedHarnessVersions reads `<binary> --version` of each route's
+// harness on PATH, each bounded by manager.HarnessVersion; an unreadable or
+// slow harness is simply unverified.
+func installedHarnessVersions(ctx context.Context) map[string]string {
+	versions := map[string]string{}
+	for adapterID, binary := range map[string]string{config.CodexAdapterID: "codex", config.OpenCodeAdapterID: "opencode"} {
+		path, err := exec.LookPath(binary)
+		if err != nil {
+			continue
 		}
-		binary := map[string]string{config.CodexAdapterID: "codex", config.OpenCodeAdapterID: "opencode"}[adapterID]
-		version := ""
-		if binary != "" {
-			if path, err := exec.LookPath(binary); err == nil {
-				if output, err := exec.Command(path, "--version").Output(); err == nil {
-					version = strings.TrimSpace(string(output))
-				}
-			}
+		if version, err := manager.HarnessVersion(ctx, path); err == nil {
+			versions[adapterID] = version
 		}
-		cache[adapterID] = version
-		return version
 	}
-}()
+	return versions
+}
