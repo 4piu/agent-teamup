@@ -65,16 +65,15 @@ func (c *Controller) ArchivedThreadListed(ctx context.Context, threadID string) 
 	return false, errors.New("archived thread listing did not finish")
 }
 
-// ThreadAbsent classifies a thread/read answer as the candidate not-found
-// of one exact thread in the store the controller runs on. The disposable
-// probe on codex-cli 0.162.1 (2026-10-12) observed `-32600 "thread not
-// loaded: <id>"` after thread/delete, after a restart, and from another
-// store. It also observed the same answer for a turnless thread that was
-// never persisted, so absence of a never-persisted thread and deletion
-// look alike; it stays a candidate until a probe with a turn-bearing
-// (persisted) thread confirms that an existing rollout reads normally. Any
-// other error, including transport, timeout or authentication, is not
-// absence.
+// ThreadAbsent classifies a thread/read answer as the not-found of one
+// exact thread in the store the controller runs on. Owner-approved probes
+// on codex-cli 0.162.1 (2026-10-12) showed that a persisted (turn-bearing)
+// thread reads normally after a restart, while after thread/delete the read
+// answers `-32600 "thread not loaded: <id>"`, also after a restart (a second
+// delete answers "no rollout found"). A never-persisted turnless thread
+// answers the same, which cannot be a managed conversation: onboarding
+// persists every managed thread. Any other error, including transport,
+// timeout or authentication, is not absence.
 func ThreadAbsent(err error, threadID string) bool {
 	var native *ControllerError
 	return errors.As(err, &native) && native.Kind == ErrorRPC && native.Method == "thread/read" &&

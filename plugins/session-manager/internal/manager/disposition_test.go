@@ -351,7 +351,7 @@ func TestVerifiedDispositionIsVersionMatched(t *testing.T) {
 		want                  bool
 	}{
 		{config.CodexAdapterID, store.ConversationArchive, true},
-		{config.CodexAdapterID, store.ConversationDelete, false},
+		{config.CodexAdapterID, store.ConversationDelete, true},
 		{config.OpenCodeAdapterID, store.ConversationDelete, true},
 		{config.OpenCodeAdapterID, store.ConversationArchive, false},
 		{config.ClaudeAdapterID, store.ConversationDelete, false},

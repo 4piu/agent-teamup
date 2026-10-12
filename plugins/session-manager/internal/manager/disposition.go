@@ -223,7 +223,7 @@ func errorText(err error) string {
 // exact native version each was verified on (B4 §6, 2026-10-12). A route is
 // supported only while the installed harness reports that version.
 var verifiedDispositions = map[string]map[string]string{
-	config.CodexAdapterID:    {store.ConversationArchive: "codex-cli 0.162.1"},
+	config.CodexAdapterID:    {store.ConversationArchive: "codex-cli 0.162.1", store.ConversationDelete: "codex-cli 0.162.1"},
 	config.OpenCodeAdapterID: {store.ConversationDelete: "opencode v2.0.22"},
 }
 
