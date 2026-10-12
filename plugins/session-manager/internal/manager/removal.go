@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -433,7 +434,9 @@ func (manager *NativeManager) proveRemoval(ctx context.Context, control store.Bi
 	// An operator removal hands the exact owner back only now, after the
 	// controller, its recorded process group and every creator are proved
 	// gone. A dismissal keeps the retired owner row as history.
-	if known && control.Source == "operator" {
+	if known && control.Source == "operator" && !closedWorkerPrerequisite(closed) {
+		// A D9-closed worker prerequisite is not proof the old worker
+		// stopped: the exact owner is not handed back.
 		if err := manager.handBackRetiredOwner(ctx, binding.ID); err != nil {
 			return RemovalResult{}, pending("handing back control: " + err.Error())
 		}
@@ -718,4 +721,17 @@ func (manager *NativeManager) closedCreators(ctx context.Context, control store.
 		}
 	}
 	return closed, nil
+}
+
+// closedWorkerPrerequisite reports whether an operator closed (D9) any of
+// the old worker's prerequisites: its controller, process or creators.
+func closedWorkerPrerequisite(closed map[string]bool) bool {
+	for key := range closed {
+		kind, _, _ := strings.Cut(key, ":")
+		switch kind {
+		case store.ResourceController, store.ResourceProcess, store.ResourceCapturedCreator, store.ResourceLaunchAttempt, store.ResourceReservation:
+			return true
+		}
+	}
+	return false
 }

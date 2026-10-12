@@ -317,3 +317,46 @@ func TestLateNativeHandleIsKeptFencedByItsOpenRemoval(t *testing.T) {
 		t.Fatalf("adopted a late handle: %v", err)
 	}
 }
+
+// A partial keep with a D9-closed old worker never hands the conversation
+// back: a finish replay, an upgrade and a later fence re-evaluation all leave
+// it owned by the removed binding and fenced.
+func TestPartialKeepStaysFencedThroughReplayUpgradeAndReevaluation(t *testing.T) {
+	ctx := context.Background()
+	s := verifiedStore(t)
+	b := ownedConversation(t, s, "cmd_partial_keep", "thread-partial-keep")
+	removeWith(t, s, "ctl_partial_keep", b, ConversationKeep)
+	worker, err := s.LinkResource(ctx, "ctl_partial_keep", 1, ResourceProcess, "old-worker", ActionStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseUnresolved(ctx, "ctl_partial_keep", 1, worker, CloseUnresolvedConfirmation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_partial_keep", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_partial_keep", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("finish replay = %v", err)
+	}
+	o := ownership(t, s, "thread-partial-keep")
+	if o.State != OwnershipOwned || o.BindingID != b.ID {
+		t.Fatalf("partial keep released the conversation: %+v", o)
+	}
+	if _, _, err := s.AdmitDispositionUpgrade(ctx, "ctl_partial_keep", 1, o.Revision, ConversationDelete); !errors.Is(err, ErrResourceFenced) {
+		t.Fatalf("upgrade of an unreleased conversation = %v", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reevaluateRevisionFencesTx(ctx, tx, "ctl_partial_keep", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.CreateEnroll(ctx, scopedEnroll("cmd_partial_successor", "thread-partial-keep")); !errors.Is(err, ErrResourceFenced) {
+		t.Fatalf("successor after re-evaluation = %v", err)
+	}
+}

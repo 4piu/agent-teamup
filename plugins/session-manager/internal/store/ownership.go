@@ -267,6 +267,14 @@ func releaseKeptTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string,
 	if err := satisfyLinksTx(ctx, tx, resourceID, ActionRetain); err != nil {
 		return err
 	}
+	// An unproved old worker (a D9-closed controller, process or creator)
+	// means the handback is not safe: the conversation stays kept but owned
+	// by the removed binding and fenced, so no successor can adopt it.
+	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); errors.Is(err, ErrWorkerNotProvedStopped) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, b.NativeLocator)
 	if err != nil {
 		return err
@@ -611,8 +619,14 @@ func (s *Store) AdmitDispositionUpgrade(ctx context.Context, controlID string, r
 	if refusal := s.DispositionRefusal(b, conversation); refusal != "" {
 		return BindingControl{}, false, fmt.Errorf("%w: %s", ErrPhase, refusal)
 	}
-	if _, err := dispositionTargetTx(ctx, tx, b); err != nil {
+	target, err := dispositionTargetTx(ctx, tx, b)
+	if err != nil {
 		return BindingControl{}, false, err
+	}
+	// Only a handed-back conversation can be upgraded: one still owned by
+	// the removed binding was never released (its old worker is unproved).
+	if target.State != OwnershipReleased && !(target.State == OwnershipArchived && conversation == ConversationDelete) {
+		return BindingControl{}, false, ErrResourceFenced
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	next := revision + 1
@@ -845,6 +859,12 @@ func releaseRemovedOwnershipTx(ctx context.Context, tx *sql.Tx, b Binding, contr
 	}
 	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, b.NativeLocator)
 	if err != nil || !found || o.State != OwnershipOwned || o.BindingID != b.ID {
+		return err
+	}
+	// Same rule as a keep: no release while the old worker is unproved.
+	if err := requirePrerequisitesProvedTx(ctx, tx, controlID, revision); errors.Is(err, ErrWorkerNotProvedStopped) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state='released',revision=revision+1,updated_at=? WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`,
