@@ -650,6 +650,27 @@ describe("managed-worker delivery fence",()=>{
   });
 });
 
+describe("finding a replied-to message",()=>{
+  it("stops looking when the reader switches channel while an older page loads",async()=>{
+    const transport=new FakeTransport();
+    // global opens with more history below sequence 8.
+    transport.responses=[snapshot(9),page(8,true,7)];
+    const controller=new RoomController(transport);await controller.start();
+    transport.sources[0].emit("live.snapshot",live());
+    const held=deferred<MessagePage>();
+    transport.responses=[held.promise];
+    const search=controller.loadThrough("msg_missing");
+    await settle();
+    // The reader opens build (which also has older history) meanwhile.
+    transport.responses=[page(20,true,19)];
+    await controller.selectChannel("chn_build");
+    held.resolve(page(7));
+    expect(await search).toBe(false);
+    // No page of build was read for the old search.
+    expect(transport.requests.filter((path)=>path.includes("chn_build")&&path.includes("at_or_before_sequence=19"))).toHaveLength(0);
+  });
+});
+
 describe("mailbox read state, badges and presentation acknowledgment",()=>{
   const at="2026-01-01T00:00:00Z";
   it("a refresh's late history never turns an acknowledgment from the open stream back to unread",async()=>{

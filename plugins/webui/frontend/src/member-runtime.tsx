@@ -20,11 +20,10 @@ export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
   const glance = glanceOf(runtime, formatTime);
   const more = moreOf(runtime, formatTime);
   if (glance.length === 0 && more.length === 0) return null;
-  const historical = [runtime.model, runtime.context].some((item) => item?.historical);
   return <>
-    {glance.length > 0 && <span className="runtime-glance" data-historical={historical}>
-      {historical && <span className="visually-hidden">Last known: </span>}
-      {glance.map((part, index) => <span key={index} className="runtime-part" data-warning={part.warning}>{part.content}</span>)}
+    {glance.length > 0 && <span className="runtime-glance">
+      {glance.map((part, index) => <span key={index} className="runtime-part" data-warning={part.warning} data-historical={part.historical}>
+        {part.content}{part.historical && <span className="last-known"> (last known)</span>}</span>)}
     </span>}
     {more.length > 0 && <details className="runtime-details"><summary>More</summary>
       <dl className="fact-grid">{more.map(([label, value, last]) =>
@@ -33,14 +32,20 @@ export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
   </>;
 }
 
-function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string): Array<{content: React.ReactNode; warning?: boolean}> {
-  const parts: Array<{content: React.ReactNode; warning?: boolean}> = [];
-  if (runtime.model) parts.push({content: [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ")});
+/**
+ * Each glance part is marked "last known" on its own when it comes from an
+ * earlier session, so a current value is never called old because another
+ * is. A limit from an earlier session is not raised as a warning here; its
+ * row in More says it is last known.
+ */
+function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string): Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> {
+  const parts: Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> = [];
+  if (runtime.model) parts.push({content: [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · "), historical: runtime.model.historical});
   if (runtime.context?.window_tokens) {
     const percent = Math.round(runtime.context.used_tokens / runtime.context.window_tokens * 100);
-    parts.push({content: <><meter min={0} max={runtime.context.window_tokens} value={runtime.context.used_tokens} aria-label="Context used" />{percent}% context</>});
+    parts.push({content: <><meter min={0} max={runtime.context.window_tokens} value={runtime.context.used_tokens} aria-label="Context used" />{percent}% context</>, historical: runtime.context.historical});
   }
-  const pressing = [...runtime.limits].sort((left, right) => right.used_percent - left.used_percent)[0];
+  const pressing = runtime.limits.filter((window) => !window.historical).sort((left, right) => right.used_percent - left.used_percent)[0];
   if (pressing && pressing.used_percent >= limitWarningPercent) {
     parts.push({warning: true, content: `${limitLabel(pressing, runtime.limits)} ${Math.round(pressing.used_percent)}%${pressing.resets_at ? `, resets ${formatTime(pressing.resets_at)}` : ""}`});
   }

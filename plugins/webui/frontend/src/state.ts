@@ -169,12 +169,19 @@ export class RoomController {
    * nothing older is left. Returns whether the message is now loaded.
    */
   async loadThrough(messageID: string): Promise<boolean> {
+    // Bound to the channel open now: a channel switch while a page loads
+    // stops the search instead of paging the newly opened channel.
+    const channelID = this.state.selectedChannelID;
+    const request = this.channelRequest;
+    const moved = () => this.state.selectedChannelID !== channelID || this.channelRequest !== request;
     for (;;) {
+      if (moved()) return false;
       if (this.state.messages.some((message) => message.id === messageID)) return true;
       const cursor = this.state.olderCursor;
       if (!this.state.hasMore || cursor === undefined) return false;
       await this.loadOlder();
-      // No progress (a failed page, or a channel switch): stop here.
+      if (moved()) return false;
+      // No progress (a failed page): stop here.
       if (this.state.olderCursor === cursor) return this.state.messages.some((message) => message.id === messageID);
     }
   }

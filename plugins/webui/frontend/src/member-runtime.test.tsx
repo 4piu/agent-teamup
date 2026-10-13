@@ -11,15 +11,24 @@ describe("member runtime summary", () => {
       limits: [{bucket_id: "codex", bucket_label: null, slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 87,
         resets_at: null, observed_at: at, source: "codex.rollout.token_count", historical: true}],
     }} />);
-    // The glance shows the model, and the nearly used-up limit as a warning.
-    expect(markup).toContain(">gpt-x</span>");
-    expect(markup).toContain('data-warning="true">Weekly limit 87%</span>');
+    // The current model is not called old; the earlier session's limit is
+    // not raised as a current warning in the glance.
+    expect(markup).toContain('data-historical="false">gpt-x</span>');
+    expect(markup).not.toContain('data-warning="true"');
     // A value from an earlier session is marked in words, in More.
     expect(markup).toContain("<summary>More</summary>");
     expect(markup).toContain("(last known)");
     // No observation sources or times: those belong to diagnostics.
     expect(markup).not.toContain("codex.rollout");
     expect(markup).not.toContain("observed");
+  });
+  it("marks each historical glance part visibly as last known", () => {
+    const at = "2026-10-11T23:00:00Z";
+    const markup = renderToStaticMarkup(<MemberRuntimeSummary runtime={{
+      harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null, limits: [],
+      model: {id: "old-model", effort: null, observed_at: at, source: "test", historical: true},
+    }} />);
+    expect(markup).toContain('old-model<span class="last-known"> (last known)</span>');
   });
   it("renders nothing without runtime items", () => {
     expect(renderToStaticMarkup(<MemberRuntimeSummary runtime={null} />)).toBe("");
