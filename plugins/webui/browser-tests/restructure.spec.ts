@@ -68,6 +68,46 @@ test("Add agent waits for a worker-list refresh still in progress, then loads th
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
 
+test("a refused app list is read once and offers Try again", async ({page}) => {
+  let reads = 0;
+  let refuse = true;
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (input?.operation_id !== "worker.spawn-options") return route.continue();
+    reads++;
+    if (refuse) return route.fulfill({status: 403, contentType: "application/json", body: JSON.stringify({error: {code: "forbidden", message: "refused for the test"}})});
+    return route.continue();
+  });
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await expect(dialog.getByRole("alert")).toContainText("Could not load the apps");
+  await page.waitForTimeout(800);
+  expect(reads).toBe(1);
+  refuse = false;
+  await dialog.getByRole("button", {name: "Try again"}).click();
+  await expect(dialog.getByRole("combobox", {name: "App"}).locator("option", {hasText: "Claude Code"})).toHaveCount(1);
+  expect(reads).toBe(2);
+});
+
+test("a lost Start response keeps its error on screen", async ({page}) => {
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (input?.operation_id !== "worker.spawn") return route.continue();
+    await route.fetch();
+    return route.abort("failed");
+  });
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(alert).toBeVisible();
+});
+
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");

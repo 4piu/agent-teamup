@@ -129,8 +129,13 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
     if (!binding || known || !ready) return;
     const key = `${binding.binding_id}:${binding.revision}`;
     if (requested.current.has(key)) return;
+    const now = controller.runtime.current();
+    if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
+    // Once per revision: a refused inspection is not resent automatically;
+    // Pause then explains it is still checking, and the Diagnostics card
+    // offers Inspect.
     requested.current.add(key);
-    void controller.runtime.submitManager("worker.inspect", {binding_id: binding.binding_id}).catch(() => requested.current.delete(key));
+    void controller.runtime.submitManager("worker.inspect", {binding_id: binding.binding_id}).catch(() => undefined);
   }, [binding?.binding_id, binding?.revision, known, ready, controller]);
 }
 
@@ -190,15 +195,19 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
     command.state === "succeeded" && command.arguments.binding_id === binding.binding_id).sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
   const models = Array.isArray(choices?.models) ? choices.models.filter((value): value is {model: string; display_name?: string; reasoning_efforts?: string[]} =>
     typeof value === "object" && value !== null && typeof (value as {model?: unknown}).model === "string") : [];
+  // Read once when idle (checked again just before sending); a refusal
+  // stays until Try again.
+  const [listError, setListError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const idle = !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand;
   useEffect(() => {
     if (requested.current || !idle || !managerOperation(service, "worker.configure-options")) return;
+    const now = controller.runtime.current();
+    if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
-    void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id}).catch((cause) => {
-      requested.current = false;
-      setError(cause instanceof Error ? cause.message : "Could not load the model list.");
-    });
-  }, [controller, service, binding.binding_id, idle]);
+    void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id})
+      .catch((cause) => setListError(cause instanceof Error ? cause.message : "Could not load the model list."));
+  }, [controller, service, binding.binding_id, idle, attempt]);
   const efforts = models.find((entry) => entry.model === model)?.reasoning_efforts ?? [];
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault(); setBusy(true); setError(undefined);
@@ -215,6 +224,8 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
       : <label>Model<input value={model} onChange={(event) => setModel(event.target.value)} placeholder={choices ? "Model ID" : "Loading the model list…"} /></label>}
     {efforts.length > 0 && <label>Effort<select value={effort} onChange={(event) => setEffort(event.target.value)}>
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+    {listError && <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
+      <button type="button" onClick={() => { setListError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;

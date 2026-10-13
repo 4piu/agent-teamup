@@ -28,20 +28,20 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
   const options = readSpawnOptions(runtime?.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.spawn-options" &&
     command.state === "succeeded").sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result);
 
-  // The launch choices are read once the runtime is idle (no admission, no
-  // worker-list refresh, no uncertain command in flight); a refused request
-  // is tried again when it next becomes idle.
+  // The launch choices are read once, when the runtime is idle (no
+  // admission, list refresh or uncertain command in flight, checked again
+  // just before sending). A refused read stays refused until Try again.
+  const [choicesError, setChoicesError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const idle = Boolean(runtime && !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand);
   useEffect(() => {
     if (requested.current || !service || !managerOperation(service, "worker.spawn-options") || !idle) return;
+    const now = controller.runtime.current();
+    if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
-    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => {
-      requested.current = false;
-      setError(cause instanceof Error ? cause.message : "Could not load the apps.");
-    });
-  }, [controller, service, idle]);
+    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setChoicesError(cause instanceof Error ? cause.message : "Could not load the apps."));
+  }, [controller, service, idle, attempt]);
 
-  useEffect(() => { if (options) setError(undefined); }, [options]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
   const apps = operation ? supportedWorkerHarnesses(operation, options) : [];
   const app = apps.find((entry) => entry.harness_id === fields.harness_id);
@@ -86,6 +86,8 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
         : command.state === "failed" ? `Could not add it: ${command.terminal_summary ?? command.terminal_code ?? "the app refused"}.`
         : command.state === "outcome_unknown" ? "The result is unknown; check People and Settings › Diagnostics before trying again."
         : "Adding…"}</p>}
+      {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
+        <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
