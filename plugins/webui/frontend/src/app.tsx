@@ -127,10 +127,10 @@ export function App({controller}: AppProps) {
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.
-  // The draft's reply target may be in another channel than the one shown
-  // (the draft keeps its own target): open that channel first. The draft and
-  // its target are unchanged (Codex review, 2026-10-13).
-  const showDraftReplyTarget = async (messageID: string) => {
+  // A reply's original may be in another channel than the one shown (for a
+  // draft, which keeps its own target, or a posted reply): open that channel
+  // first, then the message (owner, 2026-10-13).
+  const showReplyOriginal = async (messageID: string) => {
     const home = replyPreviews.get(messageID)?.channelID;
     if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
     await showMessage(messageID);
@@ -362,7 +362,7 @@ export function App({controller}: AppProps) {
                   recipientNames={message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ")}
                   continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
-                  onShowOriginal={message.reply_to_message_id ? () => void showMessage(message.reply_to_message_id!) : undefined}
+                  onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} />}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
@@ -382,7 +382,7 @@ export function App({controller}: AppProps) {
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showDraftReplyTarget(replyTo)} />
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftText) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
