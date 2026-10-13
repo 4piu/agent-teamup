@@ -37,6 +37,9 @@ export function App({controller}: AppProps) {
   // Counts send attempts without a recipient; each restarts the shake.
   const [recipientError, setRecipientError] = useState(0);
   const recipientPickerRef = useRef<HTMLSelectElement>(null);
+  // Choosing a recipient corrects the draft: the mark goes, and a later
+  // empty draft (after a send) starts unmarked.
+  useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
@@ -354,10 +357,10 @@ export function App({controller}: AppProps) {
         return <li key={member.id} className="person">
           <span className="avatar" aria-hidden="true">{initials(member)}</span>
           <div className="person-body">
-            <div className="person-head"><strong title={member.display_name}>{member.display_name}</strong>
+            <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
-                {activityLabel(condition.activity)}</span>}
+                {activityLabel(condition.activity)}</span>}</span>
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             {(() => {

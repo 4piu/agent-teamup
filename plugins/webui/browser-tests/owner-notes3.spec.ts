@@ -64,6 +64,20 @@ test("sending without a recipient marks the To field instead of doing nothing", 
   await expect(page.getByText("Choose who this message is for.")).toHaveCount(0);
 });
 
+test("a corrected send leaves the next empty draft unmarked", async ({page}) => {
+  await loadDemo(page);
+  const text = page.getByRole("textbox", {name: "Message"});
+  await text.fill("First try");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByText("Choose who this message is for.")).toBeVisible();
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+  await text.focus();
+  await page.keyboard.press("Control+Enter");
+  await expect(text).toHaveValue("");
+  await expect(page.getByText("Choose who this message is for.")).toHaveCount(0);
+  await expect(page.locator(".recipients-field")).toHaveAttribute("data-invalid", "false");
+});
+
 test("side panels resize by keyboard and pointer, and keep their width", async ({page}, testInfo) => {
   desktopOnly(testInfo);
   await loadDemo(page);
@@ -126,13 +140,15 @@ test("Reply is one click beside the menu; Send shows a spinner, not a notice, wh
   await expect(page.getByRole("button", {name: "Send message"})).toBeVisible();
 });
 
-test("names stay on one line and the row's badge and menu stay inside the panel", async ({page}, testInfo) => {
+for (const edge of ["Home", "End"] as const) test(`names stay on one line and the row's badge and menu stay inside the panel at its ${edge === "Home" ? "narrowest" : "widest"}`, async ({page}, testInfo) => {
   desktopOnly(testInfo);
   await loadDemo(page);
+  await page.getByRole("separator", {name: "Resize members"}).focus();
+  await page.keyboard.press(edge);
   const panel = (await page.locator("#roster-panel").boundingBox())!;
   for (const name of ["opencode-worker a1b2c3", "claude-live 6b4ffc41"]) {
     const row = page.locator("#roster-panel .person").filter({hasText: name});
-    const strong = row.locator(".person-head > strong");
+    const strong = row.locator(".person-title > strong");
     expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
     await expect(strong).toHaveAttribute("title", name);
     for (const part of [row.locator(".activity"), row.getByRole("button", {name: /^Actions for/})]) {

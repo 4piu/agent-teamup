@@ -457,3 +457,9 @@ button.danger:disabled { opacity: .6; }
 .icon .spin { transform-origin: 12px 12px; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .actions-anchor { display: inline-flex; gap: .15rem; }
+/* The name and its badge share a line when they fit and wrap when the panel
+   is narrow; the menu keeps its own column, always inside the panel. */
+.person-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .4rem; }
+.person-title { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; min-width: 0; }
+.person-title > strong { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person-head .member-actions { margin-left: 0; }
