@@ -106,9 +106,19 @@ func interfaceInt64(value any) (int64, bool) {
 func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 	defer cancel()
+	if err := room.closedErr(); err != nil {
+		return connectorchat.RoomAdminResponse{}, err
+	}
+	current := room.currentSession()
+	if current.client == nil || current.handle == "" {
+		return connectorchat.RoomAdminResponse{}, errors.New("Teamup agent session is disconnected")
+	}
+	// One exchange on the current session, never replayed after a lost
+	// response: a revisioned write that went through would come back as a
+	// false conflict. The caller reports the outcome as unknown instead.
 	// The status tells a create replayed by key (200) from a new one (201).
 	answer := &statusResponse{}
-	if err := room.do(ctx, call.Method, call.Path, call.Body, call.Headers(), answer); err != nil {
+	if err := request(ctx, current.client, call.Method, call.Path, call.Body, current.handle, call.Headers(), answer); err != nil {
 		return connectorchat.RoomAdminResponse{}, err
 	}
 	if answer.Body == nil {

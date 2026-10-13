@@ -146,3 +146,21 @@ func (room *fakeAdminRoom) RoomAdmin(ctx context.Context, _ RoomAdminCall) (Room
 	}
 	return RoomAdminResponse{Status: status, Body: room.response}, room.err
 }
+
+func TestRoomAdminLostResponsesAreUncertainNotFailures(t *testing.T) {
+	lost := errors.New("Teamup API transport failed")
+	room := &fakeAdminRoom{err: lost}
+	_, err := ExecuteRoomAdmin(context.Background(), room, ToolCreateChannel, []byte(`{"idempotency_key":"k","name":"ops"}`))
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "same idempotency_key") || room.calls != 1 {
+		t.Fatalf("lost create = %v, calls = %d", err, room.calls)
+	}
+	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: lost}, ToolSetInstruction, []byte(`{"channel_id":"chn_a","expected_revision":1,"text":"x"}`))
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "read_instructions") {
+		t.Fatalf("lost instruction = %v", err)
+	}
+	// A 2xx whose body cannot be read: the change was made.
+	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{status: 200, response: map[string]any{"name": "no id"}}, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`))
+	if err == nil || !strings.Contains(err.Error(), "the change was made") || !strings.Contains(err.Error(), "room_snapshot") {
+		t.Fatalf("unreadable receipt = %v", err)
+	}
+}

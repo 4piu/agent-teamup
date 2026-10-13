@@ -326,9 +326,35 @@ func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw 
 	}
 	response, err := room.RoomAdmin(Use(ctx), call)
 	if err != nil {
+		var answered interface{ APIErrorCode() string }
+		if !errors.As(err, &answered) {
+			// No answer from the core: the change may or may not have been made.
+			return nil, RoomAdminUncertain(call, err)
+		}
 		return nil, RoomAdminRefusal(call, err)
 	}
-	return RoomAdminReceipt(call, response)
+	receipt, err := RoomAdminReceipt(call, response)
+	if err != nil {
+		// The core accepted the change; only its receipt is unreadable.
+		return nil, fmt.Errorf("the change was made, but its receipt could not be read (%w); %s", err, roomAdminNextRead(call))
+	}
+	return receipt, nil
+}
+
+// RoomAdminUncertain says a request got no answer: the outcome is unknown,
+// not a failure. Nothing is retried automatically.
+func RoomAdminUncertain(call RoomAdminCall, err error) error {
+	if call.Tool == ToolCreateChannel {
+		return fmt.Errorf("outcome unknown: Teamup did not answer (%w). Retry with the same idempotency_key and fields: a create that was made is returned, not repeated", err)
+	}
+	return fmt.Errorf("outcome unknown: Teamup did not answer (%w). %s", err, roomAdminNextRead(call))
+}
+
+func roomAdminNextRead(call RoomAdminCall) string {
+	if call.Tool == ToolSetInstruction {
+		return "Read the current instruction with read_instructions before deciding whether to retry"
+	}
+	return "Read the current values with room_snapshot before deciding whether to retry"
 }
 
 // RoomAdminHandler runs one tool from its raw arguments; adapters supply it
