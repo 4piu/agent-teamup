@@ -15,7 +15,7 @@ import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
-import {lastRecipients, rememberRecipients, useRecipientDefault} from "./preferences";
+import {lastRecipients, rememberRecipients, useRecipientDefault, useReadReceiptDisplay} from "./preferences";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
@@ -188,6 +188,7 @@ export function App({controller}: AppProps) {
   const cohort = new Set(snapshot?.cohorts.find((value) => value.channel_id === selected?.id)?.member_ids ?? []);
   const channelAudience = activeRecipientMembers.filter((member) => selected?.global || member.kind !== "agent" || cohort.has(member.id)).map((member) => member.id);
   const recipientDefault = useRecipientDefault();
+  const receiptDisplay = useReadReceiptDisplay();
   const everyone = channelAudience.length > 1 && recipients.length === channelAudience.length && channelAudience.every((id) => recipients.includes(id));
   const defaultRecipients = (channelID: string | undefined): string[] => {
     if (!channelID) return [];
@@ -363,7 +364,7 @@ export function App({controller}: AppProps) {
                   continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
-                  receipts={<ReadReceipts message={message} memberByID={memberByID} />}
+                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} />}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
             })}</ol>}
@@ -487,7 +488,7 @@ export function App({controller}: AppProps) {
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
-          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} />} />}
+          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} />} />}
   </div></AvatarContext.Provider>;
 }
 
@@ -582,8 +583,11 @@ function useDocumentVisible(): boolean {
 
 // ReadReceipts shows who read a message (their pictures; owner, 2026-10-13) and which entries closed
 // unread (⚠ with the reason). Unread recipients and untracked messages show nothing.
-export function ReadReceipts({message, memberByID}: {message: Message; memberByID: Map<string, Member>}) {
-  const {readers, seen, closed} = readReceipts(message);
+export function ReadReceipts({message, memberByID, showReceipts = true}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean}) {
+  const all = readReceipts(message);
+  const {closed} = all;
+  const readers = showReceipts ? all.readers : [];
+  const seen = showReceipts ? all.seen : [];
   if (readers.length === 0 && seen.length === 0 && closed.length === 0) return null;
   return <div className="read-state" aria-label="Read state">
     {readers.map((entry) => {

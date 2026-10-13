@@ -136,6 +136,9 @@ The magnifier in the conversation header (or `/`) searches message text in
 all channels or the open one. Results update as you type, newest first, with
 the matched words highlighted; choosing one opens its channel at that message.
 
+Settings → Web UI → “Show read and seen receipts” hides those indicators in
+this browser. Messages are still marked read, and failure warnings stay visible.
+
 Only the Web UI's actions count as use of the room: sending, dismissing,
 changing settings, pausing. Viewing, scrolling history and the live stream do
 not. So an open but unused tab does not keep the server up. When the server

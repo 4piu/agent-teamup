@@ -6,6 +6,7 @@ interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
   notifications: {enabled: boolean; support: NotificationSupport; toggle: () => void; sound: boolean; toggleSound: () => void};
   recipients: {choice: RecipientDefault; set: (choice: RecipientDefault) => void};
+  receipts: {show: boolean; set: (show: boolean) => void};
 }
 
 const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
@@ -15,7 +16,7 @@ const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
 };
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, notifications, recipients}: Props) {
+export function WebUISettings({theme, notifications, recipients, receipts}: Props) {
   return <div className="webui-settings">
     <fieldset><legend>Theme</legend>
       {(["system", "light", "dark"] as const).map((value) => <label key={value}>
@@ -32,6 +33,10 @@ export function WebUISettings({theme, notifications, recipients}: Props) {
     <fieldset><legend>New messages are addressed to</legend>
       <label><input type="radio" name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} />Everyone in the channel</label>
       <label><input type="radio" name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} />The people I last wrote to in that channel</label>
+    </fieldset>
+    <fieldset><legend>Message display</legend>
+      <label><input type="checkbox" checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} />Show read and seen receipts</label>
+      <p className="field-note">Hides these indicators here only; messages are still marked read. Failure warnings stay visible.</p>
     </fieldset>
     <p className="field-note">These choices are kept in this browser.</p>
   </div>;
