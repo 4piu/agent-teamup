@@ -8,6 +8,7 @@ import (
 // RenderedToolRoom is everything the rendered model-facing reads and the
 // acknowledge mutation need from a room.
 type RenderedToolRoom interface {
+	MailboxSeenReporter
 	MailboxEntryRoom
 	MailboxHistoryRoom
 	MailboxInstructionsRoom

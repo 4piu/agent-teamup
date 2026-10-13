@@ -30,6 +30,20 @@ type fakeRoom struct {
 	closed          int
 	sendCalls       int
 	updates         []Instruction
+	seen            []string
+	seenAfterClose  bool
+	seenError       error
+}
+
+func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if !connectorchat.IsPassive(ctx) {
+		return connectorchat.MailboxSeen{}, errors.New("seen is not passive")
+	}
+	room.seen = append(room.seen, ids...)
+	room.seenAfterClose = room.seenAfterClose || room.closed > 0
+	return connectorchat.MailboxSeen{}, room.seenError
 }
 
 func (room *fakeRoom) Attachment() Attachment                { return room.attachment }

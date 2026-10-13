@@ -52,12 +52,18 @@ func TestRouterMailboxWireReadsWithoutAcknowledgingAndAcksExplicitIDs(t *testing
 	if wire.Count("room", "POST", path+":acknowledge") != 0 {
 		t.Fatal("read acknowledged mail")
 	}
+	if wire.Count("room", "POST", path+":seen") != 1 {
+		t.Fatal("selected read did not report seen")
+	}
 	ack := callCodexMailboxTool(t, client, "acknowledge", map[string]any{"ids": []string{codexMailboxMessage}})
 	if !strings.Contains(codexMailboxText(t, ack), `"state":"acknowledged"`) {
 		t.Fatal(ack)
 	}
 	foreground, passivePost := false, false
 	for _, request := range wire.Requests() {
+		if request.Path == path+":seen" && (request.Intent != connectorchat.IntentPassive || request.Body != `{"ids":["`+codexMailboxMessage+`"]}`) {
+			t.Fatalf("seen report=%+v", request)
+		}
 		if request.Path == "/v1/project" && request.Intent == connectorchat.IntentUse {
 			foreground = true
 		}

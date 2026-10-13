@@ -107,5 +107,9 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 		return nil, nil, err
 	}
 	connector.markOnboardedAfterRead(nil)
-	return connector.present(mailbox, base, p)
+	result, structured, err := connector.present(mailbox, base, p)
+	if err == nil {
+		connectorchat.ReportMailboxSeen(ctx, mailbox, base)
+	}
+	return result, structured, err
 }

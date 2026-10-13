@@ -32,6 +32,10 @@ var errFakeRoom = errors.New("fake room")
 // failingRenderedRoom fails every read, so dispatch is observable without I/O.
 type failingRenderedRoom struct{}
 
+func (failingRenderedRoom) MarkSeen(context.Context, []string) (MailboxSeen, error) {
+	return MailboxSeen{}, errFakeRoom
+}
+
 func (failingRenderedRoom) Mailbox(context.Context, MailboxRequest) (MailboxPage, error) {
 	return MailboxPage{}, errFakeRoom
 }

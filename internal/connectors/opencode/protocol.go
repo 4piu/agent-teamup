@@ -714,13 +714,15 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 	// Selection and consumption share one critical section; decoration is
 	// pure measurement, so concurrent results never present one change twice.
 	bridge.mu.Lock()
-	defer bridge.mu.Unlock()
 	bridge.presentation.capture(room)
 	result, err := connectorchat.DecorateMailboxInstructions(base, bridge.presentation.pendingList(), presentation)
 	if err != nil {
+		bridge.mu.Unlock()
 		return nil, err
 	}
 	bridge.presentation.consumePresented(result.PresentedInstructions)
+	bridge.mu.Unlock()
+	connectorchat.ReportMailboxSeen(requestCtx, room, result)
 	return result.Text, nil
 }
 

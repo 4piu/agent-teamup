@@ -557,15 +557,17 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	// Selection and consumption share one critical section (decoration is
 	// pure measurement), so concurrent results never present one change twice.
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if o.active == a {
 		o.presentation.capture(a.room)
 	}
 	result, err := connectorchat.DecorateMailboxInstructions(base, o.presentation.pendingList(), presentation)
 	if err != nil {
+		o.mu.Unlock()
 		return nil, err
 	}
 	o.presentation.consumePresented(result.PresentedInstructions)
+	o.mu.Unlock()
+	connectorchat.ReportMailboxSeen(requestCtx, a.room, result)
 	return result.Text, nil
 }
 

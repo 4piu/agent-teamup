@@ -698,6 +698,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	if rendered, err = connector.present(room, rendered, presentation); err != nil {
 		return nil, nil, err
 	}
+	connectorchat.ReportMailboxSeen(ctx, room, rendered)
 	return connectorchat.MailboxMCPText(rendered.Text)
 }
 

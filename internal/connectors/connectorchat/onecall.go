@@ -134,6 +134,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		return err
 	}
 	room.ConsumePresentedInstructions(result.PresentedInstructions)
+	ReportMailboxSeen(ctx, room, result)
 	return nil
 }
 

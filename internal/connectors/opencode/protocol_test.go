@@ -24,6 +24,7 @@ type persistentFakeRoom struct {
 	mu           sync.Mutex
 	statuses     []localroom.AgentStatus
 	acknowledged []string
+	seen         []string
 	inbox        []map[string]any
 	generation   uint64
 	wakes        chan connectorchat.MailboxWake
@@ -37,6 +38,15 @@ func newPersistentFakeRoom(attachment connectorchat.Attachment) *persistentFakeR
 }
 
 func (*persistentFakeRoom) EnsureConnected(context.Context) error { return nil }
+func (r *persistentFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !connectorchat.IsPassive(ctx) {
+		return connectorchat.MailboxSeen{}, errors.New("seen is not passive")
+	}
+	r.seen = append(r.seen, ids...)
+	return connectorchat.MailboxSeen{}, nil
+}
 func (r *persistentFakeRoom) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -283,6 +293,9 @@ func TestManagedBridgePresentsInstructionsWithTheFirstToolResult(t *testing.T) {
 	}
 	if len(r.acknowledged) != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
+	}
+	if len(r.seen) != 2 || r.seen[0] != messageID || r.seen[1] != messageID {
+		t.Fatalf("presented IDs not reported seen: %v", r.seen)
 	}
 }
 

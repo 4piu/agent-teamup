@@ -70,8 +70,33 @@ type MailboxAcknowledgment struct {
 type MailboxAcknowledgedItem struct {
 	ID             string     `json:"id"`
 	State          string     `json:"state"`
+	SeenAt         *time.Time `json:"seen_at,omitempty"`
 	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
 	ClosedReason   string     `json:"closed_reason,omitempty"`
+}
+
+type MailboxSeen struct {
+	Items []MailboxSeenItem `json:"items"`
+}
+
+type MailboxSeenItem struct {
+	ID     string     `json:"id"`
+	State  string     `json:"state"`
+	SeenAt *time.Time `json:"seen_at,omitempty"`
+}
+
+func EncodeMailboxSeen(ids []string) ([]byte, error) {
+	if len(ids) == 0 || len(ids) > 100 {
+		return nil, errors.New("seen ids must contain between 1 and 100 message IDs")
+	}
+	for _, id := range ids {
+		if identity.Validate(id, "msg") != nil {
+			return nil, errors.New("seen ids must contain only message IDs")
+		}
+	}
+	return json.Marshal(struct {
+		IDs []string `json:"ids"`
+	}{IDs: ids})
 }
 
 func MailboxQuery(input MailboxRequest) (string, error) {

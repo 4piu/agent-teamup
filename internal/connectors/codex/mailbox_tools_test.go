@@ -87,6 +87,10 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 	if wire.Count("room", "POST", path+":acknowledge") != 0 {
 		t.Fatal("reading acknowledged an entry")
 	}
+	// The fixture refuses the new report route; that must not fail a read.
+	if wire.Count("room", "POST", path+":seen") != 2 {
+		t.Fatal("selected reads did not report seen")
+	}
 	ids := []string{codexMailboxMessage, codexMailboxNotice, codexMailboxMessage}
 	text := codexMailboxText(t, callCodexMailboxTool(t, client, "acknowledge", map[string]any{"ids": ids}))
 	if !strings.Contains(text, `"state":"closed"`) || !strings.Contains(text, `"state":"acknowledged"`) {
@@ -94,6 +98,9 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 	}
 	projectUse := false
 	for _, request := range wire.Requests() {
+		if request.Method == "POST" && request.Path == path+":seen" && (request.Intent != connectorchat.IntentPassive || request.Body != `{"ids":["`+codexMailboxMessage+`"]}`) {
+			t.Fatalf("seen report=%+v", request)
+		}
 		if request.Method == "GET" && request.Path == "/v1/project" && request.Intent == connectorchat.IntentUse {
 			projectUse = true
 		}

@@ -472,15 +472,17 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	// Selection and consumption share one critical section (decoration is
 	// pure measurement), so concurrent results never present one change twice.
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if o.active == a {
 		o.syncInstructionsLocked(a.room.Attachment().Instructions)
 	}
 	result, err := connectorchat.DecorateMailboxInstructions(base, o.pendingInstructions, presentation)
 	if err != nil {
+		o.mu.Unlock()
 		return nil, err
 	}
 	o.consumeSelectedLocked(result.PresentedInstructions)
+	o.mu.Unlock()
+	connectorchat.ReportMailboxSeen(ctx, a.room, result)
 	return result.Text, nil
 }
 

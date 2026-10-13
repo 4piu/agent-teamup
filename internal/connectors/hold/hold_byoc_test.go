@@ -28,12 +28,23 @@ type holdFakeRoom struct {
 	wakes        chan connectorchat.MailboxWake
 	mailbox      connectorchat.MailboxPage
 	acknowledged []string
+	seen         []string
 	fence        chan struct{}
 	fenceOnce    sync.Once
 	cause        error
 	closes       int
 	generation   uint64
 	onSend       func()
+}
+
+func (r *holdFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !connectorchat.IsPassive(ctx) {
+		return connectorchat.MailboxSeen{}, errors.New("seen is not passive")
+	}
+	r.seen = append(r.seen, ids...)
+	return connectorchat.MailboxSeen{}, nil
 }
 
 // newHoldFakeRoom seeds one wake-up per sender label, in order.

@@ -32,6 +32,17 @@ type fakeRoom struct {
 
 	mailbox      connectorchat.MailboxPage
 	acknowledged []string
+	seen         []string
+}
+
+func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if !connectorchat.IsPassive(ctx) {
+		return connectorchat.MailboxSeen{}, errors.New("seen is not passive")
+	}
+	room.seen = append(room.seen, ids...)
+	return connectorchat.MailboxSeen{}, nil
 }
 
 // fakeSnapshotMemberID is a valid member ID for snapshot projections; the

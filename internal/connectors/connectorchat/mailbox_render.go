@@ -59,9 +59,10 @@ type renderMessage struct {
 		Text string `json:"text"`
 	} `json:"content"`
 	ReadState []struct {
-		MemberID string `json:"member_id"`
-		State    string `json:"state"`
-		Reason   string `json:"closed_reason"`
+		MemberID string     `json:"member_id"`
+		State    string     `json:"state"`
+		Reason   string     `json:"closed_reason"`
+		SeenAt   *time.Time `json:"seen_at"`
 	} `json:"read_state"`
 }
 
@@ -420,9 +421,13 @@ func writeRenderedReadState(text *strings.Builder, message *renderMessage, label
 		text.WriteString("[read state: not tracked]\n")
 		return
 	}
-	var readers, closed []string
+	var readers, seen, closed []string
 	for _, state := range message.ReadState {
 		switch state.State {
+		case "unread":
+			if state.SeenAt != nil {
+				seen = append(seen, labels[state.MemberID])
+			}
 		case "acknowledged":
 			readers = append(readers, labels[state.MemberID])
 		case "closed":
@@ -431,6 +436,9 @@ func writeRenderedReadState(text *strings.Builder, message *renderMessage, label
 	}
 	if len(readers) > 0 {
 		fmt.Fprintf(text, "Read: %s.\n", strings.Join(readers, ", "))
+	}
+	if len(seen) > 0 {
+		fmt.Fprintf(text, "Seen: %s.\n", strings.Join(seen, ", "))
 	}
 	if len(closed) > 0 {
 		fmt.Fprintf(text, "Closed: %s.\n", strings.Join(closed, ", "))

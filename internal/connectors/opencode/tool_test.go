@@ -25,6 +25,9 @@ type fakeRoom struct {
 }
 
 func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
+func (*fakeRoom) MarkSeen(context.Context, []string) (connectorchat.MailboxSeen, error) {
+	return connectorchat.MailboxSeen{}, nil
+}
 func (room *fakeRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
 	return room.attachment
 }

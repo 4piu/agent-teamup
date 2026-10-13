@@ -72,7 +72,11 @@ func TestClaudeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	}
 	room.mu.Lock()
 	acknowledged := len(room.acknowledged)
+	seen := append([]string(nil), room.seen...)
 	room.mu.Unlock()
+	if len(seen) != 1 || seen[0] != messageID {
+		t.Fatalf("presented IDs not reported seen: %v", seen)
+	}
 	if acknowledged != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
 	}

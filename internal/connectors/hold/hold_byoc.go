@@ -656,7 +656,11 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 	o.mu.Lock()
 	o.presentation.capture(a.room)
 	o.mu.Unlock()
-	return o.present(result)
+	encoded, err := o.present(result)
+	if err == nil {
+		connectorchat.ReportMailboxSeen(ctx, a.room, result.rendered)
+	}
+	return encoded, err
 }
 
 func holdFits(value map[string]any) bool {

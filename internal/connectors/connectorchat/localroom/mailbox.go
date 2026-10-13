@@ -52,6 +52,20 @@ func (room *Room) AcknowledgeEntries(ctx context.Context, ids []string) (connect
 	return result, err
 }
 
+// MarkSeen reports selected presentation, never a fetch. It is passive and
+// time-bounded; it never Ensures, reconnects inline, or acknowledges entries.
+func (room *Room) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
+	var result connectorchat.MailboxSeen
+	body, err := connectorchat.EncodeMailboxSeen(ids)
+	if err != nil {
+		return result, err
+	}
+	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
+	defer cancel()
+	err = room.do(ctx, http.MethodPost, room.mailboxPath()+"/inbox:seen", body, nil, &result)
+	return result, err
+}
+
 // Message reads a whole message by ID, including its current per-recipient
 // read state. Model-facing excerpts are a separate projection.
 func (room *Room) Message(ctx context.Context, id string) (map[string]any, error) {

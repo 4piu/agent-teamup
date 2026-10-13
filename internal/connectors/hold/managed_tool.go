@@ -192,6 +192,9 @@ func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, me
 	if err == nil && len(shown) > 0 {
 		room.ConsumePresentedInstructions(shown)
 	}
+	if err == nil {
+		connectorchat.ReportMailboxSeen(ctx, room, result.rendered)
+	}
 	return encoded, err
 }
 

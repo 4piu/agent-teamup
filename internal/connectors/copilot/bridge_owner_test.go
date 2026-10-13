@@ -632,6 +632,7 @@ type mailboxTransport struct {
 	mu           sync.Mutex
 	messageID    string
 	acknowledged []string
+	seen         []string
 }
 
 func (transport *mailboxTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -639,6 +640,16 @@ func (transport *mailboxTransport) RoundTrip(request *http.Request) (*http.Respo
 	defer transport.mu.Unlock()
 	var value any
 	switch {
+	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/inbox:seen"):
+		if request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive {
+			return nil, errors.New("seen is not passive")
+		}
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		transport.seen = append(transport.seen, body.IDs...)
+		value = map[string]any{"items": []any{}}
 	case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/inbox"):
 		value = map[string]any{"messages": []map[string]any{{
 			"id": transport.messageID, "accepted_sequence": 3, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
@@ -687,7 +698,11 @@ func TestCopilotBridgeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T)
 	}
 	wire.mu.Lock()
 	read := len(wire.acknowledged)
+	seen := append([]string(nil), wire.seen...)
 	wire.mu.Unlock()
+	if len(seen) != 1 || seen[0] != messageID {
+		t.Fatalf("presented IDs not reported seen: %v", seen)
+	}
 	if read != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
 	}

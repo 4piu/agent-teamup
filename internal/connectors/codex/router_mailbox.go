@@ -73,6 +73,8 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 	var room pushRoom
 	var base connectorchat.RenderedMailbox
 	var p connectorchat.MailboxPresentation
+	var result *mcp.CallToolResult
+	var structured any
 	_, err = router.callInSlot(ctx, slot, false, "", func(ctx context.Context, captured pushRoom) (map[string]any, error) {
 		room = captured
 		snapshot := map[string]any{}
@@ -93,12 +95,20 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 		if err != nil {
 			return nil, err
 		}
+		// A pull-only borrow is closed by callInSlot on return. Finalize and
+		// report while this captured session is still alive, never on a successor.
+		slot.cache.capture(room)
+		result, structured, err = router.present(slot, room, base, p)
+		if err != nil {
+			return nil, err
+		}
+		connectorchat.ReportMailboxSeen(ctx, room, base)
 		return map[string]any{}, nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return router.present(slot, room, base, p)
+	return result, structured, nil
 }
 
 func (router *byocRouter) present(slot *threadSlot, room pushRoom, base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (*mcp.CallToolResult, any, error) {
