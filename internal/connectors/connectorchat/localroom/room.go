@@ -46,10 +46,10 @@ type Room struct {
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool
 	terminal error
-	// attachments is the project's attachment directory, found once.
-	attachmentsOnce sync.Once
-	attachments     string
-	fenced          chan struct{}
+	// attachments is the project's attachment directory, once found.
+	attachmentsMu sync.Mutex
+	attachments   string
+	fenced        chan struct{}
 	// One cleanup per fence: cleanupDone is created by markFenced and closed
 	// when the claimed DELETE completes; cleanupResult then stays stable.
 	cleanupTarget  session

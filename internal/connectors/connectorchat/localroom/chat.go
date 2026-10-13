@@ -31,26 +31,30 @@ func (room *Room) Snapshot(ctx context.Context) (map[string]any, error) {
 	return snapshot, err
 }
 
-// attachmentsDir is the project's attachment directory: from the configured
-// project root, or else the project discovered from the working directory,
-// as connect discovers it. Found once; empty if discovery fails, and then
-// attachments render without a directory.
+// attachmentsDir is the project's attachment directory. The project is
+// discovered from the configured start (ProjectRoot) or the working
+// directory, as connect discovers it, so a start inside the project finds
+// its root. A found directory is kept; a failed discovery is retried on the
+// next read, and meanwhile attachments render without a directory.
 func (room *Room) attachmentsDir(ctx context.Context) string {
-	room.attachmentsOnce.Do(func() {
-		root := room.options.ProjectRoot
-		if root == "" {
-			directory, err := os.Getwd()
-			if err != nil {
-				return
-			}
-			selected, err := project.Discover(ctx, directory)
-			if err != nil {
-				return
-			}
-			root = selected.Root
+	room.attachmentsMu.Lock()
+	defer room.attachmentsMu.Unlock()
+	if room.attachments != "" {
+		return room.attachments
+	}
+	start := room.options.ProjectRoot
+	if start == "" {
+		directory, err := os.Getwd()
+		if err != nil {
+			return ""
 		}
-		room.attachments = localruntime.AttachmentsDir(root)
-	})
+		start = directory
+	}
+	selected, err := project.Discover(ctx, start)
+	if err != nil {
+		return ""
+	}
+	room.attachments = localruntime.AttachmentsDir(selected.Root)
 	return room.attachments
 }
 
