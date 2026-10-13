@@ -29,7 +29,7 @@ test("the top bar shows no project ID, and the connection is a dot whose words a
   const connection = page.locator(".connection");
   await expect(connection).toHaveAttribute("data-tooltip", "Connected");
   expect(await connection.locator(".visually-hidden").textContent()).toBe("Connected");
-  await expect(page.getByRole("button", {name: "Room admin"})).toHaveAttribute("data-tooltip", "Room admin");
+  await expect(page.getByRole("button", {name: "Settings"})).toHaveAttribute("data-tooltip", "Settings");
 });
 
 test("a lost connection floats over the messages instead of pushing them down", async ({page, request}) => {
@@ -151,10 +151,11 @@ test("a managed worker's Pause is greyed out here and explains where it lives", 
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
   await person.getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
-  const pause = person.getByRole("button", {name: "Pause room delivery"});
+  // A managed worker pauses as a worker; for OpenCode, Pause is unsupported.
+  const pause = person.getByRole("button", {name: "Pause", exact: true});
   await expect(pause).toHaveAttribute("aria-disabled", "true");
   await pause.click({force: true});
-  await expect(page.getByRole("dialog", {name: "Managed workers pause from Runtime / Workers"})).toBeVisible();
+  await expect(page.getByRole("dialog", {name: "Pause is not available"})).toBeVisible();
 });
 
 test("the people panel shows a glance, not diagnostics", async ({page}) => {

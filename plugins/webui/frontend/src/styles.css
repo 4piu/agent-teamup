@@ -389,3 +389,24 @@ button.danger:disabled { opacity: .6; }
 .message-pane { container-type: size; container-name: message-pane; }
 @container message-pane (max-height: 7rem) { .new-messages { display: none; } }
 @media (hover: none) { .actions-toggle { opacity: 1; } }
+/* Restructure (owner, 2026-10-13): Settings, Add agent and the person menu. */
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; margin-bottom: .6rem; }
+.segmented button { border: 0; background: transparent; color: var(--ink); padding: .35rem .8rem; cursor: pointer; }
+.segmented button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
+.plugin-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem .8rem; align-items: center; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: .6rem; }
+.plugin-row > .hint, .plugin-row > .plugin-actions { grid-column: 1 / -1; }
+.plugin-state { font-size: .8rem; color: var(--muted); }
+.plugin-state[data-on="true"] { color: var(--accent-ink); font-weight: 650; }
+.plugin-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.diagnostics { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.diagnostics > summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; font-weight: 650; color: var(--muted); }
+.action-dialog .compact-form { margin: .4rem 0 0; }
+.action-dialog details { margin-top: .2rem; }
+.action-dialog details > summary { cursor: pointer; color: var(--muted); font-size: .85rem; min-height: 1.5rem; line-height: 1.5rem; }
+.member-action-row .icon-button[aria-disabled="true"] { opacity: .4; }
+.person-head { flex-wrap: nowrap; }
+.person-head > strong { min-width: 0; overflow-wrap: anywhere; }
+.person-head .activity { flex: none; }
+.runtime-part[data-historical="true"] { font-style: italic; }
+.last-known { font-style: normal; }

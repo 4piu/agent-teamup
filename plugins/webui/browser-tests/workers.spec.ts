@@ -8,8 +8,10 @@ const mock = "http://127.0.0.1:4179";
 async function openWorkers(page: Page) {
   await page.goto("./#test-secret");
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  await page.getByRole("button", {name: "Runtime / Workers"}).click();
-  const panel = page.getByRole("dialog", {name: "Runtime and workers"});
+  // Worker records live in Settings › Diagnostics.
+  await page.getByRole("button", {name: "Settings"}).click();
+  const panel = page.getByRole("dialog", {name: "Settings"});
+  await panel.locator("details.diagnostics > summary").click();
   await expect(panel.locator(".worker-card").first()).toBeVisible();
   return panel;
 }
@@ -89,8 +91,8 @@ test("a paused Claude worker resumes from its card with its exact binding and re
 test("Spawn worker sits in a disclosure with its launch choices beside it", async ({page}) => {
   const panel = await openWorkers(page);
   await expect(panel.getByRole("button", {name: "Spawn worker"})).toBeHidden();
-  const spawn = panel.locator("details").filter({has: page.locator("summary", {hasText: /^Spawn worker$/})});
-  await spawn.locator("summary").click();
+  const spawn = panel.locator("details.runtime-card").filter({has: page.locator(":scope > summary", {hasText: /^Spawn worker$/})});
+  await spawn.locator(":scope > summary").click();
   await spawn.getByRole("button", {name: "Load worker launch choices"}).click();
   const harness = spawn.getByRole("combobox", {name: "Harness"});
   await expect(harness.locator("option")).toHaveCount(5);
@@ -99,27 +101,13 @@ test("Spawn worker sits in a disclosure with its launch choices beside it", asyn
   await expect(spawn.getByRole("button", {name: "Spawn worker"})).toBeEnabled();
 });
 
-test("dismissal is confirmed inline: focus goes to Cancel and back to the opener", async ({page}) => {
-  await page.goto("./#test-secret");
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  await page.getByRole("button", {name: "Room admin"}).click();
-  const admin = page.locator("details.admin-card").filter({hasText: "opencode-worker a1b2c3 · agent"});
-  await admin.locator("summary").click();
-  const opener = admin.getByRole("button", {name: "Dismiss from room…"});
-  await opener.click();
-  const confirmation = admin.getByRole("group", {name: "Dismiss opencode-worker a1b2c3?"});
-  await expect(confirmation.getByRole("button", {name: "Cancel"})).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(confirmation.getByRole("button", {name: "Dismiss permanently"})).toBeFocused();
-  await confirmation.getByRole("button", {name: "Cancel"}).click();
-  await expect(opener).toBeFocused();
-});
+// Removal is confirmed in a dialog from the person menu: see room.spec and restructure.spec.
 
 for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
   test(`the worker panel does not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {
     await page.setViewportSize(size);
     const panel = await openWorkers(page);
-    for (const summary of await panel.locator("summary").all()) await summary.click();
+    await panel.evaluate((element) => element.querySelectorAll("details").forEach((details) => { details.open = true; }));
     expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
@@ -131,7 +119,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const panel = await openWorkers(page);
     await card(panel, "opencode-worker a1b2c3").getByRole("button", {name: "Inspect binding"}).click();
     await expect(card(panel, "opencode-worker a1b2c3").getByRole("status")).toContainText("succeeded");
-    for (const summary of await panel.locator("summary").all()) await summary.click();
+    await panel.evaluate((element) => element.querySelectorAll("details").forEach((details) => { details.open = true; }));
     const results = await new AxeBuilder({page}).include(".details-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

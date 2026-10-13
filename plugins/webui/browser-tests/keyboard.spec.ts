@@ -102,7 +102,7 @@ for (const size of sizes) {
   test(`every dialog is reached, held and left with the keyboard at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
-    for (const [opener, dialog] of [["Channel details", /^# /], ["Room admin", "Room administration"], ["Runtime / Workers", "Runtime and workers"]] as const) {
+    for (const [opener, dialog] of [["Channel details", /^# /], ["Settings", "Settings"]] as const) {
       const button = page.getByRole("button", {name: opener});
       await tabTo(page, button);
       await page.keyboard.press("Enter");

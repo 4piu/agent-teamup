@@ -1,0 +1,89 @@
+import {useEffect, useRef, useState} from "react";
+import {ActionDialog, useHeldRuntime} from "./member-menu";
+import {managerOperation, managerService, type ManagerOperationID} from "./runtime";
+import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
+import type {RoomController} from "./state";
+import type {ServiceCommand} from "./types";
+
+const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
+export const appName = (id: string) => appNames[id] ?? id;
+
+/**
+ * "Add agent" from the People header (owner, 2026-10-13): start a new
+ * managed agent in an app, or adopt a conversation that already exists in
+ * one, without the operator console. The app list and its models come from
+ * the session manager's launch choices, read when the dialog opens; the
+ * launch rules are the same as in Settings › Diagnostics.
+ */
+export function AddAgentDialog({controller, onClose}: {controller: RoomController; onClose: () => void}) {
+  const runtime = useHeldRuntime(controller, true);
+  const [mode, setMode] = useState<"start" | "adopt">("start");
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string>();
+  const [submitted, setSubmitted] = useState<string>();
+  const requested = useRef(false);
+  const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
+  const id: ManagerOperationID = mode === "start" ? "worker.spawn" : "worker.enroll";
+  const operation = service ? managerOperation(service, id) : undefined;
+  const options = readSpawnOptions(runtime?.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.spawn-options" &&
+    command.state === "succeeded").sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result);
+
+  useEffect(() => {
+    if (requested.current || !service || !managerOperation(service, "worker.spawn-options") || runtime?.admissionBusy) return;
+    requested.current = true;
+    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load the apps."));
+  }, [controller, service, runtime?.admissionBusy]);
+
+  const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
+  const apps = operation ? supportedWorkerHarnesses(operation, options) : [];
+  const app = apps.find((entry) => entry.harness_id === fields.harness_id);
+  const model = app?.models.find((entry) => entry.model === (fields.model || app.default_model));
+  const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model && !fields.profile_id;
+  const command: ServiceCommand | undefined = submitted ? runtime?.commands.find((item) => item.command_id === submitted) : undefined;
+
+  if (!runtime || runtime.loading && !service) return <ActionDialog title="Add agent" onClose={onClose}><p>Loading…</p></ActionDialog>;
+  if (!service) return <ActionDialog title="Add agent" onClose={onClose}>
+    <p>Agents are started by the session manager, which is not running in this room. Turn it on in Settings, then try again.</p></ActionDialog>;
+
+  return <ActionDialog title="Add agent" onClose={onClose} bare>
+    <div className="segmented" role="group" aria-label="How to add">
+      <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
+      <button type="button" aria-pressed={mode === "adopt"} disabled={!managerOperation(service, "worker.enroll")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+    </div>
+    <form className="compact-form" onSubmit={async (event) => {
+      event.preventDefault(); setError(undefined);
+      try { setSubmitted((await controller.runtime.submitManager(id, fields)).command_id); }
+      catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the agent."); }
+    }}>
+      <p>{mode === "start" ? "Starts a new conversation in the app and adds it to this room as a managed agent." : "Brings a conversation that already exists in the app into this room as a managed agent."}</p>
+      <label>App<select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
+        <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
+        {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={!canAttemptWorkerLaunch(entry)}>
+          {appName(entry.harness_id)}{entry.reason ? ` (${entry.reason})` : ""}</option>)}
+      </select></label>
+      {app?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
+        <option value="" disabled={mode === "start" && !app.default_model}>{mode === "adopt" ? "Keep its current model" : app.default_model ? `Default (${app.default_model})` : "Choose a model"}</option>
+        {app.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</select></label>}
+      {app?.model_selection === "explicit" && <label>Model<input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
+        required={mode === "start" && !app.default_model} placeholder={mode === "adopt" ? "Keep its current model" : app.default_model ?? "Model ID"} /></label>}
+      {model && model.reasoning_efforts.length > 0 && <label>Effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
+        <option value="">Default{app?.default_reasoning_effort ? ` (${app.default_reasoning_effort})` : ""}</option>
+        {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+      {mode === "adopt" && <label>Conversation ID (from the app)<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
+      {app && <details><summary>More options</summary>
+        <label>Preset name (optional)<input value={fields.profile_id ?? ""} onChange={(event) => set("profile_id", event.target.value)} /></label>
+        {app.model_selection === "unavailable" && <p className="hint">This app cannot list its models; leave the preset empty to use its own default.</p>}
+      </details>}
+      {command && <p role="status">{command.state === "succeeded" ? "Added. It appears in People when it joins the room."
+        : command.state === "failed" ? `Could not add it: ${command.terminal_summary ?? command.terminal_code ?? "the app refused"}.`
+        : command.state === "outcome_unknown" ? "The result is unknown; check People and Settings › Diagnostics before trying again."
+        : "Adding…"}</p>}
+      {error && <p className="validation-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
+        <button className="primary" type="submit" disabled={!app || !canAttemptWorkerLaunch(app) || Boolean(needsModel) || Boolean(submitted && command?.state !== "failed")}>
+          {mode === "start" ? "Start" : "Adopt"}</button>
+      </div>
+    </form>
+  </ActionDialog>;
+}

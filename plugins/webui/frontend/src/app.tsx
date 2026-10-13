@@ -6,7 +6,9 @@ import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
-import {ChannelPanel, NewChannelPanel, RoomAdministration} from "./admin-ui";
+import {ChannelPanel, NewChannelPanel} from "./admin-ui";
+import {AddAgentDialog} from "./add-agent";
+import {MemberMenu} from "./member-menu";
 import {RuntimePanel} from "./runtime-ui";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
@@ -18,8 +20,9 @@ export function App({controller}: AppProps) {
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [addAgentOpen, setAddAgentOpen] = useState(false);
+  const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
@@ -34,18 +37,15 @@ export function App({controller}: AppProps) {
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
   const rosterButtonRef = useRef<HTMLButtonElement>(null);
   const rosterCloseRef = useRef<HTMLButtonElement>(null);
-  const adminButtonRef = useRef<HTMLButtonElement>(null);
   const runtimeButtonRef = useRef<HTMLButtonElement>(null);
   const channelDetailsButtonRef = useRef<HTMLButtonElement>(null);
   const newChannelButtonRef = useRef<HTMLButtonElement>(null);
   const channelDialogRef = useRef<HTMLElement>(null);
 	const channelsPanelRef = useRef<HTMLElement>(null);
 	const rosterPanelRef = useRef<HTMLElement>(null);
-	const adminPanelRef = useRef<HTMLElement>(null);
 	const runtimePanelRef = useRef<HTMLElement>(null);
 	useFocusTrap(channelsOpen, channelsPanelRef);
 	useFocusTrap(rosterOpen, rosterPanelRef);
-	useFocusTrap(adminOpen, adminPanelRef);
 	useFocusTrap(runtimeOpen, runtimePanelRef);
 	useFocusTrap(channelDialog !== null, channelDialogRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
@@ -59,13 +59,12 @@ export function App({controller}: AppProps) {
       if (document.querySelector("dialog[open]")) return;
 	  if (channelsOpen) { setChannelsOpen(false); restoreFocus(channelsButtonRef); }
 	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
-	  if (adminOpen) { setAdminOpen(false); restoreFocus(adminButtonRef); }
 	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
 	  if (channelDialog) closeChannelDialog();
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [adminOpen, channelsOpen, rosterOpen, runtimeOpen, channelDialog]);
+  }, [channelsOpen, rosterOpen, runtimeOpen, channelDialog]);
   useEffect(() => { if (channelsOpen) channelsCloseRef.current?.focus(); }, [channelsOpen]);
   useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);
 
@@ -174,8 +173,7 @@ export function App({controller}: AppProps) {
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="People" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      {permissions?.roomAdministration && <IconButton buttonRef={adminButtonRef} icon="settings" label="Room admin" aria-haspopup="dialog" onClick={() => { setAdminOpen(true); setRuntimeOpen(false); }} />}
-      {permissions?.pluginAdministration && <IconButton buttonRef={runtimeButtonRef} icon="workers" label="Runtime / Workers" aria-haspopup="dialog" onClick={() => { setRuntimeOpen(true); setAdminOpen(false); }} />}
+      {permissions?.pluginAdministration && <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />}
     </header>
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
@@ -218,7 +216,7 @@ export function App({controller}: AppProps) {
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
         <span>{room.messages.length} loaded</span>
-        {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="info" label="Channel details" aria-haspopup="dialog" onClick={() => { setAdminOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
+        {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="info" label="Channel details" aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
       <div className="message-pane">
@@ -322,7 +320,8 @@ export function App({controller}: AppProps) {
     </main>
 
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
-	  <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div><IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
+	  <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div>
+	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <ul>{members.map((member) => {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
@@ -333,9 +332,8 @@ export function App({controller}: AppProps) {
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
                 {activityLabel(condition.activity)}</span>}
-              {condition.kind === "agent" && snapshot?.caller.role === "operator" && <MemberControls member={condition} room={room} controller={controller}
-              onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }}
-              onOpenWorkers={permissions?.pluginAdministration ? () => { setRosterOpen(false); setRuntimeOpen(true); setAdminOpen(false); } : undefined} />}</div>
+              <MemberMenu member={condition} room={room} controller={controller}
+                onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             {(() => {
               const title = runtimeTitle(condition.runtime);
               return title && <span className="session-title" data-historical={title.historical}>{title.text}</span>;
@@ -351,9 +349,9 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-	{adminOpen && <aside ref={adminPanelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-heading"><div className="region-heading"><h2 id="admin-panel-heading">Room administration</h2><button autoFocus type="button" onClick={() => { setAdminOpen(false); restoreFocus(adminButtonRef); }}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
+	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }} />}
   </div>;
 }
@@ -461,78 +459,6 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
       }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</button>
     </li>)}</ul>
   </section>;
-}
-
-/**
- * One agent's actions, folded behind a "⋯" button that opens a row of icons
- * (owner, 2026-10-13). An action this member does not support stays visible
- * but greyed out, and choosing it explains why in a dialog; pausing room
- * delivery is confirmed in a dialog that says what it does and does not do.
- */
-function MemberControls({member, room, controller, onMessage, onOpenWorkers}: {member: Member; room: RoomView; controller: RoomController;
-  onMessage: (member: Member) => void; onOpenWorkers?: () => void}) {
-  const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState<"pause" | "managed">();
-  const [error, setError] = useState<string>();
-  const menuID = useId();
-  const action = room.memberActions?.[member.id];
-  const perform = async (operation: () => Promise<unknown>) => {
-    setError(undefined); try { await operation(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Member action failed."); }
-  };
-  const byoc = member.control_mode === "byoc";
-  return <div className="member-actions">
-    <IconButton icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />
-    <div id={menuID} className="member-action-row" hidden={!open}>
-      <IconButton icon="message" label={`Message ${member.display_name}`} onClick={() => { setOpen(false); onMessage(member); }} />
-      <IconButton icon={member.delivery_paused ? "play" : "pause"} label={member.delivery_paused ? "Resume room delivery" : "Pause room delivery"}
-        aria-disabled={!byoc || Boolean(action)} data-unsupported={!byoc || undefined}
-        onClick={() => {
-          if (action) return;
-          setOpen(false);
-          if (!byoc) { setDialog("managed"); return; }
-          if (member.delivery_paused) void perform(() => controller.setBYOCPause(member.id, false));
-          else setDialog("pause");
-        }} />
-    </div>
-    {action && <p role="status">{action.message}</p>}
-    {action?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry exact member action</button>}
-    {error && <p role="alert">{error}</p>}
-    {dialog === "pause" && <ActionDialog title={`Pause room delivery for ${member.display_name}?`} confirmLabel="Pause delivery" onClose={() => setDialog(undefined)}
-      onConfirm={() => { setDialog(undefined); void perform(() => controller.setBYOCPause(member.id, true)); }}>
-      <p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p>
-      <p>Work it is already doing is not stopped, and room history is kept.</p>
-    </ActionDialog>}
-    {dialog === "managed" && <ActionDialog title="Managed workers pause from Runtime / Workers" onClose={() => setDialog(undefined)}
-      confirmLabel={onOpenWorkers ? "Open Runtime / Workers" : undefined} onConfirm={onOpenWorkers ? () => { setDialog(undefined); onOpenWorkers(); } : undefined}>
-      <p>{member.display_name} is a managed worker. Its Pause also releases its controller, so it is offered on its card in Runtime / Workers, not here.</p>
-    </ActionDialog>}
-  </div>;
-}
-
-/**
- * A modal dialog (the native <dialog>, so the browser keeps focus inside and
- * Escape closes it) that explains an action and, when it has a confirm
- * label, asks to confirm it. Cancel comes first and starts focused.
- */
-function ActionDialog({title, children, confirmLabel, onConfirm, onClose}: {title: string; children: React.ReactNode; confirmLabel?: string;
-  onConfirm?: () => void; onClose: () => void}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleID = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog || dialog.open) return;
-    const opener = document.activeElement as HTMLElement | null;
-    dialog.showModal();
-    return () => { if (dialog.open) dialog.close(); opener?.focus(); };
-  }, []);
-  return <dialog ref={ref} className="action-dialog" aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <h2 id={titleID}>{title}</h2>
-    {children}
-    <div className="dialog-actions">
-      <button type="button" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</button>
-      {confirmLabel && onConfirm && <button type="button" className="primary" onClick={onConfirm}>{confirmLabel}</button>}
-    </div>
-  </dialog>;
 }
 
 const reopenHint = "Start it with `teamup server up`, or open the Web UI again.";

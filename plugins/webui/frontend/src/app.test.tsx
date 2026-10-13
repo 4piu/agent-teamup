@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {App, disconnectedNotice} from "./app";
-import {RoomAdministration} from "./admin-ui";
+import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
 
@@ -13,7 +13,9 @@ describe("room shell", () => {
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
-    const markup = renderToStaticMarkup(<RoomAdministration room={state} controller={{} as RoomController} />);
+    // Channel settings live in Channel details; creation in New channel.
+    const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} />)
+      + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
     expect(markup).toContain('type="submit">Clear current instruction</button>');
     expect(markup.match(/<textarea[^>]*>/)?.[0]).not.toContain("required");
     expect(markup).toContain("Original channel: Original channel.");

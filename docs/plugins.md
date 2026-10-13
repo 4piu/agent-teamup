@@ -107,8 +107,10 @@ fixed `127.0.0.1:7326` you forward once. A specific address accepts only
 itself (and the name you gave) as the host; a wildcard such as `0.0.0.0:7326`
 accepts any host name on that port. For a non-loopback address it prints a
 warning: anyone who can reach the port can open the UI over plain HTTP, and
-the sign-in link is its only protection. Worker controls appear only when the
-session-manager service is installed, enabled, and ready. The Web UI displays
+the sign-in link is its only protection. Each person's ⋯ menu holds their
+actions (message, pause, rename, remove from room); "Add agent" is the ＋ in
+the People header; plugins are under Settings. Worker controls appear only
+when the session-manager service is installed, enabled, and ready. The Web UI displays
 observed harness/model choices and marks unavailable choices. It can show
 bindings and offer Pause for supported managed Codex and Claude workers;
 Stop task appears only for a Codex worker while Pause is pending. The manager

@@ -22,19 +22,20 @@ test("room dismissal retains the native conversation and offers no deletion", as
     created_at: "2026-10-11T12:00:00Z", updated_at: "2026-10-11T12:00:00Z"};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
   await loadRoom(page);
-  await page.getByRole("button", {name: "Room admin"}).click();
-  const card = page.locator("details.admin-card").filter({hasText: "Dismiss worker · agent"});
-  await card.locator("summary").click();
-  await card.getByRole("button", {name: "Dismiss from room…"}).click();
-  const confirmation = page.getByRole("group", {name: "Dismiss Dismiss worker?", exact: true});
-  await expect(confirmation.getByText("The native conversation is retained; deletion is not supported.")).toBeVisible();
+  // Removal lives in the person's menu and is confirmed in a dialog.
+  const person = page.locator("#roster-panel .person").filter({hasText: "Dismiss worker"});
+  const opener = person.getByRole("button", {name: "Actions for Dismiss worker"});
+  await opener.click();
+  await person.getByRole("button", {name: "Remove from room"}).click();
+  const confirmation = page.getByRole("dialog", {name: "Remove Dismiss worker from the room?", exact: true});
+  await expect(confirmation.getByText("Its own conversation history in its app is kept.")).toBeVisible();
   await expect(confirmation.getByRole("checkbox")).toHaveCount(0);
-  await expect(confirmation.getByRole("button", {name: "Dismiss permanently"})).toBeVisible();
-  // Focus moves to Cancel, the safe choice, and returns to the opener.
+  await expect(confirmation.getByRole("button", {name: "Remove from room"})).toBeVisible();
+  // Focus starts on Cancel, the safe choice, and returns to the opener.
   await expect(confirmation.getByRole("button", {name: "Cancel"})).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(confirmation).toHaveCount(0);
-  await expect(card.getByRole("button", {name: "Dismiss from room…"})).toBeFocused();
+  await expect(opener).toBeFocused();
 });
 
 test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
@@ -99,8 +100,9 @@ test("lost channel creation retries its exact request after refresh and navigati
     return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({channel, idempotency_replayed: true})});
   });
   await loadRoom(page);
-  await page.getByRole("button", {name: "Room admin"}).click();
-  const admin = page.getByRole("dialog", {name: "Room administration"});
+  // Channel creation lives in New channel, beside the channel list.
+  await page.getByRole("button", {name: "New channel"}).click();
+  const admin = page.getByRole("dialog", {name: "New channel"});
   await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("original-name");
   await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Original description");
   await admin.getByRole("button", {name: "Create channel", exact: true}).click();
@@ -108,7 +110,7 @@ test("lost channel creation retries its exact request after refresh and navigati
   expect(attempts).toHaveLength(1);
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "# original-name"}).click();
-  await page.getByRole("button", {name: "Room admin"}).click();
+  await page.getByRole("button", {name: "New channel"}).click();
   await expect(admin.getByRole("status")).toContainText("Original channel: original-name.");
   await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("newer-draft");
   await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Newer description");
@@ -147,10 +149,9 @@ test("empty instruction submits one ordinary update and refreshes its announceme
     return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(instruction)});
   });
   await loadRoom(page);
-  await page.getByRole("button", {name: "Room admin"}).click();
-  const admin = page.getByRole("dialog", {name: "Room administration"});
-  const card = admin.locator("details.admin-card").filter({has: page.locator("summary", {hasText: "# global"})});
-  await card.locator("summary").click();
+  // A channel's settings live in its Channel details.
+  await page.getByRole("button", {name: "Channel details"}).click();
+  const card = page.getByRole("dialog", {name: "# global"});
   await card.getByRole("textbox", {name: "Current pinned instruction"}).fill("");
   await expect(card.getByRole("button", {name: "Clear current instruction"})).toBeEnabled();
   await card.getByRole("button", {name: "Clear current instruction"}).click();
@@ -171,10 +172,9 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
   await loadRoom(page);
-  await page.getByRole("button", {name: "Room admin"}).click();
-  const admin = page.getByRole("dialog", {name: "Room administration"});
-  const card = admin.locator("details.admin-card").filter({has: page.locator("summary", {hasText: "# build"})});
-  await card.locator("summary").click();
+  await page.locator(".channel-button").filter({hasText: "# build"}).click();
+  await page.getByRole("button", {name: "Channel details"}).click();
+  const card = page.getByRole("dialog", {name: "# build"});
   await card.getByRole("checkbox", {name: "Worker"}).check();
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...prepared, through_sequence: 2}});
@@ -189,6 +189,9 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await card.getByRole("button", {name: "Review current cohort and keep draft"}).click();
   await expect(card.getByRole("button", {name: "Replace agent cohort"})).toBeEnabled();
   await request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name: "New channel"}).click();
+  const admin = page.getByRole("dialog", {name: "New channel"});
   await admin.getByRole("textbox", {name: "Name"}).first().fill("draft-name");
   await admin.getByRole("textbox", {name: "Description"}).first().fill("draft-description");
   await admin.getByRole("button", {name: "Create channel"}).click();
@@ -220,9 +223,9 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   const recorded = await (await request.get("http://127.0.0.1:4179/test/last-message")).json();
   expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/plain",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null});
 
-  const admin = page.getByRole("button", {name: "Room admin"});
+  const admin = page.getByRole("button", {name: "Settings"});
   await admin.focus(); await page.keyboard.press("Enter");
-  const adminDialog = page.getByRole("dialog", {name: "Room administration"});
+  const adminDialog = page.getByRole("dialog", {name: "Settings"});
   await expect(adminDialog).toBeVisible();
   await expect(adminDialog.getByRole("button", {name: "Close"})).toBeFocused();
 	expect(await page.locator("main").evaluate((element) => (element as HTMLElement).inert)).toBe(true);
@@ -232,11 +235,10 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await expect(adminDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape"); await expect(admin).toBeFocused();
 
-  const runtime = page.getByRole("button", {name: "Runtime / Workers"});
-  await runtime.focus(); await page.keyboard.press("Enter");
-  const runtimeDialog = page.getByRole("dialog", {name: "Runtime and workers"});
-  await expect(runtimeDialog.getByRole("button", {name: "Close"})).toBeFocused();
-  await page.keyboard.press("Escape"); await expect(runtime).toBeFocused();
+  const details = page.getByRole("button", {name: "Channel details"});
+  await details.focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", {name: "# global"}).getByRole("button", {name: "Close"})).toBeFocused();
+  await page.keyboard.press("Escape"); await expect(details).toBeFocused();
 });
 
 test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
@@ -283,8 +285,10 @@ test("managed Pause and separate Stop task require current adapter inspection", 
     return route.continue();
   });
   await loadRoom(page);
-  await page.getByRole("button", {name: "Runtime / Workers"}).click();
-  const panel = page.getByRole("dialog", {name: "Runtime and workers"});
+  // Worker records are diagnostics: Settings › Diagnostics.
+  await page.getByRole("button", {name: "Settings"}).click();
+  const panel = page.getByRole("dialog", {name: "Settings"});
+  await panel.locator("details.diagnostics > summary").click();
   const workerView = panel.locator(".binding");
   await expect(workerView.locator(".binding-id")).toContainText("bnd_00000000000000000000000000");
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);

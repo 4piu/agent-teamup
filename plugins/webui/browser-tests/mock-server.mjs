@@ -31,6 +31,7 @@ function stopCore(runtimeState) {
   roomStreams.clear();
 }
 let lastMessage;
+let lastMemberMutation;
 // The human's mailbox: channel history, the unread inbox page, and the
 // acknowledgments and activity uses the browser sent.
 let history = [];
@@ -89,6 +90,7 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
+  if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
   if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
   if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
@@ -97,7 +99,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null;
     return json(response, {ok: true});
   }
@@ -194,6 +196,22 @@ createServer(async (request, response) => {
       channels: [...snapshot.channels, {id: `chn_created_${snapshot.through_sequence + 1}`, name: input.name, description: input.description,
         global: false, status: "active", revision: 1, created_at: now, updated_at: now}]});
     return json(response, {channel: snapshot.channels.at(-1), idempotency_replayed: false}, 201);
+  }
+  // Member administration from the person menu: details, profile, removal.
+  const memberPath = path.match(/^\/api\/v1\/members\/([^/:]+)(:dismiss|\/profile|\/dismissal)?$/);
+  if (memberPath && !(memberPath[2] === undefined && request.method === "GET")) {
+    const [, id, suffix] = memberPath;
+    const member = snapshot.members.find((item) => item.id === id);
+    if (!member) return json(response, {error: {code: "not_found"}}, 404);
+    if (suffix === "/dismissal") return json(response, {dismissal_id: "dsm_demo", member_id: id, kind: "dismiss", created_at: now, options: null, cleanup: {state: "none"}});
+    const input = await body(request);
+    lastMemberMutation = {path, method: request.method, body: input};
+    const changed = suffix === ":dismiss" ? {...member, membership: "dismissed", dismissed_at: now, presence: "offline", revision: member.revision + 1}
+      : suffix === "/profile" ? {...member, profile: input.profile, revision: member.revision + 1}
+      : {...member, display_name: input.display_name, description: input.description, revision: member.revision + 1};
+    const replace = (members) => members.map((item) => item.id === id ? changed : item);
+    publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1, members: replace(snapshot.members), live: {...snapshot.live, members: replace(snapshot.live.members)}});
+    return json(response, suffix === ":dismiss" ? {dismissal: {dismissal_id: "dsm_demo"}, member: changed} : changed);
   }
   // Channel administration: metadata, the pinned instruction and archiving
   // apply at once and bump the revision.

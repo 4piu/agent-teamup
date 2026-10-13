@@ -92,6 +92,27 @@ export function synchronizeBindingFields(fields: Record<string, string>, binding
 	return {...fields, binding_id: binding.binding_id, expected_revision: String(binding.revision)};
 }
 
+/**
+ * Which worker controls a binding allows now. Pause needs a current
+ * inspection naming a Codex or Claude adapter; Stop task only a Codex
+ * binding that is pausing and working; Resume an idle binding with no
+ * controller that the provider does not report busy.
+ */
+export function workerGates(binding: WorkerBindingSummary, commands: ServiceCommand[], serviceID: string): {busy: boolean; pauseAdapter?: string; canPause: boolean; canStopTask: boolean; canAcquire: boolean} {
+  const busy = binding.availability_code === "busy";
+  const pauseAdapter = inspectedPauseAdapter(binding, commands, serviceID);
+  const pauseSupported = pauseAdapter === "codex-app-server" || pauseAdapter === "claude-stream-json";
+  return {
+    busy, pauseAdapter,
+    canPause: pauseSupported && binding.pause_state === "none" && binding.binding_state === "managed" && binding.controller_state === "ready" &&
+      (binding.turn_state === "idle" || binding.turn_state === "working"),
+    canStopTask: pauseAdapter === "codex-app-server" && binding.pause_state === "pausing" && binding.binding_state === "managed" &&
+      binding.controller_state === "ready" && binding.turn_state === "working",
+    canAcquire: !busy && (binding.pause_state === "none" || binding.pause_state === "paused") && binding.binding_state === "managed" &&
+      binding.controller_state === "none" && binding.turn_state === "idle"
+  };
+}
+
 export function inspectedPauseAdapter(binding: WorkerBindingSummary, commands: ServiceCommand[], serviceID: string): string | undefined {
   const inspection = commands.find((command) => command.service_id === serviceID && command.operation_id === "worker.inspect" &&
     command.state === "succeeded" && command.result?.binding_id === binding.binding_id && command.result?.revision === binding.revision);
@@ -170,6 +191,22 @@ export class RuntimeController {
   stop(): void {
     this.stopped = true;
     this.close();
+  }
+
+  private holders = 0;
+  /**
+   * Keeps the runtime view open while any surface needs it (a person's
+   * menu, the Add agent dialog, Settings); it polls only while held.
+   * Returns the release.
+   */
+  retain(): () => void {
+    if (this.holders++ === 0) void this.open();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--this.holders === 0) this.close();
+    };
   }
 
   async refresh(generation = this.generation): Promise<void> {

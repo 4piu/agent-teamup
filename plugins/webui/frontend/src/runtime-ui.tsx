@@ -1,7 +1,8 @@
 import {useEffect, useId, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
-import {correlateBindings, inspectedPauseAdapter, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {ActionDialog} from "./member-menu";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -20,7 +21,7 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
   useEffect(() => controller.subscribe(setRoom), [controller]);
-  useEffect(() => { if (allowed) void controller.runtime.open(); else controller.runtime.close(); return () => controller.runtime.close(); }, [controller, allowed]);
+  useEffect(() => allowed ? controller.runtime.retain() : undefined, [controller, allowed]);
   if (!snapshot || !allowed) return null;
   const manager = managerService(runtime.plugins, runtime.services);
   // Live member state wins over the snapshot, as in the People panel.
@@ -29,9 +30,14 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
   const correlation = correlateBindings(runtime.bindings, agents.map((member) => member.id));
   const disabled = runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand);
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
-    <div className="region-heading"><div><p className="eyebrow">Owner controls</p><h2 id="runtime-heading">Runtime and workers</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
-    <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
+    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><button autoFocus type="button" onClick={close}>Close</button></div>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
+    <PluginList runtime={runtime} controller={controller} />
+    {/* Everything an operator needs to troubleshoot, out of everyday view
+        (owner, 2026-10-13): worker records, launch forms, plugin versions and
+        the command log, unchanged. */}
+    <details className="diagnostics"><summary>Diagnostics</summary>
+    <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
       <button type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</button>
       <button type="button" onClick={() => controller.runtime.discardUncertainCommand()}>Discard retry token</button></div></div>}
@@ -49,7 +55,52 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} />)}</section>
     <CommandHistory commands={runtime.commands} plugins={runtime.plugins} />
+    </details>
   </aside>;
+}
+
+const pluginNames: Record<string, [string, string]> = {
+  "teamup.session-manager": ["Managed agents", "Starts agents in their apps and controls them for the room."],
+  "teamup.discord-bridge": ["Discord bridge", "Mirrors room channels to Discord."],
+  "teamup.webui": ["Web UI", "This page. It is started from the terminal."]
+};
+
+/**
+ * Plugins in plain words: what each does, whether it is on and running,
+ * and the actions that apply. Versions, manifests and services are in
+ * Diagnostics.
+ */
+function PluginList({runtime, controller}: {runtime: RuntimeView; controller: RoomController}) {
+  const [error, setError] = useState<string>();
+  const [confirmOff, setConfirmOff] = useState<PluginStatus>();
+  const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
+  return <section aria-labelledby="plugin-list-heading"><h3 id="plugin-list-heading">Plugins</h3>
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    {runtime.plugins.length === 0 ? <p>{runtime.loading ? "Loading…" : "No plugins are installed."}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
+      const [name, purpose] = pluginNames[plugin.plugin_id] ?? [plugin.plugin_id, ""];
+      const pending = runtime.pluginPending[plugin.plugin_id];
+      const client = plugin.component_kind === "client";
+      const state = client ? "Started from the terminal" : !plugin.enabled ? "Off"
+        : plugin.runtime_state === "running" ? plugin.service_availability && plugin.service_availability !== "ready" ? `On, ${plugin.service_availability}` : "On"
+        : `On, not running${plugin.last_failure ? ` (${plugin.last_failure})` : ""}`;
+      return <li key={plugin.plugin_id} className="plugin-row">
+        <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
+        <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{pending ? `${pending}…` : state}</span>
+        {plugin.restart_needed && <p className="hint">An update is installed; restart the Teamup server to use it.</p>}
+        {!client && <div className="plugin-actions">
+          {!plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</button>}
+          {plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => setConfirmOff(plugin)}>Turn off</button>}
+          {plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</button>}
+        </div>}
+      </li>;
+    })}</ul>}
+    {confirmOff && <ActionDialog title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} confirmLabel="Turn off" onClose={() => setConfirmOff(undefined)}
+      onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
+      {confirmOff.plugin_id === "teamup.session-manager"
+        ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
+        : <p>It stops until you turn it on again. Room history is kept.</p>}
+    </ActionDialog>}
+  </section>;
 }
 
 function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController}) {
@@ -103,8 +154,8 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
   </div>;
 }
 
-interface SpawnHarnessOption { harness_id: string; availability_code: string; reason: string | null; model_selection: "catalog" | "explicit" | "unavailable"; default_model: string | null; default_reasoning_effort: string | null; models: Array<{model: string; reasoning_efforts: string[]}> }
-interface SpawnOptions { observed_at: string; harnesses: SpawnHarnessOption[] }
+export interface SpawnHarnessOption { harness_id: string; availability_code: string; reason: string | null; model_selection: "catalog" | "explicit" | "unavailable"; default_model: string | null; default_reasoning_effort: string | null; models: Array<{model: string; reasoning_efforts: string[]}> }
+export interface SpawnOptions { observed_at: string; harnesses: SpawnHarnessOption[] }
 // Discovery is read-only. A managed launch may prepare project connector
 // settings before it can report a remaining prerequisite such as hook trust.
 // Do not turn that pre-launch observation into a permanent UI admission gate.
@@ -118,7 +169,7 @@ export function supportedWorkerHarnesses(operation: ServiceOperation, options: S
   const advertised = Array.isArray(harnessField?.enum) ? new Set(harnessField.enum.filter((value): value is string => typeof value === "string")) : new Set<string>();
   return options.harnesses.filter((entry) => advertised.has(entry.harness_id));
 }
-function readSpawnOptions(value: unknown): SpawnOptions | undefined {
+export function readSpawnOptions(value: unknown): SpawnOptions | undefined {
   const result = record(value);
   if (!result || typeof result.observed_at !== "string" || !Array.isArray(result.harnesses)) return undefined;
   const harnesses = result.harnesses.filter((item): item is SpawnHarnessOption => {
@@ -185,15 +236,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
  */
 function WorkerCard({member, binding, service, commands, controller, disabled}: {member: Member; binding: WorkerBindingSummary; service: ServiceView; commands: ServiceCommand[]; controller: RoomController; disabled: boolean}) {
   const headingID = useId();
-  const busy = binding.availability_code === "busy";
-  const pauseAdapter = inspectedPauseAdapter(binding, commands, service.service_id);
-  const pauseSupported = pauseAdapter === "codex-app-server" || pauseAdapter === "claude-stream-json";
-  const canPause = pauseSupported && binding.pause_state === "none" && binding.binding_state === "managed" && binding.controller_state === "ready" &&
-    (binding.turn_state === "idle" || binding.turn_state === "working");
-  const canStopTask = pauseAdapter === "codex-app-server" && binding.pause_state === "pausing" && binding.binding_state === "managed" &&
-    binding.controller_state === "ready" && binding.turn_state === "working";
-  const canAcquire = !busy && (binding.pause_state === "none" || binding.pause_state === "paused") && binding.binding_state === "managed" &&
-    binding.controller_state === "none" && binding.turn_state === "idle";
+  const {busy, pauseAdapter, canPause, canStopTask, canAcquire} = workerGates(binding, commands, service.service_id);
   const action = (id: ManagerOperationID, shown = true) => {
     const operation = managerOperation(service, id);
     return operation && shown ? <ManagerOperationForm compact disabled={disabled} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;

@@ -257,8 +257,8 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   recordPhase("webui-connected");
-  await page.getByRole("button", {name: "Runtime / Workers"}).click();
-  const panel = page.getByRole("dialog", {name: "Runtime and workers"});
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
+  const panel = page.getByRole("dialog", {name: "Settings"});
   await expect(panel.getByText("Catalog is fresh and ready.")).toBeVisible();
   await panel.getByRole("button", {name: "Load worker launch choices"}).click();
   const spawnForm = panel.getByRole("group", {name: "Spawn worker"});
@@ -371,7 +371,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   }, {timeout: 15_000}).toMatchObject({id: memberID, status: "busy", delivery_paused: false, control_mode: "managed"});
   recordPhase("long-task-running", `pid=${nativeCommandPID} start_ticks=${nativeCommandStartTicks}`);
 
-  await page.getByRole("button", {name: "Runtime / Workers"}).click();
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
   await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("working", {timeout: 20_000});
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
@@ -397,7 +397,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   expect(deferredAdmission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
   recordPhase("deferred-admission", `message=${deferredAdmission.message.id} read_state=unread`);
 
-  await page.getByRole("button", {name: "Runtime / Workers"}).click();
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
   await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();

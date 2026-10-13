@@ -17,23 +17,6 @@ function useAdministration(): {busy: boolean; error?: string; perform: Perform} 
   return {busy, error, perform};
 }
 
-export function RoomAdministration({room, controller}: {room: RoomView; controller: RoomController}) {
-  const snapshot = room.snapshot;
-  const {busy, error, perform} = useAdministration();
-  if (!snapshot || !roomPermissions(snapshot).roomAdministration) return null;
-  const permissions = roomPermissions(snapshot);
-  return <section className="admin-section" aria-labelledby="room-admin-heading">
-    <p className="eyebrow">Room administration</p><h2 id="room-admin-heading">Channels and members</h2>
-    <p>These actions change Teamup room organization and access only. They never create, acquire, release, or stop a provider-native worker.</p>
-    {error && <p className="validation-error" role="alert">{error}</p>}
-    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
-    <h3>Channels</h3>
-    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
-    <h3>Members</h3>
-    {snapshot.members.map((member) => <MemberAdministration key={member.id} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
-  </section>;
-}
-
 function ChannelCreation({room, controller, busy, perform}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform}) {
   return <>
     {room.channelCreation && <div className="notice warning" role="status">
@@ -100,14 +83,6 @@ function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending:
   </form>;
 }
 
-function ChannelAdministration(props: ChannelSettingsProps) {
-  const {channel} = props;
-  const archived = channel.status === "archived" || Boolean(channel.archived_at);
-  return <details className="admin-card"><summary># {channel.name}{channel.global ? " · global" : ""}{archived ? " · archived" : ""}</summary>
-    <ChannelSettings {...props} />
-  </details>;
-}
-
 interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; disabled: boolean; perform: Perform; controller: RoomController}
 
 /** A channel's administration controls, shown in Room admin and in Channel details. */
@@ -164,65 +139,56 @@ function ChannelSettings({channel, room, owner, disabled, perform, controller}: 
   </div>;
 }
 
-function MemberAdministration({member, owner, disabled, perform, controller}: {member: Member; owner: boolean; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
+/**
+ * A member's name and description, edited from that person's menu. The
+ * revision is fixed when editing starts; a change made meanwhile keeps the
+ * draft and asks to review the current values first.
+ */
+export function MemberDetailsForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+  const {busy, error, perform} = useAdministration();
   const [name, setName] = useState(member.display_name); const [description, setDescription] = useState(member.description ?? "");
   const base = useRef({revision: member.revision, name: member.display_name, description: member.description ?? ""});
   const [, redrawReview] = useState(0);
-  useEffect(() => {
-    const current = {revision: member.revision, name: member.display_name, description: member.description ?? ""};
-    if ((name === base.current.name && description === base.current.description) || (name === current.name && description === current.description)) {
-      setName(current.name); setDescription(current.description); base.current = current;
-    }
-  }, [member.revision, member.display_name, member.description]);
   const stale = member.revision !== base.current.revision;
-  const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
-  return <details className="admin-card"><summary>{member.display_name} · {member.kind} · {dismissed ? "dismissed" : "active"}</summary>
-    <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description))); }}>
-      <label>Display name<input disabled={disabled || dismissed} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
-      <label>Description<input disabled={disabled || dismissed} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>{stale && <div className="notice warning"><p>Member metadata changed while you were editing. Current name: {member.display_name}; current description: {member.description ?? "none"}. Your draft remains.</p><button type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Review current member metadata and keep draft</button></div>}<button disabled={disabled || dismissed || stale} type="submit">Update member metadata</button>
-    </form>
-    {owner && member.kind === "agent" && !dismissed && <button disabled={disabled} type="button" onClick={() => void perform(() => controller.updateMemberProfile(member.id, adminBodies.profile(member, member.profile === "coordinator" ? "worker" : "coordinator")))}>{member.profile === "coordinator" ? "Remove coordinator profile" : "Assign coordinator profile"}</button>}
-    {dismissed ? <DismissedStatus member={member} controller={controller} />
-      : <DismissControl member={member} disabled={disabled} perform={perform} controller={controller} />}
-  </details>;
+  return <form className="compact-form" onSubmit={async (event) => {
+    event.preventDefault();
+    if (await perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description)))) onDone();
+  }}>
+    <label>Name<input autoFocus disabled={busy} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
+    <label>Description<input disabled={busy} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>
+    {stale && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
+      <button type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</button></div>}
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={busy || stale} type="submit">Save</button></div>
+  </form>;
 }
 
 /**
- * Final dismissal, confirmed inline (plan X3): opening it moves focus to
- * Cancel, the safe choice, and cancelling returns focus to the opener. The
- * revision and request key are fixed when the confirmation opens, so retrying
- * from it repeats the identical request and the room returns the recorded
- * result.
+ * Removing a member from the room, confirmed in a dialog. Removal (the
+ * room's dismissal) is final. The revision and request key are fixed when
+ * the dialog opens, so a retry repeats the identical request and the room
+ * returns the recorded result.
  */
-function DismissControl({member, disabled, perform, controller}: {member: Member; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
-  const [request, setRequest] = useState<{revision: number; key: string} | null>(null);
+export function RemoveMemberForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+  const {busy, error, perform} = useAdministration();
+  const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}));
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const promptID = useId();
-  useEffect(() => {
-    if (request) cancel.current?.focus();
-    else if (returnFocus.current) { returnFocus.current = false; opener.current?.focus(); }
-  }, [request !== null]);
-  if (!request) {
-    return <button ref={opener} className="danger" disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
-  }
-  const submit = () => {
-    const body = dismissalRequest(submitted, request.revision, request.key);
-    setSubmitted(body);
-    void perform(() => controller.dismissMember(member.id, body));
-  };
-  return <div className="notice warning confirm" role="group" aria-labelledby={promptID}>
-    <p id={promptID}><strong>Dismiss {member.display_name}?</strong></p>
-    <p>Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
-    <p>The native conversation is retained; deletion is not supported.</p>
+  const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
+  if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><button type="button" autoFocus onClick={onDone}>Close</button></div></>;
+  return <>
+    <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. {member.kind === "agent" && member.control_mode === "managed" ? "Its managed worker is stopped and cleaned up. " : ""}Joining again later makes a new member.</p>
+    <p>Its own conversation history in its app is kept.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
-    <div className="message-actions">
-      <button ref={cancel} disabled={disabled} type="button" onClick={() => { returnFocus.current = true; setSubmitted(null); setRequest(null); }}>Cancel</button>
-      <button className="danger" disabled={disabled} type="button" onClick={submit}>{submitted ? "Retry dismissal" : "Dismiss permanently"}</button>
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" autoFocus disabled={busy} onClick={onDone}>Cancel</button>
+      <button type="button" className="danger" disabled={busy} onClick={() => {
+        const body = dismissalRequest(submitted, request.revision, request.key);
+        setSubmitted(body);
+        void perform(() => controller.dismissMember(member.id, body)).then((done) => { if (done) onDone(); });
+      }}>{submitted ? "Retry removal" : "Remove from room"}</button>
     </div>
-  </div>;
+  </>;
 }
 
 function DismissedStatus({member, controller}: {member: Member; controller: RoomController}) {
@@ -233,7 +199,8 @@ function DismissedStatus({member, controller}: {member: Member; controller: Room
     return () => { current = false; };
   }, [controller, member.id, member.revision]);
   const cleanup = record?.cleanup.state;
-  return <p>Dismissed{cleanup === "pending" ? "; cleaning up its managed worker…" : cleanup === "proved" ? "; managed worker cleanup proved." : cleanup === "partial" ? "; managed worker cleanup proved; requested native deletion was unsupported." : cleanup === "none" ? "; nothing to clean up." : cleanup === "not_recorded" ? "; dismissed before cleanup was recorded." : "."} A dismissed member never returns.</p>;
+  return <p>Removed from the room{cleanup === "pending" ? "; its managed worker is still being stopped…" : cleanup === "proved" ? "; its managed worker is stopped."
+    : cleanup === "partial" ? "; its managed worker is stopped, but its app could not delete the conversation." : "."} A removed member does not come back.</p>;
 }
 
 function sameIDs(left: string[], right: string[]): boolean {
