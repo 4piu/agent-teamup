@@ -115,8 +115,14 @@ observed harness/model choices and marks unavailable choices. It can show
 bindings and offer Pause for supported managed Codex and Claude workers;
 Stop task appears only for a Codex worker while Pause is pending. The manager
 still checks each action against current worker state. The Web UI does not
-edit arbitrary third-party plugin settings. Clearing a channel's pinned
-instruction is an ordinary empty-text update. If a channel-create response is
+edit arbitrary third-party plugin settings. A channel's pencil opens its
+name, description, instruction and agents with one Save; saving an emptied
+instruction clears it. New channel can set the first instruction too: the UI
+creates the channel, then sets its instruction, and says so if only the first
+step succeeded. Member pictures are generated from each member's ID in the
+browser; nothing is fetched or stored. Turning on the bell shows a test
+notification, so a browser or system setting that hides notifications shows
+up right away; the speaker beside it turns the short chime on or off. If a channel-create response is
 lost, the UI keeps that exact submitted draft for an explicit retry; it does
 not resubmit automatically or reuse its request identity for a different
 draft.

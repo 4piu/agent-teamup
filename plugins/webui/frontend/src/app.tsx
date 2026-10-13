@@ -193,6 +193,8 @@ export function App({controller}: AppProps) {
           : notifications.support === "denied" ? "Notifications are blocked in this browser's site settings"
           : notifications.support === "unsupported" ? "This browser cannot show notifications" : "Notifications off"}
         onClick={() => { if (notifications.support === "available" || notifications.enabled) notifications.toggle(); }} />
+      {notifications.enabled && <IconButton icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Notification sound"
+        data-tooltip={notifications.sound ? "Notification sound on" : "Notification sound off"} onClick={notifications.toggleSound} />}
       <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support === "available" ? "Off." : "Unavailable here."}</span>
       <div className="mobile-actions">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />

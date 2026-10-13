@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import type {Member, RoomView} from "./types";
 
 const storageKey = "teamup.webui.notifications";
+const soundKey = "teamup.webui.notification-sound";
 
 export type NotificationSupport = "unsupported" | "insecure" | "denied" | "available";
 
@@ -18,6 +19,7 @@ function readPreference(): boolean {
 function writePreference(on: boolean): void {
   try { window.localStorage.setItem(storageKey, on ? "on" : "off"); } catch { /* the choice lasts for this tab only */ }
 }
+let soundOn = typeof window === "undefined" ? true : (() => { try { return window.localStorage.getItem(soundKey) !== "off"; } catch { return true; } })();
 
 /**
  * Browser notifications for messages to this member while the tab is not
@@ -27,7 +29,13 @@ function writePreference(on: boolean): void {
  * start of the text for a message in the open channel, and the channel for
  * new unread messages elsewhere; clicking one brings the tab forward.
  */
-export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; toggle: () => void} {
+export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; toggle: () => void; sound: boolean; toggleSound: () => void} {
+  const [sound, setSound] = useState(soundOn);
+  const toggleSound = useCallback(() => {
+    soundOn = !soundOn; setSound(soundOn);
+    try { window.localStorage.setItem(soundKey, soundOn ? "on" : "off"); } catch { /* this tab only */ }
+    if (soundOn) { prepareChime(); chime(); }
+  }, []);
   const [enabled, setEnabled] = useState(() => typeof window !== "undefined" && readPreference() && notificationSupport() === "available" && Notification.permission === "granted");
   const [support, setSupport] = useState(notificationSupport);
   const seen = useRef(new Set<string>());
@@ -82,7 +90,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     }
   }, [room.inbox, room.selectedChannelID, room.snapshot, enabled]);
 
-  return {enabled, support, toggle};
+  return {enabled, support, toggle, sound, toggleSound};
 }
 
 function show(title: string, body: string, tag: string): void {
@@ -99,7 +107,7 @@ function prepareChime(): void {
 }
 /** A short, quiet two-tone chime with each notification (system notifications may be silent). */
 function chime(): void {
-  if (!audio) return;
+  if (!audio || !soundOn) return;
   try {
     const start = audio.currentTime;
     for (const [offset, frequency] of [[0, 880], [0.12, 1320]] as const) {
