@@ -463,3 +463,5 @@ button.danger:disabled { opacity: .6; }
 .person-title { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; min-width: 0; }
 .person-title > strong { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person-head .member-actions { margin-left: 0; }
+/* Seen but not yet read: an outlined avatar beside the filled "read" ones. */
+.reader.seen { background: transparent; border: 1px dashed var(--accent); color: var(--muted); }

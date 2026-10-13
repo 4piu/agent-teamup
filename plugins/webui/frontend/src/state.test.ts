@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {createBrowserTransport, HTTPError, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot} from "./types";
 
 class FakeSource implements EventSourceLike {
@@ -647,6 +647,21 @@ describe("managed-worker delivery fence",()=>{
     controller.current().snapshot!.members[1].control_mode="managed";
     await expect(controller.setBYOCPause("mem_agent",false)).rejects.toThrow("operator BYOC");
     expect(transport.calls.filter(c=>c.init?.method==="POST")).toHaveLength(1);
+  });
+});
+
+describe("seen read state",()=>{
+  const at="2026-01-01T00:00:00Z";
+  it("keeps the first seen time when a later read lacks it, and never lets unread replace a final state",()=>{
+    const merged=mergeReadState([{member_id:"a",state:"unread",seen_at:at},{member_id:"b",state:"acknowledged",acknowledged_at:at}],
+      [{member_id:"a",state:"unread"},{member_id:"b",state:"unread"}]);
+    expect(merged).toEqual([{member_id:"a",state:"unread",seen_at:at},{member_id:"b",state:"acknowledged",acknowledged_at:at}]);
+  });
+  it("takes a newly reported seen time and keeps it through acknowledgment",()=>{
+    const seen=mergeReadState([{member_id:"a",state:"unread"}],[{member_id:"a",state:"unread",seen_at:at}]);
+    expect(seen).toEqual([{member_id:"a",state:"unread",seen_at:at}]);
+    expect(mergeReadState(seen,[{member_id:"a",state:"acknowledged",acknowledged_at:"2026-01-01T00:01:00Z"}]))
+      .toEqual([{member_id:"a",state:"acknowledged",acknowledged_at:"2026-01-01T00:01:00Z",seen_at:at}]);
   });
 });
 

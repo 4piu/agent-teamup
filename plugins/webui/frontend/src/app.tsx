@@ -463,12 +463,17 @@ function useDocumentVisible(): boolean {
 // ReadReceipts shows who read a message (avatars) and which entries closed
 // unread (⚠ with the reason). Unread recipients and untracked messages show nothing.
 export function ReadReceipts({message, memberByID}: {message: Message; memberByID: Map<string, Member>}) {
-  const {readers, closed} = readReceipts(message);
-  if (readers.length === 0 && closed.length === 0) return null;
+  const {readers, seen, closed} = readReceipts(message);
+  if (readers.length === 0 && seen.length === 0 && closed.length === 0) return null;
   return <div className="read-state" aria-label="Read state">
     {readers.map((entry) => {
       const name = memberName(memberByID, entry.member_id);
       return <span key={entry.member_id} className="avatar reader" title={`Read by ${name}${entry.acknowledged_at ? ` · ${formatTime(entry.acknowledged_at)}` : ""}`} aria-label={`Read by ${name}`}>{initialsOf(name)}</span>;
+    })}
+    {/* Seen: presented to the recipient, not yet handled (acknowledged). */}
+    {seen.map((entry) => {
+      const name = memberName(memberByID, entry.member_id);
+      return <span key={entry.member_id} className="avatar reader seen" title={`Seen by ${name} · ${formatTime(entry.seen_at!)}`} aria-label={`Seen by ${name}`}>{initialsOf(name)}</span>;
     })}
     {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: {closedReasonLabel(entry.closed_reason)}</span>)}
   </div>;

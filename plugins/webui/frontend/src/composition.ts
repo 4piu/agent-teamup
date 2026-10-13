@@ -82,9 +82,16 @@ export function memberCondition(member: Member): string {
 // readReceipts is what a message shows of its read state: the recipients who
 // acknowledged it and the entries that closed unread. Unread recipients and
 // untracked (pre-cutover, null) messages show nothing.
-export function readReceipts(message: Message): {readers: ReadState[]; closed: ReadState[]} {
+/**
+ * What a message shows of its read state: who read it (acknowledged), who
+ * has only seen it (unread with a seen time: presented, not yet handled),
+ * and entries that closed unread. Unread recipients not yet seen show
+ * nothing.
+ */
+export function readReceipts(message: Message): {readers: ReadState[]; seen: ReadState[]; closed: ReadState[]} {
   const states = Array.isArray(message.read_state) ? message.read_state : [];
-  return {readers: states.filter((item) => item.state === "acknowledged"), closed: states.filter((item) => item.state === "closed")};
+  return {readers: states.filter((item) => item.state === "acknowledged"), seen: states.filter((item) => item.state === "unread" && Boolean(item.seen_at)),
+    closed: states.filter((item) => item.state === "closed")};
 }
 export function closedReasonLabel(reason?: ClosedReason): string {
   return reason === "recipient_dismissed" ? "recipient dismissed" : reason === "channel_deleted" ? "channel deleted" : "closed";

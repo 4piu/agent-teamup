@@ -742,6 +742,11 @@ export function mergeReadState(current: ReadState[] | null | undefined, incoming
   const known = new Map(current.map((entry) => [entry.member_id, entry]));
   return incoming.map((entry) => {
     const previous = known.get(entry.member_id);
-    return previous && previous.state !== "unread" && entry.state === "unread" ? previous : entry;
+    if (!previous) return entry;
+    // A final entry is never replaced by unread, and the first seen time is
+    // never erased by a later read that lacks it.
+    const kept = previous.state !== "unread" && entry.state === "unread" ? previous : entry;
+    const seen = previous.seen_at ?? entry.seen_at;
+    return seen && kept.seen_at !== seen ? {...kept, seen_at: seen} : kept;
   });
 }

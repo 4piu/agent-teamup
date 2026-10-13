@@ -104,6 +104,16 @@ createServer(async (request, response) => {
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  // A recipient's read state changes (seen, then acknowledged), announced as
+  // the core does: an envelope-only read-state event naming the message.
+  if (url.pathname === "/test/update-read-state" && request.method === "POST") {
+    const {id, read_state} = await body(request);
+    history = history.map((message) => message.id === id ? {...message, read_state} : message);
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    const event = {sequence: snapshot.through_sequence, event_type: "message.read_state.updated", resource_type: "message", resource_id: id};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+    return json(response, {ok: true});
+  }
   if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);

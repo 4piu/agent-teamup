@@ -54,13 +54,22 @@ describe("normal/priority and canonical recipients",()=>{
     expect(replyRecipients(message,room,false)).toEqual(["agent_sender"]);
     expect(replyRecipients(message,room,true)).toEqual(["agent_sender","agent_peer"]);
   });
+  it("shows seen only for unread entries with a seen time; read and closed are never seen-only",()=>{
+    const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b","c","d"],
+      content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[{member_id:"a",state:"unread",seen_at:now},{member_id:"b",state:"unread"},
+        {member_id:"c",state:"acknowledged",seen_at:now,acknowledged_at:now},{member_id:"d",state:"closed",seen_at:now,closed_reason:"recipient_dismissed",closed_at:now}]};
+    const receipts=readReceipts(message);
+    expect(receipts.seen.map((item)=>item.member_id)).toEqual(["a"]);
+    expect(receipts.readers.map((item)=>item.member_id)).toEqual(["c"]);
+    expect(receipts.closed.map((item)=>item.member_id)).toEqual(["d"]);
+  });
   it("projects read state: readers and closed entries only, nothing for untracked messages",()=>{
     const message:Message={id:"msg_1",accepted_sequence:1,sender_member_id:"agent_sender",channel_id:"chn_global",recipient_member_ids:["human_self","agent_peer","agent_gone"],
       content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[{member_id:"human_self",state:"unread"},
         {member_id:"agent_peer",state:"acknowledged",acknowledged_at:now},{member_id:"agent_gone",state:"closed",closed_reason:"channel_deleted",closed_at:now}]};
     expect(readReceipts(message).readers.map((item)=>item.member_id)).toEqual(["agent_peer"]);
     expect(readReceipts(message).closed.map((item)=>item.member_id)).toEqual(["agent_gone"]);
-    expect(readReceipts({...message,read_state:null})).toEqual({readers:[],closed:[]});
+    expect(readReceipts({...message,read_state:null})).toEqual({readers:[],seen:[],closed:[]});
     expect(unreadFor(message,"human_self")).toBe(true);
     expect(unreadFor(message,"agent_peer")).toBe(false);
     expect(unreadFor({...message,read_state:null},"human_self")).toBe(false);

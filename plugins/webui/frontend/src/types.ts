@@ -265,6 +265,8 @@ export type ClosedReason = "recipient_dismissed" | "channel_deleted";
 export interface ReadState {
   member_id: string;
   state: "unread" | "acknowledged" | "closed";
+  /** First time the recipient's client presented the message (metadata, not a state). */
+  seen_at?: string;
   acknowledged_at?: string;
   closed_reason?: ClosedReason;
   closed_at?: string;
