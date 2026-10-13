@@ -652,6 +652,28 @@ describe("managed-worker delivery fence",()=>{
 
 describe("mailbox read state, badges and presentation acknowledgment",()=>{
   const at="2026-01-01T00:00:00Z";
+  it("a refresh's late history never turns an acknowledgment from the open stream back to unread",async()=>{
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(3),history(tracked("msg_2",2,[["mem_agent","unread"]]))];
+    const controller=new RoomController(transport);await controller.start();
+    const source=transport.sources[0];source.emit("live.snapshot",live());
+    // A new message starts a refresh; its history response is held back.
+    const held=deferred<MessagePage>();
+    transport.responses=[snapshot(4),held.promise];
+    source.emit("durable.event",{sequence:4,event_type:"message.accepted"});
+    transport.runTimer(0);await settle();
+    // Meanwhile the open stream reports the acknowledgment, and it is read.
+    transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","acknowledged"]])]);
+    source.emit("durable.event",readUpdate(5,"msg_2"));
+    transport.runTimer(transport.timers.length-1);await settle();
+    expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
+    // The stale history arrives last; the stream will not repeat event 5.
+    held.resolve(history(tracked("msg_2",2,[["mem_agent","unread"]])));await settle();
+    expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
+    expect(transport.sources).toHaveLength(1);
+    expect(controller.current().connection).toBe("connected");
+  });
+
   const tracked=(id:string,sequence:number,states:Array<[string,"unread"|"acknowledged"|"closed"]>,channel="chn_global"):Message=>({id,accepted_sequence:sequence,sender_member_id:"mem_agent",channel_id:channel,
     recipient_member_ids:states.map(([member])=>member),content:{format:"text/plain",text:id},priority:"normal",created_at:at,
     read_state:states.map(([member_id,state])=>state==="acknowledged"?{member_id,state,acknowledged_at:at}:state==="closed"?{member_id,state,closed_reason:"recipient_dismissed" as const,closed_at:at}:{member_id,state})});

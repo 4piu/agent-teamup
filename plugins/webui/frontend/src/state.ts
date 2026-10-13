@@ -300,9 +300,9 @@ export class RoomController {
     this.readStatePending.clear();
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
-    // Closing and reopening a healthy stream on every change made a
-    // forwarded connection (SSH, VS Code Remote) fail and flash
-    // "disconnected".
+    // Closing and reopening a healthy stream on every change exposed
+    // forwarded connections (SSH, VS Code Remote) to avoidable reconnect
+    // failures, shown as a flashing "disconnected".
     const keepStream = connection === "refresh" && this.source !== undefined && this.state.connection === "connected";
     const generation = keepStream ? this.generation : ++this.generation;
     if (!keepStream) {
@@ -337,7 +337,16 @@ export class RoomController {
       if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
-        this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        // Read state the stream already advanced (an acknowledgment that
+        // arrived while this history was in flight) only moves forward: the
+        // stream will not repeat it.
+        const shown = new Map(this.state.messages.map((message) => [message.id, message]));
+        const history = historyState(page);
+        const messages = history.messages.map((message) => {
+          const current = shown.get(message.id);
+          return current ? {...message, read_state: mergeReadState(current.read_state, message.read_state)} : message;
+        });
+        this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
       } else {
         this.durableCursor = snapshot.through_sequence;
         this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
