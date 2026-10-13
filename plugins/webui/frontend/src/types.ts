@@ -231,6 +231,16 @@ export interface Message {
   reply_to_message_id?: string | null;
   created_at: string;
   read_state?: ReadState[] | null;
+  /** Present only in search results. */
+  search_excerpt?: SearchExcerpt;
+}
+
+/** Where a search result matched: ranges are half-open code-point spans within text. */
+export interface SearchExcerpt {
+  text: string;
+  ranges: Array<[number, number]>;
+  cut_before: boolean;
+  cut_after: boolean;
 }
 
 export interface MessagePage {

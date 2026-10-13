@@ -1,0 +1,123 @@
+import {useEffect, useId, useRef, useState, type RefObject} from "react";
+import {Avatar} from "./avatar";
+import {IconButton} from "./icons";
+import type {RoomController} from "./state";
+import type {Member, Message, RoomView, SearchExcerpt} from "./types";
+
+/** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
+const typingPause = 250;
+/** The core's public limit on search text (8 KiB of UTF-8). */
+const maxQueryBytes = 8192;
+
+type Scope = "channel" | "all";
+interface Results { query: string; scope: Scope; messages: Message[]; next?: number; hasMore: boolean }
+
+/**
+ * Message search (owner, 2026-10-13): live results from the core's full-text
+ * search, newest first, each with its matched words highlighted. Choosing a
+ * result opens its channel at that message. An answer to an older query or
+ * scope never replaces the current one.
+ */
+export function SearchPanel({room, controller, memberByID, close, panelRef, open}: {
+  room: RoomView; controller: RoomController; memberByID: Map<string, Member>;
+  close: () => void; panelRef?: RefObject<HTMLElement | null>;
+  /** Opens a result's channel and message; resolves false when it is gone. */
+  open: (message: Message) => Promise<boolean>;
+}) {
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<Scope>("all");
+  const [results, setResults] = useState<Results>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const latest = useRef(0);
+  const statusID = useId();
+  const channelID = room.selectedChannelID;
+  const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
+  const tooLong = new TextEncoder().encode(query).length > maxQueryBytes;
+
+  const run = async (more: boolean) => {
+    const q = query;
+    if (!q.trim() || tooLong) { latest.current++; setResults(undefined); setError(undefined); return; }
+    const request = ++latest.current;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const page = await controller.searchMessages({q, channelID: scope === "channel" ? channelID : undefined, before: more ? results?.next : undefined});
+      if (request !== latest.current) return;
+      // A page arrives oldest first; results read newest first.
+      const found = [...page.messages].reverse();
+      setResults({query: q, scope, messages: more && results ? [...results.messages, ...found] : found,
+        next: page.next_at_or_before_sequence ?? undefined, hasMore: page.has_more});
+    } catch (cause) {
+      if (request !== latest.current) return;
+      const document = (cause as {document?: {error?: {message?: string}}}).document;
+      setError(document?.error?.message ?? (cause instanceof Error ? cause.message : "Search failed."));
+    } finally {
+      if (request === latest.current) setBusy(false);
+    }
+  };
+
+  // Live results: a new query or scope starts over after a short pause.
+  useEffect(() => {
+    const timer = window.setTimeout(() => void run(false), typingPause);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, scope, channelID]);
+
+  const count = results?.messages.length ?? 0;
+  return <aside ref={panelRef} className="details-panel search-panel" role="dialog" aria-modal="true" aria-labelledby="search-heading">
+    <div className="region-heading"><h2 id="search-heading">Search messages</h2><IconButton icon="close" label="Close" onClick={close} /></div>
+    <form role="search" className="search-form" onSubmit={(event) => { event.preventDefault(); void run(false); }}>
+      <input autoFocus type="search" aria-label="Search text" aria-describedby={statusID} placeholder="Words, &quot;a phrase&quot;, or a prefix*"
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="search-scope" role="group" aria-label="Where to search">
+        <label><input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
+        <label><input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
+          This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
+      </div>
+    </form>
+    <p id={statusID} className="field-note" role="status" aria-live="polite">
+      {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
+        : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "message" : "messages"}, newest first.`) : ""}
+    </p>
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    {notice && <p className="notice warning" role="alert">{notice}</p>}
+    {results && count > 0 && <ol className="search-results">
+      {results.messages.map((message) => <li key={message.id}>
+        <button type="button" className="search-result" onClick={async () => {
+          setNotice(undefined);
+          if (!await open(message)) setNotice("That message is no longer in the room.");
+        }}>
+          <Avatar memberID={message.sender_member_id} size={24} />
+          <span className="search-result-body">
+            <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
+              <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
+            <Excerpt excerpt={message.search_excerpt} fallback={message.content.text} />
+          </span>
+        </button>
+      </li>)}
+    </ol>}
+    {results?.hasMore && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{busy ? "Loading…" : "Load older results"}</button>}
+  </aside>;
+}
+
+/** The excerpt with its matched spans marked; code points, never markup. */
+export function Excerpt({excerpt, fallback}: {excerpt?: SearchExcerpt; fallback: string}) {
+  if (!excerpt) return <span className="search-excerpt">{fallback.slice(0, 200)}</span>;
+  const points = Array.from(excerpt.text);
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of excerpt.ranges) {
+    if (start < at || end <= start || end > points.length) break;
+    if (start > at) parts.push(points.slice(at, start).join(""));
+    parts.push(<mark key={start}>{points.slice(start, end).join("")}</mark>);
+    at = end;
+  }
+  if (at < points.length) parts.push(points.slice(at).join(""));
+  return <span className="search-excerpt">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
+}
+
+function when(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"}).format(date);
+}

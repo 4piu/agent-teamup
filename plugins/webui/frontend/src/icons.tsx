@@ -33,6 +33,7 @@ const paths = {
   model: <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></>,
   bell: <path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20a2 2 0 004 0" />,
   bellOff: <path d="M6 16V11a6 6 0 019.5-4.9M18 11v5l1.5 2H8M10 20a2 2 0 004 0M3 3l18 18" />,
+  search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.6-4.6" /></>,
   sound: <path d="M4 9h4l5-4v14l-5-4H4V9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" />,
   soundOff: <path d="M4 9h4l5-4v14l-5-4H4V9zM16 9l5 6M21 9l-5 6" />
 } satisfies Record<string, ReactNode>;

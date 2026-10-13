@@ -12,6 +12,7 @@ import {MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
 import {WebUISettings} from "./settings-webui";
 import {ProjectName} from "./project-name";
+import {SearchPanel} from "./search";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
 import {lastRecipients, rememberRecipients, useRecipientDefault} from "./preferences";
@@ -70,6 +71,10 @@ export function App({controller}: AppProps) {
 	const channelsPanelRef = useRef<HTMLElement>(null);
 	const rosterPanelRef = useRef<HTMLElement>(null);
 	const runtimePanelRef = useRef<HTMLElement>(null);
+	const [searchOpen, setSearchOpen] = useState(false);
+	const searchButtonRef = useRef<HTMLButtonElement>(null);
+	const searchPanelRef = useRef<HTMLElement>(null);
+	useFocusTrap(searchOpen, searchPanelRef);
 	useFocusTrap(channelsOpen, channelsPanelRef);
 	useFocusTrap(rosterOpen, rosterPanelRef);
 	useFocusTrap(runtimeOpen, runtimePanelRef);
@@ -87,10 +92,23 @@ export function App({controller}: AppProps) {
 	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
 	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
 	  if (channelDialog) closeChannelDialog();
+	  if (searchOpen) { setSearchOpen(false); restoreFocus(searchButtonRef); }
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [channelsOpen, rosterOpen, runtimeOpen, channelDialog]);
+  }, [channelsOpen, rosterOpen, runtimeOpen, channelDialog, searchOpen]);
+  // "/" opens search, except while typing in a field or inside a dialog.
+  useEffect(() => {
+    const slash = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], dialog[open], [role='dialog']")) return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", slash);
+    return () => window.removeEventListener("keydown", slash);
+  }, []);
   useEffect(() => { if (channelsOpen) channelsCloseRef.current?.focus(); }, [channelsOpen]);
   useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);
 
@@ -117,8 +135,17 @@ export function App({controller}: AppProps) {
     if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
     await showMessage(messageID);
   };
-  const showMessage = async (messageID: string) => {
-    if (!await controller.loadThrough(messageID)) return;
+  // A search result opens its own channel first, then the message; false
+  // when the message is no longer there.
+  const openSearchResult = async (message: Message): Promise<boolean> => {
+    if (message.channel_id !== room.selectedChannelID) await controller.selectChannel(message.channel_id);
+    if (controller.current().selectedChannelID !== message.channel_id) return false;
+    const shown = await showMessage(message.id);
+    if (shown) setSearchOpen(false);
+    return shown;
+  };
+  const showMessage = async (messageID: string): Promise<boolean> => {
+    if (!await controller.loadThrough(messageID)) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
     const reveal = () => {
@@ -130,6 +157,7 @@ export function App({controller}: AppProps) {
       window.setTimeout(() => { delete article.dataset.highlight; }, 2000);
     };
     requestAnimationFrame(reveal);
+    return true;
   };
   const closeDrawers = () => {
 	if (channelsOpen) restoreFocus(channelsButtonRef);
@@ -295,6 +323,8 @@ export function App({controller}: AppProps) {
       </div>}
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
+        <IconButton buttonRef={searchButtonRef} icon="search" label="Search messages" data-tooltip="Search messages (/)" aria-haspopup="dialog"
+          aria-keyshortcuts="/" onClick={() => setSearchOpen(true)} />
         {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
@@ -445,6 +475,8 @@ export function App({controller}: AppProps) {
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} />}
+	{searchOpen && <SearchPanel panelRef={searchPanelRef} room={room} controller={controller} memberByID={memberByID} open={openSearchResult}
+	  close={() => { setSearchOpen(false); restoreFocus(searchButtonRef); }} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}

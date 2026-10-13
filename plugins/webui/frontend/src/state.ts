@@ -437,6 +437,18 @@ export class RoomController {
     return {messages: kept, has_more: true, next_at_or_before_sequence: keepFrom - 1};
   }
 
+  /**
+   * One page of message search (the history q filter), newest page first by
+   * at_or_before_sequence; a first page starts at the room's watermark, as
+   * history does. Every page repeats the query and scope.
+   */
+  async searchMessages(input: {q: string; channelID?: string; before?: number; limit?: number}): Promise<MessagePage> {
+    const before = input.before ?? this.state.snapshot?.through_sequence ?? 0;
+    const query = new URLSearchParams({q: input.q, at_or_before_sequence: String(before), limit: String(input.limit ?? 20)});
+    if (input.channelID) query.set("channel_id", input.channelID);
+    return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+  }
+
   private async fetchHistory(channelID: string, atOrBefore: number): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
