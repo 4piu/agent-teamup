@@ -131,6 +131,34 @@ test("a removed target reports failure, and a later refresh removes it from the 
   await expect(page.locator('[data-for-you-id="msg_for_59"]')).toHaveCount(0);
 });
 
+test("a delayed open cannot undo a newer For-you navigation", async ({page}) => {
+  await load(page);
+  await forYou(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let captured!: () => void;
+  const sent = new Promise<void>((resolve) => { captured = resolve; });
+  await page.route("**/api/v1/messages?*", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("channel_id") === "chn_ops") {
+      const response = await route.fetch(); captured(); await gate; await route.fulfill({response});
+    } else await route.continue();
+  });
+  try {
+    await page.locator('[data-for-you-id="msg_for_59"] button').click();
+    await sent;
+    await forYou(page);
+    const completed = page.waitForResponse((response) => new URL(response.url()).searchParams.get("channel_id") === "chn_ops");
+    release();
+    // Wait for the delayed channel page to finish before asserting which
+    // view owns the result, not just the state from before the response.
+    await (await completed).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator("#messages-heading")).toHaveText("For you");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveCount(0);
+  } finally { release(); }
+});
+
 test("an empty view is explicit, and a failed read can be retried", async ({page, request}) => {
   await request.post(`${mock}/test/mailbox`, {data: {history: [message(3, {recipient_member_ids: ["mem_claude"]})],
     inbox: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});

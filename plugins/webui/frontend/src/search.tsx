@@ -21,8 +21,8 @@ interface Results { query: string; scope: Scope; channelID?: string; messages: M
 export function SearchPanel({room, controller, memberByID, close, panelRef, open}: {
   room: RoomView; controller: RoomController; memberByID: Map<string, Member>;
   close: () => void; panelRef?: RefObject<HTMLElement | null>;
-  /** Opens a result's channel and message; resolves false when it is gone. */
-  open: (message: Message) => Promise<boolean>;
+  /** False when gone; undefined when a newer navigation superseded it. */
+  open: (message: Message) => Promise<boolean | undefined>;
 }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("all");
@@ -112,7 +112,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
       {results.messages.map((message) => <li key={message.id}>
         <button type="button" className="search-result" onClick={async () => {
           setNotice(undefined);
-          if (!await open(message)) setNotice("That message is no longer in the room.");
+          if (await open(message) === false) setNotice("That message is no longer in the room.");
         }}>
           <Avatar memberID={message.sender_member_id} size={24} />
           <span className="search-result-body">

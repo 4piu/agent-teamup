@@ -8,7 +8,7 @@ interface Results {messages: Message[]; next?: number; hasMore: boolean}
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
 export function ForYou({snapshot, controller, memberByID, open}: {
   snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
-  open: (message: Message) => Promise<boolean>;
+  open: (message: Message) => Promise<boolean | undefined>;
 }) {
   const [results, setResults] = useState<Results>();
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ export function ForYou({snapshot, controller, memberByID, open}: {
       {results?.messages.map((message) => <li key={message.id} data-for-you-id={message.id}>
         <button type="button" className="search-result" onClick={async () => {
           setNotice(undefined);
-          try { if (!await open(message)) setNotice("That message is no longer in the room."); }
+          try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
           catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
         }}>
           <Avatar memberID={message.sender_member_id} size={24} />

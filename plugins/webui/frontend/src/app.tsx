@@ -42,6 +42,11 @@ export function App({controller}: AppProps) {
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [forYou, setForYou] = useState(false);
+  // Decision: newer navigation owns pending opens and frame reveals.
+  // Serves: preserve the reader's choice. Evidence: a delayed cross-channel
+  // open could undo For you. Alternative: one-frame reveals miss delayed
+  // rendering. Cost: one request counter, shared by message jumps.
+  const messageNavigation = useRef(0);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
@@ -133,24 +138,30 @@ export function App({controller}: AppProps) {
   // draft, which keeps its own target, or a posted reply): open that channel
   // first, then the message (owner, 2026-10-13).
   const showReplyOriginal = async (messageID: string) => {
+    const request = ++messageNavigation.current;
     const home = replyPreviews.get(messageID)?.channelID;
     if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
-    await showMessage(messageID);
+    await showMessage(messageID, request);
   };
-  // A search result opens its own channel first, then the message; false
-  // when the message is no longer there.
-  const openSearchResult = async (message: Message): Promise<boolean> => {
+  // Search and For-you results open their channel first, then the message:
+  // false when gone, undefined when superseded by a newer navigation.
+  const openSearchResult = async (message: Message): Promise<boolean | undefined> => {
+    const request = ++messageNavigation.current;
     if (message.channel_id !== room.selectedChannelID) await controller.selectChannel(message.channel_id);
+    if (request !== messageNavigation.current) return undefined;
     if (controller.current().selectedChannelID !== message.channel_id) return false;
-    const shown = await showMessage(message.id);
+    const shown = await showMessage(message.id, request);
+    if (request !== messageNavigation.current) return undefined;
     if (shown) { setSearchOpen(false); setForYou(false); }
     return shown;
   };
-  const showMessage = async (messageID: string): Promise<boolean> => {
+  const showMessage = async (messageID: string, request = ++messageNavigation.current): Promise<boolean> => {
     if (!await controller.loadThrough(messageID)) return false;
+    if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
     const reveal = () => {
+      if (request !== messageNavigation.current) return;
       const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
       if (!article) { if (controller.current().messages.some((message) => message.id === messageID)) requestAnimationFrame(reveal); return; }
       article.scrollIntoView({block: "center"});
@@ -301,13 +312,13 @@ export function App({controller}: AppProps) {
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
       {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={forYou} aria-current={forYou ? "page" : undefined}
-        onClick={() => { setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
+        onClick={() => { messageNavigation.current++; setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={!forYou && channel.id === selected?.id} aria-current={!forYou && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
-              draftVersion.current++; setForYou(false); void controller.selectChannel(channel.id);
+              draftVersion.current++; messageNavigation.current++; setForYou(false); void controller.selectChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
