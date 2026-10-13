@@ -461,9 +461,8 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		upstreamPath += "?" + request.URL.RawQuery
 	}
 	// A browser read, the poll, the event stream and the acknowledgment of
-	// presented mail are passive; any other write is a human action and a use.
-	// An explicit acknowledge button records its use through /v1/activity
-	// first.
+	// presented mail and status PUTs are passive; other writes are uses.
+	// Explicit acknowledgment and manual status record /v1/activity first.
 	intent := intentUse
 	if request.Method == http.MethodGet || request.Method == http.MethodHead || passiveBrowserWrite(request.Method, corePath) {
 		intent = intentPassive
@@ -640,8 +639,12 @@ func (launcher *launcher) shutdown() error {
 }
 
 // passiveBrowserWrite reports the browser writes that are not a use: the
-// mailbox acknowledgment, which the core also treats as a drain finalizer.
+// mailbox acknowledgment (a drain finalizer) and human status. A manual
+// status selection records activity separately; timers never wake the core.
 func passiveBrowserWrite(method, route string) bool {
+	if method == http.MethodPut && route == "/v1/session/human-status" {
+		return true
+	}
 	return method == http.MethodPost && strings.HasPrefix(route, "/v1/members/") && strings.HasSuffix(route, "/inbox:acknowledge") &&
 		strings.Count(route, "/") == 4
 }
@@ -651,6 +654,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		return false, false
 	}
 	segments := strings.Split(strings.TrimPrefix(route, "/v1/"), "/")
+	if method == http.MethodPut && route == "/v1/session/human-status" {
+		return false, true
+	}
 	if len(segments) == 0 {
 		return false, false
 	}

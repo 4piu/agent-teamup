@@ -3,7 +3,8 @@ import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
-import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {HumanStatusState, Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import {useHumanStatus} from "./human-status";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
@@ -135,6 +136,7 @@ export function App({controller}: AppProps) {
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
   const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
+  const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -362,7 +364,15 @@ export function App({controller}: AppProps) {
       </div>
       {self && <div className="self-profile" aria-label="Your profile">
         <Avatar memberID={self.id} size={32} />
-        <div><strong title={self.display_name}>{self.display_name}</strong><span className="presence"><i data-online={self.presence === "online"} />{humanize(self.presence)}</span></div>
+        <div><strong title={self.display_name}>{self.display_name}</strong>
+          {self.kind === "human" && self.human_status && <select className="human-status-picker" aria-label="Your status" value={self.human_status.state} disabled={humanStatus.changing}
+            title="Status is shared with the room; notifications stay unchanged."
+            onChange={(event) => void humanStatus.choose(event.target.value as HumanStatusState)}>
+            <option value="available">Available</option><option value="busy">Busy</option><option value="away">Away{self.human_status.automatic ? " (automatic)" : ""}</option>
+          </select>}
+          <span className="presence"><i data-online={self.presence === "online"} />{humanize(self.presence)}</span>
+        </div>
+        {humanStatus.error && <p className="status-error" role="alert">{humanStatus.error}</p>}
         <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} />
       </div>}
     </nav>
@@ -518,7 +528,7 @@ export function App({controller}: AppProps) {
           </div>}
         </div>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
-        <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} />
+        <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
           <p id="composer-keys" className="visually-hidden">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
@@ -541,6 +551,7 @@ export function App({controller}: AppProps) {
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
                 {activityLabel(condition.activity)}</span>}</span>
+              {condition.kind === "human" && condition.human_status && <span className="human-status" data-status={condition.human_status.state}>{humanize(condition.human_status.state)}</span>}
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}
@@ -559,7 +570,7 @@ export function App({controller}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} />} />}
+          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} autoAway={self?.kind === "human" ? humanStatus : undefined} />} />}
   </div></AvatarContext.Provider>;
 }
 

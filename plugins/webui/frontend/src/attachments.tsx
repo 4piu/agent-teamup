@@ -61,10 +61,10 @@ export function useAttachmentLimits(controller: RoomController, connection: Room
   return {limits, error, retry: () => setRetry((value) => value + 1)};
 }
 
-export function AttachmentPicker({files, setFiles, disabled}: {files: File[]; setFiles: (files: File[]) => void; disabled: boolean}) {
+export function AttachmentPicker({files, setFiles, disabled, limits}: {files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits}) {
   const picker = useRef<HTMLInputElement>(null);
   return <div className="attachment-picker">
-    <IconButton icon="attachment" label="Attach files" disabled={disabled} onClick={() => picker.current?.click()} />
+    <IconButton icon="attachment" label="Attach files" data-tooltip={limits ? `Attach files · ${attachmentBytes(limits.max_attachment_bytes)} each · up to ${limits.max_message_attachments}` : "Attach files"} disabled={disabled} onClick={() => picker.current?.click()} />
     <input ref={picker} type="file" multiple className="visually-hidden" aria-label="Choose attachments" disabled={disabled}
       onChange={(event) => { setFiles([...files, ...Array.from(event.target.files ?? [])]); event.target.value = ""; }} />
   </div>;
@@ -86,10 +86,15 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
     {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={retry}>Retry limits</button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => <li key={index}>
       {thumbnails.has(file) && <img src={thumbnails.get(file)} alt="" />}
-      <span>{file.name} <small>{attachmentBytes(file.size)}</small></span>
+      <span title={file.name}>{file.name} <small>{attachmentBytes(file.size)}</small></span>
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>)}</ul>}
-    {errors.map((message) => <p key={message} className="validation-error" role="alert">{message}</p>)}
+    {errors.map((message) => {
+      const file = files.find((item) => message.startsWith(`${item.name} `) || message.startsWith(`${item.name}:`));
+      return <p key={message} className="validation-error attachment-error" role="alert" title={message}>
+        {file ? <><span>{file.name}</span><span>{message.slice(file.name.length)}</span></> : message}
+      </p>;
+    })}
   </div>;
 }
 

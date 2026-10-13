@@ -1,4 +1,6 @@
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
+export type HumanStatusState = "available" | "busy" | "away";
+export interface HumanStatus {state: HumanStatusState; automatic: boolean; updated_at: string}
 
 export interface Member {
   id: string;
@@ -10,6 +12,7 @@ export interface Member {
   presence: "online" | "offline";
   /** An agent's last observed state; null for humans and for offline agents with nothing retained. */
   activity: MemberActivity | null;
+  human_status?: HumanStatus | null;
   /** An agent's retained runtime items; null for humans or when none is retained. */
   runtime: MemberRuntime | null;
   delivery_paused: boolean;

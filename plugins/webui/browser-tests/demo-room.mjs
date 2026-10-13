@@ -20,6 +20,7 @@ const runtime = (model, effort, used, window, title, running) => ({
 const activity = (status) => ({status, reason: null, observed_at: now, historical: false});
 function member(id, kind, name, extra = {}) {
   return {id, kind, display_name: name, membership: "active", presence: "online", runtime: null, activity: null,
+    human_status: kind === "human" ? {state: "available", automatic: false, updated_at: now} : null,
     delivery_paused: false, last_online_at: now, control_mode: null, revision: 1, authority_epoch: 1, created_at: now, updated_at: now, ...extra};
 }
 const channel = (id, name, description, global = false) =>

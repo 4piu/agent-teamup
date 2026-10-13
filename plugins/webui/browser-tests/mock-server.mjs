@@ -18,6 +18,7 @@ const members = [
   {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
+for (const list of [members, live.members]) for (const member of list) member.human_status = {state: "available", automatic: false, updated_at: now};
 const baselineSnapshot = {
   project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
   channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
@@ -279,6 +280,18 @@ createServer(async (request, response) => {
   if (request.method === "POST" && path === "/api/v1/activity") {
     mailboxCalls.push({path});
     response.writeHead(204, securityHeaders); return response.end();
+  }
+  if (request.method === "PUT" && path === "/api/v1/session/human-status") {
+    const choice = await body(request); mailboxCalls.push({path, ...choice});
+    const current = snapshot.members.find((member) => member.id === snapshot.caller.member_id).human_status;
+    let next = current;
+    if (!choice.automatic || (choice.state === "away" && current.state === "available") ||
+      (choice.state === "available" && current.state === "away" && current.automatic)) {
+      next = {state: choice.state, automatic: choice.state === "away" && choice.automatic, updated_at: new Date().toISOString()};
+    }
+    const value = structuredClone(snapshot); value.through_sequence++;
+    for (const list of [value.members, value.live.members]) for (const member of list) if (member.id === value.caller.member_id) member.human_status = next;
+    publishSnapshot(value); return json(response, {human_status: next});
   }
   if (request.method === "GET" && path === "/api/v1/events") {
     events(request, response, "live.snapshot", snapshot.live);

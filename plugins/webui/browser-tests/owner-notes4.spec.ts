@@ -107,7 +107,7 @@ test("Instruction shows who last updated it, and emptying it saves a clear", asy
   await expect(page.getByText(/\d+ loaded/)).toHaveCount(0);
   await page.getByRole("button", {name: "Edit channel", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "# global", exact: true});
-  const note = dialog.locator(".field-note");
+  const note = dialog.locator(".field-note").filter({hasText: "Last updated by Owner"});
   await expect(note).toContainText("Last updated by Owner");
   const expectedDate = await page.evaluate((date) => new Date(date).toLocaleString(), instruction.updated_at);
   await expect(note).toContainText(expectedDate);

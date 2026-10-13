@@ -129,6 +129,25 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
+test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
+  await page.clock.install(); await page.goto(launchURL);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const picker = page.getByRole("combobox", {name: "Your status", exact: true});
+  await picker.selectOption("busy"); await expect(picker).toHaveValue("busy");
+  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
+  await picker.selectOption("available"); await expect(picker).toHaveValue("available");
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.clock.fastForward(5 * 60000);
+  await expect(picker).toHaveValue("away");
+  await expect(picker.locator("option:checked")).toHaveText("Away (automatic)");
+  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
+  await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
+  await expect(picker).toHaveValue("available");
+});
+
 test("real core admits browser files once, serves exact bytes, and removes only the selected file", async ({page}) => {
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();

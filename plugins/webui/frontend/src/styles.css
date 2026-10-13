@@ -170,8 +170,11 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .attachment-list .attachment-item { padding: .5rem; gap: .35rem; flex-wrap: nowrap; }
 .attachment-list .attachment-item > .icon { flex: none; }
 .attachment-item .icon-button { flex: none; }
+.attachment-error { display: flex; gap: .25rem; white-space: nowrap; }
+.attachment-error > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.attachment-error > span:last-child { flex: none; }
 .image-viewer.action-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #fff; overflow: hidden; }
-.image-viewer::backdrop { background: #000d; }
+.image-viewer.action-dialog::backdrop { background: #000d; }
 .image-viewer h2 { position: absolute; left: 1rem; top: .75rem; margin: 0; max-width: calc(100% - 20rem); font-size: 1rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fff; background: #111; padding: .15rem .4rem; border-radius: .3rem; }
 .image-viewer-toolbar { position: absolute; right: .5rem; top: .5rem; z-index: 2; display: flex; align-items: center; gap: .4rem; background: #111c; border-radius: .5rem; padding: .2rem; }
 .image-viewer-toolbar .icon-button, .image-viewer-toolbar button { color: #fff; background: transparent; border: 1px solid #aaa; min-width: 32px; min-height: 32px; border-radius: .3rem; font: inherit; }
@@ -541,6 +544,7 @@ button.danger:disabled { opacity: .6; }
 /* The project's name in the top bar, with a pencil on hover or focus. */
 .project-name { display: flex; align-items: center; gap: .25rem; min-width: 0; }
 .project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-name .project-edit { flex: none; }
 .project-edit { opacity: 0; color: inherit; }
 .project-name:hover .project-edit, .project-edit:focus-visible { opacity: 1; }
 @media (hover: none) { .project-edit { opacity: 1; } }
@@ -574,7 +578,7 @@ button.danger:disabled { opacity: .6; }
 .search-excerpt { overflow-wrap: anywhere; white-space: pre-wrap; }
 .search-excerpt mark { background: var(--accent-soft); color: var(--ink); font-weight: 700; border-radius: .2rem; padding: 0 .1rem; outline: 1px solid var(--accent); }
 .search-results[data-stale="true"] { opacity: .55; }
-.banner-search { position: relative; flex: 1 1 24rem; max-width: 36rem; min-width: 8rem; margin-inline: auto; z-index: 30; }
+.banner-search { position: relative; flex: 1 1 24rem; width: 100%; max-width: 36rem; min-width: 8rem; margin-inline: auto; z-index: 10; }
 .topbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 36rem) minmax(0, 1fr); }
 .banner-actions { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
 .banner-search .search-form { margin: 0; }
@@ -583,6 +587,10 @@ button.danger:disabled { opacity: .6; }
 .search-dropdown { position: absolute; top: calc(100% + .6rem); left: 50%; transform: translateX(-50%); width: min(34rem, calc(100vw - 2rem)); max-height: min(70dvh, 38rem); overflow: auto; overscroll-behavior: contain; padding: .8rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); color: var(--ink); box-shadow: 0 .4rem 1.2rem #0003; }
 .search-result-head strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .search-dropdown h2 { font-size: 1rem; }
+.self-profile { position: relative; }
+.human-status-picker { display: block; width: 100%; max-width: 10rem; min-height: 24px; padding: 0 .2rem; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: .8rem; }
+.human-status { font-size: .75rem; border-radius: .3rem; padding: 0 .3rem; background: var(--line); white-space: nowrap; }
+.status-error { position: absolute; bottom: 100%; left: .5rem; right: .5rem; padding: .4rem; background: var(--panel); color: var(--error); border: 1px solid var(--line); border-radius: .3rem; font-size: .8rem; }
 .search-dropdown .search-scope { margin-block: .75rem; }
 .search-dropdown .search-scope input { width: 24px; height: 24px; margin: 0; flex: none; }
 @media (max-width: 900px) {
@@ -590,6 +598,9 @@ button.danger:disabled { opacity: .6; }
   .banner-actions { margin-left: auto; }
   .banner-search { flex: 1 0 100%; max-width: none; order: 10; }
   .search-dropdown { width: 100%; max-height: 65dvh; }
+}
+@media (max-width: 600px) {
+  .banner-actions, .banner-actions .mobile-actions { gap: .25rem; }
 }
 .for-you { padding-top: .5rem; }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }

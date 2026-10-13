@@ -32,6 +32,10 @@ test("your profile is at the sidebar bottom, not in the roster", async ({page}) 
   const profile = (await page.locator(".self-profile").boundingBox())!;
   const sidebar = (await page.locator("#channel-panel").boundingBox())!;
   expect(sidebar.y + sidebar.height - (profile.y + profile.height)).toBeLessThan(20);
+  if (test.info().project.name === "phone") {
+    const channel = page.locator(".channel-button").filter({hasText: "# global"});
+    expect(await channel.evaluate((element) => { const box = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); })).toBe(true);
+  }
 });
 
 test("send-key choice persists and the other Enter combination inserts a line", async ({page, request}) => {
@@ -150,4 +154,29 @@ for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath(`feedback-${colorScheme}.png`)});
+});
+
+test("task walkthrough captures default, empty, long file rows and an oversize error", async ({page, request}, info) => {
+  await page.screenshot({path: info.outputPath("walkthrough-default.png")});
+  await search(page).fill("no such message exists"); await search(page).press("Enter");
+  await expect(page.getByText("No messages match.", {exact: true})).toBeVisible();
+  await page.screenshot({path: info.outputPath("walkthrough-empty.png")}); await search(page).press("Escape");
+  const longName = "production-server-very-long-diagnostic-log-".repeat(3) + ".log";
+  const entries = Array.from({length: 12}, (_, index) => ({id: `att_walk_${index}`, file_name: index === 0 ? longName : `server-${index}.log`, media_type: "text/plain", size_bytes: 1000 + index,
+    sha256: "a".repeat(64), removed: false, message_id: "msg_077", channel_id: "chn_global", sender_member_id: "mem_codex", created_at: "2026-10-13T20:00:00Z", accepted_sequence: 300 + index, base64: "bG9n"}));
+  await request.post(`${mock}/test/attachments`, {data: {entries}});
+  const panel = await settings(page); await panel.getByRole("tab", {name: "Attachments", exact: true}).click();
+  await expect(panel.locator(".attachment-item")).toHaveCount(12);
+  const item = panel.locator(".attachment-item").filter({hasText: longName});
+  expect(await item.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await expect(item.getByRole("link", {name: `Download ${longName}`, exact: true})).toBeVisible();
+  await expect(item.locator("time")).toHaveCount(1);
+  await page.screenshot({path: info.outputPath("walkthrough-files.png")});
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 4, max_message_attachments: 10}}});
+  await page.reload(); await expect(page.getByRole("button", {name: "Attach files", exact: true})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Attach files", exact: true})).toHaveAttribute("data-tooltip", /4 B each/);
+  await page.getByLabel("Choose attachments").setInputFiles({name: "too-large.log", mimeType: "text/plain", buffer: Buffer.from("12345")});
+  await expect(page.getByRole("alert").filter({hasText: "too-large.log is over the 4 B limit."})).toBeVisible();
+  await page.screenshot({path: info.outputPath("walkthrough-error.png")});
 });

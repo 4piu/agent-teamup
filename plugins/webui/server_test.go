@@ -842,6 +842,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		{http.MethodPost, "/api/v1/messages", `{"priority":"priority"}`},
 		{http.MethodPost, "/api/v1/members/mem_1/inbox:acknowledge", `{"ids":["ntc_1"]}`},
 		{http.MethodPost, "/api/v1/activity", ""},
+		{http.MethodPut, "/api/v1/session/human-status", `{"state":"away","automatic":true}`},
 	} {
 		var body io.Reader
 		if tc.body != "" {
@@ -864,6 +865,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		"POST /v1/messages":                        {intent: intentUse, body: `{"priority":"priority"}`},
 		"POST /v1/members/mem_1/inbox:acknowledge": {intent: intentPassive, body: `{"ids":["ntc_1"]}`},
 		"POST /v1/activity":                        {intent: intentUse, bodiless: true},
+		"PUT /v1/session/human-status":             {intent: intentPassive, body: `{"state":"away","automatic":true}`},
 	}
 	for key, expected := range want {
 		if got, ok := seen[key]; !ok || got != expected {

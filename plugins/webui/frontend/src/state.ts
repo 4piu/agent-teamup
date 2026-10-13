@@ -3,7 +3,7 @@ import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {ProjectStore} from "./project";
-import type {AttachmentLimits, AttachmentPage} from "./types";
+import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState} from "./types";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -125,6 +125,22 @@ export class RoomController {
   }
 
   current(): RoomView { return this.state; }
+
+  async setHumanStatus(state: HumanStatusState, automatic: boolean, signal?: AbortSignal): Promise<HumanStatus> {
+    // Decision: the status PUT is always passive; manual choices separately
+    // record use, like explicit mailbox handling. Serves: active choices wake
+    // the room, timers do not. Alternative: inspect the body in the proxy.
+    // Cost: two requests for a manual choice; no extra proxy parser.
+    if (!automatic) await this.transport.fetchJSON("/api/v1/activity", {method: "POST", signal});
+    if (signal?.aborted) throw new DOMException("Status choice retired", "AbortError");
+    const result = await this.transport.fetchJSON<{human_status: HumanStatus}>("/api/v1/session/human-status", {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({state, automatic}), signal
+    });
+    // Member/live events are authoritative. A late PUT response cannot roll
+    // back a newer manual choice in the view. Re-read, rather than merging it.
+    if (!signal?.aborted && !this.stopped) void this.resynchronize("refresh");
+    return result.human_status;
+  }
 
   async start(): Promise<void> {
     await this.resynchronize("connecting");

@@ -132,12 +132,26 @@ lost, the UI keeps that exact submitted draft for an explicit retry; it does
 not resubmit automatically or reuse its request identity for a different
 draft.
 
-The magnifier in the conversation header (or `/`) searches message text in
-all channels or the open one. Results update as you type, newest first, with
-the matched words highlighted; choosing one opens its channel at that message.
+The search box centered in the app banner (or `/`) searches message text in
+all channels by default. Results appear in a scrollable dropdown; choose
+“This channel” to narrow them. Choosing a result opens its exact message,
+without losing your draft. Escape or a click outside closes the dropdown.
 
 Settings → Web UI → “Show read and seen receipts” hides those indicators in
 this browser. Messages are still marked read, and failure warnings stay visible.
+“Hide my own read and seen receipts” hides only your indicators, not others'.
+
+Your profile sits below the channel list. Choose Available, Busy or Away there;
+this is separate from online/offline and changes neither delivery nor alerts.
+Settings → Web UI → Status sets automatic away after inactivity (10 minutes
+by default; Off or 5/10/15/30/60 minutes). Keyboard, pointer and focus activity
+restore an automatic away, but never override a Busy or Away you chose.
+Tabs share activity within this browser; devices can briefly disagree until
+your next input. Turning automatic away off does not itself clear Away.
+
+Settings → Web UI → “Send messages with” chooses Enter or Ctrl+Enter / ⌘+Enter.
+The default is Ctrl+Enter / ⌘+Enter. Shift+Enter always adds a new line;
+the other Enter combination also adds a line. IME composition never sends.
 
 “For you” above the channel list shows messages you sent, received (including
 messages to everyone), or that directly reply to yours, across all channels,
@@ -145,17 +159,19 @@ newest first. Load older to continue. These are previews; opening one takes
 you to the message in its channel, where it is marked read as usual. Your
 draft stays intact while browsing.
 
-Attach files with the composer's picker, by dropping files, or by pasting a
+Attach files with the paperclip below the input, by dropping files, or by pasting a
 screenshot. A message can contain files without text. Selected files stay with
 the draft's original channel until you explicitly retarget it. The current
-`max_attachment_bytes` and `max_message_attachments` settings are shown in the
-composer; an over-limit selection stays intact so you can remove files. Upload
+file-size and file-count limits appear in brief errors and the picker tooltip;
+an over-limit selection stays intact so you can remove files. Upload
 progress measures the request body, not durable admission. An uncertain send
 keeps its exact message, files, order and request key for an explicit retry.
 
 Sent files appear by name, never as inline images. Click a PNG, JPEG, GIF or
-WebP for a popup; plain text and `.log`/`.txt` files open in a new tab. Other
-types, including HTML, SVG and PDF, download. Every file also has Download.
+WebP for a full-screen dark overlay with zoom, drag-to-pan, Fit, Download and
+Close; Escape returns to the file. Plain text and `.log`/`.txt` files open in a
+new tab. Other types, including HTML, SVG and PDF, download. Every file also
+has a download icon. Long file names stay on one line; hover for the full name.
 Replies, search and For you show attachment counts rather than file previews.
 
 Operators can manage files in Settings → Attachments for the whole room, or

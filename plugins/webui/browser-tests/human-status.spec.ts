@@ -1,0 +1,81 @@
+import {expect, test, type Page} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+const mock = "http://127.0.0.1:4179";
+async function settings(page: Page) {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  return panel;
+}
+async function profile(page: Page) {
+  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
+  return page.getByRole("combobox", {name: "Your status", exact: true});
+}
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
+  await page.clock.install(); await page.goto("#browser-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+});
+test("manual status records one use, persists, and is separate from presence", async ({page, request}, info) => {
+  let picker = await profile(page); await picker.selectOption("busy"); await expect(picker).toHaveValue("busy");
+  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
+  const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  const statusIndex = calls.findIndex((call: {path: string}) => call.path.endsWith("human-status"));
+  expect(calls[statusIndex]).toMatchObject({state: "busy", automatic: false});
+  expect(calls[statusIndex - 1].path).toBe("/api/v1/activity");
+  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(1);
+  await page.clock.fastForward(15 * 60000); await expect(picker).toHaveValue("busy");
+  await page.reload(); picker = await profile(page); await expect(picker).toHaveValue("busy");
+  expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  await page.screenshot({path: info.outputPath("human-status.png")});
+});
+test("auto-away uses no activity call, restores on input, and honors Off", async ({page, request}) => {
+  const panel = await settings(page);
+  await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.clock.fastForward(5 * 60000);
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
+  let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(0);
+  // Inspect without a pointer/focus event, which itself is real activity.
+  await expect(page.getByRole("combobox", {name: "Your status", includeHidden: true})).toHaveValue("away");
+  await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
+  await expect(page.getByRole("combobox", {name: "Your status", includeHidden: true})).toHaveValue("available");
+  const reopened = await settings(page); await reopened.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("0");
+  await reopened.getByRole("button", {name: "Close", exact: true}).click();
+  await page.clock.fastForward(60 * 60000);
+  calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(2);
+  await page.reload(); const afterReload = await settings(page);
+  await expect(afterReload.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("0");
+});
+test("a failed manual activity request never sends status", async ({page, request}) => {
+  await page.route("**/api/v1/activity", (route) => route.fulfill({status: 503, body: "{}", contentType: "application/json"}));
+  const picker = await profile(page); await picker.selectOption("away");
+  await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toBeVisible();
+  await expect(picker).toHaveValue("available");
+  expect((await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(0);
+});
+
+test("another tab's input postpones this tab's idle timer", async ({page, context, request}) => {
+  const base = Date.now(); await page.clock.setSystemTime(base);
+  const panel = await settings(page); await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  const other = await context.newPage(); await other.clock.install({time: base});
+  await other.goto("#browser-secret"); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await other.clock.fastForward(4 * 60000);
+  await other.getByRole("textbox", {name: "Message", exact: true}).press("a");
+  await page.clock.fastForward(5 * 60000);
+  let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(0);
+  await page.clock.fastForward(4 * 60000);
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; state?: string}) => call.path.endsWith("human-status") && call.state === "away").length).toBe(1);
+  await other.close();
+});
+
+test("an automatic failure is silent and never becomes a retry loop", async ({page}) => {
+  const attempts: unknown[] = [];
+  await page.route("**/api/v1/session/human-status", (route) => { attempts.push(route.request().postDataJSON()); return route.fulfill({status: 503, body: "{}", contentType: "application/json"}); });
+  await page.clock.fastForward(10 * 60000); await expect.poll(() => attempts.length).toBe(1);
+  await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toHaveCount(0);
+  await page.clock.fastForward(10 * 60000); expect(attempts).toHaveLength(1);
+});
