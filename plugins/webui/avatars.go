@@ -28,10 +28,25 @@ type avatarsDocument struct {
 	Members  map[string]avatarChoice `json:"members"`
 }
 
+// avatarUpdate replaces one member's picture when it is still the one the
+// editor started from (expected_seed; null for the default picture), so
+// choices for other members never conflict with it.
 type avatarUpdate struct {
-	ExpectedRevision *int64  `json:"expected_revision"`
-	MemberID         string  `json:"member_id"`
-	Seed             *string `json:"seed"`
+	MemberID     string          `json:"member_id"`
+	ExpectedSeed json.RawMessage `json:"expected_seed"`
+	Seed         *string         `json:"seed"`
+}
+
+// optionalSeed reads a present JSON string or null.
+func optionalSeed(raw json.RawMessage) (*string, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var value *string
+	if json.Unmarshal(raw, &value) != nil || (value != nil && !avatarSeed.MatchString(*value)) {
+		return nil, false
+	}
+	return value, true
 }
 
 var (
@@ -114,12 +129,14 @@ func (launcher *launcher) serveAvatars(writer http.ResponseWriter, request *http
 	var update avatarUpdate
 	decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&update); err != nil || requireJSONEOF(decoder) != nil || update.ExpectedRevision == nil ||
+	err := decoder.Decode(&update)
+	expected, expectedValid := optionalSeed(update.ExpectedSeed)
+	if err != nil || requireJSONEOF(decoder) != nil || !expectedValid ||
 		!avatarMemberID.MatchString(update.MemberID) || (update.Seed != nil && !avatarSeed.MatchString(*update.Seed)) {
 		writeAvatarError(writer, http.StatusBadRequest, "invalid_request", "The picture choice is not valid.", nil)
 		return
 	}
-	document, status, err := launcher.updateAvatars(update)
+	document, status, err := launcher.updateAvatars(update.MemberID, expected, update.Seed)
 	if err != nil {
 		code := "avatars_unwritable"
 		if status == http.StatusConflict {
@@ -131,10 +148,11 @@ func (launcher *launcher) serveAvatars(writer http.ResponseWriter, request *http
 	writeBrowserJSON(writer, document)
 }
 
-// updateAvatars applies one choice when the caller saw the current revision.
+// updateAvatars applies one choice when the member's picture is still the
+// expected one; the revision then advances so readers can order lists.
 // Saves are serialized in this process and, through a lock on the config
 // directory, with any other Web UI launched for the same project.
-func (launcher *launcher) updateAvatars(update avatarUpdate) (*avatarsDocument, int, error) {
+func (launcher *launcher) updateAvatars(memberID string, expected, seed *string) (*avatarsDocument, int, error) {
 	launcher.avatarsMu.Lock()
 	defer launcher.avatarsMu.Unlock()
 	directory := *launcher.bootstrap.ConfigPath
@@ -151,13 +169,14 @@ func (launcher *launcher) updateAvatars(update avatarUpdate) (*avatarsDocument, 
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
-	if document.Revision != *update.ExpectedRevision {
-		return &document, http.StatusConflict, errors.New("The pictures were changed elsewhere. Review the current picture and choose again.")
+	current, chosen := document.Members[memberID]
+	if chosen != (expected != nil) || (chosen && current.Seed != *expected) {
+		return &document, http.StatusConflict, errors.New("This picture was changed elsewhere. Review the current picture and choose again.")
 	}
-	if update.Seed == nil {
-		delete(document.Members, update.MemberID)
+	if seed == nil {
+		delete(document.Members, memberID)
 	} else {
-		document.Members[update.MemberID] = avatarChoice{Seed: *update.Seed}
+		document.Members[memberID] = avatarChoice{Seed: *seed}
 	}
 	document.Revision++
 	if err := writeAvatars(path, document); err != nil {

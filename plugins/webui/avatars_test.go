@@ -37,13 +37,18 @@ func TestAvatarChoicesPersistInProjectConfig(t *testing.T) {
 	if status != http.StatusOK || document["revision"] != float64(0) {
 		t.Fatalf("empty list = %d %#v", status, document)
 	}
-	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":0,"member_id":"mem_a","seed":"k3Xq9"}`)
+	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":null,"member_id":"mem_a","seed":"k3Xq9"}`)
 	if status != http.StatusOK || document["revision"] != float64(1) {
 		t.Fatalf("set = %d %#v", status, document)
 	}
-	// A save from a stale view is refused with the current list.
-	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":0,"member_id":"mem_a","seed":"other"}`)
-	if status != http.StatusConflict || document["current"].(map[string]any)["revision"] != float64(1) {
+	// Another member's choice does not conflict with this one.
+	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":null,"member_id":"mem_b","seed":"bee"}`)
+	if status != http.StatusOK || document["revision"] != float64(2) {
+		t.Fatalf("other member = %d %#v", status, document)
+	}
+	// A save from a stale view of this member is refused with the current list.
+	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":null,"member_id":"mem_a","seed":"other"}`)
+	if status != http.StatusConflict || document["current"].(map[string]any)["revision"] != float64(2) {
 		t.Fatalf("stale = %d %#v", status, document)
 	}
 	path := filepath.Join(*running.instance.bootstrap.ConfigPath, avatarsFile)
@@ -52,8 +57,8 @@ func TestAvatarChoicesPersistInProjectConfig(t *testing.T) {
 		t.Fatalf("file = %q, %v", data, err)
 	}
 	// null returns the member to its default picture.
-	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":1,"member_id":"mem_a","seed":null}`)
-	if status != http.StatusOK || len(document["members"].(map[string]any)) != 0 {
+	status, document = avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":"k3Xq9","member_id":"mem_a","seed":null}`)
+	if status != http.StatusOK || len(document["members"].(map[string]any)) != 1 {
 		t.Fatalf("reset = %d %#v", status, document)
 	}
 }
@@ -65,14 +70,15 @@ func TestAvatarSavesNeedSessionCSRFAndValidInput(t *testing.T) {
 	if status, _ := avatarRequest(t, running, nil, csrf, http.MethodGet, ""); status != http.StatusUnauthorized {
 		t.Fatalf("no session read = %d", status)
 	}
-	if status, _ := avatarRequest(t, running, cookie, "wrong", http.MethodPut, `{"expected_revision":0,"member_id":"mem_a","seed":"x"}`); status != http.StatusForbidden {
+	if status, _ := avatarRequest(t, running, cookie, "wrong", http.MethodPut, `{"expected_seed":null,"member_id":"mem_a","seed":"x"}`); status != http.StatusForbidden {
 		t.Fatalf("bad CSRF = %d", status)
 	}
 	for _, body := range []string{
 		`{"member_id":"mem_a","seed":"x"}`,
-		`{"expected_revision":0,"member_id":"../x","seed":"x"}`,
-		`{"expected_revision":0,"member_id":"mem_a","seed":"has space"}`,
-		`{"expected_revision":0,"member_id":"mem_a","seed":"x","extra":1}`,
+		`{"expected_seed":null,"member_id":"../x","seed":"x"}`,
+		`{"expected_seed":null,"member_id":"mem_a","seed":"has space"}`,
+		`{"expected_seed":"bad seed","member_id":"mem_a","seed":"x"}`,
+		`{"expected_seed":null,"member_id":"mem_a","seed":"x","extra":1}`,
 	} {
 		if status, _ := avatarRequest(t, running, cookie, csrf, http.MethodPut, body); status != http.StatusBadRequest {
 			t.Fatalf("%s = %d", body, status)
@@ -96,7 +102,7 @@ func TestAvatarCorruptFileIsReportedNotOverwritten(t *testing.T) {
 		!strings.Contains(document["error"].(map[string]any)["message"].(string), "fix or remove it") {
 		t.Fatalf("corrupt read = %d %#v", status, document)
 	}
-	if status, _ := avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":0,"member_id":"mem_a","seed":"x"}`); status != http.StatusInternalServerError {
+	if status, _ := avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":null,"member_id":"mem_a","seed":"x"}`); status != http.StatusInternalServerError {
 		t.Fatalf("corrupt write = %d", status)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "{not json" {
@@ -104,7 +110,7 @@ func TestAvatarCorruptFileIsReportedNotOverwritten(t *testing.T) {
 	}
 }
 
-func TestConcurrentAvatarSavesAdvanceOneRevisionEach(t *testing.T) {
+func TestConcurrentSavesFromOnePictureAdmitOne(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 	cookie, csrf := bootstrapBrowser(t, running)
@@ -114,7 +120,7 @@ func TestConcurrentAvatarSavesAdvanceOneRevisionEach(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			status, _ := avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":0,"member_id":"mem_a","seed":"x"}`)
+			status, _ := avatarRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_seed":null,"member_id":"mem_a","seed":"x"}`)
 			statuses <- status
 		}()
 	}
@@ -129,6 +135,6 @@ func TestConcurrentAvatarSavesAdvanceOneRevisionEach(t *testing.T) {
 		}
 	}
 	if won != 1 {
-		t.Fatalf("%d saves from revision 0 succeeded", won)
+		t.Fatalf("%d saves from the default picture succeeded", won)
 	}
 }

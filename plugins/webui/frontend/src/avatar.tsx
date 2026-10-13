@@ -19,7 +19,9 @@ function avatarURI(seed: string): string {
 export const AvatarContext = createContext<AvatarChoices["members"]>({});
 
 /** The seed a member's picture is drawn from: the chosen one, else the member ID. */
-export function useAvatarSeed(memberID: string): string { return useContext(AvatarContext)[memberID]?.seed ?? memberID; }
+export function useAvatarSeed(memberID: string): string { return useAvatarChoice(memberID) ?? memberID; }
+/** The seed chosen for a member, or null for its default picture. */
+export function useAvatarChoice(memberID: string): string | null { return useContext(AvatarContext)[memberID]?.seed ?? null; }
 
 /**
  * A member's avatar (owner, 2026-10-13): DiceBear "thumbs" (artwork CC0,
@@ -43,8 +45,9 @@ export function randomSeed(): string {
 
 /**
  * The project's picture choices, read from the Web UI process. A save names
- * the revision it was based on; a change made elsewhere in between is
- * refused and the store takes the current list.
+ * the picture it replaces; if that member's picture changed elsewhere in
+ * between, it is refused and the store takes the current list. Lists apply
+ * forward only by revision, so a slow read never undoes a newer save.
  */
 export class AvatarStore {
   private choices: AvatarChoices = {revision: 0, members: {}};
@@ -52,15 +55,20 @@ export class AvatarStore {
   constructor(private readonly transport: RoomTransport) {}
   current(): AvatarChoices { return this.choices; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  private set(choices: AvatarChoices): void { this.choices = choices; for (const listener of this.listeners) listener(); }
+  private set(choices: AvatarChoices): void {
+    if (choices.revision < this.choices.revision) return;
+    this.choices = choices;
+    for (const listener of this.listeners) listener();
+  }
   /** Reads the list; when it cannot, members keep their default pictures. */
   async load(): Promise<void> {
     try { this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars")); } catch { /* default pictures */ }
   }
-  async save(memberID: string, seed: string | null): Promise<void> {
+  /** expected: the chosen seed the editor started from, or null for the default. */
+  async save(memberID: string, expected: string | null, seed: string | null): Promise<void> {
     try {
       this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars", {method: "PUT", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({expected_revision: this.choices.revision, member_id: memberID, seed})}));
+        body: JSON.stringify({member_id: memberID, expected_seed: expected, seed})}));
     } catch (error) {
       if (error instanceof HTTPError) {
         const document = error.document as {error?: {message?: string}; current?: AvatarChoices} | undefined;
