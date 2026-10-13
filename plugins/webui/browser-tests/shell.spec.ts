@@ -120,7 +120,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "A late arrival"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:30:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
-  const jump = page.getByRole("button", {name: "1 new message ↓"});
+  const jump = page.getByRole("button", {name: "Jump to latest: 1 new message"});
   await expect(jump).toBeVisible();
   await expect(page.locator(".visually-hidden[role=status]")).toHaveText("1 new message in # global");
   const kept = page.locator(`#message-scroller li[data-message-id="${anchorID}"]`);
@@ -185,7 +185,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_after_older", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:33:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
-  await expect(page.getByRole("button", {name: "1 new message ↓"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Jump to latest: 1 new message"})).toBeVisible();
   await expect(page.getByText("81 loaded")).toBeVisible();
   await expect(row).toHaveCount(1);
   expect(Math.abs(await offset() - before)).toBeLessThan(2);

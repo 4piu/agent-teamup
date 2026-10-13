@@ -299,11 +299,10 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
   }, {timeout: 60_000}).toMatchObject({id: memberID, status: "idle", delivery_paused: false, control_mode: "managed"});
   recordPhase("startup-idle-confirmed", `member=${memberID}`);
-  const recipientCheckbox = page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))});
-  await recipientCheckbox.check();
-  await page.getByRole("combobox", {name:"Priority",exact:true}).selectOption("normal");
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await page.getByRole("checkbox", {name: "Priority", exact: true}).uncheck();
   const taskText = `Acknowledge this Teamup message with the acknowledge tool, then reply with READY only. Teamup live gate ${bindingID}.`;
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill(taskText);
+  await page.getByRole("textbox", {name: "Message"}).fill(taskText);
   const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();
   const admittedResponse = await admitted;
@@ -350,8 +349,8 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     "```",
     "Do not shorten, replace, or background the command."
   ].join("\n");
-  await recipientCheckbox.check();
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill(longTaskText);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await page.getByRole("textbox", {name: "Message"}).fill(longTaskText);
   const longAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();
   const longAdmittedResponse = await longAdmitted;
@@ -385,8 +384,8 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
 
   await panel.getByRole("button", {name: "Close"}).click();
   const deferredText = `This must remain deferred while Pause releases ${bindingID}.`;
-  await recipientCheckbox.check();
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill(deferredText);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await page.getByRole("textbox", {name: "Message"}).fill(deferredText);
   const deferredAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();
   const deferredResponse = await deferredAdmitted;

@@ -150,6 +150,35 @@ export class RoomController {
     }
   }
 
+  /**
+   * One message by ID, for a reply's preview. Undefined when it no longer
+   * exists (purged with its channel); other failures are thrown.
+   */
+  async message(messageID: string): Promise<Message | undefined> {
+    try {
+      const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
+      return typeof message === "object" && message !== null && message.id === messageID ? message : undefined;
+    } catch (error) {
+      if (error instanceof HTTPError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Loads older history of the open channel until the message is loaded or
+   * nothing older is left. Returns whether the message is now loaded.
+   */
+  async loadThrough(messageID: string): Promise<boolean> {
+    for (;;) {
+      if (this.state.messages.some((message) => message.id === messageID)) return true;
+      const cursor = this.state.olderCursor;
+      if (!this.state.hasMore || cursor === undefined) return false;
+      await this.loadOlder();
+      // No progress (a failed page, or a channel switch): stop here.
+      if (this.state.olderCursor === cursor) return this.state.messages.some((message) => message.id === messageID);
+    }
+  }
+
   async loadOlder(): Promise<void> {
     const {selectedChannelID, olderCursor, loadingOlder, hasMore} = this.state;
     if (!selectedChannelID || olderCursor === undefined || loadingOlder || !hasMore) return;

@@ -1,33 +1,47 @@
 import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Message} from "./types";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
 
+/** What a reply shows of the message it answers. */
+export interface ReplyPreview {
+  /** The original's sender and opening text, when known. */
+  senderName?: string;
+  snippet?: string;
+  /** "loading" while it is fetched; "missing" when it no longer exists. */
+  state: "known" | "loading" | "missing";
+}
+
 export interface MessageRowProps {
   message: Message;
   senderName: string;
-  /** "To A, B" — already resolved names. */
-  recipientsLabel: string;
+  /** "A, B": already resolved recipient names. */
+  recipientNames: string;
   /** Same sender as the previous row, close in time: the header is visually compact. */
   continued: boolean;
   /** Short local time, and the full date and time for its title. */
   time: string;
   fullTime: string;
-  replyLabel?: string;
+  reply?: ReplyPreview;
+  /** Brings the replied-to message into view (loading older history if needed). */
+  onShowOriginal?: () => void;
   receipts: React.ReactNode;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
 }
 
 /**
- * One message in the conversation list: sender and time, the formatted body
- * (folded when long; the full text always stays in the document), a quiet
- * recipients and read line, and one "Message actions" disclosure holding
- * Reply, Reply all and Copy message.
+ * One message in the conversation list. The header names the sender, the
+ * recipients and the time; a reply quotes the message it answers and links
+ * to it; the formatted body folds when long, with its "Show more" control at
+ * the bottom where the text continues (the full text always stays in the
+ * document); the footer holds only read receipts. One "Message actions"
+ * button opens a small menu beside it with Reply, Reply all and Copy.
  */
-export function MessageRow({message, senderName, recipientsLabel, continued, time, fullTime, replyLabel, receipts, composeLocked, onReply}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, composeLocked, onReply}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
@@ -42,30 +56,52 @@ export function MessageRow({message, senderName, recipientsLabel, continued, tim
       setCopied("Copying failed; select the text instead.");
     }
   };
-  return <article className="message-row" data-continued={continued} aria-label={`Message from ${senderName}`}>
+  return <article className="message-row" data-continued={continued} aria-label={`Message from ${senderName}`} tabIndex={-1}>
     <header>
       <strong className="sender">{senderName}</strong>
+      <span className="recipients"><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
       {message.priority === "priority" && <span className="priority priority-priority">Priority</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
-      {/* The fold toggle sits before the body, so expanding grows the body
-          below the focused control and never moves it out of view. */}
-      {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-        {expanded ? "Show less" : "Show more"}</button>}
-      <button type="button" className="actions-toggle" aria-expanded={actionsOpen} aria-controls={actionsID}
-        onClick={() => { setActionsOpen(!actionsOpen); setCopied(undefined); }}>
-        <span aria-hidden="true">⋯</span><span className="visually-hidden">Message actions</span>
-      </button>
+      <div className="actions-anchor">
+        <IconButton className="actions-toggle" icon="more" label="Message actions" aria-expanded={actionsOpen} aria-controls={actionsID}
+          onClick={() => { setActionsOpen(!actionsOpen); setCopied(undefined); }} />
+        <div id={actionsID} className="message-actions" hidden={!actionsOpen}>
+          <IconButton icon="reply" label="Reply" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, false); }} />
+          <IconButton icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, true); }} />
+          <IconButton icon="copy" label="Copy message" onClick={() => void copy()} />
+          {copied && <span role="status">{copied}</span>}
+        </div>
+      </div>
     </header>
-    {replyLabel && <p className="reply">{replyLabel}</p>}
+    {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} />
-    <footer><span>{recipientsLabel}</span>{receipts}</footer>
-    <div id={actionsID} className="message-actions" hidden={!actionsOpen}>
-      <button type="button" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, false); }}>Reply</button>
-      <button type="button" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, true); }}>Reply all</button>
-      <button type="button" onClick={() => void copy()}>Copy message</button>
-      {copied && <span role="status">{copied}</span>}
-    </div>
+    {/* Below the body, where the folded text continues. */}
+    {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
+      onClick={(event) => {
+        const toggle = event.currentTarget;
+        const article = toggle.closest("article");
+        setExpanded(!expanded);
+        // Expanding keeps the reading position (the text continues below)
+        // and moves focus to the message, which is in view; collapsing keeps
+        // the control itself in view.
+        if (!expanded) article?.focus({preventScroll: true});
+        else requestAnimationFrame(() => toggle.scrollIntoView({block: "nearest"}));
+      }}>
+      {expanded ? "Show less" : "Show more"}</button>}
+    {receipts && <footer>{receipts}</footer>}
   </article>;
+}
+
+/** The quoted start of the message a reply answers, linked to it. */
+function ReplyQuote({reply, onShowOriginal}: {reply: ReplyPreview; onShowOriginal?: () => void}) {
+  const text = reply.state === "loading" ? "Loading the original message…"
+    : reply.state === "missing" ? "The original message no longer exists."
+    : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}`;
+  return <blockquote className="reply-quote">
+    {reply.state === "known" && onShowOriginal
+      ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">Reply to </span><Icon name="reply" />{text}</button>
+      : <p><span className="visually-hidden">Reply to: </span><Icon name="reply" />{text}</p>}
+  </blockquote>;
 }
 
 interface MessageBodyProps {

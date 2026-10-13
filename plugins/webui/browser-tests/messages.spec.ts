@@ -38,17 +38,21 @@ for (const activation of ["pointer", "keyboard"] as const) {
     // The folded body is clamped but its whole text is still in the document.
     const folded = (await body.boundingBox())!.height;
     expect(await body.evaluate((element) => element.textContent)).toContain("Please reply with ACCEPT or CHANGES.");
+    // The control sits below the folded text: bring it into view first, as
+    // a reader would, then measure.
+    await toggle.scrollIntoViewIfNeeded();
     const headerTop = (await message.locator("header").boundingBox())!.y;
     if (activation === "pointer") await toggle.click();
     else { await toggle.focus(); await page.keyboard.press("Enter"); }
     const expanded = message.getByRole("button", {name: "Show less"});
     await expect(expanded).toHaveAttribute("aria-expanded", "true");
-    await expect(expanded).toBeFocused();
-    await expectInPane(page, expanded);
+    // The text continues where the reader was: nothing scrolls, and focus
+    // moves to the message, which is in view.
+    await expect(message.locator("article")).toBeFocused();
     expect((await body.boundingBox())!.height).toBeGreaterThan(folded * 1.5);
     expect(Math.abs((await message.locator("header").boundingBox())!.y - headerTop)).toBeLessThan(2);
     if (activation === "pointer") await expanded.click();
-    else await page.keyboard.press("Enter");
+    else { await expanded.focus(); await page.keyboard.press("Enter"); }
     const collapsed = message.getByRole("button", {name: "Show more"});
     await expect(collapsed).toBeFocused();
     await expectInPane(page, collapsed);
@@ -108,7 +112,8 @@ test("the message list costs one control stop per message plus fold toggles (lin
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
     // Message links are expected stops of their own; this counts controls.
-    const focusable = [...scroller.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]")]
+    // Reply-quote links, like links in text, are stops of their own.
+    const focusable = [...scroller.querySelectorAll<HTMLElement>("button:not(.reply-link), input, select, textarea, [tabindex]:not(article)")]
       .filter((element) => !element.closest("[hidden]") && !(element as HTMLButtonElement).disabled && element.tabIndex >= 0);
     return {focusable: focusable.length, messages: scroller.querySelectorAll("li[data-message-id]").length,
       folds: scroller.querySelectorAll(".fold-toggle").length, loadOlder: scroller.querySelectorAll(".load-older").length};
@@ -124,7 +129,7 @@ test("only priority messages carry a priority badge", async ({page}) => {
 
 test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, request}) => {
   await loadDemo(page);
-  await page.getByRole("checkbox", {name: /Codex 01a0b89d/}).check();
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
   const text = page.locator("#composer-text");
   await text.fill("Line one");
   await text.press("Enter");
@@ -140,7 +145,7 @@ test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, r
 for (const key of ["Control+Enter", "Send button"] as const) {
   test(`after sending with the keyboard (${key}) focus is back in the text box`, async ({page, request}) => {
     await loadDemo(page);
-    await page.getByRole("checkbox", {name: /Codex 01a0b89d/}).check();
+    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
     const text = page.locator("#composer-text");
     await text.fill("Focus stays in the composer");
     if (key === "Control+Enter") await text.press("Control+Enter");

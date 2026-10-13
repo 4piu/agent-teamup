@@ -130,9 +130,9 @@ test.afterAll(async () => {
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  await page.getByRole("checkbox", {name: /Disposable Worker/}).check();
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
   const text = `real-core-retry-${Date.now()}`;
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill(text);
+  await page.getByRole("textbox", {name: "Message"}).fill(text);
   const attempts: Array<{key: string | undefined; body: string | null}> = [];
   await page.route("**/api/v1/messages", async (route) => {
     attempts.push({key: route.request().headers()["idempotency-key"], body: route.request().postData()});
@@ -148,8 +148,8 @@ test("real core preserves exact browser admission and shows live read state", as
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
   await refresh;
-  await expect(page.getByRole("textbox", {name: "Plain-text message"})).toHaveValue(text);
-  await expect(page.getByRole("checkbox", {name: /Disposable Worker/})).toBeChecked();
+  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue(text);
+  await expect(page.locator(".recipient-chips")).toContainText("Disposable Worker");
   const beforeRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(beforeRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
 
@@ -179,7 +179,7 @@ test("real core preserves exact browser admission and shows live read state", as
       native_support: {start: true, queue: false, steer: true, interrupt: false}
     }, handle);
     expect(published.status).toBe(200);
-    await expect(page.getByRole("checkbox", {name: /Protocol Worker/})).toBeVisible();
+    await expect(page.locator(".add-recipient option", {hasText: "Protocol Worker"})).toHaveCount(1);
     const person = page.locator("#roster-panel .person").filter({hasText: "Protocol Worker"});
     await expect(person.getByText("Busy", {exact: true})).toBeVisible();
     const proxyURL = (path: string) => new URL(`api${path}`, page.url()).href;
@@ -195,9 +195,9 @@ test("real core preserves exact browser admission and shows live read state", as
       activity: {status: "busy", reason: null, historical: false}});
     for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
-    await page.getByRole("checkbox", {name: /Protocol Worker/}).check();
+    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Protocol Worker"});
     const readText = "Read state updates live after the agent acknowledges";
-    await page.getByRole("textbox", {name: "Plain-text message"}).fill(readText);
+    await page.getByRole("textbox", {name: "Message"}).fill(readText);
     const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));
     await page.getByRole("button", {name: "Send message"}).click();
     const admittedResponse = await sendResponse;

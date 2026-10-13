@@ -301,3 +301,91 @@ button.danger:disabled { opacity: .6; }
 .room-status dd[data-historical="true"] { color: var(--muted); font-style: italic; }
 .compact-form > button { justify-self: start; }
 .notice, .admin-card > summary, .worker-card h4 { overflow-wrap: anywhere; }
+
+/* Owner notes, 2026-10-13: icons with tooltips, a floating connection
+   notice, a plain composer, message headers and reply quotes. */
+.icon { width: 1.1rem; height: 1.1rem; flex: none; }
+.icon-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-width: 2rem; min-height: 2rem;
+  padding: .25rem .4rem; border: 1px solid transparent; border-radius: .45rem; background: transparent; color: inherit; cursor: pointer; }
+.icon-button:hover { background: var(--row-hover); }
+.topbar .icon-button:hover { background: rgba(255,255,255,.12); }
+.icon-button:disabled, .icon-button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.icon-text { font-size: .8rem; font-weight: 650; }
+/* The label as a tooltip on hover and keyboard focus; it never takes space. */
+[data-tooltip] { position: relative; }
+[data-tooltip]:hover::after, .icon-button:focus-visible::after {
+  content: attr(data-tooltip); position: absolute; z-index: 50; top: calc(100% + .3rem); right: 0; width: max-content; max-width: 16rem;
+  padding: .25rem .5rem; border-radius: .35rem; background: #1d2421; color: #f3f6f4; font-size: .75rem; font-weight: 500; line-height: 1.3;
+  white-space: normal; text-align: left; pointer-events: none; box-shadow: 0 .2rem .5rem rgba(0,0,0,.25); }
+.new-messages[data-tooltip]:hover::after, .new-messages:focus-visible::after, .send-button:hover::after, .send-button:focus-visible::after { top: auto; bottom: calc(100% + .3rem); }
+.connection { cursor: default; }
+.connection .status-dot { width: .75rem; height: .75rem; }
+
+.floating-notice { position: absolute; z-index: 5; top: .5rem; left: 50%; transform: translateX(-50%); width: min(36rem, calc(100% - 1.5rem));
+  padding: .5rem .8rem; border: 1px solid #d6a05d; border-radius: .6rem; background: var(--panel); color: var(--ink); box-shadow: 0 .3rem .9rem rgba(0,0,0,.18); font-size: .85rem; }
+.floating-notice p { margin: 0; }
+.floating-detail { color: var(--muted); font-size: .78rem; margin-top: .2rem !important; }
+
+.new-messages { position: absolute; bottom: .75rem; right: 1rem; left: auto; transform: none; border: 1px solid var(--line); border-radius: 2rem;
+  background: var(--panel); color: var(--ink); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); padding: .35rem .6rem; }
+
+.message-row { position: relative; }
+.message-row header { flex-wrap: wrap; }
+.message-row .recipients { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.message-row[data-continued="true"] .recipients { display: none; }
+.message-row[data-highlight="true"] { background: var(--accent-soft); transition: background .6s; }
+.actions-anchor { position: relative; margin-left: auto; }
+.actions-toggle { opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
+.message-row .message-actions { position: absolute; z-index: 6; top: 50%; right: calc(100% + .25rem); transform: translateY(-50%); margin: 0; display: flex; gap: .15rem; align-items: center;
+  padding: .2rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); }
+.message-row .message-actions button { padding: .25rem .4rem; font-size: .85rem; }
+.message-row .message-actions [role="status"] { font-size: .75rem; padding: 0 .4rem; white-space: nowrap; }
+.reply-quote { margin: .15rem 0 .25rem; padding-left: .5rem; border-left: .2rem solid var(--line); color: var(--muted); font-size: .8rem; }
+.reply-quote p, .reply-link { margin: 0; display: inline-flex; align-items: center; gap: .3rem; overflow-wrap: anywhere; text-align: left; }
+.reply-quote .icon { width: .9rem; height: .9rem; }
+.reply-link { border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.reply-link:hover { color: var(--ink); text-decoration: underline; }
+.message-row .fold-toggle { display: block; margin: .15rem 0 0; }
+.message-row footer:empty { display: none; }
+
+.composer { font-weight: 400; }
+.composer textarea { font-weight: 400; }
+.recipients-field { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .4rem; border: 0 !important; padding: 0 !important; margin: 0; }
+.recipients-field legend { float: left; margin-right: .2rem; padding: 0; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.recipient-chips { display: contents; list-style: none; }
+.recipient-chips li { display: inline-flex; align-items: center; gap: .1rem; padding: 0 .1rem 0 .55rem; border: 1px solid var(--line); border-radius: 2rem; font-size: .85rem; }
+.recipient-chips .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
+.recipient-chips .icon { width: .8rem; height: .8rem; }
+.add-recipient { width: auto !important; max-width: 14rem; padding: .3rem .5rem !important; font-size: .85rem; }
+.composer .priority-field input { width: auto; margin: 0; }
+
+.runtime-glance { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--muted); font-size: .78rem; }
+.runtime-glance[data-historical="true"] { font-style: italic; }
+.runtime-part { display: inline-flex; align-items: center; gap: .3rem; }
+.runtime-part meter { width: 3rem; height: .5rem; }
+.runtime-part[data-warning="true"] { color: var(--warn); font-weight: 650; }
+.fact meter { width: 4rem; height: .5rem; vertical-align: middle; margin-right: .3rem; }
+
+.member-actions { display: grid; gap: .2rem; justify-items: start; }
+.member-action-row { display: flex; gap: .15rem; }
+.member-action-row[hidden] { display: none; }
+.action-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem 1.2rem; background: var(--panel); color: var(--ink); }
+.action-dialog::backdrop { background: rgba(7, 20, 15, .45); }
+.action-dialog h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.dialog-actions .primary { background: var(--accent); color: var(--panel); border: 1px solid var(--accent); border-radius: .4rem; padding: .35rem .8rem; }
+.composer .priority-field { font-weight: 500; }
+.add-recipient { max-width: 10rem; }
+.person-head .member-actions { margin-left: auto; position: relative; }
+.person-head .member-action-row { position: absolute; z-index: 6; top: 50%; right: calc(100% + .25rem); transform: translateY(-50%);
+  padding: .2rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); }
+.person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"], .person-head .member-actions > button:not(.icon-button) {
+  position: absolute; top: 100%; right: 0; z-index: 6; width: max-content; max-width: 14rem; margin: .2rem 0 0; padding: .3rem .5rem; font-size: .75rem;
+  border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); }
+/* Focus moved into view never stops under the floating jump button. */
+.messages-region { scroll-padding-bottom: 3.5rem; scroll-padding-top: .5rem; }
+/* In a pane too short to scroll comfortably (a landscape phone), a floating
+   button would cover the messages themselves; End still jumps to the latest. */
+.message-pane { container-type: size; container-name: message-pane; }
+@container message-pane (max-height: 7rem) { .new-messages { display: none; } }
+@media (hover: none) { .actions-toggle { opacity: 1; } }

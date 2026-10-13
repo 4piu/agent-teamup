@@ -40,12 +40,12 @@ test("room dismissal retains the native conversation and offers no deletion", as
 test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
-  await page.getByRole("checkbox", {name: /Remote Boss/}).check();
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill("Only one admission");
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await page.getByRole("textbox", {name: "Message"}).fill("Only one admission");
   await request.post("http://127.0.0.1:4179/test/lose-next-message-response");
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
-  await expect(page.getByRole("textbox", {name: "Plain-text message"})).toHaveValue("Only one admission");
+  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Only one admission");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
   await page.getByRole("button", {name: "Retry exact request"}).click();
   await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Only one admission")).toBeVisible();
@@ -63,15 +63,15 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
   await loadRoom(page);
   await page.getByRole("button", {name: "# build"}).click();
-  await page.getByRole("checkbox", {name: /Remote Boss/}).check();
-  await page.getByRole("textbox", {name: "Plain-text message"}).fill("Keep this exact draft");
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
   await refreshed;
   await expect(page.getByText(/This draft was started in # build/)).toBeVisible();
-  await expect(page.getByRole("textbox", {name: "Plain-text message"})).toHaveValue("Keep this exact draft");
-  await expect(page.getByRole("checkbox", {name: /Remote Boss/})).toBeChecked();
+  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Keep this exact draft");
+  await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
   expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
   await page.getByRole("button", {name: "Retarget draft to # global"}).click();
@@ -208,9 +208,11 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   expect(new URL(page.url()).pathname).toBe("/test-launch/");
   await expectAccessible(page);
 
-  const recipient = page.getByRole("checkbox", {name: /Remote Boss/});
-  await recipient.focus(); await page.keyboard.press("Space");
-  const message = page.getByRole("textbox", {name: "Plain-text message"});
+  // The recipient picker works from the keyboard: focus it and choose.
+  const recipient = page.getByRole("combobox", {name: "Add recipient"});
+  await recipient.focus(); await recipient.selectOption({label: "Remote Boss"});
+  await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
+  const message = page.getByRole("textbox", {name: "Message"});
   await message.focus(); await page.keyboard.type("Browser keyboard proof");
   const send = page.getByRole("button", {name: "Send message"});
   await send.focus(); await page.keyboard.press("Enter");
@@ -342,32 +344,32 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"People",exact:true}).click();
   const roster=page.locator("#roster-panel");
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
-  await expect(busy.getByText("Online · Delivery paused",{exact:true})).toBeVisible();
+  await expect(busy.getByText("Online · delivery paused",{exact:true})).toBeVisible();
   await expect(busy.getByText("Busy",{exact:true})).toBeVisible();
-  // Runtime items render as one compact line; limit windows are listed, not summed.
-  const runtime=busy.locator(".runtime");
-  await expect(runtime).toContainText("gpt-x high");
-  await expect(runtime).toContainText("context 40%");
-  await expect(runtime).toContainText("weekly 87%");
-  await expect(runtime).toContainText("2 subagents running");
-  await expect(runtime).toContainText("compacting");
+  // The row is a glance: model and effort, context, a limit only when it is
+  // nearly used up, running subagents and compaction; the rest is in More.
+  const runtime=busy.locator(".runtime-glance");
+  await expect(runtime).toContainText("gpt-x · high");
+  await expect(runtime).toContainText("40% context");
+  await expect(runtime).toContainText("Weekly limit 87%");
+  await expect(runtime).toContainText("2 subagents");
+  await expect(runtime).toContainText("Compacting…");
   await expect(busy.locator(".session-title")).toHaveText("Release review");
-  await expect(runtime).toContainText("branch main");
-  await busy.getByText("Runtime details",{exact:true}).click();
-  await expect(busy.locator(".runtime-details")).toContainText("codex primary: weekly, 10080 min, 87% used");
+  await busy.getByText("More",{exact:true}).click();
+  await expect(busy.locator(".runtime-details")).toContainText("Branch");
+  await expect(busy.locator(".runtime-details")).toContainText("87% used");
   await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
   // An offline member shows presence, its retained last state and when it was last online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  await expect(offline.getByText("Offline",{exact:true})).toBeVisible();
   await expect(offline.getByText("Last seen Idle",{exact:true})).toBeVisible();
-  await expect(offline.getByText(/^Last online /)).toBeVisible();
+  await expect(offline.locator(".presence")).toContainText("Offline · last online");
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
-  for(const name of ["Busy worker","Offline worker","Quota worker"]) await page.getByRole("checkbox",{name:new RegExp(name)}).check();
+  for(const name of ["Busy worker","Offline worker","Quota worker"]) await page.getByRole("combobox",{name:"Add recipient"}).selectOption({label:name});
   await expect(page.getByLabel("Delivery method",{exact:true})).toHaveCount(0);
   await expect(page.getByLabel("Importance",{exact:true})).toHaveCount(0);
   await expect(page.getByRole("checkbox",{name:"Address as inbox history only"})).toHaveCount(0);
-  await page.getByRole("combobox",{name:"Priority",exact:true}).selectOption("priority");
-  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Retain all queued recipients");
+  await page.getByRole("checkbox",{name:"Priority",exact:true}).check();
+  await page.getByRole("textbox",{name:"Message"}).fill("Retain all queued recipients");
   await expect(page.getByRole("button",{name:"Send message"})).toBeEnabled();
   await page.getByRole("button",{name:"Send message"}).click();
   const article=page.getByRole("article",{name:"Message from Local Boss"});
@@ -432,10 +434,13 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   });
   await loadRoom(page);
   const person=page.locator(".person").filter({hasText:"BYOC worker"});
-  await person.getByText("Delivery controls",{exact:true}).click();
-  page.once("dialog",dialog=>{expect(dialog.message()).toContain("stay unread in its mailbox");void dialog.accept();});
+  await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await person.getByRole("button",{name:"Pause room delivery"}).click();
-  await expect(person.getByText("Online · Delivery paused",{exact:true})).toBeVisible();
+  const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
+  await expect(confirm).toContainText("stay unread in its mailbox");
+  await confirm.getByRole("button",{name:"Pause delivery"}).click();
+  await expect(person.getByText("Online · delivery paused",{exact:true})).toBeVisible();
+  await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await person.getByRole("button",{name:"Resume room delivery"}).click();
   await expect(person.getByText("Online",{exact:true})).toBeVisible();
   expect(posts).toHaveLength(2);
@@ -464,19 +469,19 @@ test("late send receipt stays in its original channel and preserves a newer draf
     })});
   });
   await loadRoom(page);
-  await page.getByRole("checkbox",{name:/Remote Boss/}).check();
-  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Original delayed send");
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await page.getByRole("textbox",{name:"Message"}).fill("Original delayed send");
   await page.getByRole("button",{name:"Send message"}).click();
   await expect.poll(()=>entered).toBe(true);
   await page.getByRole("button",{name:"# build"}).click();
   await page.getByRole("button",{name:"Retarget draft to # build"}).click();
-  await page.getByRole("textbox",{name:"Plain-text message"}).fill("New view message");
+  await page.getByRole("textbox",{name:"Message"}).fill("New view message");
   await page.getByRole("button",{name:"Send message"}).click();
   await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("New view message")).toBeVisible();
-  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Newer unsent draft");
+  await page.getByRole("textbox",{name:"Message"}).fill("Newer unsent draft");
   const originalResponse=page.waitForResponse(response=>response.request().method()==="POST" && response.request().postDataJSON().channel_id==="chn_global");
   release();await originalResponse;
-  await expect(page.getByRole("textbox",{name:"Plain-text message"})).toHaveValue("Newer unsent draft");
+  await expect(page.getByRole("textbox",{name:"Message"})).toHaveValue("Newer unsent draft");
   await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("Original delayed send")).toHaveCount(0);
 });
 

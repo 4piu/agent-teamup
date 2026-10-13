@@ -12,6 +12,8 @@ export interface ConversationScroll {
   jumpToLatest: () => void;
   /** Polite announcement text for live arrivals; empty when there is nothing new to say. */
   announcement: string;
+  /** Whether the reader is at the latest message (no jump button needed). */
+  atBottom: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const previous = useRef<{channelID?: string; lastSequence?: number; scrollHeight: number; scrollTop: number; clientHeight: number; serial?: number}>({scrollHeight: 0, scrollTop: 0, clientHeight: 0});
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
+  const [atBottomView, setAtBottomView] = useState(true);
 
   const scrollToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -45,6 +48,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const scroller = scrollerRef.current;
     if (!scroller) return;
     atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    setAtBottomView(atBottom.current);
     const top = scroller.getBoundingClientRect().top;
     const visible = [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].find((item) => item.getBoundingClientRect().bottom > top);
     anchor.current = visible ? {id: visible.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
@@ -115,9 +119,10 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   const jumpToLatest = useCallback(() => {
     atBottom.current = true;
+    setAtBottomView(atBottom.current);
     setUnseen(0);
     scrollToBottom();
   }, [scrollToBottom]);
 
-  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement};
+  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView};
 }

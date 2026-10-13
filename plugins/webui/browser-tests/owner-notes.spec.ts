@@ -1,0 +1,217 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// The owner's notes from testing the polished Web UI (2026-10-13): icons with
+// tooltips, a floating connection notice, a plain composer with a recipient
+// picker, reply quotes that link to the original, a jump-to-latest button,
+// the per-agent action menu and the notification bell.
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
+}
+const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
+async function openPeople(page: Page) {
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "People", exact: true}).click();
+}
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("the top bar shows no project ID, and the connection is a dot whose words are a tooltip", async ({page}) => {
+  await loadDemo(page);
+  await expect(page.locator(".topbar")).not.toContainText("prj_");
+  const connection = page.locator(".connection");
+  await expect(connection).toHaveAttribute("data-tooltip", "Connected");
+  expect(await connection.locator(".visually-hidden").textContent()).toBe("Connected");
+  await expect(page.getByRole("button", {name: "Room admin"})).toHaveAttribute("data-tooltip", "Room admin");
+});
+
+test("a lost connection floats over the messages instead of pushing them down", async ({page, request}) => {
+  await loadDemo(page);
+  const before = (await page.locator("#message-scroller").boundingBox())!.y;
+  await request.post(`${mock}/test/core-down`);
+  const notice = page.locator(".floating-notice");
+  await expect(notice).toContainText("Disconnected", {timeout: 15_000});
+  expect(await notice.evaluate((element) => getComputedStyle(element).position)).toBe("absolute");
+  expect((await page.locator("#message-scroller").boundingBox())!.y).toBe(before);
+  await request.post(`${mock}/test/core-up`);
+});
+
+test("a reply quotes the original's sender and text and links to it", async ({page}) => {
+  await loadDemo(page);
+  const reply = row(page, "msg_075");
+  const quote = reply.locator(".reply-quote");
+  await expect(quote).toContainText("Owner: Status update 74: finished step 74");
+  await expect(quote).not.toContainText("msg_");
+  await quote.getByRole("button").click();
+  const original = row(page, "msg_074").locator("article");
+  await expect(original).toBeFocused();
+  await expect(original).toHaveAttribute("data-highlight", "true");
+});
+
+test("a reply to a message older than the loaded history loads back to it", async ({page}) => {
+  await loadDemo(page);
+  // msg_040 replies to msg_039, which is older than the first page: its
+  // preview is read from the room, and the link loads back to it.
+  await expect(row(page, "msg_039")).toHaveCount(0);
+  const quote = row(page, "msg_040").locator(".reply-quote");
+  await expect(quote).toContainText("opencode-worker a1b2c3: Short note 39");
+  await quote.getByRole("button").click();
+  await expect(row(page, "msg_039").locator("article")).toBeFocused();
+});
+
+test("the jump-to-latest button appears whenever the reader is above the latest message", async ({page}) => {
+  await loadDemo(page);
+  const jump = page.getByRole("button", {name: /^Jump to latest/});
+  await expect(jump).toHaveCount(0);
+  await page.locator("#message-scroller").evaluate((element) => { element.scrollTop = 0; });
+  await expect(jump).toBeVisible();
+  await jump.click();
+  await expect(jump).toHaveCount(0);
+});
+
+test("recipients are chips plus one picker; Priority is a checkbox; the text box is plain", async ({page, request}) => {
+  await loadDemo(page);
+  const picker = page.getByRole("combobox", {name: "Add recipient"});
+  await picker.selectOption({label: "Codex 01a0b89d"});
+  await picker.selectOption({label: "Reviewer"});
+  const chips = page.locator(".recipient-chips li");
+  await expect(chips).toHaveText(["Codex 01a0b89d", "Reviewer"]);
+  await page.getByRole("button", {name: "Remove Reviewer"}).click();
+  await expect(chips).toHaveText(["Codex 01a0b89d"]);
+  // Agents and people are grouped; already-added members are not offered again.
+  await expect(picker.locator("optgroup[label='Agents'] option", {hasText: "Codex 01a0b89d"})).toHaveCount(0);
+  await expect(page.locator(".recipient-conditions")).toHaveCount(0);
+  const text = page.getByRole("textbox", {name: "Message"});
+  expect(await text.evaluate((element) => getComputedStyle(element).fontWeight)).toBe("400");
+  await expect(page.getByText("Plain-text message")).toHaveCount(0);
+  await page.getByRole("checkbox", {name: "Priority"}).check();
+  await text.fill("Priority from a checkbox");
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.priority).toBe("priority");
+});
+
+test("Everyone adds every other member in one step", async ({page}) => {
+  await loadDemo(page);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Everyone (5)"});
+  await expect(page.locator(".recipient-chips li")).toHaveCount(5);
+  await expect(page.getByRole("combobox", {name: "Add recipient"})).toHaveCount(0);
+});
+
+test("message actions open beside their button as icons", async ({page}) => {
+  await loadDemo(page);
+  const message = row(page, "msg_079");
+  await message.hover();
+  const toggle = message.getByRole("button", {name: "Message actions"});
+  await toggle.click();
+  const menu = message.locator(".message-actions");
+  await expect(menu.getByRole("button", {name: "Reply", exact: true})).toBeVisible();
+  const toggleBox = (await toggle.boundingBox())!;
+  const menuBox = (await menu.boundingBox())!;
+  // Beside the button, inside the row: not dropped below the message.
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(toggleBox.x + 1);
+  expect(Math.abs((menuBox.y + menuBox.height / 2) - (toggleBox.y + toggleBox.height / 2))).toBeLessThan(6);
+});
+
+test("Show more sits below the folded text", async ({page}) => {
+  await loadDemo(page);
+  const message = row(page, "msg_055");
+  await message.evaluate((element) => element.scrollIntoView({block: "start"}));
+  const toggle = message.getByRole("button", {name: "Show more"});
+  const body = (await message.locator(".message-content").boundingBox())!;
+  expect((await toggle.boundingBox())!.y).toBeGreaterThanOrEqual(body.y + body.height - 1);
+});
+
+test("an agent's actions: Message prefills the composer; Pause explains and confirms in a dialog", async ({page}) => {
+  await loadDemo(page);
+  await openPeople(page);
+  const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+  const more = person.getByRole("button", {name: "Actions for Claude 98d7fe32"});
+  await more.click();
+  await person.getByRole("button", {name: "Pause room delivery"}).click();
+  const dialog = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
+  await expect(dialog).toContainText("stay unread in its mailbox");
+  await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await more.click();
+  await person.getByRole("button", {name: "Message Claude 98d7fe32"}).click();
+  await expect(page.locator(".recipient-chips li")).toHaveText(["Claude 98d7fe32"]);
+  await expect(page.getByRole("textbox", {name: "Message"})).toBeFocused();
+});
+
+test("a managed worker's Pause is greyed out here and explains where it lives", async ({page}) => {
+  await loadDemo(page);
+  await openPeople(page);
+  const person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
+  await person.getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
+  const pause = person.getByRole("button", {name: "Pause room delivery"});
+  await expect(pause).toHaveAttribute("aria-disabled", "true");
+  await pause.click({force: true});
+  await expect(page.getByRole("dialog", {name: "Managed workers pause from Runtime / Workers"})).toBeVisible();
+});
+
+test("the people panel shows a glance, not diagnostics", async ({page}) => {
+  await loadDemo(page);
+  await openPeople(page);
+  const claude = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+  await expect(claude.locator(".runtime-glance")).toContainText("claude-opus-5-5 · high");
+  await expect(claude.locator(".runtime-glance")).toContainText("38% context");
+  await expect(claude.locator(".runtime-glance")).toContainText("2 subagents");
+  await claude.getByText("More", {exact: true}).click();
+  for (const debug of ["observed", "from hooks", "Kind", "Control", "Last observed"]) await expect(claude).not.toContainText(debug);
+});
+
+test("the bell turns notifications on, and a message to me in a hidden tab notifies", async ({page, request}) => {
+  // Headless Chromium always reports notifications as denied, so the page
+  // gets a recording stand-in for the browser API, and a switch for whether
+  // the tab is visible.
+  await page.addInitScript(() => {
+    const shown: Array<{title: string; body?: string}> = [];
+    (window as unknown as {shown: typeof shown}).shown = shown;
+    class FakeNotification {
+      static permission: NotificationPermission = "default";
+      static async requestPermission() { FakeNotification.permission = "granted"; return "granted" as const; }
+      onclick: (() => void) | null = null;
+      constructor(title: string, options?: {body?: string}) { shown.push({title, body: options?.body}); }
+      close() {}
+    }
+    Object.defineProperty(window, "Notification", {value: FakeNotification});
+    let hidden = false;
+    (window as unknown as {setHidden: (value: boolean) => void}).setHidden = (value) => { hidden = value; };
+    Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible"});
+  });
+  await loadDemo(page);
+  const bell = page.getByRole("button", {name: "Notifications"});
+  await expect(bell).toHaveAttribute("aria-pressed", "false");
+  await bell.click();
+  await expect(bell).toHaveAttribute("aria-pressed", "true");
+  await expect(bell).toHaveAttribute("data-tooltip", "Notifications on");
+  await page.evaluate(() => (window as unknown as {setHidden: (value: boolean) => void}).setHidden(true));
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_notify", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Ready for review"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-12T10:40:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+  await expect.poll(() => page.evaluate(() => (window as unknown as {shown: Array<{title: string; body?: string}>}).shown))
+    .toContainEqual({title: "Codex 01a0b89d", body: "Ready for review"});
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the reworked views have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+    const message = row(page, "msg_079");
+    await message.hover();
+    await message.getByRole("button", {name: "Message actions"}).click();
+    await openPeople(page);
+    await page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"}).getByRole("button", {name: /^Actions for/}).click();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

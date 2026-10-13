@@ -73,9 +73,16 @@ function events(request, response, event, value) {
   const heartbeat = setInterval(() => response.write(": heartbeat\n\n"), 1000);
   request.on("close", () => clearInterval(heartbeat));
 }
+// Like the real core, a member whose live state changed is sent on the open
+// streams as a live.member event, besides the durable invalidation.
 function publishSnapshot(value) {
+  const before = new Map((snapshot.live?.members ?? []).map((member) => [member.id, JSON.stringify(member)]));
   snapshot = value;
-  for (const response of roomStreams) response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence})}\n\n`);
+  const changed = (snapshot.live?.members ?? []).filter((member) => before.get(member.id) !== JSON.stringify(member));
+  for (const response of roomStreams) {
+    for (const member of changed) response.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
+    response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence})}\n\n`);
+  }
 }
 
 createServer(async (request, response) => {

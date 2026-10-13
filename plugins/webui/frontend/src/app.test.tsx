@@ -74,13 +74,14 @@ describe("room shell", () => {
     expect(markup).toContain('aria-label="Read by Ada"');
     expect(markup).toContain('aria-label="Read by Dee"');
     expect(markup).not.toContain('aria-label="Read by Bob"');
-    expect(markup).toContain('<dt title="Time of the last observation of this state, not how long it has lasted.">Last observed</dt>');
+    // Observation times are diagnostics, not people-panel facts.
+    expect(markup).not.toContain("Last observed");
     expect(markup).not.toContain(">Evidence ");
     expect(markup).toContain("⚠ Cyd: recipient dismissed");
     expect(markup).toContain("3 unread");
     expect(markup).toContain('aria-label="3 unread"');
     expect(markup).toContain("Busy");
-    expect(markup).toContain("Delivery paused");
+    expect(markup).toContain("delivery paused");
     expect(markup).toContain("Resume room delivery");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);

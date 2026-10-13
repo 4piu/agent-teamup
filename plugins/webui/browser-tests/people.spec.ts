@@ -20,7 +20,7 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("an agent row shows a labelled activity badge, its title and separate runtime chips", async ({page}) => {
+test("an agent row shows a labelled activity badge, its title and a short glance", async ({page}) => {
   await loadDemo(page);
   const claude = person(page, "Claude 98d7fe32");
   const badge = claude.locator(".activity");
@@ -28,26 +28,28 @@ test("an agent row shows a labelled activity badge, its title and separate runti
   await expect(badge).toHaveAttribute("data-status", "busy");
   await expect(claude.locator(".session-title")).toHaveText("Web UI accessibility review");
   await expect(claude.locator(".presence")).toHaveText("Online");
-  const chips = claude.locator(".runtime-chip");
-  expect(await chips.count()).toBeGreaterThanOrEqual(5);
-  await expect(chips.filter({hasText: "claude-opus-5-5 high"})).toHaveCount(1);
-  await expect(chips.filter({hasText: "2 subagents running"})).toHaveCount(1);
+  const glance = claude.locator(".runtime-glance .runtime-part");
+  await expect(glance.filter({hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
+  await expect(glance.filter({hasText: "2 subagents"})).toHaveCount(1);
+  // A limit at 71% is not close enough to be called out in the row.
+  await expect(claude.locator(".runtime-glance")).not.toContainText("Weekly");
 });
 
-test("the runtime card lists labelled facts and meters that also state their numbers", async ({page}) => {
+test("More lists the rest in plain words, with meters that also state their numbers", async ({page}) => {
   await loadDemo(page);
   const claude = person(page, "Claude 98d7fe32");
-  await claude.getByText("Runtime details", {exact: true}).click();
+  await claude.getByText("More", {exact: true}).click();
   const card = claude.locator(".fact-grid");
-  for (const label of ["Kind", "Control", "Model", "Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Directory", "Harness"]) {
+  for (const label of ["Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Folder", "App"]) {
     await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(1);
   }
-  await expect(card.getByRole("meter", {name: "Context used"})).toHaveAttribute("value", "384500");
   await expect(card.getByText("384.5k of 1M tokens (38%)")).toBeVisible();
   await expect(card.getByRole("meter", {name: "Weekly limit used"})).toHaveAttribute("value", "71");
-  await expect(card.getByText(/^71% used · resets /)).toBeVisible();
-  // The full record list keeps every item's time and source.
-  await expect(claude.locator(".runtime-details ul")).toContainText("from hooks");
+  await expect(card.getByText(/71% used, resets /)).toBeVisible();
+  await expect(card.locator("dd", {hasText: "Claude Code 2.1.288"})).toHaveCount(1);
+  // No sources or observation times: those are diagnostics.
+  await expect(claude).not.toContainText("from hooks");
+  await expect(claude).not.toContainText("observed");
 });
 
 test("an offline member shows its last known state as such and when it was last online", async ({page}) => {
@@ -56,8 +58,7 @@ test("an offline member shows its last known state as such and when it was last 
   const badge = offline.locator(".activity");
   await expect(badge).toHaveText("Last seen Idle");
   await expect(badge).toHaveAttribute("data-historical", "true");
-  await expect(offline.locator(".presence")).toHaveText("Offline");
-  await expect(offline.getByText(/^Last online /)).toBeVisible();
+  await expect(offline.locator(".presence")).toContainText(/^Offline · last online /);
 });
 
 test("the people panel does not overflow with every card open", async ({page}) => {
