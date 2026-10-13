@@ -113,7 +113,10 @@ export function App({controller}: AppProps) {
   // Focus returns to the control that opened the dialog, or, when that sat in
   // the now-closed phone drawer, to the drawer's own button.
   const closeChannelDialog = () => {
-    const opener = channelDialog?.kind === "details" ? channelDetailsButtonRef : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
+    // A hidden row pencil (the phone's closed drawer) hands focus to the
+    // Channels button that showed it, not to another channel's header pencil.
+    const opener = channelDialog?.kind === "details" ? (channelDialog.opener && channelsButtonRef.current?.checkVisibility() ? channelsButtonRef : channelDetailsButtonRef)
+      : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
     // A channel-list pencil returns focus to itself when it is still shown.
     const own = channelDialog?.kind === "details" && channelDialog.opener?.isConnected && channelDialog.opener.checkVisibility() ? channelDialog.opener : undefined;
     setChannelDialog(null);
@@ -563,20 +566,23 @@ function snippetOf(text: string): string {
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string): void {
   const manual = useRef(false);
   const applied = useRef(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    // A height we did not set came from the reader's resize handle.
-    const observer = new ResizeObserver(() => {
-      const height = Math.round(element.getBoundingClientRect().height);
-      if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref]);
+  const observed = useRef<{element: HTMLTextAreaElement; observer: ResizeObserver}>(undefined);
+  useEffect(() => () => observed.current?.observer.disconnect(), []);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
+    // The composer appears only once the room has loaded, so the observer is
+    // attached to whichever element is current, not once at mount.
+    if (observed.current?.element !== element && typeof ResizeObserver !== "undefined") {
+      observed.current?.observer.disconnect();
+      // A height we did not set came from the reader's resize handle.
+      const observer = new ResizeObserver(() => {
+        const height = Math.round(element.getBoundingClientRect().height);
+        if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
+      });
+      observer.observe(element);
+      observed.current = {element, observer};
+    }
     if (text === "") manual.current = false;
     if (manual.current) return;
     element.style.height = "auto";
