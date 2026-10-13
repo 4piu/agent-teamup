@@ -239,7 +239,7 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 	for tool, want := range map[string]string{
 		"inbox": "after_sequence,channel_id,limit", "message": "id", "acknowledge": "ids", "room_snapshot": "cursor",
 		"read_instructions": "after_channel_id,channel_id,revision", "status": "",
-		"history": "after_sequence,at_or_before_sequence,channel_id,limit,priority,recipient_member_id,reply_to_message_id,sender_member_id",
+		"history": "after_sequence,at_or_before_sequence,channel_id,limit,priority,query,recipient_member_id,reply_to_message_id,sender_member_id",
 		"send":    "channel_id,format,idempotency_key,priority,recipient_member_ids,reply_to_message_id,text", "join": "idempotency_key,session_id",
 		"leave":              "idempotency_key",
 		"create_channel":     "description,idempotency_key,name",

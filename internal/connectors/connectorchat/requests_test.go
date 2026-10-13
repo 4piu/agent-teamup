@@ -2,6 +2,7 @@ package connectorchat
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,25 @@ func TestHistoryQueryRequiresCursorOrSnapshotWatermark(t *testing.T) {
 	after, before := int64(1), int64(2)
 	if _, err = HistoryQuery(HistoryRequest{AfterSequence: &after, AtOrBeforeSequence: &before}, nil); err == nil {
 		t.Fatal("conflicting cursors accepted")
+	}
+}
+
+func TestHistorySearchQueryPreservesRawTextAndFilters(t *testing.T) {
+	watermark := int64(42)
+	input := HistoryRequest{Query: " café \"<&> words\" pref* ", ChannelID: "chn_x", Priority: "priority"}
+	encoded, err := HistoryQuery(input, &watermark)
+	values, parseErr := url.ParseQuery(encoded)
+	if err != nil || parseErr != nil || values.Get("q") != input.Query || values.Get("channel_id") != input.ChannelID || values.Get("priority") != input.Priority || values.Get("at_or_before_sequence") != "42" {
+		t.Fatalf("query = %q, %v %v", encoded, err, parseErr)
+	}
+	for _, query := range []string{strings.Repeat(" ", 8193), strings.Repeat("é", 4097), "\xff", " \t\n"} {
+		if _, err := HistoryQuery(HistoryRequest{Query: query}, &watermark); err == nil {
+			t.Fatalf("invalid query accepted: %d bytes", len(query))
+		}
+	}
+	input.Query = strings.Repeat("é", 4096)
+	if _, err := HistoryQuery(input, &watermark); err != nil {
+		t.Fatal(err)
 	}
 }
 

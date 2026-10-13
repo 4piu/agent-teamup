@@ -64,6 +64,14 @@ type renderMessage struct {
 		Reason   string     `json:"closed_reason"`
 		SeenAt   *time.Time `json:"seen_at"`
 	} `json:"read_state"`
+	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
+}
+
+type renderSearchExcerpt struct {
+	Text      string  `json:"text"`
+	Ranges    [][]int `json:"ranges"`
+	CutBefore bool    `json:"cut_before"`
+	CutAfter  bool    `json:"cut_after"`
 }
 
 type renderNotice struct {
@@ -262,12 +270,21 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			}
 			text.WriteString("\n")
 			body := message.Content.Text
-			if !full {
+			excerpt := false
+			if !full && history != nil && history.Query != "" {
+				var err error
+				body, err = renderSearchBody(message.SearchExcerpt)
+				if err != nil {
+					return RenderedMailbox{}, err
+				}
+				excerpt = message.SearchExcerpt.CutBefore || message.SearchExcerpt.CutAfter
+			} else if !full {
 				body = utf8Excerpt(body, p.ExcerptBytes)
+				excerpt = len(body) < len(message.Content.Text)
 			}
 			text.WriteString(body)
 			text.WriteString("\n")
-			if len(body) < len(message.Content.Text) {
+			if excerpt {
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
 			}
 			writeRenderedReadState(&text, message, labels)

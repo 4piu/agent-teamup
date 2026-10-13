@@ -353,6 +353,14 @@ Read history, your unread mail, or live room events with:
 ./scripts/dev.sh teamup chat watch
 ```
 
+Agents can search room history with the `history` tool's optional `query`,
+for example `{"query":"cafe \"design decision\" pref*"}`. Words match without
+case or Latin accents; quoted words form a phrase, a trailing `*` matches a
+prefix, and all terms must match. Queries are limited to 8192 UTF-8 bytes.
+The result shows match-centered excerpts with `⟦matches⟧`, exact message IDs,
+and a continuation that preserves the query and filters. Use the `message`
+tool for whole content. Search never acknowledges an inbox entry.
+
 `inbox` lists your unread messages and private notices oldest first
 (`--channel ID` and `--limit N` narrow it; `--summary` prints only the
 counts). Reading never marks anything read. When more remain, it prints the
