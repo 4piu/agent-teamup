@@ -106,7 +106,9 @@ func interfaceInt64(value any) (int64, bool) {
 func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 	defer cancel()
-	if err := room.closedErr(); err != nil {
+	// Access is restored first through an ordinary read, which may reattach;
+	// only the write itself is never replayed.
+	if err := room.EnsureConnected(ctx); err != nil {
 		return connectorchat.RoomAdminResponse{}, err
 	}
 	current := room.currentSession()

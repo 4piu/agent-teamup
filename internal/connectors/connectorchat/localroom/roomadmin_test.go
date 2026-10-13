@@ -18,6 +18,9 @@ import (
 func TestRoomAdminIsOneExchangeAndALostResponseIsUncertain(t *testing.T) {
 	calls := 0
 	room := testRoom(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/project" {
+			return responseWith(200, `{"project_id":"prj_test"}`), nil
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/channels/chn_a:archive" || r.Header.Get("Authorization") != "TeamupSession ses_test" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -37,6 +40,9 @@ func TestRoomAdminIsOneExchangeAndALostResponseIsUncertain(t *testing.T) {
 func TestRoomAdminKeepsTheCreateStatus(t *testing.T) {
 	for status, want := range map[int]string{201: "created", 200: "replayed"} {
 		room := testRoom(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet && r.URL.Path == "/v1/project" {
+				return responseWith(200, `{"project_id":"prj_test"}`), nil
+			}
 			if r.Header.Get("Idempotency-Key") != "k1" {
 				t.Fatalf("key = %q", r.Header.Get("Idempotency-Key"))
 			}
