@@ -1,0 +1,180 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
+
+const mock = "http://127.0.0.1:4179";
+function message(index: number, patch: Record<string, unknown> = {}) {
+  return {id: `msg_for_${index}`, accepted_sequence: 100 + index, sender_member_id: "mem_codex",
+    channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: ["human_self"],
+    content: {format: "text/plain", text: `For-you item ${index} <script>not markup</script>`}, priority: index % 3 ? "normal" : "priority",
+    reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: [{member_id: "human_self", state: "unread"}], ...patch};
+}
+const history = () => [
+  message(0, {sender_member_id: "human_self", recipient_member_ids: ["mem_codex"]}),
+  message(1),
+  message(2, {recipient_member_ids: ["mem_claude"], reply_to_message_id: "msg_for_0"}),
+  message(3, {recipient_member_ids: ["mem_claude"]}),
+  message(4, {recipient_member_ids: ["mem_claude"], reply_to_message_id: "msg_for_2"}),
+  ...Array.from({length: 55}, (_, i) => message(i + 5))
+];
+const rows = (page: Page) => page.locator("[data-for-you-id]");
+async function load(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+}
+async function forYou(page: Page) {
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
+  await expect(page.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
+}
+async function seed(request: APIRequestContext) {
+  await request.post(`${mock}/test/mailbox`, {data: {history: history(), inbox: {messages: [], notices: [], has_more: false,
+    next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  room.through_sequence = 200;
+  await request.post(`${mock}/test/snapshot`, {data: room});
+}
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await seed(request);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("For you is a distinct navigation view, globally newest first with complete deduplicated pages", async ({page}) => {
+  await load(page);
+  await forYou(page);
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(20);
+  await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_59");
+  await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
+  await expect(rows(page)).toHaveCount(40);
+  await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
+  await expect(rows(page)).toHaveCount(58);
+  const expected = history().filter((item) => !["msg_for_3", "msg_for_4"].includes(item.id)).reverse().map((item) => item.id);
+  expect(await rows(page).evaluateAll((items) => items.map((item) => item.getAttribute("data-for-you-id")))).toEqual(expected);
+  await expect(page.getByRole("button", {name: "Load older messages for you", exact: true})).toHaveCount(0);
+  await expect(rows(page).locator("script")).toHaveCount(0);
+  await expect(rows(page).first()).toContainText("<script>not markup</script>");
+});
+
+test("opening an item jumps to its channel and exact message while preserving a separate draft", async ({page}) => {
+  await load(page);
+  await clearDefaultRecipients(page);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption("mem_codex");
+  const input = page.getByRole("textbox", {name: "Message", exact: true});
+  await input.fill("Keep my global draft");
+  const recipients = await page.locator(".recipient-chips").innerText();
+  await forYou(page);
+  await page.locator('[data-for-you-id="msg_for_59"] button').click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await expect(page.locator('[data-message-id="msg_for_59"] article')).toBeFocused();
+  await expect(page.locator('[data-message-id="msg_for_59"] article')).toHaveAttribute("data-highlight", "true");
+  await expect(input).toHaveValue("Keep my global draft");
+  await expect(page.locator(".recipient-chips")).toHaveText(recipients);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+});
+
+test("live refresh preserves loaded older pages and previews never acknowledge hidden channel entries", async ({page, request}) => {
+  await load(page);
+  await forYou(page);
+  await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
+  await expect(rows(page)).toHaveCount(40);
+  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201, channel_id: "chn_global"})});
+  await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_201");
+  await expect(rows(page)).toHaveCount(41);
+  await expect(rows(page).last()).toHaveAttribute("data-for-you-id", "msg_for_20");
+  const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(false);
+  await page.locator('[data-for-you-id="msg_for_201"] button').click();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(true);
+});
+
+test("a stale older page cannot replace a fresh live result", async ({page, request}) => {
+  await load(page);
+  await forYou(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let captured!: () => void;
+  const sent = new Promise<void>((resolve) => { captured = resolve; });
+  await page.route("**/api/v1/messages?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("involving_member_id") && url.searchParams.get("at_or_before_sequence") === "139") {
+      const response = await route.fetch(); captured(); await gate; await route.fulfill({response});
+    } else await route.continue();
+  });
+  try {
+    await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
+    await sent;
+    await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201})});
+    await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_201");
+    release();
+    await expect(rows(page)).toHaveCount(21);
+    await expect(rows(page).last()).toHaveAttribute("data-for-you-id", "msg_for_40");
+  } finally { release(); }
+});
+
+test("a removed target reports failure, and a later refresh removes it from the list", async ({page, request}) => {
+  await load(page);
+  await forYou(page);
+  const target = page.locator('[data-for-you-id="msg_for_59"] button');
+  await request.post(`${mock}/test/mailbox`, {data: {history: history().filter((item) => item.id !== "msg_for_59"),
+    inbox: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+  await target.click();
+  await expect(page.getByRole("alert").filter({hasText: "That message is no longer in the room."})).toBeVisible();
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  room.through_sequence++;
+  await request.post(`${mock}/test/snapshot`, {data: room});
+  await expect(page.locator('[data-for-you-id="msg_for_59"]')).toHaveCount(0);
+});
+
+test("an empty view is explicit, and a failed read can be retried", async ({page, request}) => {
+  await request.post(`${mock}/test/mailbox`, {data: {history: [message(3, {recipient_member_ids: ["mem_claude"]})],
+    inbox: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+  await load(page);
+  let fail = true;
+  await page.route("**/api/v1/messages?*", async (route) => {
+    if (fail && new URL(route.request().url()).searchParams.has("involving_member_id")) {
+      fail = false;
+      await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "unavailable"}})});
+    } else await route.continue();
+  });
+  await forYou(page);
+  await expect(page.getByRole("alert")).toContainText("503");
+  await page.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect(page.getByRole("region", {name: "Messages for you"})).toContainText("No messages for you yet.");
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("a reconnect refreshes the view without switching channels or acknowledging previews", async ({page, request}) => {
+  await load(page);
+  await forYou(page);
+  await request.post(`${mock}/test/core-down`);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201})});
+  await request.post(`${mock}/test/core-up`);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
+  await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_201");
+  const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(false);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`For you fits and supports keyboard navigation in ${colorScheme}`, async ({page}, testInfo) => {
+    await page.emulateMedia({colorScheme});
+    await load(page);
+    await forYou(page);
+    await expect(page.locator("#messages-heading")).toBeFocused();
+    expect(await page.locator(".for-you").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    await page.screenshot({path: testInfo.outputPath(`for-you-${colorScheme}.png`)});
+    const first = rows(page).first().getByRole("button");
+    await first.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-message-id="msg_for_59"] article')).toBeFocused();
+  });
+}

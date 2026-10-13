@@ -177,6 +177,18 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/messages") {
+    if (url.searchParams.has("involving_member_id")) {
+      const member = url.searchParams.get("involving_member_id");
+      const originals = new Map(history.map((message) => [message.id, message]));
+      const before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity);
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const eligible = history.filter((message) => message.accepted_sequence <= before &&
+        (message.sender_member_id === member || message.recipient_member_ids.includes(member) ||
+          originals.get(message.reply_to_message_id)?.sender_member_id === member))
+        .sort((a, b) => a.accepted_sequence - b.accepted_sequence);
+      const messages = eligible.slice(-limit), hasMore = eligible.length > messages.length;
+      return json(response, {messages, has_more: hasMore, next_at_or_before_sequence: hasMore ? messages[0].accepted_sequence - 1 : null});
+    }
     if (url.searchParams.has("q")) {
       const q = url.searchParams.get("q"), channel = url.searchParams.get("channel_id");
       const before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity), limit = Number(url.searchParams.get("limit") ?? 20);

@@ -13,6 +13,7 @@ import {SettingsPanel} from "./runtime-ui";
 import {WebUISettings} from "./settings-webui";
 import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
+import {ForYou} from "./for-you";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
 import {lastRecipients, rememberRecipients, useRecipientDefault, useReadReceiptDisplay} from "./preferences";
@@ -40,6 +41,7 @@ export function App({controller}: AppProps) {
   }, [controller]);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [forYou, setForYou] = useState(false);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
@@ -82,7 +84,7 @@ export function App({controller}: AppProps) {
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const visible = useDocumentVisible();
   // Acknowledge on presentation: what this view rendered while visible.
-  useEffect(() => { if (visible) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible]);
+  useEffect(() => { if (visible && !forYou) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, forYou]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -119,7 +121,7 @@ export function App({controller}: AppProps) {
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
-  const scroll = useConversationScroll(room.messages, room.messageChange, selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
@@ -141,7 +143,7 @@ export function App({controller}: AppProps) {
     if (message.channel_id !== room.selectedChannelID) await controller.selectChannel(message.channel_id);
     if (controller.current().selectedChannelID !== message.channel_id) return false;
     const shown = await showMessage(message.id);
-    if (shown) setSearchOpen(false);
+    if (shown) { setSearchOpen(false); setForYou(false); }
     return shown;
   };
   const showMessage = async (messageID: string): Promise<boolean> => {
@@ -298,12 +300,14 @@ export function App({controller}: AppProps) {
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
+      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={forYou} aria-current={forYou ? "page" : undefined}
+        onClick={() => { setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
-          <button className="channel-button" data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
+          <button className="channel-button" data-current={!forYou && channel.id === selected?.id} aria-current={!forYou && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
-              draftVersion.current++; void controller.selectChannel(channel.id);
+              draftVersion.current++; setForYou(false); void controller.selectChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
@@ -331,12 +335,14 @@ export function App({controller}: AppProps) {
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{forYou ? "For you" : selected ? `# ${selected.name}` : "Messages"}</h2>
         <IconButton buttonRef={searchButtonRef} icon="search" label="Search messages" data-tooltip="Search messages (/)" aria-haspopup="dialog"
           aria-keyshortcuts="/" onClick={() => setSearchOpen(true)} />
-        {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
+        {!forYou && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
+      {forYou && disconnectedNotice(room) && <p className="notice warning" role="status">{disconnectedNotice(room)}</p>}
+      {forYou && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} /> : <>
       <div className="message-pane">
       {/* A lost connection floats over the top of the messages instead of
           pushing them down (owner, 2026-10-13). */}
@@ -453,6 +459,7 @@ export function App({controller}: AppProps) {
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
             : <IconButton className="send-button" type="submit" icon="send" label="Send message" disabled={!canSubmit} />}</div>
       </form>}
+      </>}
     </main>
 
 	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />

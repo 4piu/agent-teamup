@@ -547,3 +547,6 @@ button.danger:disabled { opacity: .6; }
 .search-excerpt { overflow-wrap: anywhere; white-space: pre-wrap; }
 .search-excerpt mark { background: var(--accent-soft); color: var(--ink); font-weight: 700; border-radius: .2rem; padding: 0 .1rem; outline: 1px solid var(--accent); }
 .search-results[data-stale="true"] { opacity: .55; }
+.for-you { padding-top: .5rem; }
+.for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.for-you-nav { margin-top: .4rem; }

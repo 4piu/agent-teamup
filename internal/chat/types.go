@@ -308,7 +308,10 @@ type MessageFilter struct {
 	ChannelID          string
 	SenderMemberID     string
 	RecipientMemberID  string
-	ReplyToMessageID   string
+	// InvolvingMemberID matches sender, recipient or a direct reply to this
+	// member's message. Other filters still apply to the matching message.
+	InvolvingMemberID string
+	ReplyToMessageID  string
 	// Text is a search query; only matching messages are listed, each with
 	// its SearchExcerpt.
 	Text string

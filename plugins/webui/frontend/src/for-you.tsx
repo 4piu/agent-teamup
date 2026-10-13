@@ -1,0 +1,103 @@
+import {useEffect, useRef, useState} from "react";
+import {Avatar} from "./avatar";
+import type {RoomController} from "./state";
+import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
+
+interface Results {messages: Message[]; next?: number; hasMore: boolean}
+
+/** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
+export function ForYou({snapshot, controller, memberByID, open}: {
+  snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
+  open: (message: Message) => Promise<boolean>;
+}) {
+  const [results, setResults] = useState<Results>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const current = useRef<Results>(undefined);
+  const latest = useRef(0);
+  const memberID = snapshot.caller.member_id;
+
+  const run = async (more: boolean) => {
+    if (!memberID) return;
+    const base = current.current;
+    if (more && (!base?.hasMore || base.next === undefined)) return;
+    const request = ++latest.current;
+    setBusy(true); setError(undefined);
+    try {
+      // Preserve the range explicitly loaded by the reader on invalidation,
+      // as conversation history does. No query runs on live status heartbeats.
+      const floor = !more ? base?.messages.at(-1)?.accepted_sequence : undefined;
+      const page = await readInvolvingRange((before) => {
+        if (request !== latest.current) throw new Error("Message refresh was superseded.");
+        return controller.involvingMessages(memberID, before);
+      },
+        more ? base!.next! : snapshot.through_sequence, floor);
+      if (request !== latest.current) return;
+      const found = [...page.messages].sort((a, b) => b.accepted_sequence - a.accepted_sequence);
+      const next = {messages: more ? [...base!.messages, ...found] : found,
+        next: page.next_at_or_before_sequence ?? undefined, hasMore: page.has_more};
+      current.current = next; setResults(next);
+    } catch (cause) {
+      if (request === latest.current) setError(cause instanceof Error ? cause.message : "Could not load your messages.");
+    } finally { if (request === latest.current) setBusy(false); }
+  };
+
+  useEffect(() => {
+    void run(false);
+    // Successful durable refresh and reconnect replace the snapshot. Cancel
+    // ownership immediately, including an older page still in flight.
+    return () => { latest.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot, controller, memberID]);
+
+  return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
+    <p className="field-note">Messages you sent, received, or that directly reply to yours, across all channels. Open one to read or reply.</p>
+    <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
+    {error && <div className="notice error" role="alert"><p>{error}</p><button type="button" onClick={() => void run(false)}>Retry</button></div>}
+    {notice && <p className="notice warning" role="alert">{notice}</p>}
+    <ol className="search-results">
+      {results?.messages.map((message) => <li key={message.id} data-for-you-id={message.id}>
+        <button type="button" className="search-result" onClick={async () => {
+          setNotice(undefined);
+          try { if (!await open(message)) setNotice("That message is no longer in the room."); }
+          catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
+        }}>
+          <Avatar memberID={message.sender_member_id} size={24} />
+          <span className="search-result-body">
+            <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
+              <span># {snapshot.channels.find((channel) => channel.id === message.channel_id)?.name ?? "deleted channel"}</span>
+              <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
+              {message.priority === "priority" && <span>Priority</span>}</span>
+            <span className="for-you-excerpt">{preview(message.content.text)}</span>
+          </span>
+        </button>
+      </li>)}
+    </ol>
+    {results?.hasMore && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</button>}
+  </section>;
+}
+
+// Display summary only (not truncating a full read): 200 code points keeps
+// a row compact, as reply quotes do. Open the item for its complete content.
+export function preview(text: string): string {
+  const points = Array.from(text);
+  return points.slice(0, 200).join("") + (points.length > 200 ? "…" : "");
+}
+
+export async function readInvolvingRange(read: (before: number) => Promise<MessagePage>, before: number, floor?: number): Promise<MessagePage> {
+  let page = await read(before);
+  const messages = [...page.messages];
+  let oldest = page.messages[0]?.accepted_sequence;
+  while (floor !== undefined && page.has_more && page.next_at_or_before_sequence != null && oldest !== undefined && oldest > floor) {
+    const cursor = page.next_at_or_before_sequence;
+    if (cursor >= oldest) throw new Error("Teamup returned an invalid message cursor.");
+    page = await read(cursor);
+    messages.push(...page.messages);
+    oldest = page.messages[0]?.accepted_sequence;
+  }
+  if (floor === undefined) return {...page, messages};
+  const kept = messages.filter((message) => message.accepted_sequence >= floor);
+  return kept.length === messages.length ? {...page, messages: kept}
+    : {messages: kept, has_more: true, next_at_or_before_sequence: floor - 1};
+}

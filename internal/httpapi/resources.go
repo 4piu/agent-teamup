@@ -631,7 +631,7 @@ func writeMessagePage(writer http.ResponseWriter, page chat.MessagePage, backwar
 }
 
 func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error) {
-	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before", "q"); err != nil {
+	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "involving_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before", "q"); err != nil {
 		return chat.MessageFilter{}, err
 	}
 	filter, err := paginationFilter(request)
@@ -642,6 +642,7 @@ func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error)
 	filter.ChannelID = query.Get("channel_id")
 	filter.SenderMemberID = query.Get("sender_member_id")
 	filter.RecipientMemberID = query.Get("recipient_member_id")
+	filter.InvolvingMemberID = query.Get("involving_member_id")
 	filter.ReplyToMessageID = query.Get("reply_to_message_id")
 	filter.Priority = query.Get("priority")
 	if values, present := query["q"]; present {

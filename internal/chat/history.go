@@ -94,6 +94,9 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 	if err := validateOptionalID(filter.RecipientMemberID, "mem"); err != nil {
 		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
+	if err := validateOptionalID(filter.InvolvingMemberID, "mem"); err != nil {
+		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
 	if err := validateOptionalID(filter.ReplyToMessageID, "msg"); err != nil {
 		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
@@ -145,6 +148,17 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 	if filter.ReplyToMessageID != "" {
 		query += " AND m.reply_to_message_id = ?"
 		args = append(args, filter.ReplyToMessageID)
+	}
+	// One OR group preserves global sequence paging and returns each message
+	// once even when several relationships match. Merging separate lists would
+	// need multiple cursors and still lack the direct-reply author relation.
+	if filter.InvolvingMemberID != "" {
+		query += ` AND (m.sender_member_id = ? OR EXISTS (
+SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
+) OR EXISTS (
+SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_id AND original.sender_member_id = ?
+))`
+		args = append(args, filter.InvolvingMemberID, filter.InvolvingMemberID, filter.InvolvingMemberID)
 	}
 	if filter.Priority != "" {
 		query += " AND m.priority = ?"

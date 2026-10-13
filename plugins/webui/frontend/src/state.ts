@@ -449,6 +449,12 @@ export class RoomController {
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
   }
 
+  /** One globally paged union: sent by, addressed to, or directly replying to this member. */
+  async involvingMessages(memberID: string, before = this.state.snapshot?.through_sequence ?? 0): Promise<MessagePage> {
+    const query = new URLSearchParams({involving_member_id: memberID, at_or_before_sequence: String(before), limit: "20"});
+    return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+  }
+
   private async fetchHistory(channelID: string, atOrBefore: number): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
