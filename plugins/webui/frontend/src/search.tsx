@@ -35,6 +35,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
   // cannot be paged.
   const [stale, setStale] = useState(false);
   const latest = useRef(0);
+  const pending = useRef<number>(undefined);
   const statusID = useId();
   const channelID = room.selectedChannelID;
   const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
@@ -75,8 +76,8 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
     latest.current++;
     setStale(true);
     setBusy(false);
-    const timer = window.setTimeout(() => void run(false), typingPause);
-    return () => window.clearTimeout(timer);
+    pending.current = window.setTimeout(() => { pending.current = undefined; void run(false); }, typingPause);
+    return () => window.clearTimeout(pending.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // The open channel matters only when searching it; opening a result in
     // another channel must not restart an all-channels search.
@@ -85,7 +86,14 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
   const count = results?.messages.length ?? 0;
   return <aside ref={panelRef} className="details-panel search-panel" role="dialog" aria-modal="true" aria-labelledby="search-heading">
     <div className="region-heading"><h2 id="search-heading">Search messages</h2><IconButton icon="close" label="Close" onClick={close} /></div>
-    <form role="search" className="search-form" onSubmit={(event) => { event.preventDefault(); void run(false); }}>
+    <form role="search" className="search-form" onSubmit={(event) => {
+      event.preventDefault();
+      // Enter searches now; the pending pause would otherwise search again
+      // and drop pages loaded meanwhile.
+      window.clearTimeout(pending.current);
+      pending.current = undefined;
+      void run(false);
+    }}>
       <input autoFocus type="search" aria-label="Search text" aria-describedby={statusID} placeholder="Words, &quot;a phrase&quot;, or a prefix*"
         aria-invalid={tooLong || undefined} value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="search-scope" role="group" aria-label="Where to search">

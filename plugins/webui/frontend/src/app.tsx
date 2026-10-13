@@ -102,7 +102,7 @@ export function App({controller}: AppProps) {
     const slash = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], dialog[open], [role='dialog']")) return;
+      if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog']")) return;
       event.preventDefault();
       setSearchOpen(true);
     };
