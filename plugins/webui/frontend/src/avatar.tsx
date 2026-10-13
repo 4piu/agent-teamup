@@ -1,19 +1,73 @@
 import {createAvatar} from "@dicebear/core";
 import * as thumbs from "@dicebear/thumbs";
+import {createContext, useContext} from "react";
+import {HTTPError, type RoomTransport} from "./transport";
+
+/** Pictures chosen in Edit details, saved in the Web UI's project config. */
+export interface AvatarChoices { revision: number; members: Record<string, {seed: string}> }
 
 const cache = new Map<string, string>();
+function avatarURI(seed: string): string {
+  let uri = cache.get(seed);
+  if (!uri) {
+    uri = createAvatar(thumbs, {seed, radius: 20}).toDataUri();
+    cache.set(seed, uri);
+  }
+  return uri;
+}
+
+export const AvatarContext = createContext<AvatarChoices["members"]>({});
+
+/** The seed a member's picture is drawn from: the chosen one, else the member ID. */
+export function useAvatarSeed(memberID: string): string { return useContext(AvatarContext)[memberID]?.seed ?? memberID; }
 
 /**
  * A member's avatar (owner, 2026-10-13): DiceBear "thumbs" (artwork CC0,
- * code MIT, bundled, no network), drawn from the member's ID so it stays the
- * same everywhere and for every viewer. Decorative: the name beside it is
- * the accessible text.
+ * code MIT, bundled, no network). It is drawn from the picture chosen in
+ * Edit details, or from the member's ID, so every viewer of this project sees
+ * the same one. Decorative: the name beside it is the accessible text.
  */
 export function Avatar({memberID, size = 32}: {memberID: string; size?: number}) {
-  let uri = cache.get(memberID);
-  if (!uri) {
-    uri = createAvatar(thumbs, {seed: memberID, radius: 20}).toDataUri();
-    cache.set(memberID, uri);
+  return <AvatarImage seed={useAvatarSeed(memberID)} size={size} />;
+}
+
+export function AvatarImage({seed, size = 32}: {seed: string; size?: number}) {
+  return <img className="member-avatar" src={avatarURI(seed)} width={size} height={size} alt="" aria-hidden="true" />;
+}
+
+/** A fresh random seed for a picture option. */
+export function randomSeed(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 12);
+}
+
+/**
+ * The project's picture choices, read from the Web UI process. A save names
+ * the revision it was based on; a change made elsewhere in between is
+ * refused and the store takes the current list.
+ */
+export class AvatarStore {
+  private choices: AvatarChoices = {revision: 0, members: {}};
+  private readonly listeners = new Set<() => void>();
+  constructor(private readonly transport: RoomTransport) {}
+  current(): AvatarChoices { return this.choices; }
+  subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  private set(choices: AvatarChoices): void { this.choices = choices; for (const listener of this.listeners) listener(); }
+  /** Reads the list; when it cannot, members keep their default pictures. */
+  async load(): Promise<void> {
+    try { this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars")); } catch { /* default pictures */ }
   }
-  return <img className="member-avatar" src={uri} width={size} height={size} alt="" aria-hidden="true" />;
+  async save(memberID: string, seed: string | null): Promise<void> {
+    try {
+      this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars", {method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({expected_revision: this.choices.revision, member_id: memberID, seed})}));
+    } catch (error) {
+      if (error instanceof HTTPError) {
+        const document = error.document as {error?: {message?: string}; current?: AvatarChoices} | undefined;
+        if (document?.current) this.set(document.current);
+        throw new Error(document?.error?.message ?? "The picture was not saved.");
+      }
+      throw error;
+    }
+  }
 }

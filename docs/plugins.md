@@ -119,8 +119,11 @@ edit arbitrary third-party plugin settings. A channel's pencil opens its
 name, description, instruction and agents with one Save; saving an emptied
 instruction clears it. New channel can set the first instruction too: the UI
 creates the channel, then sets its instruction, and says so if only the first
-step succeeded. Member pictures are generated from each member's ID in the
-browser; nothing is fetched or stored. Turning on the bell shows a test
+step succeeded. Member pictures are generated in the browser, nothing is
+fetched. A member's Edit details offers other pictures; the choice is saved in
+`.teamup/plugin-config/teamup.webui/active/avatars.json`, so every browser
+and launch for the project shows it. Only the Web UI uses it. A member without
+a choice gets a picture drawn from its member ID. Turning on the bell shows a test
 notification, so a browser or system setting that hides notifications shows
 up right away; the speaker beside it turns the short chime on or off. If a channel-create response is
 lost, the UI keeps that exact submitted draft for an explicit retry; it does

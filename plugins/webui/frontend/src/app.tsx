@@ -13,7 +13,7 @@ import {RuntimePanel} from "./runtime-ui";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
 import {useTheme} from "./theme";
-import {Avatar} from "./avatar";
+import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./styles.css";
@@ -22,6 +22,18 @@ interface AppProps { controller: RoomController }
 
 export function App({controller}: AppProps) {
   const [room, setRoom] = useState<RoomView>(() => controller.current());
+  // Pictures chosen in Edit details; reread when the tab regains focus, so a
+  // choice made in another browser shows up.
+  const [avatars, setAvatars] = useState<AvatarChoices>(() => controller.avatars?.current() ?? {revision: 0, members: {}});
+  useEffect(() => {
+    const store = controller.avatars;
+    if (!store) return;
+    const unsubscribe = store.subscribe(() => setAvatars(store.current()));
+    const reload = () => void store.load();
+    reload();
+    window.addEventListener("focus", reload);
+    return () => { unsubscribe(); window.removeEventListener("focus", reload); };
+  }, [controller]);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
@@ -173,7 +185,7 @@ export function App({controller}: AppProps) {
     }
   };
 
-  return <div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={avatars.members}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -391,7 +403,7 @@ export function App({controller}: AppProps) {
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }} />}
-  </div>;
+  </div></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

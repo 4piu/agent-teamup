@@ -1,6 +1,7 @@
 import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
+import {AvatarStore} from "./avatar";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -110,8 +111,9 @@ export class RoomController {
   private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
 
   readonly runtime: RuntimeController;
+  readonly avatars: AvatarStore;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); }
 
   subscribe(listener: (state: RoomView) => void): () => void {
     this.listeners.add(listener);

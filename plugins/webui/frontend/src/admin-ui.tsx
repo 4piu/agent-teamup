@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
+import {AvatarImage, randomSeed, useAvatarSeed} from "./avatar";
 import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
@@ -192,17 +193,45 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const base = useRef({revision: member.revision, name: member.display_name, description: member.description ?? ""});
   const [, redrawReview] = useState(0);
   const stale = member.revision !== base.current.revision;
+  const currentSeed = useAvatarSeed(member.id);
+  const [seed, setSeed] = useState(currentSeed);
+  const [options, setOptions] = useState(() => pictureOptions(member.id, currentSeed));
+  const pictureName = useId();
+  const metadataChanged = name !== base.current.name || description !== base.current.description;
+  const pictureChanged = seed !== currentSeed;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
-    if (await perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description)))) onDone();
+    if (metadataChanged && !await perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description)))) return;
+    // The member's ID is the default picture, saved as "no choice".
+    if (pictureChanged && !await perform(() => controller.avatars.save(member.id, seed === member.id ? null : seed))) return;
+    onDone();
   }}>
     <label>Name<input autoFocus disabled={busy} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<input disabled={busy} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>
+    {/* Owner, 2026-10-13: pick a picture here; it is saved for this project's Web UI. */}
+    <fieldset className="picture-field" disabled={busy}><legend>Picture</legend>
+      <div className="picture-options">
+        {options.map((option, index) => <label key={option} className="picture-option">
+          <input type="radio" name={pictureName} checked={seed === option} onChange={() => setSeed(option)} />
+          <AvatarImage seed={option} size={40} />
+          <span className="visually-hidden">{option === member.id ? "Default picture" : option === currentSeed ? "Current picture" : `Picture ${index + 1}`}</span>
+        </label>)}
+      </div>
+      <button type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</button>
+      <p className="field-note">Shown to everyone using this project's Web UI.</p>
+    </fieldset>
     {stale && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <button type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={busy || stale} type="submit">Save</button></div>
+    <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={busy || (stale && metadataChanged)} type="submit">Save</button></div>
   </form>;
+}
+
+/** The default and kept pictures first, then fresh random ones: one row of seven. */
+function pictureOptions(memberID: string, keep: string): string[] {
+  const options = [...new Set([memberID, keep])];
+  while (options.length < 7) options.push(randomSeed());
+  return options;
 }
 
 /**

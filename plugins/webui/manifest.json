@@ -15,6 +15,6 @@
   "operations": [],
   "resource_disclosures": {
     "network": "Binds only an ephemeral IPv4 127.0.0.1 listener and talks to the selected project's Unix socket.",
-    "files": "Reads only the inherited project bootstrap and embedded Web UI assets; it does not persist browser or Teamup credentials."
+    "files": "Reads the inherited project bootstrap and embedded Web UI assets, and reads and writes member picture choices (avatars.json) in its own project config directory; it does not persist browser or Teamup credentials."
   }
 }

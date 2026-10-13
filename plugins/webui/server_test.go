@@ -194,7 +194,9 @@ func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
 	t.Helper()
 	root := t.TempDir()
+	config := filepath.Join(root, ".teamup", "plugin-config", webUIPluginID, "active")
 	return ClientBootstrap{
+		ConfigPath:      &config,
 		ProtocolVersion: supportedProtocolVersion,
 		ProjectID:       "prj_00000000000000000000000000",
 		ProjectRoot:     root,

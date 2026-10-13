@@ -82,6 +82,7 @@ type launcher struct {
 	aliases  map[string]bool
 
 	mu                sync.Mutex
+	avatarsMu         sync.Mutex
 	launchSecret      string
 	browserPath       string
 	browserCookieName string
@@ -273,6 +274,8 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		launcher.browserSession(writer, request)
 	case request.Method == http.MethodGet && localPath == "/browser-presence" && request.URL.RawQuery == "":
 		launcher.browserPresence(writer, request)
+	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/avatars" && request.URL.RawQuery == "":
+		launcher.serveAvatars(writer, request)
 	case strings.HasPrefix(localPath, "/api/"):
 		launcher.proxyAPI(writer, request, localPath)
 	default:
