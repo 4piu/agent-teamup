@@ -163,6 +163,11 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 // text, with pending instruction changes where they fit. A result stops
 // presenting exactly the instructions it showed.
 func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte, envelope *resultEnvelope) (json.RawMessage, error) {
+	if connectorchat.RoomAdminTool(method) {
+		if _, err := connectorchat.EncodeRoomAdmin(method, raw); err != nil {
+			return nil, err
+		}
+	}
 	size, err := resultSizer(id, envelope)
 	if err != nil {
 		return nil, err
@@ -178,6 +183,8 @@ func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, me
 		var value map[string]any
 		if method == "status" {
 			value, err = statusResult(ctx, room, raw)
+		} else if connectorchat.RoomAdminTool(method) {
+			value, err = connectorchat.ExecuteRoomAdmin(ctx, room, method, raw)
 		} else {
 			value, err = connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw)
 		}

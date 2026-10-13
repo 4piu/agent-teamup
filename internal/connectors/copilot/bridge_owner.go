@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -426,7 +427,12 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	switch method {
 	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.acknowledge", "chat.leave":
 	default:
-		return nil, connectorchat.ErrUnsupportedToolMethod
+		if !connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat.")) || !strings.HasPrefix(method, "chat.") {
+			return nil, connectorchat.ErrUnsupportedToolMethod
+		}
+		if _, err := connectorchat.EncodeRoomAdmin(strings.TrimPrefix(method, "chat."), payload); err != nil {
+			return nil, err
+		}
 	}
 	rendered, mailbox := renderedBridgeMethods[method]
 	if mailbox {
@@ -440,6 +446,15 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			return nil, err
 		}
 	}
+	admin := connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat."))
+	var presentation connectorchat.MailboxPresentation
+	if admin {
+		policy, err := copilotProjectSettings(ctx, o.hello.ProjectRoot)
+		if err != nil {
+			return nil, err
+		}
+		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }}
+	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
@@ -448,9 +463,11 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	if err := a.room.closedErr(); err != nil {
 		return nil, copilotEnrollmentHint(err)
 	}
-	presentation, err := a.room.resultPresentation(ctx)
-	if err != nil {
-		return nil, err
+	if !admin {
+		presentation, err = a.room.resultPresentation(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var base connectorchat.RenderedMailbox
 	if mailbox {

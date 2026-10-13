@@ -477,6 +477,9 @@ func checkBridgeResponseSize(value any) error {
 }
 
 func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method string, payload json.RawMessage) (any, error) {
+	if tool := strings.TrimPrefix(method, "chat."); strings.HasPrefix(method, "chat.") && connectorchat.RoomAdminTool(tool) {
+		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, payload)
+	}
 	requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
 	defer cancel()
 	if passiveBridgeOperation(method) {

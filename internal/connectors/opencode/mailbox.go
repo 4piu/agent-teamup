@@ -76,6 +76,9 @@ func frameTextSize(text string) (int, error) { return bridgeResultSize(text) }
 // attached, so invalid input never attaches or starts a server.
 func validateModelTool(tool string, payload json.RawMessage) error {
 	switch {
+	case connectorchat.RoomAdminTool(tool):
+		_, err := connectorchat.EncodeRoomAdmin(tool, payload)
+		return err
 	case connectorchat.RenderedToolMethod(tool):
 		return connectorchat.ValidateRenderedTool(tool, payload)
 	case tool == "status":
@@ -102,10 +105,17 @@ func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, too
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
 	}
+	return executeModelToolWithPolicy(ctx, room, tool, payload, receipt, policy)
+}
+
+// A BYOC caller preflights policy before borrowing an attachment; a managed
+// caller has already attached. Both use the same receipt and frame sizing.
+func executeModelToolWithPolicy(ctx context.Context, room persistentRoom, tool string, payload json.RawMessage, receipt func(map[string]any), policy settings.Settings) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
 	if connectorchat.RenderedToolMethod(tool) {
 		return mailboxTool(ctx, room, policy, tool, payload)
 	}
 	var value map[string]any
+	var err error
 	switch tool {
 	case "status":
 		value, err = statusResult(ctx, room)
@@ -120,7 +130,16 @@ func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, too
 			value, err = connectorchat.ExecuteLeave(ctx, room, input)
 		}
 	default:
-		err = connectorchat.ErrUnsupportedToolMethod
+		if connectorchat.RoomAdminTool(tool) {
+			admin, ok := room.(connectorchat.RoomAdminRoom)
+			if !ok {
+				err = connectorchat.ErrUnsupportedToolMethod
+			} else {
+				value, err = connectorchat.ExecuteRoomAdmin(ctx, admin, tool, payload)
+			}
+		} else {
+			err = connectorchat.ErrUnsupportedToolMethod
+		}
 	}
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err

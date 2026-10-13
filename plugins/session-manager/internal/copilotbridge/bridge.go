@@ -724,6 +724,7 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[sendInput](bridge, server, "send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.")
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.")
 	addTool[leaveInput](bridge, server, "leave", leaveDescription)
+	bridge.registerRoomAdminTools(server)
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {

@@ -543,12 +543,16 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	if err := validateModelTool(tool, payload); err != nil {
 		return nil, err
 	}
+	policy, err := opencodeProjectSettings(requestCtx, o.projectRoot)
+	if err != nil {
+		return nil, err
+	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer a.operations.Done()
-	base, presentation, err := executeModelTool(requestCtx, a.room, o.projectRoot, tool, payload, o.presentCleanup)
+	base, presentation, err := executeModelToolWithPolicy(requestCtx, a.room, tool, payload, o.presentCleanup, policy)
 	if err != nil {
 		return nil, err
 	}

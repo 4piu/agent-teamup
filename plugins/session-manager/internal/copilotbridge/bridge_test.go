@@ -53,10 +53,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 9 {
+	if err != nil || len(listed.Tools) != 14 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave")
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
@@ -131,12 +131,26 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			t.Fatalf("leave %q: %+v %v", key, result, err)
 		}
 	}
+	adminInputs := map[string]map[string]any{
+		"create_channel":     {"idempotency_key": "create-once", "name": "Work <&>"},
+		"update_channel":     {"channel_id": "chn_test", "expected_revision": 1, "description": "purpose"},
+		"set_instruction":    {"channel_id": "chn_test", "expected_revision": 0, "text": ""},
+		"set_channel_agents": {"channel_id": "chn_test", "expected_revision": 1, "member_ids": []string{}},
+		"archive_channel":    {"channel_id": "chn_test", "expected_revision": 1},
+	}
+	for method, input := range adminInputs {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: method, Arguments: input})
+		if err != nil || result == nil || result.IsError || len(result.Content) != 1 || result.StructuredContent != nil {
+			t.Fatalf("room admin %s: %+v %v", method, result, err)
+		}
+	}
 	data, err := os.ReadFile(frames)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var targets []string
 	leaves := 0
+	adminCount := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var frame streamFrame
 		if json.Unmarshal([]byte(line), &frame) != nil {
@@ -158,12 +172,27 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 				t.Fatalf("leave input=%s", frame.Input)
 			}
 		}
+		if input, ok := adminInputs[frame.Method]; ok {
+			var got map[string]any
+			want, _ := json.Marshal(input)
+			if json.Unmarshal(frame.Input, &got) != nil {
+				t.Fatalf("bad room admin frame: %s", line)
+			}
+			encoded, _ := json.Marshal(got)
+			if string(encoded) != string(want) {
+				t.Fatalf("%s input changed: %s want %s", frame.Method, encoded, want)
+			}
+			adminCount++
+		}
 	}
 	if len(targets) != 2 || targets[0] != "" || targets[1] != "msg_parent" {
 		t.Fatalf("forwarded targets=%v", targets)
 	}
 	if leaves != 1 {
 		t.Fatalf("leave forwarded %d times", leaves)
+	}
+	if adminCount != len(adminInputs) {
+		t.Fatalf("forwarded %d room admin requests", adminCount)
 	}
 	removed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "reply", Arguments: map[string]any{}})
 	if err == nil && (removed == nil || !removed.IsError) {

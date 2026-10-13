@@ -201,6 +201,9 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_message\", \"chat.message\"],\n")
 	output.WriteString("  [\"teamup_acknowledge\", \"chat.acknowledge\"],\n")
 	output.WriteString("  [\"teamup_leave\", \"chat.leave\"],\n")
+	for _, tool := range connectorchat.RoomAdminTools {
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
+	}
 	output.WriteString("]);\n")
 	output.WriteString("const authorizedToolUses = new Map();\n")
 	output.WriteString("let authorizedToolUseCount = 0;\n")
@@ -220,6 +223,10 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_send\", \"Send a Teamup message with explicit channel and recipients. Reuse the idempotency key after an uncertain result.\", objectSchema(sendProperties, [\"idempotency_key\", \"channel_id\", \"recipient_member_ids\", \"text\"])],\n")
 	output.WriteString("  [\"teamup_acknowledge\", " + jsString(connectorchat.MailboxToolDescription("acknowledge")) + ", objectSchema({ ids: { type: \"array\", minItems: 1, maxItems: 100, items: { type: \"string\" } } }, [\"ids\"])],\n")
 	output.WriteString("  [\"teamup_leave\", \"Permanently leave Teamup as this membership. Lost responses are unconfirmed.\", objectSchema({ idempotency_key: { type: \"string\", pattern: \"^[A-Za-z0-9._~-]{1,128}$\" } }, [\"idempotency_key\"])],\n")
+	for _, tool := range connectorchat.RoomAdminTools {
+		schema, _ := json.Marshal(roomAdminSchema(tool))
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString(connectorchat.RoomAdminToolDescription(tool)) + ", " + string(schema) + "],\n")
+	}
 	output.WriteString("].map(([name, description, parameters]) => ({ name, description, parameters, skipPermission: true, defer: \"never\", handler: (args, invocation) => invokeTeamupTool(name, args, invocation) }));\n\n")
 	output.WriteString("let session;\n")
 	output.WriteString("let bridge;\n")

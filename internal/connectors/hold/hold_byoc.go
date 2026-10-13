@@ -555,8 +555,14 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	if method == "join" {
 		return o.join(ctx, raw)
 	}
-	if !connectorchat.ValidOneCallMethod(method) {
+	admin := connectorchat.RoomAdminTool(method)
+	if !connectorchat.ValidOneCallMethod(method) && !admin {
 		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	if admin {
+		if _, err := connectorchat.EncodeRoomAdmin(method, raw); err != nil {
+			return nil, err
+		}
 	}
 	if method == "leave" {
 		if err := connectorchat.ValidateLeavePayload(raw); err != nil {
@@ -571,6 +577,12 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	var value map[string]any
 	if method == "status" {
 		value, err = statusResult(ctx, a.room, raw)
+	} else if admin {
+		adminRoom, ok := a.room.(connectorchat.RoomAdminRoom)
+		if !ok {
+			return nil, connectorchat.ErrUnsupportedToolMethod
+		}
+		value, err = connectorchat.ExecuteRoomAdmin(ctx, adminRoom, method, raw)
 	} else {
 		value, err = connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
 	}
