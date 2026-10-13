@@ -13,6 +13,8 @@ export interface ReplyPreview {
   /** The original's sender and opening text, when known. */
   senderName?: string;
   snippet?: string;
+  /** The channel the original was posted in. */
+  channelID?: string;
   /** "loading" while it is fetched; "missing" when it no longer exists. */
   state: "known" | "loading" | "missing";
 }

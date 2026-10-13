@@ -109,6 +109,14 @@ export function App({controller}: AppProps) {
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.
+  // The draft's reply target may be in another channel than the one shown
+  // (the draft keeps its own target): open that channel first. The draft and
+  // its target are unchanged (Codex review, 2026-10-13).
+  const showDraftReplyTarget = async (messageID: string) => {
+    const home = replyPreviews.get(messageID)?.channelID;
+    if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
+    await showMessage(messageID);
+  };
   const showMessage = async (messageID: string) => {
     if (!await controller.loadThrough(messageID)) return;
     // The loaded page renders on a later frame under load: wait for the row
@@ -336,7 +344,7 @@ export function App({controller}: AppProps) {
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showMessage(replyTo)} />
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showDraftReplyTarget(replyTo)} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => setReplyTo(undefined)} /></div>}
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
@@ -613,7 +621,7 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
     const original = loaded.get(id) ?? fetched.get(id);
     if (original === null) return [id, {state: "missing"}];
     if (!original) return [id, {state: "loading"}];
-    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text)}];
+    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), channelID: original.channel_id}];
   })), [wanted, loaded, fetched, memberByID]);
 }
 
