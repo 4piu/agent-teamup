@@ -3,6 +3,7 @@ package copilotbridge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -71,9 +72,13 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 				t.Fatalf("send schema missing optional reply target: %s", data)
 			}
 			for _, required := range schema.Required {
-				if required == "reply_to_message_id" {
-					t.Fatal("reply target is required")
+				if required == "reply_to_message_id" || required == "attachment_paths" {
+					t.Fatalf("%s is required", required)
 				}
+			}
+			// The SDK types a Go slice as ["null","array"].
+			if paths, _ := schema.Properties["attachment_paths"].(map[string]any); paths == nil || !strings.Contains(fmt.Sprint(paths["type"]), "array") {
+				t.Fatalf("send schema missing optional attachment_paths: %s", data)
 			}
 		}
 	}
