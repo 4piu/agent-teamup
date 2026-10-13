@@ -3,7 +3,10 @@ import {expect, test, type Page} from "@playwright/test";
 
 const mock = "http://127.0.0.1:4179";
 async function drawer(page: Page) {
-  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  if (page.viewportSize()!.width < 600) {
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+    await expect.poll(() => page.locator("#channel-panel").evaluate(element => Math.round(element.getBoundingClientRect().x))).toBe(0);
+  }
 }
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
@@ -62,6 +65,38 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
   expect(style.background).toBe("rgba(0, 0, 0, 0)");
   if (page.viewportSize()!.width < 600) await expect.poll(() => page.locator("#channel-panel").evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
   await page.screenshot({path: testInfo.outputPath("empty-channel.png")});
+});
+
+test("a long channel label and unread badge stay left of the pencil on touch", async ({page, request}, testInfo) => {
+  const name = "VeryLongChannelName".repeat(8).slice(0, 128);
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
+    sender_member_id: "mem_codex", recipient_member_ids: ["human_self"], channel_id: "chn_webui", priority: "normal",
+    content: {format: "text/plain", text: "Unread in a channel with a long name"}, created_at: "2026-10-13T12:00:00Z", read_state: [{member_id: "human_self", state: "unread"}]};
+  await request.post(`${mock}/test/mailbox`, {data: {history: [message], inbox: {messages: [message], notices: [], has_more: false,
+    next_after_sequence: message.accepted_sequence, unread_total: 1, unread_priority: 0, unread_notices: 0}}});
+  await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: message.accepted_sequence,
+    channels: snapshot.channels.map((channel: {id: string}) => channel.id === "chn_webui" ? {...channel, name} : channel)}});
+  await page.reload();
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await drawer(page);
+  const channel = page.locator(".channel-button").filter({hasText: name});
+  const badge = channel.locator(".unread-badge");
+  await expect(badge).toHaveText("1");
+  const edit = page.getByRole("button", {name: `Edit # ${name}`, exact: true});
+  if (testInfo.project.name === "phone") {
+    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+    expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
+  } else await channel.hover();
+  const label = channel.locator(".channel-label");
+  const labelBox = (await label.boundingBox())!, badgeBox = (await badge.boundingBox())!, editBox = (await edit.boundingBox())!;
+  const style = await channel.evaluate(element => ({paddingRight: getComputedStyle(element).paddingRight}));
+  expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await label.evaluate(element => getComputedStyle(element).textOverflow)).toBe("ellipsis");
+  expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
+  expect(badgeBox.x + badgeBox.width).toBeLessThan(editBox.x);
+  await testInfo.attach("pencil-geometry.json", {body: JSON.stringify({labelBox, badgeBox, editBox, ...style}), contentType: "application/json"});
+  await page.screenshot({path: testInfo.outputPath("long-channel-badge.png")});
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
