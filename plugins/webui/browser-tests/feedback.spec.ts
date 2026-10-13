@@ -34,7 +34,7 @@ test("your profile is at the sidebar bottom, not in the roster", async ({page}) 
   expect(sidebar.y + sidebar.height - (profile.y + profile.height)).toBeLessThan(20);
   if (test.info().project.name === "phone") {
     const channel = page.locator(".channel-button").filter({hasText: "# global"});
-    expect(await channel.evaluate((element) => { const box = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); })).toBe(true);
+    await expect.poll(() => channel.evaluate((element) => { const box = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); })).toBe(true);
   }
 });
 
@@ -171,6 +171,7 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
   expect(await item.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await expect(item.getByRole("link", {name: `Download ${longName}`, exact: true})).toBeVisible();
   await expect(item.locator("time")).toHaveCount(1);
+  expect(await item.locator(".attachment-details").evaluate((element) => getComputedStyle(element).display)).toBe("flex");
   await page.screenshot({path: info.outputPath("walkthrough-files.png")});
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 4, max_message_attachments: 10}}});

@@ -550,8 +550,9 @@ export function App({controller}: AppProps) {
             <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
-                {activityLabel(condition.activity)}</span>}</span>
+                {activityLabel(condition.activity)}</span>}
               {condition.kind === "human" && condition.human_status && <span className="human-status" data-status={condition.human_status.state}>{humanize(condition.human_status.state)}</span>}
+              </span>
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}

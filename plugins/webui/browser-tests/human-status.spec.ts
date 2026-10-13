@@ -57,18 +57,19 @@ test("a failed manual activity request never sends status", async ({page, reques
 });
 
 test("another tab's input postpones this tab's idle timer", async ({page, context, request}) => {
-  const base = Date.now(); await page.clock.setSystemTime(base);
   const panel = await settings(page); await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
   await panel.getByRole("button", {name: "Close", exact: true}).click();
-  const other = await context.newPage(); await other.clock.install({time: base});
+  // Playwright's clock is context-wide, so each advance affects both tabs.
+  const other = await context.newPage();
   await other.goto("#browser-secret"); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await other.clock.fastForward(4 * 60000);
+  await page.clock.fastForward(4 * 60000);
   await other.getByRole("textbox", {name: "Message", exact: true}).press("a");
-  await page.clock.fastForward(5 * 60000);
+  await page.clock.fastForward(1 * 60000);
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(0);
   await page.clock.fastForward(4 * 60000);
-  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; state?: string}) => call.path.endsWith("human-status") && call.state === "away").length).toBe(1);
+  // Both tabs may send; the core serializes the idempotent transition.
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).some((call: {path: string; state?: string}) => call.path.endsWith("human-status") && call.state === "away")).toBe(true);
   await other.close();
 });
 

@@ -163,7 +163,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .attachment-file-title { display: flex; align-items: center; gap: .4rem .6rem; }
 .attachment-file-title small { white-space: nowrap; }
 .attachment-file .field-note { margin: .2rem 0 0; font-size: .75rem; overflow-wrap: anywhere; }
-.attachment-details { display: flex; gap: .4rem; align-items: center; }
+.attachment-file .attachment-details { display: flex; gap: .4rem; align-items: center; }
 .attachment-details > span { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attachment-details > time { flex: none; white-space: nowrap; }
 .attachment-list > ul > li { padding: 0; border: 0; }
