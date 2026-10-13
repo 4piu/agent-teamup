@@ -48,6 +48,10 @@ it owns is still in progress:
 `teamup server status` shows the phase, the last use, the idle deadline and the
 work it last found in progress.
 
+If the server cannot start (for example, its database needs an upgrade), the
+starting command prints the server's own reason. The server's error output from
+its latest start is kept in `.teamup/logs/server.stderr.log`.
+
 Change the timeout with `teamup server idle-timeout 30m`; it applies when the
 server next starts. A server that was started but never used stops after 30
 seconds.

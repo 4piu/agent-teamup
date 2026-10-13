@@ -455,10 +455,27 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	)
 	command.Stdin = nil
 	command.Stdout = nil
-	command.Stderr = nil
-	configureServerChildCommand(command, resolved.project.Root, options.foreground)
-	if err := command.Start(); err != nil {
+	// The child's own error (an unsupported database, for one) is kept in a
+	// private log and reported if it never becomes ready.
+	stderrLog, err := openServerStderr(resolved.paths.StateDir)
+	if err != nil {
 		return Status{}, nil, err
+	}
+	command.Stderr = stderrLog
+	configureServerChildCommand(command, resolved.project.Root, options.foreground)
+	err = command.Start()
+	stderrLog.Close()
+	if err != nil {
+		return Status{}, nil, err
+	}
+	startupFailed := func(stage string, err error) error {
+		if childExited(command.Process.Pid) {
+			if printed := serverStartupFailure(resolved.paths.StateDir); printed != "" {
+				return fmt.Errorf("the server exited during startup: %s", printed)
+			}
+			return fmt.Errorf("%s: the server exited during startup: %w", stage, err)
+		}
+		return fmt.Errorf("%s: %w", stage, err)
 	}
 	handshakeRead.Close()
 	startTicks, err := localruntime.ProcessStartTicks(command.Process.Pid)
@@ -495,9 +512,10 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		if err == nil {
 			break
 		}
-		if readyContext.Err() != nil || !processMatches(descriptorValue) {
+		if readyContext.Err() != nil || !processMatches(descriptorValue) || childExited(command.Process.Pid) {
+			failure := startupFailed("server readiness failed", err)
 			abortStarted(command, resolved.paths)
-			return Status{}, nil, fmt.Errorf("server readiness failed: %w", err)
+			return Status{}, nil, failure
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -537,9 +555,10 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		if err == nil {
 			err = fmt.Errorf("server reported post-publication state %q", health.State)
 		}
-		if readyContext.Err() != nil || !processMatches(descriptorValue) {
+		if readyContext.Err() != nil || !processMatches(descriptorValue) || childExited(command.Process.Pid) {
+			failure := startupFailed("server publication handshake failed", err)
 			abortStarted(command, resolved.paths)
-			return Status{}, nil, fmt.Errorf("server publication handshake failed: %w", err)
+			return Status{}, nil, failure
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

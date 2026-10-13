@@ -440,6 +440,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
 		"logs/latest-startup.json": true,
+		"logs/server.stderr.log":   true,
 		"run/lifecycle.lock":       true,
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
