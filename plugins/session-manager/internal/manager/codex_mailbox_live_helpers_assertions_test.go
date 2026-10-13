@@ -183,3 +183,40 @@ func TestLiveCodexMailboxHistoryAssertion(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveCodexMailboxPriorityWakeAssertion(t *testing.T) {
+	message := liveCodexMailboxDocument{ID: "msg_a", Priority: "priority"}
+	message.Content.Text = "private priority text"
+	for _, test := range []struct {
+		name  string
+		wakes []string
+		valid bool
+	}{
+		{"unrelated normal wake", []string{"Teamup: 1 unread. Read inbox."}, false},
+		{"unrelated priority wake", []string{"Teamup: 1 unread (1 priority); priority IDs: msg_other. Read inbox."}, false},
+		{"message ID prefix only", []string{"Teamup: 1 unread (1 priority); priority IDs: msg_another. Read inbox."}, false},
+		{"ID outside priority hints", []string{"Teamup: 1 unread; from msg_a. Read inbox."}, false},
+		{"exact priority wake", []string{"Teamup: 1 unread (1 priority); priority IDs: msg_a. Read inbox."}, true},
+		{"exact among coalesced hints", []string{"Teamup: 3 unread (3 priority); priority IDs: msg_other, msg_a, msg_third; +more. Read inbox."}, true},
+		{"unrelated then exact", []string{"Teamup: 1 unread. Read inbox.", "Teamup: 1 unread (1 priority); priority IDs: msg_a. Read inbox."}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			items := make([]any, 0, len(test.wakes)+1)
+			for _, wake := range test.wakes {
+				items = append(items, map[string]any{"type": "userMessage", "content": []any{map[string]string{"type": "inputText", "text": wake}}})
+			}
+			// A prompt-driven inbox read may succeed even if this message's
+			// wake never arrived. It must not qualify an unrelated summary.
+			items = append(items, map[string]any{"type": "mcpToolCall", "server": "teamup", "tool": "inbox", "status": "completed",
+				"result": map[string]any{"content": []any{map[string]string{"type": "text", "text": "[msg_a] private priority text"}}}})
+			data, err := json.Marshal(items)
+			if err != nil {
+				t.Fatal(err)
+			}
+			thread := codex.Thread{ID: "thread_a", Turns: []codex.Turn{{ID: "turn_a", Items: data}}}
+			if err = checkLiveCodexMailboxHistory(thread, "thread_a", message); (err == nil) != test.valid {
+				t.Fatalf("valid=%t err=%v", test.valid, err)
+			}
+		})
+	}
+}

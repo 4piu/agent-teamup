@@ -218,7 +218,13 @@ func checkLiveCodexMailboxHistory(thread codex.Thread, threadID string, message 
 					if strings.Contains(part.Text, message.Content.Text) || (message.Marker != "" && strings.Contains(part.Text, message.Marker)) {
 						return fmt.Errorf("mailbox body %s was pushed as native user input", message.ID)
 					}
-					wake = wake || (strings.Contains(part.Text, "Teamup: ") && strings.Contains(part.Text, "Read inbox."))
+					isWake := strings.Contains(part.Text, "Teamup: ") && strings.Contains(part.Text, "Read inbox.")
+					// A prompt-driven read cannot prove that this priority
+					// message's wake arrived; its exact ID must be hinted.
+					if message.Priority == "priority" {
+						isWake = isWake && liveCodexPriorityWakeNames(part.Text, message.ID)
+					}
+					wake = wake || isWake
 				}
 			case "mcpToolCall":
 				if item.Server != "teamup" || item.Tool != "inbox" || item.Status != "completed" || (len(item.Error) != 0 && string(item.Error) != "null") {
@@ -234,4 +240,19 @@ func checkLiveCodexMailboxHistory(thread codex.Thread, threadID string, message 
 		return fmt.Errorf("native history for %s: content-free wake=%t, completed inbox reading=%t", message.ID, wake, read)
 	}
 	return nil
+}
+
+func liveCodexPriorityWakeNames(text, messageID string) bool {
+	_, ids, found := strings.Cut(text, "; priority IDs: ")
+	if !found {
+		return false
+	}
+	ids, _, _ = strings.Cut(ids, ";")
+	ids, _, _ = strings.Cut(ids, ". Read inbox.")
+	for id := range strings.SplitSeq(ids, ", ") {
+		if id == messageID {
+			return true
+		}
+	}
+	return false
 }
