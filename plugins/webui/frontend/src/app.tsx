@@ -568,21 +568,25 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
   const applied = useRef(0);
   const observed = useRef<{element: HTMLTextAreaElement; observer: ResizeObserver}>(undefined);
   useEffect(() => () => observed.current?.observer.disconnect(), []);
+  // Every render: the composer appears only once the room has loaded, maybe
+  // with the text unchanged, so the observer follows whichever element is
+  // current. Its present height counts as ours, so a later drag is noticed.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || observed.current?.element === element || typeof ResizeObserver === "undefined") return;
+    observed.current?.observer.disconnect();
+    applied.current = Math.round(element.getBoundingClientRect().height);
+    // A height we did not set came from the reader's resize handle.
+    const observer = new ResizeObserver(() => {
+      const height = Math.round(element.getBoundingClientRect().height);
+      if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
+    });
+    observer.observe(element);
+    observed.current = {element, observer};
+  });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    // The composer appears only once the room has loaded, so the observer is
-    // attached to whichever element is current, not once at mount.
-    if (observed.current?.element !== element && typeof ResizeObserver !== "undefined") {
-      observed.current?.observer.disconnect();
-      // A height we did not set came from the reader's resize handle.
-      const observer = new ResizeObserver(() => {
-        const height = Math.round(element.getBoundingClientRect().height);
-        if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
-      });
-      observer.observe(element);
-      observed.current = {element, observer};
-    }
     if (text === "") manual.current = false;
     if (manual.current) return;
     element.style.height = "auto";
