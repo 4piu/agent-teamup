@@ -286,6 +286,8 @@ type Message struct {
 	// ReadState has one item per recipient, in RecipientIDs order. It is nil
 	// for a message admitted before read tracking began ("not tracked").
 	ReadState []ReadState
+	// SearchExcerpt is set only in search results.
+	SearchExcerpt *SearchExcerpt
 }
 
 // SendMessageResult is the admitted message. Its ReadState holds one unread
@@ -307,6 +309,9 @@ type MessageFilter struct {
 	SenderMemberID     string
 	RecipientMemberID  string
 	ReplyToMessageID   string
+	// Text is a search query; only matching messages are listed, each with
+	// its SearchExcerpt.
+	Text string
 }
 
 type MessagePage struct {

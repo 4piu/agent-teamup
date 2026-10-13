@@ -631,7 +631,7 @@ func writeMessagePage(writer http.ResponseWriter, page chat.MessagePage, backwar
 }
 
 func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error) {
-	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before"); err != nil {
+	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before", "q"); err != nil {
 		return chat.MessageFilter{}, err
 	}
 	filter, err := paginationFilter(request)
@@ -644,6 +644,16 @@ func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error)
 	filter.RecipientMemberID = query.Get("recipient_member_id")
 	filter.ReplyToMessageID = query.Get("reply_to_message_id")
 	filter.Priority = query.Get("priority")
+	if values, present := query["q"]; present {
+		// The raw text is bounded before anything trims or splits it.
+		if len(values[0]) > chat.MaxSearchQueryBytes {
+			return chat.MessageFilter{}, fmt.Errorf("q is longer than %d bytes", chat.MaxSearchQueryBytes)
+		}
+		if strings.TrimSpace(values[0]) == "" {
+			return chat.MessageFilter{}, errors.New("q is empty")
+		}
+		filter.Text = values[0]
+	}
 	if value := query.Get("created_at_or_after"); value != "" {
 		filter.CreatedAtOrAfter, err = time.Parse(time.RFC3339Nano, value)
 		if err != nil {

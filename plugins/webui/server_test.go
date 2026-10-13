@@ -44,6 +44,7 @@ type coreFixture struct {
 	messageBodies           map[string]string
 	intentMu                sync.Mutex
 	intents                 []string // "METHOD path intent", in arrival order
+	searches                []string // q values of GET /v1/messages, guarded by intentMu
 }
 
 func (fixture *coreFixture) recordedIntents() []string {
@@ -106,6 +107,16 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		}
 		fixture.closes.Add(1)
 		writer.WriteHeader(http.StatusNoContent)
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/messages":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fixture.intentMu.Lock()
+		fixture.searches = append(fixture.searches, request.URL.Query().Get("q"))
+		fixture.intentMu.Unlock()
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"messages":[],"has_more":false,"next_at_or_before_sequence":null}`)
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)

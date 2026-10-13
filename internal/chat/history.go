@@ -49,6 +49,19 @@ func (r *Repository) ListMessages(ctx context.Context, filter MessageFilter) (Me
 	if err != nil {
 		return MessagePage{}, err
 	}
+	if filter.Text != "" {
+		// Excerpts come from the same read as the page.
+		expression, err := searchExpression(filter.Text)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		for index := range page.Messages {
+			message := &page.Messages[index]
+			if message.SearchExcerpt, err = searchExcerpt(ctx, tx, expression, message.AcceptedSequence, message.ContentText, int(r.settings.ExcerptBytes)); err != nil {
+				return MessagePage{}, err
+			}
+		}
+	}
 	return page, tx.Commit()
 }
 
@@ -91,6 +104,13 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 			return MessagePage{}, fmt.Errorf("%w: invalid priority filter", ErrInvalidRequest)
 		}
 	}
+	var expression string
+	if filter.Text != "" {
+		var err error
+		if expression, err = searchExpression(filter.Text); err != nil {
+			return MessagePage{}, err
+		}
+	}
 
 	query := messageSelect
 	var args []any
@@ -129,6 +149,10 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 	if filter.Priority != "" {
 		query += " AND m.priority = ?"
 		args = append(args, filter.Priority)
+	}
+	if expression != "" {
+		query += " AND m.accepted_sequence IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+		args = append(args, expression)
 	}
 	if filter.AtOrBeforeSequence != nil {
 		query += " ORDER BY m.accepted_sequence DESC, m.message_id DESC LIMIT ?"

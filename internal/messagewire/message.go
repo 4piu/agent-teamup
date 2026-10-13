@@ -44,6 +44,18 @@ type Message struct {
 	CreatedAt          string          `json:"created_at"`
 	Source             *Source         `json:"source"`
 	ReadState          []ReadState     `json:"read_state"`
+	// SearchExcerpt is present only in search results.
+	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
+}
+
+// SearchExcerpt is where a search result matched. Ranges are sorted,
+// non-overlapping, half-open [start, end) positions in Unicode code points
+// within Text.
+type SearchExcerpt struct {
+	Text      string   `json:"text"`
+	Ranges    [][2]int `json:"ranges"`
+	CutBefore bool     `json:"cut_before"`
+	CutAfter  bool     `json:"cut_after"`
 }
 
 // SendReceiptBytes bounds the complete new-send receipt in every first-party
