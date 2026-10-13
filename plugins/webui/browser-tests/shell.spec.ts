@@ -101,7 +101,7 @@ test("loading older messages keeps the reader's place", async ({page}) => {
   // earlier message once older history is loaded) stays where it was.
   const topBefore = (await firstBefore.locator("article").boundingBox())!.y;
   await page.getByRole("button", {name: "Load older messages"}).click();
-  await expect(page.getByText("80 loaded")).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(80);
   const same = page.locator(`#message-scroller li[data-message-id="${id}"] article`);
   await expect.poll(async () => Math.abs((await same.boundingBox())!.y - topBefore)).toBeLessThan(8);
 });
@@ -155,7 +155,7 @@ test("choosing a channel in the phone drawer moves focus to that conversation", 
   test.skip(testInfo.project.name !== "phone", "drawer exists only at phone width");
   await loadDemo(page);
   await page.getByRole("button", {name: "Channels"}).click();
-  await page.getByRole("button", {name: /# ops/}).click();
+  await page.locator(".channel-button").filter({hasText: "# ops"}).click();
   await expect(page.getByRole("heading", {name: "# ops", exact: true})).toBeFocused();
 });
 
@@ -173,7 +173,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
   await scroller(page).dispatchEvent("scroll");
   await page.getByRole("button", {name: "Load older messages"}).click();
-  await expect(page.getByText("80 loaded")).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(80);
   const row = page.locator('#message-scroller li[data-message-id="msg_010"]');
   await row.evaluate((element) => element.scrollIntoView({block: "center"}));
   await scroller(page).dispatchEvent("scroll");
@@ -186,7 +186,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:33:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
   await expect(page.getByRole("button", {name: "Jump to latest: 1 new message"})).toBeVisible();
-  await expect(page.getByText("81 loaded")).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(81);
   await expect(row).toHaveCount(1);
   expect(Math.abs(await offset() - before)).toBeLessThan(2);
   await expect(reply).toBeFocused();

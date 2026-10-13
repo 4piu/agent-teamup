@@ -16,7 +16,7 @@ async function openChannel(page: Page, name: string) {
   await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
 }
 async function openDetails(page: Page) {
-  await page.getByRole("button", {name: "Channel details"}).click();
+  await page.getByRole("button", {name: /^(Edit channel|Channel details)$/}).click();
   const dialog = page.getByRole("dialog", {name: /^# /});
   await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
   return dialog;
@@ -28,14 +28,16 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("Channel details shows what the channel is and returns focus on Escape", async ({page}) => {
+test("Channel details shows a non-administrator the channel and returns focus on Escape", async ({page, request}) => {
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
   await loadDemo(page);
   const dialog = await openDetails(page);
   await expect(dialog.getByRole("heading", {name: "# global"})).toBeVisible();
-  const about = dialog.locator("section").filter({has: page.getByRole("heading", {name: "About"})});
-  await expect(about).toContainText("Room-wide coordination");
-  await expect(about).toContainText("Coordinate clearly. Reply with reply_to.");
-  await expect(about).toContainText("The global channel has no cohort.");
+  await expect(dialog).toContainText("Room-wide coordination");
+  await expect(dialog).toContainText("Coordinate clearly. Reply with reply_to.");
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Channel details"})).toBeFocused();
@@ -45,26 +47,28 @@ test("an administrator edits the description and instruction from Channel detail
   await loadDemo(page);
   await openChannel(page, "webui");
   const dialog = await openDetails(page);
-  const settings = dialog.locator("section").filter({has: page.getByRole("heading", {name: "Settings"})});
+  const settings = dialog.locator("form.channel-settings");
   await settings.getByRole("textbox", {name: "Description"}).fill("Web UI polish, phases 1–6");
-  await settings.getByRole("button", {name: "Update channel metadata"}).click();
-  await expect(dialog.locator("dd").first()).toHaveText("Web UI polish, phases 1–6");
-  await settings.getByRole("textbox", {name: "Current pinned instruction"}).fill("Post screenshots with every UI change.");
-  await settings.getByRole("button", {name: "Replace current instruction"}).click();
-  await expect(dialog.locator(".instruction-text")).toHaveText("Post screenshots with every UI change.");
+  await settings.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await settings.getByRole("textbox", {name: "Instruction", exact: true}).fill("Post screenshots with every UI change.");
+  await settings.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
   await dialog.getByRole("button", {name: "Close"}).click();
-  await expect(page.locator(".instruction-summary")).toHaveText("Post screenshots with every UI change.");
+  await expect(page.locator(".instruction-summary")).toHaveCount(0);
+  const reopened = await openDetails(page);
+  await expect(reopened.getByRole("textbox", {name: "Instruction", exact: true})).toHaveValue("Post screenshots with every UI change.");
 });
 
 test("archiving keeps the dialog on the channel it was opened for", async ({page}) => {
   await loadDemo(page);
   await openChannel(page, "ops");
   const dialog = await openDetails(page);
-  page.once("dialog", (confirm) => void confirm.accept());
   await dialog.getByRole("button", {name: "Archive channel"}).click();
+  await page.getByRole("dialog", {name: "Archive # ops?", exact: true}).getByRole("button", {name: "Archive", exact: true}).click();
   await expect(dialog.getByRole("heading", {name: "# ops"})).toBeVisible();
-  await expect(dialog).toContainText("archived (read-only)");
-  await expect(dialog).toContainText("This channel is read-only.");
+  await expect(dialog).toContainText("Archived: read-only, history kept");
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
 });
 
 test("New channel opens from the channel list and the channel appears there", async ({page}) => {
@@ -88,7 +92,7 @@ for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {widt
   test(`the conversation header and Channel details fit at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
-    const button = page.getByRole("button", {name: "Channel details"});
+    const button = page.getByRole("button", {name: "Edit channel", exact: true});
     await expect(button).toBeVisible();
     const box = (await button.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);
@@ -117,7 +121,7 @@ for (const size of [{width: 1440, height: 900}, {width: 320, height: 568}]) {
       expect(await locator.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     await expect(page.locator("#messages-heading")).toHaveText(`# ${longName}`);
     await noOverflow(page.locator(".conversation-heading"));
-    await inView(page.getByRole("button", {name: "Channel details"}));
+    await inView(page.getByRole("button", {name: "Edit channel", exact: true}));
     if (size.width >= 600) await noOverflow(page.locator("#channel-panel"));
     const dialog = await openDetails(page);
     await noOverflow(dialog);

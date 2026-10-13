@@ -63,7 +63,7 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
   await loadRoom(page);
-  await page.getByRole("button", {name: "# build"}).click();
+  await page.locator(".channel-button").filter({hasText: "# build"}).click();
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
@@ -109,7 +109,7 @@ test("lost channel creation retries its exact request after refresh and navigati
   await expect(admin.getByRole("button", {name: "Retry exact channel creation"})).toBeVisible();
   expect(attempts).toHaveLength(1);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", {name: "# original-name"}).click();
+  await page.locator(".channel-button").filter({hasText: "# original-name"}).click();
   await page.getByRole("button", {name: "New channel"}).click();
   await expect(admin.getByRole("status")).toContainText("Original channel: original-name.");
   await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("newer-draft");
@@ -150,15 +150,15 @@ test("empty instruction submits one ordinary update and refreshes its announceme
   });
   await loadRoom(page);
   // A channel's settings live in its Channel details.
-  await page.getByRole("button", {name: "Channel details"}).click();
+  await page.getByRole("button", {name: "Edit channel", exact: true}).click();
   const card = page.getByRole("dialog", {name: "# global"});
-  await card.getByRole("textbox", {name: "Current pinned instruction"}).fill("");
-  await expect(card.getByRole("button", {name: "Clear current instruction"})).toBeEnabled();
-  await card.getByRole("button", {name: "Clear current instruction"}).click();
+  await card.getByRole("textbox", {name: "Instruction", exact: true}).fill("");
+  await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
+  await card.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(async () => (await (await request.get("http://127.0.0.1:4179/test/snapshot")).json()).instructions[0]).toMatchObject({text: "", revision: 2});
-  await expect(card.getByRole("textbox", {name: "Current pinned instruction"})).toHaveValue("");
+  await expect(card.getByRole("textbox", {name: "Instruction", exact: true})).toHaveValue("");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".instruction > p")).toHaveText("");
+  await expect(page.locator(".instruction")).toHaveCount(0);
   expect(updates).toEqual([{expected_revision: 1, text: ""}]);
   expect(messagePosts).toBe(0);
   expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
@@ -173,7 +173,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
   await loadRoom(page);
   await page.locator(".channel-button").filter({hasText: "# build"}).click();
-  await page.getByRole("button", {name: "Channel details"}).click();
+  await page.getByRole("button", {name: "Edit channel", exact: true}).click();
   const card = page.getByRole("dialog", {name: "# build"});
   await card.getByRole("checkbox", {name: "Worker"}).check();
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
@@ -185,9 +185,9 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
     channels: [...original.channels, {...build, revision: 2}]}});
   await changed;
   await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
-  await expect(card.getByRole("button", {name: "Replace agent cohort"})).toBeDisabled();
-  await card.getByRole("button", {name: "Review current cohort and keep draft"}).click();
-  await expect(card.getByRole("button", {name: "Replace agent cohort"})).toBeEnabled();
+  await expect(card.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await card.getByRole("button", {name: "Keep my selection", exact: true}).click();
+  await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "New channel"}).click();
@@ -235,7 +235,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await expect(adminDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape"); await expect(admin).toBeFocused();
 
-  const details = page.getByRole("button", {name: "Channel details"});
+  const details = page.getByRole("button", {name: "Edit channel", exact: true});
   await details.focus(); await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", {name: "# global"}).getByRole("button", {name: "Close"})).toBeFocused();
   await page.keyboard.press("Escape"); await expect(details).toBeFocused();
@@ -478,7 +478,7 @@ test("late send receipt stays in its original channel and preserves a newer draf
   await page.getByRole("textbox",{name:"Message"}).fill("Original delayed send");
   await page.getByRole("button",{name:"Send message"}).click();
   await expect.poll(()=>entered).toBe(true);
-  await page.getByRole("button",{name:"# build"}).click();
+  await page.locator(".channel-button").filter({hasText:"# build"}).click();
   await page.getByRole("button",{name:"Retarget draft to # build"}).click();
   await page.getByRole("textbox",{name:"Message"}).fill("New view message");
   await page.getByRole("button",{name:"Send message"}).click();

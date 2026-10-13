@@ -44,11 +44,12 @@ let messageAttempts = [];
 let messagesByKey = new Map();
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
+let avatarChoices = {revision: 0, members: {}};
 const roomStreams = new Set();
 
 const securityHeaders = {
   "Cache-Control": "no-store",
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
@@ -88,6 +89,17 @@ function publishSnapshot(value) {
 
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
+  if (url.pathname === "/test-launch/avatars" && request.method === "GET") return json(response, avatarChoices);
+  if (url.pathname === "/test-launch/avatars" && request.method === "PUT") {
+    const input = await body(request);
+    if ((avatarChoices.members[input.member_id]?.seed ?? null) !== input.expected_seed) return json(response, {error: {code: "revision_conflict",
+      message: "This picture was changed elsewhere. Review the current picture and choose again."}, current: avatarChoices}, 409);
+    const members = {...avatarChoices.members};
+    if (input.seed === null) delete members[input.member_id]; else members[input.member_id] = {seed: input.seed};
+    avatarChoices = {revision: avatarChoices.revision + 1, members};
+    return json(response, avatarChoices);
+  }
+  if (url.pathname === "/test/avatars" && request.method === "POST") { avatarChoices = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
   if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
@@ -99,6 +111,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
+    avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;
     return json(response, {ok: true});
@@ -224,15 +237,24 @@ createServer(async (request, response) => {
     publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1, members: replace(snapshot.members), live: {...snapshot.live, members: replace(snapshot.live.members)}});
     return json(response, suffix === ":dismiss" ? {dismissal: {dismissal_id: "dsm_demo"}, member: changed} : changed);
   }
-  // Channel administration: metadata, the pinned instruction and archiving
-  // apply at once and bump the revision.
-  const channelPath = path.match(/^\/api\/v1\/channels\/([^/:]+)(:archive|\/instructions)?$/);
+  // Channel administration: metadata, cohort and archiving bump the channel
+  // revision; instructions have their own revision.
+  const channelPath = path.match(/^\/api\/v1\/channels\/([^/:]+)(:archive|\/instructions|\/cohort)?$/);
   if (channelPath && (request.method === "PATCH" || request.method === "PUT" || request.method === "POST")) {
     const [, id, suffix] = channelPath;
     const input = await body(request);
     const channel = snapshot.channels.find((item) => item.id === id);
     if (!channel) return json(response, {error: {code: "not_found"}}, 404);
     const through_sequence = snapshot.through_sequence + 1;
+    if (suffix === "/cohort") {
+      if (input.expected_revision !== channel.revision) return json(response, {error: {code: "stale_revision"}}, 409);
+      const changed = {...channel, revision: channel.revision + 1, updated_at: now};
+      const cohort = {channel_id: id, member_ids: input.member_ids};
+      publishSnapshot({...snapshot, through_sequence,
+        channels: snapshot.channels.map((item) => item.id === id ? changed : item),
+        cohorts: [...snapshot.cohorts.filter((item) => item.channel_id !== id), cohort]});
+      return json(response, {channel: changed, member_ids: cohort.member_ids});
+    }
     if (suffix === "/instructions") {
       const instruction = {channel_id: id, text: input.text, revision: input.expected_revision + 1, author_role: "operator", author_member_id: "human_self", updated_at: now};
       publishSnapshot({...snapshot, through_sequence, instructions: [...snapshot.instructions.filter((item) => item.channel_id !== id), instruction]});
