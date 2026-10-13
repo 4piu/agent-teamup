@@ -3,6 +3,7 @@ import {createServer} from "node:http";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom} from "./demo-room.mjs";
+import {searchExcerpt} from "./mock-search.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const prefix = "/test-launch";
@@ -37,6 +38,7 @@ let lastMemberMutation;
 let history = [];
 let inbox = emptyInbox();
 let mailboxCalls = [];
+let searchCalls = [];
 function emptyInbox() { return {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}; }
 let loseNextMessageResponse = false;
 let messageAdmissions = 0;
@@ -128,12 +130,14 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   if (url.pathname === "/test/mailbox" && request.method === "POST") { ({history, inbox} = await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
+  if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;
+    searchCalls = [];
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
@@ -173,6 +177,22 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/messages") {
+    if (url.searchParams.has("q")) {
+      const q = url.searchParams.get("q"), channel = url.searchParams.get("channel_id");
+      const before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity), limit = Number(url.searchParams.get("limit") ?? 20);
+      searchCalls.push({q, channel, before, limit});
+      const eligible = [];
+      try {
+        for (const message of history) {
+          if ((channel && message.channel_id !== channel) || message.accepted_sequence > before) continue;
+          const excerpt = searchExcerpt(message.content.text, q);
+          if (excerpt) eligible.push({...message, search_excerpt: excerpt});
+        }
+      } catch (error) { return json(response, {error: {code: "invalid_request", message: error.message}}, 400); }
+      eligible.sort((a, b) => a.accepted_sequence - b.accepted_sequence);
+      const messages = eligible.slice(-limit), hasMore = eligible.length > messages.length;
+      return json(response, {messages, has_more: hasMore, next_at_or_before_sequence: hasMore ? messages[0].accepted_sequence - 1 : null});
+    }
     const inChannel = history.filter((message) => message.channel_id === url.searchParams.get("channel_id"));
     // Only the demo room pages its history; the hand-built fixtures keep their
     // historical whole-channel answer.

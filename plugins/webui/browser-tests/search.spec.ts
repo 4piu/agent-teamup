@@ -1,0 +1,228 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
+const field = (page: Page) => panel(page).getByRole("searchbox", {name: "Search text"});
+const results = (page: Page) => panel(page).locator(".search-result");
+const query = 'cafe "deployment confirmed"';
+// Decision: pause the browser clock for debounce races and intercept only
+// selected replies. Serves: query/filter changes never reuse stale pages.
+// Evidence: an old reply can arrive within the 250 ms typing delay.
+// Alternative: timing sleeps do not pin that interleaving. Cost: focused
+// model-free fixtures; real-core tests separately prove matching semantics.
+async function open(page: Page) {
+  await page.getByRole("button", {name: "Search messages", exact: true}).click();
+  await expect(field(page)).toBeFocused();
+}
+async function search(page: Page, text = query) {
+  await field(page).fill(text);
+  await field(page).press("Enter");
+  await expect(panel(page).locator(".search-results")).toHaveAttribute("data-stale", "false");
+}
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const history = Array.from({length: 25}, (_, index) => ({
+    id: `msg_search_${index + 1}`, accepted_sequence: index + 1, sender_member_id: "mem_codex",
+    channel_id: index % 2 === 0 ? "chn_global" : "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
+    content: {format: "text/plain", text: `${"irrelevant opening ".repeat(40)}🙂 Café deployment confirmed ${index + 1} <script>window.badSearch=true</script> ${"ending ".repeat(90)}`},
+    created_at: "2026-10-13T12:00:00Z", read_state: [{member_id: "human_self", state: "unread"}],
+  }));
+  history.push({...history[0], id: "msg_nonmatch", accepted_sequence: 26, content: {format: "text/plain", text: "cafeteria redeployment confirmed"}});
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], notices: [], has_more: false, unread_total: 0, unread_priority: 0, unread_notices: 0, next_after_sequence: 0}}});
+  await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: 26}});
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("live search highlights words safely and pages newest first with the same query", async ({page, request}) => {
+  await open(page);
+  await field(page).fill(query);
+  await expect(results(page)).toHaveCount(20); // debounce, no Enter
+  await expect(results(page).first()).toContainText("confirmed 25");
+  await expect(results(page).last()).toContainText("confirmed 6");
+  await expect(results(page).first().locator("mark")).toHaveText(["Café", "deployment confirmed"]);
+  await expect(results(page).first()).toContainText("<script>window.badSearch=true</script>");
+  expect(await page.evaluate(() => (window as Window & {badSearch?: boolean}).badSearch)).toBeUndefined();
+  await expect(results(page).first().locator("script")).toHaveCount(0);
+  await expect(results(page).first().locator(".search-excerpt")).toContainText("…");
+  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await expect(results(page)).toHaveCount(25);
+  await expect(results(page).last()).toContainText("confirmed 1");
+  const calls = await (await request.get(`${mock}/test/search-calls`)).json();
+  expect(calls).toEqual([{q: query, channel: null, before: 26, limit: 20}, {q: query, channel: null, before: 5, limit: 20}]);
+});
+
+test("scope and query changes start fresh and hide stale pagination immediately", async ({page, request}) => {
+  await open(page);
+  await search(page);
+  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await expect(results(page)).toHaveCount(25);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await panel(page).getByRole("radio", {name: /This channel/}).check();
+  await expect(panel(page).locator(".search-results")).toHaveAttribute("data-stale", "true");
+  await expect(panel(page).getByRole("button", {name: "Load older results"})).toHaveCount(0);
+  await page.clock.runFor(250);
+  await expect(results(page)).toHaveCount(13);
+  const scopeCalls = await (await request.get(`${mock}/test/search-calls`)).json();
+  expect(scopeCalls.at(-1)).toMatchObject({q: query, channel: "chn_global", before: 26});
+  await field(page).fill("absentword");
+  await expect(panel(page).getByRole("button", {name: "Load older results"})).toHaveCount(0);
+  await page.clock.runFor(250);
+  await expect(panel(page).getByRole("status")).toHaveText("No messages match.");
+  const calls = await (await request.get(`${mock}/test/search-calls`)).json();
+  expect(calls.at(-1)).toMatchObject({q: "absentword", channel: "chn_global", before: 26});
+});
+
+test("Enter does not leave a delayed search that resets already loaded older results", async ({page, request}) => {
+  await open(page);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await search(page);
+  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await expect(results(page)).toHaveCount(25);
+  await page.clock.runFor(250);
+  await expect(results(page)).toHaveCount(25);
+  const calls = await (await request.get(`${mock}/test/search-calls`)).json();
+  expect(calls).toHaveLength(2);
+});
+
+test("an old response during the debounce cannot publish old results", async ({page}) => {
+  await open(page);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  let release!: () => void;
+  let received!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const requested = new Promise<void>(resolve => { received = resolve; });
+  await page.route("**/api/v1/messages?**", async route => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    if (q !== query) return route.continue();
+    const response = await route.fetch();
+    received();
+    await held;
+    await route.fulfill({response});
+  });
+  try {
+    await field(page).fill(query);
+    await field(page).press("Enter");
+    await requested;
+    await field(page).fill("absentword");
+    const answered = page.waitForResponse(response => new URL(response.url()).searchParams.get("q") === query);
+    release();
+    await answered;
+    // The virtual clock is still paused before the next 250 ms search.
+    await expect(results(page)).toHaveCount(0);
+    await page.clock.runFor(250);
+    await expect(panel(page).getByRole("status")).toHaveText("No messages match.");
+  } finally { release(); }
+});
+
+test("choosing a cross-channel match opens and focuses its exact message, preserving the draft", async ({page}) => {
+  const composer = page.getByRole("textbox", {name: "Message", exact: true});
+  await composer.fill("Keep this draft");
+  await open(page);
+  await search(page);
+  await results(page).filter({hasText: "confirmed 24 "}).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.locator("#messages-heading")).toHaveText("# webui");
+  await expect(page.locator('[data-message-id="msg_search_24"] article')).toBeFocused();
+  await expect(page.locator('[data-message-id="msg_search_24"] article')).toHaveAttribute("data-highlight", "true");
+  await expect(composer).toHaveValue("Keep this draft");
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+});
+
+test("a removed cross-channel result reports its absence and keeps the panel open", async ({page}) => {
+  await open(page);
+  await search(page);
+  await page.route("**/api/v1/messages?**", async route => {
+    if (new URL(route.request().url()).searchParams.has("q")) return route.continue();
+    await route.fulfill({json: {messages: [], has_more: false, next_at_or_before_sequence: null}});
+  });
+  await results(page).filter({hasText: "confirmed 24 "}).click();
+  await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
+  await expect(panel(page)).toBeVisible();
+  // Survives the background debounce after the channel switch, too.
+  await page.waitForTimeout(500);
+  await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
+});
+
+test("slash respects text fields and dialog focus, and Escape restores the opener", async ({page}) => {
+  const composer = page.getByRole("textbox", {name: "Message", exact: true});
+  await composer.focus();
+  await page.keyboard.type("/");
+  await expect(composer).toHaveValue("/");
+  await expect(panel(page)).toHaveCount(0);
+  await page.locator("#messages-heading").focus();
+  await page.keyboard.press("/");
+  await expect(field(page)).toBeFocused();
+  await field(page).fill("/");
+  await expect(field(page)).toHaveValue("/");
+  await panel(page).getByRole("button", {name: "Close", exact: true}).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(panel(page).getByRole("radio", {name: "All channels", exact: true})).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(panel(page).getByRole("button", {name: "Close", exact: true})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Search messages", exact: true})).toBeFocused();
+});
+
+test("slash stays in ordinary and plaintext-only contenteditable fields", async ({page}) => {
+  for (const mode of ["true", "plaintext-only"]) {
+    await page.evaluate(mode => {
+      const field = document.createElement("div");
+      field.setAttribute("contenteditable", mode);
+      field.setAttribute("role", "textbox");
+      field.setAttribute("aria-label", "Editable note");
+      document.querySelector("main")!.append(field);
+      field.focus();
+    }, mode);
+    await page.keyboard.type("/");
+    await expect(page.getByRole("textbox", {name: "Editable note"})).toHaveText("/");
+    await expect(panel(page)).toHaveCount(0);
+    await page.getByRole("textbox", {name: "Editable note"}).evaluate(element => element.remove());
+  }
+});
+
+test("search's byte limit is checked before trimming and sends no oversized request", async ({page, request}) => {
+  await open(page);
+  await field(page).fill("é".repeat(4097));
+  await expect(field(page)).toHaveAttribute("aria-invalid", "true");
+  await expect(panel(page).getByRole("status")).toHaveText("The search text is longer than 8 KB.");
+  await field(page).press("Enter");
+  await page.waitForTimeout(300);
+  expect(await (await request.get(`${mock}/test/search-calls`)).json()).toEqual([]);
+});
+
+test("a missing excerpt is explicit rather than a silently truncated body", async ({page}) => {
+  await page.route("**/api/v1/messages?**", async route => {
+    if (!new URL(route.request().url()).searchParams.has("q")) return route.continue();
+    const response = await route.fetch();
+    const document = await response.json();
+    for (const message of document.messages) delete message.search_excerpt;
+    await route.fulfill({response, json: document});
+  });
+  await open(page);
+  await search(page);
+  await expect(results(page).first()).toContainText("No excerpt for this result; open it to read the message.");
+  await expect(results(page).first()).not.toContainText("irrelevant opening");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`search results are contained and accessible in ${colorScheme}`, async ({page}, testInfo) => {
+    await page.emulateMedia({colorScheme});
+    await open(page);
+    await search(page);
+    const box = (await panel(page).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(await panel(page).evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({path: testInfo.outputPath("search-results.png")});
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  });
+}
