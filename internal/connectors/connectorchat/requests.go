@@ -5,12 +5,22 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 )
 
 // HistoryQuery validates a connector history request and produces the stable
 // core query string. Watermark is required only when neither explicit cursor
 // is present, keeping snapshot acquisition in the caller's room session.
 func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
+	// Check the original bytes: trimming first could advertise a query that
+	// exceeds the GET transport's public limit.
+	if len(input.Query) > 8192 || !utf8.ValidString(input.Query) {
+		return "", errors.New("query must be valid UTF-8 and at most 8192 UTF-8 bytes")
+	}
+	if input.Query != "" && strings.TrimSpace(input.Query) == "" {
+		return "", errors.New("query must contain searchable words")
+	}
 	if input.AfterSequence != nil && input.AtOrBeforeSequence != nil {
 		return "", errors.New("after_sequence and at_or_before_sequence are mutually exclusive")
 	}
@@ -42,6 +52,7 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 		"channel_id": input.ChannelID, "sender_member_id": input.SenderMemberID,
 		"recipient_member_id": input.RecipientMemberID, "reply_to_message_id": input.ReplyToMessageID,
 		"priority": input.Priority,
+		"q":        input.Query,
 	} {
 		if value != "" {
 			query.Set(name, value)

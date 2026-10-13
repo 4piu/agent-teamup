@@ -22,7 +22,11 @@ func TestRenderHistoryBackwardContinuesBeforeTheOldestPresentedSuffix(t *testing
 	p := renderTestPresentation()
 	p.ExcerptBytes = 2000
 	before := int64(40)
-	query := HistoryRequest{AtOrBeforeSequence: &before, Limit: 3, ChannelID: "chn_a", SenderMemberID: "mem_sender", RecipientMemberID: "mem_self", ReplyToMessageID: "msg_parent", Priority: "priority"}
+	query := HistoryRequest{AtOrBeforeSequence: &before, Limit: 3, ChannelID: "chn_a", SenderMemberID: "mem_sender", RecipientMemberID: "mem_self", ReplyToMessageID: "msg_parent", Priority: "priority", Query: "needle \"quoted words\" pref*"}
+	for _, message := range page.Messages {
+		text := message["content"].(map[string]any)["text"].(string)
+		message["search_excerpt"] = map[string]any{"text": text, "ranges": [][]int{{0, 3}}, "cut_before": false, "cut_after": false}
+	}
 	// Measure the exact two-message suffix, including every filter in its
 	// continuation. The older unpresented message must remain reachable.
 	window := HistoryPage{Messages: page.Messages[1:], HasMore: true}

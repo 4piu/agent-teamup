@@ -65,6 +65,10 @@ func TestMailboxToolsExposePerEntryAckAndForwardInboxOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch tool.Name {
+		case "history":
+			if schema.Properties["query"] == nil || !strings.Contains(tool.Description, "8192 UTF-8 bytes") {
+				t.Fatalf("search schema/description = %s / %s", data, tool.Description)
+			}
 		case "inbox":
 			if schema.Properties["at_or_before_sequence"] != nil || schema.Properties["channel_id"] == nil || schema.Properties["after_sequence"] == nil {
 				t.Fatalf("inbox schema = %s", data)

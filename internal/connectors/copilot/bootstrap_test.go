@@ -264,6 +264,8 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
 		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave','create_channel','update_channel','set_instruction','set_channel_agents','archive_channel']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
+		"  const history = options.tools.find(tool => tool.name === 'teamup_history');",
+		"  if (history.parameters.properties.query?.type !== 'string' || !history.description.includes('8192 UTF-8 bytes')) throw new Error('history search contract missing');",
 		"  const listeners = new Map();",
 		"  const session = {",
 		"    sessionId: \"" + testCopilotSession + "\",",
