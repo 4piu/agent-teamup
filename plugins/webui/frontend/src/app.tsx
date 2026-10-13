@@ -300,15 +300,16 @@ export function App({controller}: AppProps) {
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
+            data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; void controller.selectChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
-            <span>{channel.global ? "# global" : `# ${channel.name}`}
+            <span><span className="channel-label">{channel.global ? "# global" : `# ${channel.name}`}</span>
               {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <span className="unread-badge" aria-label={`${room.inbox?.byChannel[channel.id]} unread`}>{room.inbox?.byChannel[channel.id]}</span>}</span>
-            {channel.description && <small>{channel.description}</small>}
           </button>
+          {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
