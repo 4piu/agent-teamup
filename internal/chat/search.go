@@ -155,8 +155,10 @@ WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expressi
 	return cutExcerpt(plain, ranges, limit), nil
 }
 
-// cutExcerpt keeps at most limit bytes of plain, starting a little before the
-// first match, cut at code-point boundaries. Ranges are clipped to the piece.
+// cutExcerpt keeps at most limit bytes of plain: at most a quarter of the
+// budget before the first match, then the match and what follows, cut at
+// code-point boundaries. Unused budget is not refilled with earlier text, so
+// the excerpt stays on the match. Ranges are clipped to the piece.
 func cutExcerpt(plain []rune, ranges [][2]int, limit int) *SearchExcerpt {
 	focus := 0
 	if len(ranges) > 0 {
@@ -168,15 +170,19 @@ func cutExcerpt(plain []rune, ranges [][2]int, limit int) *SearchExcerpt {
 		begin--
 		used += utf8.RuneLen(plain[begin])
 	}
+	// A cut lead starts at a word, not inside one.
+	if begin > 0 {
+		for start := begin; start < focus; start++ {
+			if unicode.IsSpace(plain[start]) {
+				begin = start + 1
+				break
+			}
+		}
+	}
 	end, size := begin, 0
 	for end < len(plain) && size+utf8.RuneLen(plain[end]) <= limit {
 		size += utf8.RuneLen(plain[end])
 		end++
-	}
-	// Room left at the end goes back before the match.
-	for begin > 0 && size+utf8.RuneLen(plain[begin-1]) <= limit {
-		begin--
-		size += utf8.RuneLen(plain[begin])
 	}
 	excerpt := &SearchExcerpt{Text: string(plain[begin:end]), Ranges: [][2]int{}, CutBefore: begin > 0, CutAfter: end < len(plain)}
 	for _, span := range ranges {
