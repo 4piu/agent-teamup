@@ -89,13 +89,13 @@ type launcher struct {
 	csrfToken         string
 	// signedIn is set by the first sign-in, which opens the room session;
 	// the sign-in link stays valid until the launcher stops.
-	signedIn          bool
-	liveTabs          int
-	activityCancel    context.CancelFunc
-	tabConnected      chan struct{}
-	stopping          bool
-	stopOnce          sync.Once
-	stop              chan struct{}
+	signedIn       bool
+	liveTabs       int
+	activityCancel context.CancelFunc
+	tabConnected   chan struct{}
+	stopping       bool
+	stopOnce       sync.Once
+	stop           chan struct{}
 	// stopped ends with stop; proxied core requests (notably the browser's
 	// event stream) are bound to it so shutdown does not wait them out.
 	stopped         context.Context
@@ -281,8 +281,9 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 }
 
 func setBrowserSecurityHeaders(header http.Header) {
+	// data: images are the generated member avatars; message Markdown renders no images.
 	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
+	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
 	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")

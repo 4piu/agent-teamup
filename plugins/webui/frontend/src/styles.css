@@ -57,7 +57,9 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .channel-button:hover { background: #f0f1ec; }
 .channel-button[data-current="true"] { background: var(--accent-soft); color: #0d513c; font-weight: 700; }
 .channel-button[data-current="true"] small { color: inherit; }
-.channel-button span, .channel-button small { display: block; }
+.channel-button > span, .channel-button small { display: block; }
+/* Room for the hover pencil beside the name and unread count. */
+.channel-button > span { padding-right: 1.6rem; }
 .channel-button small { margin-top: .2rem; color: var(--muted); font-weight: 400; }
 .conversation { --gutter: clamp(1rem, 4vw, 3rem); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
 .conversation-top { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow: auto; padding: 1rem var(--gutter) 0; }
@@ -86,7 +88,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .conversation-heading h2 { margin-right: auto; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-heading > span, .conversation-heading > button { flex: none; }
 .region-heading > div { min-width: 0; }
-.region-heading h2, .channel-button span, .channel-button small { overflow-wrap: anywhere; }
+.region-heading h2, .channel-button > span, .channel-button small { overflow-wrap: anywhere; }
 .region-heading > button { flex: none; }
 .instruction-text { white-space: pre-wrap; }
 .channels .region-heading { gap: .5rem; }
