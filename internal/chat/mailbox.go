@@ -37,6 +37,7 @@ const (
 type ReadState struct {
 	MemberID       string
 	State          string
+	SeenAt         *time.Time
 	AcknowledgedAt *time.Time
 	ClosedReason   string
 	ClosedAt       *time.Time
@@ -106,6 +107,7 @@ type InboxSummary struct {
 type AckItem struct {
 	ID             string
 	State          string
+	SeenAt         *time.Time
 	AcknowledgedAt *time.Time
 	ClosedReason   string
 }
@@ -124,7 +126,7 @@ message_id, recipient_member_id, channel_id, sequence, priority, state) VALUES(?
 // loadReadState returns nil for a message admitted before read tracking
 // began: it has no entries ("not tracked").
 func loadReadState(ctx context.Context, database queryer, messageID string) ([]ReadState, error) {
-	rows, err := database.QueryContext(ctx, `SELECT recipient_member_id, state, acknowledged_at_us, closed_reason, closed_at_us
+	rows, err := database.QueryContext(ctx, `SELECT recipient_member_id, state, acknowledged_at_us, closed_reason, closed_at_us, seen_at_us
 FROM mailbox_entries WHERE message_id = ? ORDER BY recipient_member_id`, messageID)
 	if err != nil {
 		return nil, fmt.Errorf("load read state: %w", err)
@@ -133,12 +135,13 @@ FROM mailbox_entries WHERE message_id = ? ORDER BY recipient_member_id`, message
 	var states []ReadState
 	for rows.Next() {
 		var state ReadState
-		var acknowledged, closed sql.NullInt64
+		var acknowledged, closed, seen sql.NullInt64
 		var reason sql.NullString
-		if err := rows.Scan(&state.MemberID, &state.State, &acknowledged, &reason, &closed); err != nil {
+		if err := rows.Scan(&state.MemberID, &state.State, &acknowledged, &reason, &closed, &seen); err != nil {
 			return nil, fmt.Errorf("scan read state: %w", err)
 		}
 		state.AcknowledgedAt = optionalMicro(acknowledged)
+		state.SeenAt = optionalMicro(seen)
 		state.ClosedReason = reason.String
 		state.ClosedAt = optionalMicro(closed)
 		states = append(states, state)
@@ -418,6 +421,12 @@ WHERE notice_id = ? AND owner_member_id = ?`, id, memberID).Scan(&item.State, &a
 		item.AcknowledgedAt = optionalMicro(acknowledged)
 		return item, nil
 	}
+	// Only set seen on a first acknowledgment; historical final entries stay
+	// unknown. Do not update an already recorded timestamp (the first is final).
+	if _, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET seen_at_us = ?
+WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread' AND seen_at_us IS NULL`, now, id, memberID); err != nil {
+		return AckItem{}, fmt.Errorf("record acknowledged presentation: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET state = 'acknowledged', acknowledged_at_us = ?
 WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, now, id, memberID)
 	if err != nil {
@@ -427,10 +436,10 @@ WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, now, id,
 	if err != nil {
 		return AckItem{}, err
 	}
-	var acknowledged sql.NullInt64
+	var acknowledged, seen sql.NullInt64
 	var reason sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT state, acknowledged_at_us, closed_reason FROM mailbox_entries
-WHERE message_id = ? AND recipient_member_id = ?`, id, memberID).Scan(&item.State, &acknowledged, &reason)
+	err = tx.QueryRowContext(ctx, `SELECT state, acknowledged_at_us, closed_reason, seen_at_us FROM mailbox_entries
+WHERE message_id = ? AND recipient_member_id = ?`, id, memberID).Scan(&item.State, &acknowledged, &reason, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AckItem{ID: id, State: AckNotFound}, nil
 	}
@@ -438,10 +447,11 @@ WHERE message_id = ? AND recipient_member_id = ?`, id, memberID).Scan(&item.Stat
 		return AckItem{}, fmt.Errorf("read acknowledged entry: %w", err)
 	}
 	item.AcknowledgedAt = optionalMicro(acknowledged)
+	item.SeenAt = optionalMicro(seen)
 	item.ClosedReason = reason.String
 	if changed == 1 {
 		if err := r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", id, nil,
-			readStateEventPayload(ReadState{MemberID: memberID, State: EntryAcknowledged, AcknowledgedAt: item.AcknowledgedAt})); err != nil {
+			readStateEventPayload(ReadState{MemberID: memberID, State: EntryAcknowledged, SeenAt: item.SeenAt, AcknowledgedAt: item.AcknowledgedAt})); err != nil {
 			return AckItem{}, err
 		}
 	}
@@ -450,6 +460,9 @@ WHERE message_id = ? AND recipient_member_id = ?`, id, memberID).Scan(&item.Stat
 
 func readStateEventPayload(state ReadState) map[string]any {
 	payload := map[string]any{"member_id": state.MemberID, "state": state.State}
+	if state.SeenAt != nil {
+		payload["seen_at"] = state.SeenAt.UTC().Format(time.RFC3339Nano)
+	}
 	if state.AcknowledgedAt != nil {
 		payload["acknowledged_at"] = state.AcknowledgedAt.UTC().Format(time.RFC3339Nano)
 	}
@@ -497,7 +510,7 @@ created_at_us, acknowledged_at_us FROM mailbox_notices WHERE notice_id = ? AND o
 // transaction, so closing, the notices and any purge commit together.
 func (r *Repository) closeEntriesTx(ctx context.Context, tx *sql.Tx, actor Actor, reason, where string, args ...any) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.message_id, e.recipient_member_id, e.channel_id,
-m.sender_member_id, m.content_text, c.name, mem.display_name
+m.sender_member_id, m.content_text, c.name, mem.display_name, e.seen_at_us
 FROM mailbox_entries e
 JOIN messages m ON m.message_id = e.message_id
 JOIN channels c ON c.channel_id = e.channel_id
@@ -508,12 +521,13 @@ WHERE e.state = 'unread' AND `+where+` ORDER BY e.sequence, e.recipient_member_i
 	}
 	type closing struct {
 		messageID, recipientID, channelID, senderID, text, channelName, recipientName string
+		seen                                                                          sql.NullInt64
 	}
 	var selected []closing
 	for rows.Next() {
 		var value closing
 		if err := rows.Scan(&value.messageID, &value.recipientID, &value.channelID, &value.senderID,
-			&value.text, &value.channelName, &value.recipientName); err != nil {
+			&value.text, &value.channelName, &value.recipientName, &value.seen); err != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan entry to close: %w", err)
 		}
@@ -531,7 +545,7 @@ WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, reason, 
 		}
 		r.queueSettleLocked(value.recipientID)
 		if err := r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", value.messageID, nil,
-			readStateEventPayload(ReadState{MemberID: value.recipientID, State: EntryClosed, ClosedReason: reason, ClosedAt: &closedAt})); err != nil {
+			readStateEventPayload(ReadState{MemberID: value.recipientID, State: EntryClosed, SeenAt: optionalMicro(value.seen), ClosedReason: reason, ClosedAt: &closedAt})); err != nil {
 			return 0, err
 		}
 		if value.senderID == value.recipientID {

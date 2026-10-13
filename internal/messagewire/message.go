@@ -25,6 +25,7 @@ type Source struct {
 type ReadState struct {
 	MemberID       string  `json:"member_id"`
 	State          string  `json:"state"`
+	SeenAt         *string `json:"seen_at,omitempty"`
 	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
 	ClosedReason   *string `json:"closed_reason,omitempty"`
 	ClosedAt       *string `json:"closed_at,omitempty"`

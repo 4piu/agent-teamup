@@ -133,9 +133,38 @@ type acknowledgeRequest struct {
 	IDs []string `json:"ids"`
 }
 
+type seenItemDocument struct {
+	ID     string  `json:"id"`
+	State  string  `json:"state"`
+	SeenAt *string `json:"seen_at,omitempty"`
+}
+
+func (server *Server) markInboxSeen(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	memberID, ok := actingMember(writer, request, snapshot)
+	if !ok {
+		return
+	}
+	var body acknowledgeRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	items, err := server.repository.MarkInboxSeen(request.Context(), actor, memberID, body.IDs)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	documents := make([]seenItemDocument, 0, len(items))
+	for _, item := range items {
+		documents = append(documents, seenItemDocument{ID: item.ID, State: item.State, SeenAt: formatOptionalTimePointer(item.SeenAt)})
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"items": documents})
+}
+
 type ackItemDocument struct {
 	ID             string  `json:"id"`
 	State          string  `json:"state"`
+	SeenAt         *string `json:"seen_at,omitempty"`
 	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
 	ClosedReason   *string `json:"closed_reason,omitempty"`
 }
@@ -159,7 +188,7 @@ func (server *Server) acknowledgeInbox(writer http.ResponseWriter, request *http
 	}
 	documents := make([]ackItemDocument, 0, len(items))
 	for _, item := range items {
-		document := ackItemDocument{ID: item.ID, State: item.State, AcknowledgedAt: formatOptionalTimePointer(item.AcknowledgedAt)}
+		document := ackItemDocument{ID: item.ID, State: item.State, SeenAt: formatOptionalTimePointer(item.SeenAt), AcknowledgedAt: formatOptionalTimePointer(item.AcknowledgedAt)}
 		if item.ClosedReason != "" {
 			reason := item.ClosedReason
 			document.ClosedReason = &reason

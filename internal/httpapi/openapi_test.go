@@ -83,6 +83,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/members/{member_id}/inbox":               {"get"},
 		"/v1/members/{member_id}/inbox/summary":       {"get"},
 		"/v1/members/{member_id}/inbox:acknowledge":   {"post"},
+		"/v1/members/{member_id}/inbox:seen":          {"post"},
 		"/v1/members/{member_id}/notices/{notice_id}": {"get"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},

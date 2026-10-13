@@ -261,6 +261,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox/summary", server.authenticatedNoQuery(server.getInboxSummary))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:acknowledge", server.authenticatedFinishNoQuery(server.acknowledgeInbox))
+	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/room/settings", server.authenticatedNoQuery(server.getRoomSettings))
@@ -363,7 +364,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 			path == "/v1/managed/control-owners:inspect" || path == "/v1/managed/control-owners:release" ||
 			(strings.HasPrefix(path, "/v1/service-controls/") && (strings.HasSuffix(path, ":consume") || strings.HasSuffix(path, ":report-result"))) ||
 			(strings.HasPrefix(path, "/v1/service-bindings/") && strings.HasSuffix(path, ":retire")) ||
-			(strings.HasPrefix(path, "/v1/members/") && strings.HasSuffix(path, "/inbox:acknowledge")) ||
+			(strings.HasPrefix(path, "/v1/members/") && (strings.HasSuffix(path, "/inbox:acknowledge") || strings.HasSuffix(path, "/inbox:seen"))) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
 		return path == "/v1/session/agent-status"

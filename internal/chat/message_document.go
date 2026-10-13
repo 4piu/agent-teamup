@@ -24,6 +24,7 @@ func (value Message) Document() messagewire.Message {
 		states = make([]messagewire.ReadState, 0, len(value.ReadState))
 		for _, state := range value.ReadState {
 			entry := messagewire.ReadState{MemberID: state.MemberID, State: state.State,
+				SeenAt:         documentTime(state.SeenAt),
 				AcknowledgedAt: documentTime(state.AcknowledgedAt), ClosedAt: documentTime(state.ClosedAt)}
 			if state.ClosedReason != "" {
 				reason := state.ClosedReason
