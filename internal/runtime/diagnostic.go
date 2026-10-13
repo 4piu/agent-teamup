@@ -65,32 +65,32 @@ func writeStartupDiagnostic(logDir string, record startupDiagnostic) error {
 // startup failure, since a running server writes nothing there.
 const serverStderrLog = "server.stderr.log"
 
+// openServerStderr makes a new private file and renames it into place, so a
+// symlink or other entry at the log's name is replaced, never followed and
+// emptied.
 func openServerStderr(logDir string) (*os.File, error) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(logDir, serverStderrLog), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	file, err := os.CreateTemp(logDir, ".server-stderr-*")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Rename(file.Name(), filepath.Join(logDir, serverStderrLog)); err != nil {
+		file.Close()
+		os.Remove(file.Name())
+		return nil, err
+	}
+	return file, nil
 }
 
-// serverStartupFailure is the end of what the child printed, for a starter
-// whose wait for readiness failed; empty when it printed nothing.
+// serverStartupFailure is the last line the child printed, whole, for a
+// starter whose wait for readiness failed; empty when it printed nothing. The
+// file holds only the latest start's output (a running server writes nothing
+// there), so it is read whole rather than cut to a budget.
 func serverStartupFailure(logDir string) string {
-	file, err := os.Open(filepath.Join(logDir, serverStderrLog))
+	data, err := os.ReadFile(filepath.Join(logDir, serverStderrLog))
 	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	const tail = 2048
-	info, err := file.Stat()
-	if err != nil {
-		return ""
-	}
-	offset := info.Size() - tail
-	if offset < 0 {
-		offset = 0
-	}
-	data := make([]byte, info.Size()-offset)
-	if _, err := file.ReadAt(data, offset); err != nil {
 		return ""
 	}
 	lines := strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' || r == '\r' })
