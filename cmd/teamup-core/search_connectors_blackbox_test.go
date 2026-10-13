@@ -77,8 +77,19 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 			}
 			args := map[string]any{"query": `cafe "delta words" pref*`, "limit": 2, "channel_id": roster.globalID, "sender_member_id": identity.MemberID, "recipient_member_id": identity.MemberID, "priority": "normal"}
 			page := invoke("history", args)
-			if strings.Contains(page, "opening irrelevant") || !strings.Contains(page, "⟦Café⟧") || strings.Contains(page, "unrelated distractor") || strings.Contains(page, "["+ids[0]+"]") || strings.Index(page, "["+ids[1]+"]") < 0 || strings.Index(page, "["+ids[2]+"]") < strings.Index(page, "["+ids[1]+"]") {
+			if !strings.Contains(page, "⟦Café⟧") || strings.Contains(page, "unrelated distractor") || strings.Contains(page, "["+ids[0]+"]") || strings.Index(page, "["+ids[1]+"]") < 0 || strings.Index(page, "["+ids[2]+"]") < strings.Index(page, "["+ids[1]+"]") {
 				t.Fatalf("search excerpt/order: %s", page)
+			}
+			// A bounded lead makes the match readable; it must not expand back
+			// into the body's opening just because the remaining excerpt fits.
+			first, _, _ := strings.Cut(page, "⟦")
+			_, lead, ok := strings.Cut(first, ids[1]+"]")
+			if !ok {
+				t.Fatalf("missing first result: %s", page)
+			}
+			_, lead, ok = strings.Cut(lead, "\n") // skip the message header
+			if !ok || len(strings.TrimPrefix(lead, "…")) > 512/4 {
+				t.Fatalf("unbounded context before the first match: %q", lead)
 			}
 			_, footer, ok := strings.Cut(page, "More history: call history with ")
 			if !ok {
