@@ -243,7 +243,7 @@ export interface MessageCreateRequest {
   channel_id: string;
   recipient_member_ids: string[];
   priority: "normal" | "priority";
-  content: {format: "text/plain"; text: string};
+  content: {format: "text/plain" | "text/markdown"; text: string};
   reply_to_message_id: string | null;
   selector_provenance: Record<string, unknown> | null;
 }

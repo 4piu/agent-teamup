@@ -232,6 +232,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
       </div>
       <button type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
+      {controller.avatars?.loadError() && <p className="validation-error" role="alert">{controller.avatars.loadError()}</p>}
     </fieldset>
     {pictureStale && <div className="notice warning"><p>Someone changed this picture while you were editing. Your choice is kept.</p>
       <button type="button" onClick={() => { pictureBase.current = currentChoice; redrawReview((value) => value + 1); }}>Keep my choice over the current picture</button></div>}

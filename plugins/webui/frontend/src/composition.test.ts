@@ -35,7 +35,7 @@ describe("normal/priority and canonical recipients",()=>{
     for (const priority of ["normal","priority"] as const) {
       expect(createMessageRequest({channelID:"chn_global",recipients:["human_off","agent_off","agent_paused"],priority,content:"one message"})).toEqual({
         channel_id:"chn_global",recipient_member_ids:["human_off","agent_off","agent_paused"],priority,
-        content:{format:"text/plain",text:"one message"},reply_to_message_id:null,selector_provenance:null
+        content:{format:"text/markdown",text:"one message"},reply_to_message_id:null,selector_provenance:null
       });
     }
   });

@@ -20,10 +20,19 @@ export class ProjectStore {
     this.settings = settings;
     for (const listener of this.listeners) listener();
   }
-  /** Reads the settings; when it cannot, the page shows "Teamup". */
+  private failure?: string;
+  /** Why the last read failed (for example a malformed project.json), or undefined. */
+  loadError(): string | undefined { return this.failure; }
+  /** Reads the settings; when it cannot, the page shows "Teamup" and the dialog says why. */
   async load(): Promise<void> {
-    try { this.set(await this.transport.fetchJSON<ProjectSettings>("/project")); } catch { /* no alias */ }
+    try { const settings = await this.transport.fetchJSON<ProjectSettings>("/project"); this.failure = undefined; this.set(settings); this.notify(); }
+    catch (error) {
+      const document = localAnswer(error)?.document as {error?: {message?: string}} | undefined;
+      this.failure = document?.error?.message ?? "The project name could not be read.";
+      this.notify();
+    }
   }
+  private notify(): void { for (const listener of this.listeners) listener(); }
   async save(expected: string | null, alias: string | null): Promise<void> {
     try {
       this.set(await this.transport.fetchJSON<ProjectSettings>("/project", {method: "PUT", headers: {"Content-Type": "application/json"},

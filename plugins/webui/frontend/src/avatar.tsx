@@ -60,10 +60,19 @@ export class AvatarStore {
     this.choices = choices;
     for (const listener of this.listeners) listener();
   }
-  /** Reads the list; when it cannot, members keep their default pictures. */
+  private failure?: string;
+  /** Why the last read failed (for example a malformed avatars.json), or undefined. */
+  loadError(): string | undefined { return this.failure; }
+  /** Reads the list; when it cannot, members keep their default pictures and Edit details says why. */
   async load(): Promise<void> {
-    try { this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars")); } catch { /* default pictures */ }
+    try { const choices = await this.transport.fetchJSON<AvatarChoices>("/avatars"); this.failure = undefined; this.set(choices); this.notify(); }
+    catch (error) {
+      const document = localAnswer(error)?.document as {error?: {message?: string}} | undefined;
+      this.failure = document?.error?.message ?? "The pictures could not be read.";
+      this.notify();
+    }
   }
+  private notify(): void { for (const listener of this.listeners) listener(); }
   /** expected: the chosen seed the editor started from, or null for the default. */
   async save(memberID: string, expected: string | null, seed: string | null): Promise<void> {
     try {

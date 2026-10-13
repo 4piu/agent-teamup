@@ -443,6 +443,20 @@ function restoreFocus(target: React.RefObject<HTMLElement | null>): void {
 	window.requestAnimationFrame(() => target.current?.focus());
 }
 
+/**
+ * Whether Tab stops on the control: not one taken out of the order (an
+ * inactive tab), and for a radio group only its checked radio, or its first
+ * when none is checked, as the browser does.
+ */
+function sequentiallyFocusable(element: HTMLElement): boolean {
+  if (element.tabIndex < 0) return false;
+  if (!(element instanceof HTMLInputElement) || element.type !== "radio" || !element.name) return true;
+  const group = [...(element.form ?? element.ownerDocument).querySelectorAll<HTMLInputElement>(`input[type="radio"][name="${CSS.escape(element.name)}"]`)]
+    .filter((radio) => !radio.disabled);
+  const checked = group.find((radio) => radio.checked);
+  return checked ? checked === element : group[0] === element;
+}
+
 function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null>): void {
 	useEffect(() => {
 		const container = panel.current;
@@ -456,7 +470,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			// `:disabled` includes controls in a disabled fieldset; checkVisibility
 			// also excludes the content of a closed <details>,
 			// which still has client rects in Chromium but takes no focus.
-			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()));
+			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()) && sequentiallyFocusable(element));
 		const trap = (event: KeyboardEvent) => {
 			if (event.key !== "Tab") return;
 			const controls = focusable();
