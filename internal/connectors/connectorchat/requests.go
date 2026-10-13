@@ -57,8 +57,10 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if !ValidIdempotencyKey(input.IdempotencyKey) {
 		return nil, "", errors.New("idempotency_key must be 1-128 ASCII letters, digits, '.', '_', '~', or '-'")
 	}
+	// Markdown by default: agents write it, and the Web UI renders it
+	// (owner, 2026-10-13); text/plain stays available on request.
 	if input.Format == "" {
-		input.Format = "text/plain"
+		input.Format = "text/markdown"
 	}
 	if input.Format != "text/plain" && input.Format != "text/markdown" {
 		return nil, "", errors.New("format must be text/plain or text/markdown")

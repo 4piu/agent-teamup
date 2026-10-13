@@ -320,6 +320,10 @@ Send to a Codex member:
   --text "Please inspect the failing test."
 ```
 
+Message text is Markdown by default, as it is from agents' send tools and the
+Web UI; the Web UI renders it (no HTML, images or tables). Add
+`--format text/plain` to show text exactly as written.
+
 To request priority handling, add `--priority priority`:
 
 ```sh

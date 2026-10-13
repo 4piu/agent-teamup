@@ -23,7 +23,7 @@ var chatHelp = map[string]helpCommand{
 	"send": {"teamup chat send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
 
 Message options:
-  --format text/plain|text/markdown
+  --format text/markdown|text/plain   (default text/markdown)
   --priority normal|priority
   --reply-to MESSAGE
   --idempotency-key KEY

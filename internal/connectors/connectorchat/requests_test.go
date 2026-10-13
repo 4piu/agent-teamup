@@ -26,7 +26,7 @@ func TestEncodeSendAppliesStableDefaults(t *testing.T) {
 		IdempotencyKey: "send_1", ChannelID: "chn_example",
 		RecipientMemberIDs: []string{"mem_example"}, Text: "hello",
 	})
-	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/plain"`) || !strings.Contains(string(body), `"priority":"normal"`) || strings.Contains(string(body), `agent_delivery`) {
+	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/markdown"`) || !strings.Contains(string(body), `"priority":"normal"`) || strings.Contains(string(body), `agent_delivery`) {
 		t.Fatalf("body=%s key=%q err=%v", body, key, err)
 	}
 	if _, _, err = EncodeSend(SendRequest{IdempotencyKey: "bad key", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "x"}); err == nil {

@@ -320,7 +320,7 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 	}
 	format := one(options, "format")
 	if format == "" {
-		format = "text/plain"
+		format = "text/markdown"
 	}
 	priority := one(options, "priority")
 	if priority == "" {

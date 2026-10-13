@@ -207,8 +207,9 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	if !validIdempotencyKey(input.IdempotencyKey) {
 		return nil, errors.New("invalid idempotency_key")
 	}
+	// Markdown by default, as for the other connectors (owner, 2026-10-13).
 	if input.Format == "" {
-		input.Format = "text/plain"
+		input.Format = "text/markdown"
 	}
 	if input.Format != "text/plain" && input.Format != "text/markdown" {
 		return nil, errors.New("format must be text/plain or text/markdown")

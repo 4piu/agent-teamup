@@ -62,7 +62,7 @@ type SendRequest struct {
 	ChannelID          string   `json:"channel_id"`
 	RecipientMemberIDs []string `json:"recipient_member_ids"`
 	Text               string   `json:"text"`
-	Format             string   `json:"format,omitempty" jsonschema:"text/plain or text/markdown; defaults to text/plain"`
+	Format             string   `json:"format,omitempty" jsonschema:"text/markdown or text/plain; defaults to text/markdown"`
 	Priority           string   `json:"priority,omitempty" jsonschema:"normal or priority; defaults to normal; priority uses best-effort steering before queueing"`
 	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
 }
