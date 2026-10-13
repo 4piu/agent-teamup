@@ -518,3 +518,9 @@ button.danger:disabled { opacity: .6; }
 /* The draft's reply target, quoted like a posted reply. */
 .composer-reply { display: flex; align-items: center; gap: .25rem; margin-bottom: .35rem; }
 .composer-reply .reply-quote { margin: 0; flex: 1 1 auto; min-width: 0; }
+
+/* Message tables: compact, ruled, scrolling sideways when wide. */
+.table-scroll { overflow-x: auto; max-width: 100%; margin: .4rem 0; }
+.table-scroll table { border-collapse: collapse; font-size: .9em; }
+.table-scroll th, .table-scroll td { border: 1px solid var(--line); padding: .25rem .55rem; text-align: left; vertical-align: top; }
+.table-scroll th { background: var(--accent-soft); font-weight: 650; }
