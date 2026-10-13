@@ -38,7 +38,9 @@ export function MemberMenu({member, room, controller, onMessage}: {member: Membe
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
   const managed = member.kind === "agent" && member.control_mode === "managed";
-  const runtime = useHeldRuntime(controller, open && managed && Boolean(permissions?.managerOperations));
+  // Held while the menu or one of its dialogs is open: a confirmation or
+  // Change model acts on the runtime after the menu itself has closed.
+  const runtime = useHeldRuntime(controller, (open || dialog !== undefined) && managed && Boolean(permissions?.managerOperations));
   const pending = room.memberActions?.[member.id];
   useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {

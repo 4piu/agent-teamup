@@ -80,6 +80,40 @@ test("an OpenCode worker's Pause is greyed out and says which apps support it", 
   await expect(dialog).toContainText(/Codex and Claude|Checking/);
 });
 
+test("Change model stays open, lists the worker's models and changes its model", async ({page, request}) => {
+  await loadDemo(page);
+  const menu = await openMenu(page, "opencode-worker a1b2c3");
+  await menu.getByRole("button", {name: "Change model"}).click();
+  const dialog = page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
+  await page.waitForTimeout(500);
+  await expect(dialog).toBeVisible();
+  const model = dialog.getByRole("combobox", {name: "Model"});
+  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await model.selectOption({label: "Big Pickle"});
+  await dialog.getByRole("button", {name: "Change model"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.configure")?.arguments)
+    .toMatchObject({binding_id: "bnd_01JWORKER1OPENCODE000000000", expected_revision: 1, model: "opencode/big-pickle"});
+});
+
+test("a Pause confirmation still submits after the menu has closed", async ({page, request}) => {
+  await loadDemo(page);
+  // Resume the paused Claude worker first; once inspected, it can Pause.
+  let menu = await openMenu(page, "claude-live 6b4ffc41");
+  await menu.getByRole("button", {name: "Resume"}).click();
+  await expect.poll(async () => (await commands(request)).some((command) => command.operation_id === "controller.acquire")).toBe(true);
+  menu = await openMenu(page, "claude-live 6b4ffc41");
+  const pause = menu.getByRole("button", {name: "Pause", exact: true});
+  await expect(pause).toHaveAttribute("aria-disabled", "false");
+  await pause.click();
+  // The menu is closed now; the confirmation must still act.
+  const confirm = page.getByRole("dialog", {name: "Pause claude-live 6b4ffc41?"});
+  await page.waitForTimeout(300);
+  await confirm.getByRole("button", {name: "Pause", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "controller.pause")?.arguments)
+    .toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 5});
+});
+
 test("Edit details renames a member through a dialog", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
