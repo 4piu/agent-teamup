@@ -488,7 +488,7 @@ function useDocumentVisible(): boolean {
   return visible;
 }
 
-// ReadReceipts shows who read a message (avatars) and which entries closed
+// ReadReceipts shows who read a message (their pictures; owner, 2026-10-13) and which entries closed
 // unread (⚠ with the reason). Unread recipients and untracked messages show nothing.
 export function ReadReceipts({message, memberByID}: {message: Message; memberByID: Map<string, Member>}) {
   const {readers, seen, closed} = readReceipts(message);
@@ -496,12 +496,12 @@ export function ReadReceipts({message, memberByID}: {message: Message; memberByI
   return <div className="read-state" aria-label="Read state">
     {readers.map((entry) => {
       const name = memberName(memberByID, entry.member_id);
-      return <span key={entry.member_id} className="avatar reader" title={`Read by ${name}${entry.acknowledged_at ? ` · ${formatTime(entry.acknowledged_at)}` : ""}`} aria-label={`Read by ${name}`}>{initialsOf(name)}</span>;
+      return <span key={entry.member_id} className="avatar reader" title={`Read by ${name}${entry.acknowledged_at ? ` · ${formatTime(entry.acknowledged_at)}` : ""}`} role="img" aria-label={`Read by ${name}`}><Avatar memberID={entry.member_id} size={20} /></span>;
     })}
     {/* Seen: presented to the recipient, not yet acknowledged. */}
     {seen.map((entry) => {
       const name = memberName(memberByID, entry.member_id);
-      return <span key={entry.member_id} className="avatar reader seen" title={`Seen by ${name} · ${formatTime(entry.seen_at!)}`} aria-label={`Seen by ${name}`}>{initialsOf(name)}</span>;
+      return <span key={entry.member_id} className="avatar reader seen" title={`Seen by ${name} · ${formatTime(entry.seen_at!)}`} role="img" aria-label={`Seen by ${name}`}><Avatar memberID={entry.member_id} size={20} /></span>;
     })}
     {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: {closedReasonLabel(entry.closed_reason)}</span>)}
   </div>;
@@ -616,8 +616,6 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }
-function initials(member: Member): string { return initialsOf(member.display_name); }
-function initialsOf(name: string): string { return name.trim().slice(0, 2).toUpperCase() || "?"; }
 function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
 function shortTime(value: string): string {
   const date = new Date(value);

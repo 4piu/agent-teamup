@@ -276,10 +276,31 @@ test("member avatars decode successfully and appear only on the first continued 
   const first = page.locator('[data-message-id="msg_avatar_first"]');
   const next = page.locator('[data-message-id="msg_avatar_next"]');
   await expect(first.locator("article")).toHaveAttribute("data-continued", "false");
-  await expect(first.locator("img.member-avatar")).toHaveAttribute("src", source!);
-  await expect.poll(() => first.locator("img.member-avatar").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(first.locator(".message-avatar img.member-avatar")).toHaveAttribute("src", source!);
+  await expect.poll(() => first.locator(".message-avatar img.member-avatar").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(next.locator("article")).toHaveAttribute("data-continued", "true");
-  await expect(next.locator("img.member-avatar")).toHaveCount(0);
+  await expect(next.locator(".message-avatar img.member-avatar")).toHaveCount(0);
+});
+
+test("read and seen receipts show the reader's picture", async ({page, request}) => {
+  await loadDemo(page);
+  // The next room sequence, so the refreshed history page includes it.
+  const {through_sequence} = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_receipts", accepted_sequence: through_sequence + 1, sender_member_id: "human_self", channel_id: "chn_global",
+    recipient_member_ids: ["mem_codex", "mem_claude"], content: {format: "text/markdown", text: "Receipt pictures"}, priority: "normal",
+    reply_to_message_id: null, created_at: "2026-10-13T14:10:00Z", read_state: [
+      {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-13T14:10:05Z"},
+      {member_id: "mem_claude", state: "unread", seen_at: "2026-10-13T14:10:03Z"}]}});
+  const row = page.locator('[data-message-id="msg_receipts"]');
+  const read = row.getByRole("img", {name: "Read by Codex 01a0b89d"});
+  await expect(read).toBeVisible();
+  if (page.viewportSize()!.width < 600) await members(page);
+  const own = await page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"}).locator("img.member-avatar").getAttribute("src");
+  await expect(read.locator("img.member-avatar")).toHaveAttribute("src", own!);
+  await expect.poll(() => read.locator("img").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(row.getByRole("img", {name: /^Seen by /}).locator("img.member-avatar")).toHaveCount(1);
+  // No initials badges are left.
+  await expect(row.locator(".read-state")).not.toContainText(/[A-Z]{2}/);
 });
 
 test("Picture 3 saves only the picture and updates members and messages across reload", async ({page, request}) => {
@@ -296,10 +317,10 @@ test("Picture 3 saves only the picture and updates members and messages across r
   expect(await (await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
   await expect(page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"}).locator("img.member-avatar")).toHaveAttribute("src", source);
   if (page.viewportSize()!.width < 600) await page.locator("#roster-panel").getByRole("button", {name: "Close", exact: true}).click();
-  await expect(page.locator('[data-message-id="msg_077"] img.member-avatar')).toHaveAttribute("src", source);
+  await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).toHaveAttribute("src", source);
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const avatar = page.locator('[data-message-id="msg_077"] img.member-avatar');
+  const avatar = page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');
   await expect(avatar).toHaveAttribute("src", source);
   await expect.poll(() => avatar.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
@@ -340,19 +361,19 @@ test("a stale picture save shows the conflict and keeps the selected draft", asy
 
 test("Default picture sends null and restores the member-ID avatar", async ({page, request}) => {
   await loadDemo(page);
-  const defaultSource = await page.locator('[data-message-id="msg_077"] img.member-avatar').getAttribute("src");
+  const defaultSource = await page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar').getAttribute("src");
   await request.post(`${mock}/test/avatars`, {data: {revision: 1, members: {mem_codex: {seed: "chosen-picture"}}}});
   const refresh = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refresh;
-  await expect(page.locator('[data-message-id="msg_077"] img.member-avatar')).not.toHaveAttribute("src", defaultSource!);
+  await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).not.toHaveAttribute("src", defaultSource!);
   const dialog = await editCodex(page);
   const writes = pictureWrites(page);
   await dialog.getByRole("radio", {name: "Default picture", exact: true}).check();
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([{expected_seed: "chosen-picture", member_id: "mem_codex", seed: null}]);
-  await expect(page.locator('[data-message-id="msg_077"] img.member-avatar')).toHaveAttribute("src", defaultSource!);
+  await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).toHaveAttribute("src", defaultSource!);
   expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual({revision: 2, members: {}});
 });
 
@@ -360,7 +381,7 @@ test("an unchanged Edit details save does not undo a picture refreshed from anot
   await loadDemo(page);
   const dialog = await editCodex(page);
   const writes = pictureWrites(page);
-  const avatar = page.locator('[data-message-id="msg_077"] img.member-avatar');
+  const avatar = page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');
   const original = await avatar.getAttribute("src");
   const changed = {revision: 1, members: {mem_codex: {seed: "another-tab"}}};
   await request.post(`${mock}/test/avatars`, {data: changed});
@@ -379,7 +400,7 @@ test("a dirty picture draft cannot silently overwrite a focus-refreshed choice",
   const dialog = await editCodex(page);
   await dialog.getByRole("radio", {name: "Picture 3", exact: true}).check();
   const writes = pictureWrites(page);
-  const avatar = page.locator('[data-message-id="msg_077"] img.member-avatar');
+  const avatar = page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');
   const original = await avatar.getAttribute("src");
   const changed = {revision: 1, members: {mem_codex: {seed: "another-tab"}}};
   await request.post(`${mock}/test/avatars`, {data: changed});
@@ -420,7 +441,7 @@ test("an old picture GET cannot roll back a successful newer save", async ({page
     await picture.check();
     await dialog.getByRole("button", {name: "Save", exact: true}).click();
     await expect(dialog).toHaveCount(0);
-    const avatar = page.locator('[data-message-id="msg_077"] img.member-avatar');
+    const avatar = page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');
     await expect(avatar).toHaveAttribute("src", source);
     const finished = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
     release();
