@@ -58,6 +58,9 @@ function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string)
 
 function moreOf(runtime: MemberRuntime, formatTime: (value: string) => string): Array<[string, React.ReactNode, boolean]> {
   const rows: Array<[string, React.ReactNode, boolean]> = [];
+  // The conversation's title in its app (Claude Code's session name, for
+  // one); a detail, not its own line under the name (owner, 2026-10-13).
+  if (runtime.title && runtime.title.text !== null) rows.push(["Conversation", runtime.title.text, runtime.title.historical]);
   if (runtime.context) {
     rows.push(["Context", runtime.context.window_tokens
       ? `${tokens(runtime.context.used_tokens)} of ${tokens(runtime.context.window_tokens)} tokens (${Math.round(runtime.context.used_tokens / runtime.context.window_tokens * 100)}%)`

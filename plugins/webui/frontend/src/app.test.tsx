@@ -25,7 +25,7 @@ describe("room shell", () => {
     expect(markup).toContain("Original channel: Original channel.");
     expect(markup).toContain("Original description: Original description");
     expect(markup).toContain("Retry exact channel creation");
-    expect(markup).toMatch(/<button disabled="" type="submit">Create channel<\/button>/);
+    expect(markup).toMatch(/<button disabled="" type="submit">Create<\/button>/);
   });
 
   it("renders hostile content and metadata only as text", () => {

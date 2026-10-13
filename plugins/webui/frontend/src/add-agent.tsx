@@ -51,7 +51,10 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
 
   // One dialog throughout (loading, unavailable, the form), so it is opened
   // once and does not flash between states.
-  const unavailable = runtime && !runtime.loading ? managerUnavailable(runtime.plugins, service) : undefined;
+  // Judged on the last answer, not on whether a refresh is under way: the
+  // runtime refreshes every 2 s while held, and treating each refresh as
+  // "unknown" made the dialog alternate (owner, 2026-10-13).
+  const unavailable = runtime?.loaded ? managerUnavailable(runtime.plugins, service) : undefined;
   return <ActionDialog title="Add agent" onClose={onClose} bare>
     {/* The form shows from the first frame (controls wait for the data);
         only a definite "not available" answer replaces it, so the dialog

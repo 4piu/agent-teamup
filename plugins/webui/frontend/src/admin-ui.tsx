@@ -76,7 +76,7 @@ function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending:
     <label>Name<input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
     <label>Instruction<textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
-    <button disabled={disabled || pending || !name.trim()} type="submit">Create channel</button>
+    <button disabled={disabled || pending || !name.trim()} type="submit">Create</button>
   </form>;
 }
 

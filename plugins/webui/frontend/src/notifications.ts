@@ -39,14 +39,18 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   const [enabled, setEnabled] = useState(() => typeof window !== "undefined" && readPreference() && notificationSupport() === "available" && Notification.permission === "granted");
   const [support, setSupport] = useState(notificationSupport);
   const seen = useRef(new Set<string>());
-  const unreadByChannel = useRef<Record<string, number>>({});
+  const unreadByChannel = useRef<Record<string, number>>(undefined);
   const selfID = room.snapshot?.caller.member_id;
+  // Browsers allow sound only after a gesture on the page: the first click
+  // or key press after loading prepares it.
   useEffect(() => {
-    if (!enabled) return;
-    const arm = () => prepareChime();
-    document.addEventListener("pointerdown", arm, {once: true});
-    return () => document.removeEventListener("pointerdown", arm);
-  }, [enabled]);
+    if (!sound) return;
+    const arm = () => { prepareChime(); if (audio?.state === "running") remove(); };
+    const remove = () => { document.removeEventListener("pointerdown", arm); document.removeEventListener("keydown", arm); };
+    document.addEventListener("pointerdown", arm);
+    document.addEventListener("keydown", arm);
+    return remove;
+  }, [sound]);
 
   const toggle = useCallback(() => {
     if (enabled) { setEnabled(false); writePreference(false); return; }
@@ -65,12 +69,17 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     });
   }, [enabled]);
 
-  // Messages in the open channel: only live arrivals from others to me.
+  // Messages in the open channel: only live arrivals from others to me. The
+  // chime plays whether or not the tab is in front (owner, 2026-10-13);
+  // notifications only while it is not.
   useEffect(() => {
     const fresh = room.messages.filter((message) => !seen.current.has(message.id));
     for (const message of room.messages) seen.current.add(message.id);
-    if (!enabled || room.messageChange?.reason !== "live" || document.visibilityState === "visible" || !selfID) return;
-    for (const message of fresh.filter((item) => item.sender_member_id !== selfID && item.recipient_member_ids.includes(selfID)).slice(-3)) {
+    if (room.messageChange?.reason !== "live" || !selfID) return;
+    const toMe = fresh.filter((item) => item.sender_member_id !== selfID && item.recipient_member_ids.includes(selfID));
+    if (toMe.length > 0) chime();
+    if (!enabled || document.visibilityState === "visible") return;
+    for (const message of toMe.slice(-3)) {
       const sender = memberByID.get(message.sender_member_id)?.display_name ?? "Someone";
       const text = message.content.text.replace(/\s+/g, " ").trim();
       show(sender, text.length > 140 ? `${text.slice(0, 140)}…` : text, message.id);
@@ -81,10 +90,13 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   useEffect(() => {
     const counts = room.inbox?.byChannel ?? {};
     const previous = unreadByChannel.current;
-    unreadByChannel.current = {...counts};
+    unreadByChannel.current = room.inbox ? {...counts} : undefined;
+    // The first inbox after loading is where things stand, not news.
+    if (!previous) return;
+    const grown = Object.entries(counts).filter(([channelID, count]) => channelID !== room.selectedChannelID && count > (previous[channelID] ?? 0));
+    if (grown.length > 0) chime();
     if (!enabled || document.visibilityState === "visible") return;
-    for (const [channelID, count] of Object.entries(counts)) {
-      if (channelID === room.selectedChannelID || count <= (previous[channelID] ?? 0)) continue;
+    for (const [channelID, count] of grown) {
       const name = room.snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? "a channel";
       show(`New message in # ${name}`, count === 1 ? "1 unread message" : `${count} unread messages`, `channel-${channelID}`);
     }
@@ -97,7 +109,6 @@ function show(title: string, body: string, tag: string): void {
   try {
     const notification = new Notification(title, {body, tag});
     notification.onclick = () => { window.focus(); notification.close(); };
-    chime();
   } catch { /* a browser that refuses page notifications shows nothing */ }
 }
 
@@ -105,7 +116,7 @@ let audio: AudioContext | undefined;
 function prepareChime(): void {
   try { audio ??= new AudioContext(); void audio.resume(); } catch { audio = undefined; }
 }
-/** A short, quiet two-tone chime with each notification (system notifications may be silent). */
+/** A short two-tone chime for a new message to this member, when sound is on. */
 function chime(): void {
   if (!audio || !soundOn) return;
   try {
@@ -115,7 +126,7 @@ function chime(): void {
       const gain = audio.createGain();
       tone.frequency.value = frequency;
       gain.gain.setValueAtTime(0.0001, start + offset);
-      gain.gain.exponentialRampToValueAtTime(0.08, start + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.25, start + offset + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.18);
       tone.connect(gain).connect(audio.destination);
       tone.start(start + offset);

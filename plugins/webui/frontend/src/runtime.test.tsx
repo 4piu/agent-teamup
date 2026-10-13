@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
-import {canAttemptWorkerLaunch, CommandHistory, RuntimePanel, supportedWorkerHarnesses} from "./runtime-ui";
+import {canAttemptWorkerLaunch, CommandHistory, RuntimeSections, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
@@ -110,10 +110,10 @@ describe("manager catalog and exact operation shapes", () => {
 
 describe("managed Pause controls", () => {
   const renderBinding = (worker: WorkerBindingSummary, inspections: ServiceCommand[] = [], manager = service()): string => {
-    const runtime = {current: () => ({open: true, loading: false, plugins: [plugin()], services: [manager], commands: inspections, bindings: [worker], provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [plugin()], services: [manager], commands: inspections, bindings: [worker], provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: [{id: worker.member_id, kind: "agent", display_name: "Worker", presence: "offline", last_online_at: "2026-10-12T10:00:00Z",
       activity: {status: "idle", reason: null, observed_at: "2026-10-12T10:00:00Z", historical: true}}]}}), runtime} as unknown as RoomController;
-    return renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    return ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
   };
   const inspected = (adapterID: string, worker: WorkerBindingSummary): ServiceCommand => ({...command("cmd_10", "succeeded", {binding_id: worker.binding_id, revision: worker.revision, adapter_id: adapterID}), operation_id: "worker.inspect"});
 
@@ -314,16 +314,16 @@ describe("plugin administration", () => {
 
   it("renders declared adapters but no grant review or foreground run control", () => {
     const installed = {...plugin(false), plugin_id: "example.service", managed_adapters: [{adapter_id: "codex", adapter_version: "1", subject_namespace: "thread"}]};
-    const runtime = {current: () => ({open: true, loading: false, plugins: [installed], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [installed], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    const markup = ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
     expect(markup).toContain("Managed adapters: codex/1/thread");
     expect(markup).toContain(">Enable</button>");
     expect(markup).not.toContain("Approved Teamup API permissions");
     expect(markup).not.toContain("Run foreground");
     const enabledRuntime = {current: () => ({...runtime.current(), plugins: [{...installed, enabled: true, observed_version: "2.0.0", manifest_path: "/selected/manifest.json", pinned_version: "1.0.0", pinned_manifest_path: "/pinned/manifest.json", running_version: "1.0.0", runtime_state: "running", service_availability: "ready", restart_needed: true, registration_changed: true}] }), subscribe: () => () => undefined};
     const enabledRoom = {current: room.current, runtime: enabledRuntime} as unknown as RoomController;
-    const enabledMarkup = renderToStaticMarkup(<RuntimePanel controller={enabledRoom} close={() => undefined} />);
+    const enabledMarkup = ((renderToStaticMarkup(<RuntimeSections controller={enabledRoom} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={enabledRoom} part="diagnostics" />)));
     expect(enabledMarkup).toContain("Stop owned process");
     expect(enabledMarkup).toContain("Restart explicitly");
     expect(enabledMarkup).toContain("Selected version</dt><dd>2.0.0");
@@ -336,9 +336,9 @@ describe("plugin administration", () => {
 
   it("keeps a disabled pin visible without claiming a process is running", () => {
     const disabled = {...plugin(false), observed_version: "2.0.0", pinned_version: "1.0.0", pinned_manifest_path: "/pinned/manifest.json", runtime_state: "exited", running_version: undefined, restart_needed: true};
-    const runtime = {current: () => ({open: true, loading: false, plugins: [disabled], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [disabled], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    const markup = ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
     expect(markup).toContain("Pinned version</dt><dd>1.0.0");
     expect(markup).toContain("Running version</dt><dd>not running");
     expect(markup).toContain("Service availability</dt><dd>not applicable");
@@ -348,9 +348,9 @@ describe("plugin administration", () => {
 
   it("shows an unhealthy enabled service as offline, not as running a selected version", () => {
     const unhealthy = {...plugin(), observed_version: "2.0.0", pinned_version: "1.0.0", runtime_state: "exited", service_availability: "offline", last_failure: "exit_nonzero", restart_needed: true};
-    const runtime = {current: () => ({open: true, loading: false, plugins: [unhealthy], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [unhealthy], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    const markup = ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
     expect(markup).toContain("Running version</dt><dd>not running");
     expect(markup).toContain("Service availability</dt><dd>offline");
     expect(markup).toContain("Last service failure: exit_nonzero");

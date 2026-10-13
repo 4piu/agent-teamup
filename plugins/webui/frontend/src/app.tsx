@@ -1,7 +1,7 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow, type ReplyPreview} from "./message-row";
-import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, runtimeTitle} from "./composition";
+import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
@@ -9,9 +9,12 @@ import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
-import {RuntimePanel} from "./runtime-ui";
+import {SettingsPanel} from "./runtime-ui";
+import {WebUISettings} from "./settings-webui";
+import {ProjectName} from "./project-name";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
+import {lastRecipients, rememberRecipients, useRecipientDefault} from "./preferences";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
@@ -144,6 +147,25 @@ export function App({controller}: AppProps) {
   };
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
+  // Everyone in the channel: every active member in # global; elsewhere the
+  // channel's agents plus the people in the room.
+  const cohort = new Set(snapshot?.cohorts.find((value) => value.channel_id === selected?.id)?.member_ids ?? []);
+  const channelAudience = activeRecipientMembers.filter((member) => selected?.global || member.kind !== "agent" || cohort.has(member.id)).map((member) => member.id);
+  const recipientDefault = useRecipientDefault();
+  const everyone = channelAudience.length > 1 && recipients.length === channelAudience.length && channelAudience.every((id) => recipients.includes(id));
+  const defaultRecipients = (channelID: string | undefined): string[] => {
+    if (!channelID) return [];
+    const last = recipientDefault.choice === "last" ? lastRecipients(channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
+    return last && last.length > 0 ? last : channelAudience;
+  };
+  // A new draft in a channel starts addressed by the default (owner,
+  // 2026-10-13); a draft in progress keeps its recipients.
+  const addressedChannel = useRef<string>(undefined);
+  useEffect(() => {
+    if (!selected || !snapshot || addressedChannel.current === selected.id) return;
+    addressedChannel.current = selected.id;
+    if (content === "" && !replyTo && !draftChannelID) setRecipients(defaultRecipients(selected.id));
+  });
   const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
   const draftChannel = snapshot?.channels.find((channel) => channel.id === draftChannelID);
   const draftTargetChanged = Boolean(draftChannelID && draftChannelID !== selected?.id);
@@ -184,7 +206,8 @@ export function App({controller}: AppProps) {
     setComposeError(undefined);
     try {
       await controller.submitMessage(request);
-      if (draftVersion.current === submittedVersion) { setContent(""); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); }
+      rememberRecipients(request.channel_id, request.recipient_member_ids);
+      if (draftVersion.current === submittedVersion) { setContent(""); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(error instanceof Error ? error.message : "Message submission failed.");
     } finally {
@@ -199,7 +222,7 @@ export function App({controller}: AppProps) {
       <a href="#composer-text">Skip to composer</a>
     </nav>
     <header className="topbar">
-      <h1>Teamup</h1>
+      <ProjectName store={controller.project} projectID={snapshot?.project.project_id} />
       {/* The state is a coloured dot; its words are the tooltip and what a
           screen reader announces. */}
       <div className="connection" data-state={room.connection} role="status" aria-live="polite" data-tooltip={connectionLabel(room.connection)}>
@@ -215,14 +238,14 @@ export function App({controller}: AppProps) {
           : notifications.support === "denied" ? "Notifications are blocked in this browser's site settings"
           : notifications.support === "unsupported" ? "This browser cannot show notifications" : "Notifications off"}
         onClick={() => { if (notifications.support === "available" || notifications.enabled) notifications.toggle(); }} />
-      {notifications.enabled && <IconButton icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Notification sound"
-        data-tooltip={notifications.sound ? "Notification sound on" : "Notification sound off"} onClick={notifications.toggleSound} />}
+      {<IconButton icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
+        data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
       <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support === "available" ? "Off." : "Unavailable here."}</span>
       <div className="mobile-actions">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      {permissions?.pluginAdministration && <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />}
+      <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
     </header>
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
@@ -314,8 +337,14 @@ export function App({controller}: AppProps) {
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
-          aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend>To</legend>
-          {recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
+          aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
+          {/* A legend cannot share a line in every browser (Safari), so the
+              visible "To" is a span on the chips' row (owner, 2026-10-13). */}
+          <span className="to-label" aria-hidden="true">To</span>
+          {/* The whole channel is one chip, so the default keeps the row short. */}
+          {everyone ? <ul className="recipient-chips"><li title={recipients.map((id) => memberName(memberByID, id)).join(", ")}><span>Everyone in # {selected.name}</span>
+              <IconButton icon="close" label={`Remove everyone in # ${selected.name}`} onClick={() => { markDraft(); setRecipients([]); }} /></li></ul>
+            : recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
             <li key={id}><span>{memberName(memberByID, id)}</span>
               <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
           {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select ref={recipientPickerRef} className="add-recipient" aria-label="Add recipient" value=""
@@ -324,10 +353,10 @@ export function App({controller}: AppProps) {
               const value = event.target.value;
               if (!value) return;
               markDraft();
-              setRecipients(value === "*" ? [...recipients, ...activeRecipientMembers.map((member) => member.id).filter((id) => !recipients.includes(id))] : [...recipients, value]);
+              setRecipients(value === "*" ? [...recipients, ...channelAudience.filter((id) => !recipients.includes(id))] : [...recipients, value]);
             }}>
-            <option value="">{recipients.length === 0 ? "Add recipients…" : "Add…"}</option>
-            <option value="*">Everyone ({activeRecipientMembers.length})</option>
+            <option value="">add</option>
+            {channelAudience.some((id) => !recipients.includes(id)) && <option value="*">Everyone in # {selected.name} ({channelAudience.length})</option>}
             {(["agent", "human"] as const).map((kind) => {
               const remaining = activeRecipientMembers.filter((member) => member.kind === kind && !recipients.includes(member.id));
               return remaining.length > 0 && <optgroup key={kind} label={kind === "agent" ? "Agents" : "People"}>
@@ -391,10 +420,6 @@ export function App({controller}: AppProps) {
                 {activityLabel(condition.activity)}</span>}</span>
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
-            {(() => {
-              const title = runtimeTitle(condition.runtime);
-              return title && <span className="session-title" data-historical={title.historical}>{title.text}</span>;
-            })()}
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}
               {condition.presence !== "online" && condition.last_online_at ? ` · last online ${formatTime(condition.last_online_at)}` : ""}
               {condition.delivery_paused ? " · delivery paused" : ""}</span>
@@ -409,7 +434,8 @@ export function App({controller}: AppProps) {
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
-	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }} />}
+	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
+          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} />} />}
   </div></AvatarContext.Provider>;
 }
 

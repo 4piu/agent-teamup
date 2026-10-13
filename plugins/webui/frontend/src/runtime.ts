@@ -8,6 +8,8 @@ export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
   loading: boolean;
+  /** Plugins and services have been read at least once; a later refresh keeps them. */
+  loaded: boolean;
   error?: string;
   plugins: PluginStatus[];
   services: ServiceView[];
@@ -156,7 +158,7 @@ interface ListContext { generation: number; serviceID: string; enablementRevisio
 const terminalStates = new Set(["succeeded", "failed", "outcome_unknown", "cancelled"]);
 
 export class RuntimeController {
-  private state: RuntimeView = {open: false, loading: false, plugins: [], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}};
+  private state: RuntimeView = {open: false, loading: false, loaded: false, plugins: [], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}};
   private readonly listeners = new Set<(state: RuntimeView) => void>();
   private pollTimer?: number;
   private commandTimers = new Map<string, number>();
@@ -247,7 +249,7 @@ export class RuntimeController {
         this.listContext = undefined;
         this.listCommandIDs.clear();
       }
-      this.patch({plugins: pluginDocument.plugins, services: serviceDocument.services, commands: mergedCommands, loading: false,
+      this.patch({plugins: pluginDocument.plugins, services: serviceDocument.services, commands: mergedCommands, loading: false, loaded: true,
         ...(!service || serviceChanged ? {provenanceKnown: false, listRefreshing: false} : {})});
       for (const command of mergedCommands) if (!terminalStates.has(command.state)) this.observe(command.command_id, generation);
       if (service && this.listServiceKey !== serviceKey) {

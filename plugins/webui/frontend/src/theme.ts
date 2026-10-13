@@ -16,7 +16,7 @@ function read(): ThemeChoice {
  * mode"): the system's by default, or light or dark, remembered per browser.
  * The choice is data-theme on <html>, which the stylesheet reads.
  */
-export function useTheme(): {theme: ThemeChoice; next: () => void} {
+export function useTheme(): {theme: ThemeChoice; next: () => void; set: (theme: ThemeChoice) => void} {
   const [theme, setTheme] = useState<ThemeChoice>(() => typeof window === "undefined" ? "system" : read());
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -25,5 +25,5 @@ export function useTheme(): {theme: ThemeChoice; next: () => void} {
     try { window.localStorage.setItem(storageKey, theme); } catch { /* the choice lasts for this tab */ }
   }, [theme]);
   const next = useCallback(() => setTheme((current) => order[(order.indexOf(current) + 1) % order.length]), []);
-  return {theme, next};
+  return {theme, next, set: setTheme};
 }

@@ -1,0 +1,55 @@
+import {useEffect, useRef, useState} from "react";
+import {ActionDialog} from "./dialog";
+import {IconButton} from "./icons";
+import type {ProjectSettings, ProjectStore} from "./project";
+
+/**
+ * The top bar's title: the project's alias, or "Teamup" (owner, 2026-10-13:
+ * "hover on the Teamup banner to display an edit button"). The alias also
+ * names the browser tab; the project ID stays in the tooltip.
+ */
+export function ProjectName({store, projectID}: {store: ProjectStore | undefined; projectID?: string}) {
+  const [settings, setSettings] = useState<ProjectSettings>(() => store?.current() ?? {revision: 0, alias: null});
+  const [editing, setEditing] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!store) return;
+    const unsubscribe = store.subscribe(() => setSettings(store.current()));
+    const reload = () => void store.load();
+    reload();
+    window.addEventListener("focus", reload);
+    return () => { unsubscribe(); window.removeEventListener("focus", reload); };
+  }, [store]);
+  useEffect(() => { document.title = settings.alias ? `${settings.alias} · Teamup` : "Teamup"; }, [settings.alias]);
+  return <div className="project-name">
+    <h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.alias ?? "Teamup"}</h1>
+    {store && <IconButton buttonRef={opener} className="project-edit" icon="edit" label="Rename project" aria-haspopup="dialog" onClick={() => setEditing(true)} />}
+    {editing && store && <RenameProject store={store} settings={settings} onDone={() => setEditing(false)} returnTo={opener} />}
+  </div>;
+}
+
+function RenameProject({store, settings, onDone, returnTo}: {store: ProjectStore; settings: ProjectSettings; onDone: () => void; returnTo: React.RefObject<HTMLButtonElement | null>}) {
+  // The alias this edit started from; a save replaces only that one.
+  const base = useRef(settings.alias);
+  const [value, setValue] = useState(settings.alias ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const stale = settings.alias !== base.current;
+  const save = async (alias: string | null) => {
+    setBusy(true); setError(undefined);
+    try { await store.save(base.current, alias); onDone(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The project name was not saved."); }
+    finally { setBusy(false); }
+  };
+  return <ActionDialog title="Rename project" onClose={onDone} returnTo={returnTo} bare>
+    <form className="compact-form" onSubmit={(event) => { event.preventDefault(); const trimmed = value.trim(); void save(trimmed ? trimmed : null); }}>
+      <label>Project name<input autoFocus disabled={busy} value={value} maxLength={128} placeholder="Teamup" onChange={(event) => setValue(event.target.value)} /></label>
+      <p className="field-note">Shown in the top bar and the browser tab for everyone using this project's Web UI. Leave it empty to show "Teamup".</p>
+      {stale && <div className="notice warning"><p>Someone renamed the project while you were editing. Current name: {settings.alias ?? "none"}. Your draft is kept.</p>
+        <button type="button" onClick={() => { base.current = settings.alias; setError(undefined); setValue((draft) => draft); }}>Keep my name over the current one</button></div>}
+      {error && <p className="validation-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button>
+        <button className="primary" type="submit" disabled={busy || stale || value.trim() === (base.current ?? "")}>Save</button></div>
+    </form>
+  </ActionDialog>;
+}

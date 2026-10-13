@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useState, type RefObject} from "react";
+import {useEffect, useId, useMemo, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
@@ -14,7 +14,44 @@ import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperat
  * action gate and uncertainty statement is unchanged; binding internals sit in
  * a Diagnostics disclosure on each card.
  */
-export function RuntimePanel({controller, close, panelRef}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
+type SettingsTab = "webui" | "plugins" | "diagnostics";
+const tabNames: Record<SettingsTab, string> = {webui: "Web UI", plugins: "Plugins", diagnostics: "Diagnostics"};
+
+/**
+ * Settings, in tabs so this browser's choices, plugins and diagnostics do
+ * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
+ * Diagnostics appear for a plugin administrator.
+ */
+export function SettingsPanel({controller, close, panelRef, webui}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode}) {
+  const [room, setRoom] = useState(() => controller.current());
+  useEffect(() => controller.subscribe(setRoom), [controller]);
+  const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
+  const tabs: SettingsTab[] = allowed ? ["webui", "plugins", "diagnostics"] : ["webui"];
+  const [tab, setTab] = useState<SettingsTab>("webui");
+  const id = useId();
+  const shown = tabs.includes(tab) ? tab : "webui";
+  const move = (offset: number) => {
+    const next = tabs[(tabs.indexOf(shown) + offset + tabs.length) % tabs.length];
+    setTab(next);
+    requestAnimationFrame(() => document.getElementById(`${id}-${next}-tab`)?.focus());
+  };
+  return <aside ref={panelRef} className="details-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
+    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+    {tabs.length > 1 && <div className="settings-tabs" role="tablist" aria-label="Settings sections"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
+        else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
+      }}>
+      {tabs.map((value) => <button key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
+        aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</button>)}
+    </div>}
+    <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
+      {shown === "webui" ? webui : <RuntimeSections controller={controller} part={shown} />}
+    </div>
+  </aside>;
+}
+
+export function RuntimeSections({controller, part}: {controller: RoomController; part: "plugins" | "diagnostics"}) {
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
   // The room too, so a card's presence and activity follow live updates.
   const [room, setRoom] = useState(() => controller.current());
@@ -30,14 +67,14 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
   const agents = snapshot.members.filter((member) => member.kind === "agent").map((member) => live.get(member.id) ?? member);
   const correlation = correlateBindings(runtime.bindings, agents.map((member) => member.id));
   const disabled = runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand);
-  return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
-    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+  if (part === "plugins") return <>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <PluginList runtime={runtime} controller={controller} />
-    {/* Everything an operator needs to troubleshoot, out of everyday view
-        (owner, 2026-10-13): worker records, launch forms, plugin versions and
-        the command log, unchanged. */}
-    <details className="diagnostics"><summary>Diagnostics</summary>
+  </>;
+  // Everything an operator needs to troubleshoot (owner, 2026-10-13): worker
+  // records, launch forms, plugin versions and the command log, unchanged.
+  return <div className="diagnostics">
+    {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
       <button type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</button>
@@ -56,8 +93,7 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} />)}</section>
     <CommandHistory commands={runtime.commands} plugins={runtime.plugins} />
-    </details>
-  </aside>;
+  </div>;
 }
 
 const pluginNames: Record<string, [string, string]> = {

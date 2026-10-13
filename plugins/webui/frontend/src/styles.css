@@ -312,8 +312,6 @@ button.danger:disabled { opacity: .6; }
 :root[data-theme="dark"] .channel-button[data-current="true"] { color: var(--accent); }
 :root[data-theme="dark"] .unread-badge { color: #0c2d24; }
 :root[data-theme="dark"] .notice.warning { background: #3a2c14; border-color: #7a5a24; color: #ffd59e; }
-.person .session-title { font-style: italic; }
-.person .session-title[data-historical="true"] { color: var(--muted); }
 .room-status { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0; font-size: .85rem; }
 .room-status > div { display: flex; gap: .35rem; }
 .room-status dt { color: var(--muted); }
@@ -367,7 +365,7 @@ button.danger:disabled { opacity: .6; }
 .composer { font-weight: 400; }
 .composer textarea { font-weight: 400; }
 .recipients-field { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .4rem; border: 0 !important; padding: 0 !important; margin: 0; }
-.recipients-field legend { float: left; margin-right: .2rem; padding: 0; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.recipients-field .to-label { margin-right: .2rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .recipient-chips { display: contents; list-style: none; }
 .recipient-chips li { display: inline-flex; align-items: center; gap: .1rem; padding: 0 .1rem 0 .55rem; border: 1px solid var(--line); border-radius: 2rem; font-size: .85rem; }
 .recipient-chips .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
@@ -500,3 +498,19 @@ button.danger:disabled { opacity: .6; }
 .picture-option:has(input:checked) { border-color: var(--accent); }
 .picture-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .picture-option .member-avatar { display: block; }
+
+/* Settings: tabs for this browser's choices, plugins and diagnostics. */
+.settings-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); margin: .25rem 0 1rem; }
+.settings-tabs [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: .45rem .75rem; color: var(--muted); font-weight: 600; }
+.settings-tabs [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.webui-settings { display: grid; gap: 1.1rem; }
+.webui-settings fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .45rem; }
+.webui-settings legend { font-weight: 650; padding: 0; margin-bottom: .35rem; }
+.webui-settings label { display: flex; align-items: center; gap: .5rem; }
+
+/* The project's name in the top bar, with a pencil on hover or focus. */
+.project-name { display: flex; align-items: center; gap: .25rem; min-width: 0; }
+.project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-edit { opacity: 0; color: inherit; }
+.project-name:hover .project-edit, .project-edit:focus-visible { opacity: 1; }
+@media (hover: none) { .project-edit { opacity: 1; } }
