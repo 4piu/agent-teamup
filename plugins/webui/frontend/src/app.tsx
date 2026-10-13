@@ -325,7 +325,9 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		const priorInert = siblings.map((element) => element.inert);
 		for (const sibling of siblings) sibling.inert = true;
 		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")]
-			.filter((element) => element.getClientRects().length > 0);
+			// checkVisibility also excludes the content of a closed <details>,
+			// which still has client rects in Chromium but takes no focus.
+			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()));
 		const trap = (event: KeyboardEvent) => {
 			if (event.key !== "Tab") return;
 			const controls = focusable();

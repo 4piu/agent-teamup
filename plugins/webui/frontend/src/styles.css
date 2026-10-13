@@ -56,8 +56,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .channel-button span, .channel-button small { display: block; }
 .channel-button small { margin-top: .2rem; color: var(--muted); font-weight: 400; }
 .conversation { --gutter: clamp(1rem, 4vw, 3rem); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
-.conversation-top { flex: none; max-height: 30%; overflow: auto; padding: 1rem var(--gutter) 0; }
-.message-pane { position: relative; flex: 1 1 auto; min-height: 3rem; display: flex; flex-direction: column; overflow: clip; }
+.conversation-top { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow: auto; padding: 1rem var(--gutter) 0; }
+.message-pane { position: relative; flex: 1 1 0; min-height: 3rem; display: flex; flex-direction: column; overflow: clip; }
 .new-messages { position: absolute; bottom: .75rem; left: 50%; transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 2rem; padding: .4rem 1rem; background: var(--panel); color: var(--ink); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); cursor: pointer; }
 .notice, .instruction { max-width: 52rem; margin: 0 auto 1rem; border-radius: .7rem; padding: 1rem 1.1rem; }
 .notice { display: flex; gap: .5rem; flex-direction: column; }
@@ -127,7 +127,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .message-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
 .message-actions button { padding: .45rem .7rem; }
 /* The composer stays in view but never takes more than part of the conversation. */
-.composer { flex: none; max-height: min(38%, 24rem); overflow: auto; border-top: 1px solid var(--line); background: var(--panel); padding: .6rem var(--gutter); display: grid; gap: .45rem; }
+.composer { flex: 0 1 auto; min-height: 0; max-height: min(38%, 24rem); overflow: auto; border-top: 1px solid var(--line); background: var(--panel); padding: .6rem var(--gutter); display: grid; gap: .45rem; }
 .composer > * { width: 100%; max-width: 52rem; margin-inline: auto; }
 .composer-heading { align-items: center; display: flex; justify-content: space-between; gap: 1rem; }
 .composer-heading h2 { margin: 0; font-size: .95rem; }
@@ -269,7 +269,9 @@ button.danger:disabled { opacity: .6; }
   .conversation { --gutter: .75rem; }
   .message-row header { flex-wrap: wrap; }
 }
-/* Short windows (landscape phones, zoomed text): keep the composer whole. */
+/* Short windows (landscape phones, zoomed text): keep the composer whole.
+   When the column is still too short, the composer and the top bar shrink
+   and scroll inside themselves rather than being clipped. */
 @media (max-height: 30rem) {
   .topbar { min-height: 0; padding-block: .35rem; }
   .conversation-top { max-height: 22%; padding-top: .4rem; }
