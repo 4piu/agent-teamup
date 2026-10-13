@@ -61,6 +61,19 @@ test("an OpenCode binding offers no Pause after inspection, and the outcome show
   await expect(working.getByText("opencode-service")).toBeVisible();
 });
 
+test("a keyboard user keeps their place when a card action disables its form while busy", async ({page}) => {
+  const panel = await openWorkers(page);
+  const working = card(panel, "opencode-worker a1b2c3");
+  const inspect = working.getByRole("button", {name: "Inspect binding"});
+  await inspect.focus();
+  await page.keyboard.press("Enter");
+  await expect(working.getByRole("status")).toContainText("Inspect binding · succeeded");
+  // Focus never fell out of the dialog, and returns to the control used.
+  await expect(inspect).toBeFocused();
+  await page.keyboard.press("Tab");
+  expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+});
+
 test("a paused Claude worker resumes from its card with its exact binding and revision", async ({page, request}) => {
   const panel = await openWorkers(page);
   const paused = card(panel, "claude-live 6b4ffc41");

@@ -39,64 +39,86 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
+// Presses Tab until the target holds focus, using keys only; fails if it is
+// not reached within the bound (an unreachable control, or a lost focus).
+async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 200) {
+  const element = await target.elementHandle();
+  for (let index = 0; index < bound; index++) {
+    if (await element!.evaluate((node) => node === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`not reached with ${bound} Tab presses: ${target}`);
+}
+
 for (const size of sizes) {
-  test(`every Tab stop is visible, unobscured and indicated at ${size.width}×${size.height}`, async ({page}) => {
+  test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
     const problems: string[] = [];
     const seen: string[] = [];
+    await page.keyboard.press("Tab");
+    // The first stop, kept by identity: the walk must come back to it.
+    const first = await page.evaluateHandle(() => document.activeElement!);
+    let returnedToFirst = false;
+    let bodyStops = 0;
     for (let index = 0; index < 400; index++) {
-      await page.keyboard.press("Tab");
+      if (index > 0) {
+        await page.keyboard.press("Tab");
+        if (await first.evaluate((node) => node === document.activeElement)) { returnedToFirst = true; break; }
+      }
       const stop = await focusedStop(page);
-      if (!stop) { if (seen.length > 0) break; continue; }
-      if (seen.length > 0 && stop.label === seen[0]) break;
+      // Chromium passes focus through the document once per cycle.
+      if (!stop) { bodyStops++; continue; }
       seen.push(stop.label);
       if (!stop.visible) problems.push(`off screen: ${stop.label}`);
       else if (stop.covered) problems.push(`covered: ${stop.label}`);
       if (!stop.indicator) problems.push(`no focus indicator: ${stop.label}`);
     }
+    expect(returnedToFirst, "the walk comes back to the first stop").toBe(true);
+    expect(bodyStops, "focus passes through the document at most once").toBeLessThanOrEqual(1);
     expect(seen.length).toBeGreaterThan(10);
-    expect(seen.length, "the walk comes back round").toBeLessThan(400);
     expect(problems).toEqual([]);
   });
-}
 
-test("a message can be read, replied to and sent with the keyboard alone", async ({page, request}) => {
-  await loadDemo(page);
-  await page.keyboard.press("Tab");
-  // The first stop is the skip link to the conversation.
-  await expect(page.getByRole("link", {name: /Skip to messages/i})).toBeFocused();
-  await page.keyboard.press("Enter");
-  const actions = page.locator('#message-scroller li[data-message-id="msg_079"]').getByRole("button", {name: "Message actions"});
-  await actions.focus();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
-  await expect(page.locator('#message-scroller li[data-message-id="msg_079"]').getByRole("button", {name: "Reply", exact: true})).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#composer-text")).toBeFocused();
-  await page.keyboard.type("Keyboard-only reply");
-  await page.keyboard.press("Control+Enter");
-  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Keyboard-only reply");
-});
-
-test("every dialog opens, keeps focus inside, and closes back to its opener from the keyboard", async ({page}) => {
-  await loadDemo(page);
-  for (const [opener, dialog] of [["Channel details", /^# /], ["Room admin", "Room administration"], ["Runtime / Workers", "Runtime and workers"]] as const) {
-    const button = page.getByRole("button", {name: opener});
-    await button.focus();
+  test(`a message is replied to and sent with Tab and Enter alone at ${size.width}×${size.height}`, async ({page, request}) => {
+    await page.setViewportSize(size);
+    await loadDemo(page);
+    await page.keyboard.press("Tab");
+    // The first stop is the skip link to the conversation.
+    await expect(page.getByRole("link", {name: /Skip to messages/i})).toBeFocused();
     await page.keyboard.press("Enter");
-    const panel = page.getByRole("dialog", {name: dialog});
-    await expect(panel.getByRole("button", {name: "Close"})).toBeFocused();
-    for (let index = 0; index < 60; index++) {
-      await page.keyboard.press("Tab");
-      const inside = await panel.evaluate((element) => element.contains(document.activeElement) ? "" : `${document.activeElement?.tagName} ${document.activeElement?.textContent?.slice(0, 40)}`);
-      expect(inside, `${opener}: Tab ${index + 1} left the dialog`).toBe("");
+    const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
+    await tabTo(page, message.getByRole("button", {name: "Message actions"}));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(message.getByRole("button", {name: "Reply", exact: true})).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#composer-text")).toBeFocused();
+    await page.keyboard.type("Keyboard-only reply");
+    await page.keyboard.press("Control+Enter");
+    await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Keyboard-only reply");
+  });
+
+  test(`every dialog is reached, held and left with the keyboard at ${size.width}×${size.height}`, async ({page}) => {
+    await page.setViewportSize(size);
+    await loadDemo(page);
+    for (const [opener, dialog] of [["Channel details", /^# /], ["Room admin", "Room administration"], ["Runtime / Workers", "Runtime and workers"]] as const) {
+      const button = page.getByRole("button", {name: opener});
+      await tabTo(page, button);
+      await page.keyboard.press("Enter");
+      const panel = page.getByRole("dialog", {name: dialog});
+      await expect(panel.getByRole("button", {name: "Close"})).toBeFocused();
+      for (let index = 0; index < 60; index++) {
+        await page.keyboard.press("Tab");
+        const inside = await panel.evaluate((element) => element.contains(document.activeElement) ? "" : `${document.activeElement?.tagName} ${document.activeElement?.textContent?.slice(0, 40)}`);
+        expect(inside, `${opener}: Tab ${index + 1} left the dialog`).toBe("");
+      }
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await expect(button).toBeFocused();
     }
-    await page.keyboard.press("Escape");
-    await expect(panel).toHaveCount(0);
-    await expect(button).toBeFocused();
-  }
-});
+  });
+}
 
 test("landmarks and headings give screen-reader users a map of the page", async ({page}) => {
   await loadDemo(page);

@@ -324,8 +324,9 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			: [];
 		const priorInert = siblings.map((element) => element.inert);
 		for (const sibling of siblings) sibling.inert = true;
-		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")]
-			// checkVisibility also excludes the content of a closed <details>,
+		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex]:not([tabindex='-1'])")]
+			// `:disabled` includes controls in a disabled fieldset; checkVisibility
+			// also excludes the content of a closed <details>,
 			// which still has client rects in Chromium but takes no focus.
 			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()));
 		const trap = (event: KeyboardEvent) => {
@@ -333,14 +334,32 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			const controls = focusable();
 			if (controls.length === 0) { event.preventDefault(); container.focus(); return; }
 			const first = controls[0]; const last = controls[controls.length - 1];
-			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+			if (document.activeElement === container) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+			else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
 			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 		};
 		const contain = (event: FocusEvent) => {
 			if (container.contains(event.target as Node)) return;
 			(focusable()[0] ?? container).focus();
 		};
+		// A control disabled while focused (a refresh or a busy form) drops
+		// focus to the page without any event. Keep it in the dialog: focus
+		// the dialog itself, then hand it back to that control when it is
+		// enabled again.
+		const addedTabIndex = !container.hasAttribute("tabindex");
+		if (addedTabIndex) container.tabIndex = -1;
+		let lastFocused: HTMLElement | null = null;
+		let displaced: HTMLElement | null = null;
+		const remember = (event: FocusEvent) => { if (container.contains(event.target as Node) && event.target !== container) { lastFocused = event.target as HTMLElement; displaced = null; } };
+		const recover = () => requestAnimationFrame(() => {
+			const lost = document.activeElement === null || document.activeElement === document.body;
+			if (lost && lastFocused && container.contains(lastFocused)) { displaced = lastFocused; container.focus(); return; }
+			if (document.activeElement === container && displaced && container.contains(displaced) && !displaced.matches(":disabled")) { const control = displaced; displaced = null; control.focus(); }
+		});
+		const observer = new MutationObserver(recover);
+		observer.observe(container, {subtree: true, attributes: true, attributeFilter: ["disabled"]});
 		document.addEventListener("keydown", trap);
+		document.addEventListener("focusin", remember);
 		document.addEventListener("focusin", contain);
 		// A dialog opened as another closes (New channel from the phone drawer)
 		// had its autofocus pulled back by the closing trap; its first control
@@ -349,6 +368,9 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		return () => {
 			document.removeEventListener("keydown", trap);
 			document.removeEventListener("focusin", contain);
+			document.removeEventListener("focusin", remember);
+			observer.disconnect();
+			if (addedTabIndex) container.removeAttribute("tabindex");
 			for (const [index, sibling] of siblings.entries()) sibling.inert = priorInert[index];
 		};
 	}, [active, panel]);
