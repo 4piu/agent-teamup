@@ -14,11 +14,11 @@ import {WebUISettings} from "./settings-webui";
 import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
-import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, DraftAttachments, useAttachmentLimits} from "./attachments";
+import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
-import {lastRecipients, rememberRecipients, useRecipientDefault, useReadReceiptDisplay} from "./preferences";
+import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey} from "./preferences";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
@@ -69,6 +69,12 @@ export function App({controller}: AppProps) {
   // empty draft (after a send) starts unmarked.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerSelection = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (composerSelection.current === undefined) return;
+    composerRef.current?.setSelectionRange(composerSelection.current, composerSelection.current);
+    composerSelection.current = undefined;
+  }, [content]);
   useAutoGrow(composerRef, content);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
@@ -82,9 +88,8 @@ export function App({controller}: AppProps) {
 	const rosterPanelRef = useRef<HTMLElement>(null);
 	const runtimePanelRef = useRef<HTMLElement>(null);
 	const [searchOpen, setSearchOpen] = useState(false);
-	const searchButtonRef = useRef<HTMLButtonElement>(null);
+	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searchPanelRef = useRef<HTMLElement>(null);
-	useFocusTrap(searchOpen, searchPanelRef);
 	useFocusTrap(channelsOpen, channelsPanelRef);
 	useFocusTrap(rosterOpen, rosterPanelRef);
 	useFocusTrap(runtimeOpen, runtimePanelRef);
@@ -102,7 +107,7 @@ export function App({controller}: AppProps) {
 	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
 	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
 	  if (channelDialog) closeChannelDialog();
-	  if (searchOpen) { setSearchOpen(false); restoreFocus(searchButtonRef); }
+	  if (searchOpen) setSearchOpen(false);
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
@@ -115,6 +120,7 @@ export function App({controller}: AppProps) {
       if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog']")) return;
       event.preventDefault();
       setSearchOpen(true);
+      searchInputRef.current?.focus();
     };
     window.addEventListener("keydown", slash);
     return () => window.removeEventListener("keydown", slash);
@@ -128,6 +134,7 @@ export function App({controller}: AppProps) {
   const channels = (snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
+  const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -211,6 +218,7 @@ export function App({controller}: AppProps) {
   const channelAudience = activeRecipientMembers.filter((member) => selected?.global || member.kind !== "agent" || cohort.has(member.id)).map((member) => member.id);
   const recipientDefault = useRecipientDefault();
   const receiptDisplay = useReadReceiptDisplay();
+  const sendKey = useSendKey();
   const everyone = channelAudience.length > 1 && recipients.length === channelAudience.length && channelAudience.every((id) => recipients.includes(id));
   const defaultRecipients = (channelID: string | undefined): string[] => {
     if (!channelID) return [];
@@ -296,6 +304,9 @@ export function App({controller}: AppProps) {
     </nav>
     <header className="topbar">
       <ProjectName store={controller.project} projectID={snapshot?.project.project_id} />
+      <SearchPanel panelRef={searchPanelRef} inputRef={searchInputRef} expanded={searchOpen} expand={() => setSearchOpen(true)}
+        room={room} controller={controller} memberByID={memberByID} open={openSearchResult} close={() => setSearchOpen(false)} />
+      <div className="banner-actions">
       {/* The state is a coloured dot; its words are the tooltip and what a
           screen reader announces. */}
       <div className="connection" data-state={room.connection} role="status" aria-live="polite" data-tooltip={connectionLabel(room.connection)}>
@@ -319,11 +330,13 @@ export function App({controller}: AppProps) {
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      </div>
     </header>
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
 	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	  <div className="channel-scroller">
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
@@ -346,6 +359,12 @@ export function App({controller}: AppProps) {
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
+      </div>
+      {self && <div className="self-profile" aria-label="Your profile">
+        <Avatar memberID={self.id} size={32} />
+        <div><strong title={self.display_name}>{self.display_name}</strong><span className="presence"><i data-online={self.presence === "online"} />{humanize(self.presence)}</span></div>
+        <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} />
+      </div>}
     </nav>
 
     <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
@@ -363,8 +382,6 @@ export function App({controller}: AppProps) {
       </div>}
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{forYou ? "For you" : selected ? `# ${selected.name}` : "Messages"}</h2>
-        <IconButton buttonRef={searchButtonRef} icon="search" label="Search messages" data-tooltip="Search messages (/)" aria-haspopup="dialog"
-          aria-keyshortcuts="/" onClick={() => setSearchOpen(true)} />
         {!forYou && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
@@ -397,7 +414,7 @@ export function App({controller}: AppProps) {
                   continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
-                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} />}
+                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
                   attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
@@ -466,7 +483,6 @@ export function App({controller}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); if (!event.target.value.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
           onPaste={(event) => {
             const pasted = Array.from(event.clipboardData.files);
@@ -477,10 +493,16 @@ export function App({controller}: AppProps) {
               ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
           }}
           onKeyDown={(event) => {
-            // Enter adds a line; Ctrl/Cmd+Enter sends, but never while an IME is composing (plan D2).
-            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+            const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
+              isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
+            if (action === "send") {
               event.preventDefault();
               if (canSubmit) event.currentTarget.form?.requestSubmit();
+            } else if (action === "newline") {
+              event.preventDefault();
+              const {selectionStart, selectionEnd} = event.currentTarget;
+              composerSelection.current = selectionStart + 1;
+              markDraft(); setContent(content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd));
             }
           }}
           aria-describedby="composer-keys" required={files.length === 0} />
@@ -495,10 +517,12 @@ export function App({controller}: AppProps) {
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
-        <div className="composer-actions"><p id="composer-keys" className="hint">Enter adds a line · Ctrl+Enter (⌘+Enter) sends</p>
+        <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
+        <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} />
+          <p id="composer-keys" className="visually-hidden">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
-            : <IconButton className="send-button" type="submit" icon="send" label="Send message" disabled={!canSubmit} />}</div>
+            : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={sendKey.choice === "enter" ? "Send message (Enter)" : "Send message (Ctrl/⌘+Enter)"} disabled={!canSubmit} />}</div>
       </form>}
       </>}
     </main>
@@ -507,7 +531,7 @@ export function App({controller}: AppProps) {
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
-      <ul>{members.map((member) => {
+      <ul>{members.filter((member) => member.id !== self?.id).map((member) => {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
         return <li key={member.id} className="person">
@@ -531,13 +555,11 @@ export function App({controller}: AppProps) {
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
-	{searchOpen && <SearchPanel panelRef={searchPanelRef} room={room} controller={controller} memberByID={memberByID} open={openSearchResult}
-	  close={() => { setSearchOpen(false); restoreFocus(searchButtonRef); }} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} />} />}
+          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} />} />}
   </div></AvatarContext.Provider>;
 }
 
@@ -632,11 +654,11 @@ function useDocumentVisible(): boolean {
 
 // ReadReceipts shows who read a message (their pictures; owner, 2026-10-13) and which entries closed
 // unread (⚠ with the reason). Unread recipients and untracked messages show nothing.
-export function ReadReceipts({message, memberByID, showReceipts = true}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean}) {
+export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string}) {
   const all = readReceipts(message);
   const {closed} = all;
-  const readers = showReceipts ? all.readers : [];
-  const seen = showReceipts ? all.seen : [];
+  const readers = showReceipts ? all.readers.filter((entry) => entry.member_id !== hideMemberID) : [];
+  const seen = showReceipts ? all.seen.filter((entry) => entry.member_id !== hideMemberID) : [];
   if (readers.length === 0 && seen.length === 0 && closed.length === 0) return null;
   return <div className="read-state" aria-label="Read state">
     {readers.map((entry) => {

@@ -17,12 +17,12 @@ describe("attachments", () => {
     expect(attachmentBytes(25 * 1024 * 1024)).toBe("25.0 MiB");
     expect(attachmentBytes("12")).toBe("12 B");
   });
-  it("names the configured file/count limits at the exact boundary", () => {
+  it("reports the configured limits briefly at the exact boundary", () => {
     const limits = {max_message_bytes: 100, max_attachment_bytes: 3, max_message_attachments: 1};
     const file = new File(["abc"], "a.log");
     expect(attachmentErrors([file], limits)).toEqual([]);
-    expect(attachmentErrors([file, file], limits)[0]).toContain("max_message_attachments is 1");
-    expect(attachmentErrors([new File(["abcd"], "a.log")], limits)[0]).toContain("max_attachment_bytes is 3");
+    expect(attachmentErrors([file, file], limits)[0]).toBe("Choose at most 1 file.");
+    expect(attachmentErrors([new File(["abcd"], "a.log")], limits)[0]).toBe("a.log is over the 3 B limit.");
     expect(attachmentErrors([file])).toEqual(["Attachment limits are not available yet."]);
   });
   it("never renders images inline and keeps removed names without links", () => {

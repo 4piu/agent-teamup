@@ -8,7 +8,7 @@ const picker = (page: Page) => page.getByLabel("Choose attachments", {exact: tru
 async function load(page: Page) {
   await page.goto("./#test-secret");
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await expect(page.locator(".draft-attachments")).toContainText("25.0 MiB");
+  await expect(page.getByRole("button", {name: "Attach files", exact: true})).toBeVisible();
 }
 async function settings(page: Page) {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
@@ -35,9 +35,9 @@ test("picker sends an attachment-only message and text logs open separately with
   const log = await opened;
   await expect(log.locator("body")).toHaveText("log contents");
   await log.close();
-  await expect(item.getByRole("link", {name: "Download", exact: true})).toHaveAttribute("download", "build.log");
+  await expect(item.getByRole("link", {name: "Download build.log", exact: true})).toHaveAttribute("download", "build.log");
   const downloading = page.waitForEvent("download");
-  await item.getByRole("link", {name: "Download", exact: true}).click();
+  await item.getByRole("link", {name: "Download build.log", exact: true}).click();
   expect((await downloading).suggestedFilename()).toBe("build.log");
   const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(attempts.admissions).toBe(1);
@@ -61,7 +61,7 @@ test("paste creates a removable screenshot and opens the sent image only in a po
   const dialog = page.getByRole("dialog", {name: /^screenshot-/});
   await expect(dialog.locator("img")).toBeVisible();
   await expect.poll(async () => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  await expect(dialog.getByRole("link", {name: "Download", exact: true})).toHaveAttribute("download", /screenshot-.*\.png/);
+  await expect(dialog.getByRole("link", {name: /^Download screenshot-/})).toHaveAttribute("download", /screenshot-.*\.png/);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(item.getByRole("button", {name: /^screenshot-/})).toBeFocused();
@@ -82,14 +82,13 @@ test("drop adds files, and draft removal leaves text and other files intact", as
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Keep this text");
 });
 
-test("configured limits name the offending setting and never silently truncate the file selection", async ({page, request}) => {
+test("configured limits have brief errors and never silently truncate the file selection", async ({page, request}) => {
   await load(page);
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 3, max_message_attachments: 1}}});
   await page.reload();
-  await expect(page.locator(".draft-attachments")).toContainText("3 B per file");
   await picker(page).setInputFiles([file("first.log", "abcd"), file("second.log", "x")]);
-  await expect(page.locator(".draft-attachments")).toContainText("max_attachment_bytes is 3");
-  await expect(page.locator(".draft-attachments")).toContainText("max_message_attachments is 1");
+  await expect(page.locator(".draft-attachments")).toContainText("first.log is over the 3 B limit.");
+  await expect(page.locator(".draft-attachments")).toContainText("Choose at most 1 file.");
   await expect(page.locator(".attachment-chips li")).toHaveCount(2);
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);

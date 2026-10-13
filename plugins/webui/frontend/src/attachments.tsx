@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type RefObject} from "react";
 import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
 import {browserURL} from "./transport";
+import {FileDownload, ImageViewer} from "./image-viewer";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
 
@@ -29,15 +30,18 @@ export function attachmentErrors(files: File[], limits?: AttachmentLimits): stri
   if (files.length === 0) return [];
   if (!limits) return ["Attachment limits are not available yet."];
   const errors: string[] = [];
-  if (files.length > limits.max_message_attachments) errors.push(`max_message_attachments is ${limits.max_message_attachments}; selected ${files.length}.`);
+  if (files.length > limits.max_message_attachments) errors.push(`Choose at most ${limits.max_message_attachments} ${limits.max_message_attachments === 1 ? "file" : "files"}.`);
   for (const file of files) {
-    if (file.size > limits.max_attachment_bytes) errors.push(`${file.name}: max_attachment_bytes is ${limits.max_attachment_bytes}; selected ${file.size} bytes.`);
-    if (!file.name || new TextEncoder().encode(file.name).length > 255 || /[\/\p{Cc}]/u.test(file.name)) errors.push(`${file.name || "Unnamed file"}: use a file name of 1–255 UTF-8 bytes without slashes or control characters.`);
+    if (file.size > limits.max_attachment_bytes) errors.push(`${file.name} is over the ${attachmentBytes(limits.max_attachment_bytes)} limit.`);
+    if (!file.name || new TextEncoder().encode(file.name).length > 255 || /[\/\p{Cc}]/u.test(file.name)) errors.push(`${file.name || "Unnamed file"}: invalid file name.`);
   }
   return errors;
 }
 
 export function attachmentFailure(cause: unknown): string {
+  const details = (cause as {document?: {error?: {details?: {setting?: string; limit?: number}}}})?.document?.error?.details;
+  if (details?.setting === "max_attachment_bytes" && typeof details.limit === "number") return `File exceeds the ${attachmentBytes(details.limit)} limit.`;
+  if (details?.setting === "max_message_attachments" && typeof details.limit === "number") return `Choose at most ${details.limit} files.`;
   const message = (cause as {document?: {error?: {message?: unknown}}})?.document?.error?.message;
   return typeof message === "string" ? message : cause instanceof Error ? cause.message : "Attachment request failed.";
 }
@@ -57,10 +61,18 @@ export function useAttachmentLimits(controller: RoomController, connection: Room
   return {limits, error, retry: () => setRetry((value) => value + 1)};
 }
 
+export function AttachmentPicker({files, setFiles, disabled}: {files: File[]; setFiles: (files: File[]) => void; disabled: boolean}) {
+  const picker = useRef<HTMLInputElement>(null);
+  return <div className="attachment-picker">
+    <IconButton icon="attachment" label="Attach files" disabled={disabled} onClick={() => picker.current?.click()} />
+    <input ref={picker} type="file" multiple className="visually-hidden" aria-label="Choose attachments" disabled={disabled}
+      onChange={(event) => { setFiles([...files, ...Array.from(event.target.files ?? [])]); event.target.value = ""; }} />
+  </div>;
+}
+
 export function DraftAttachments({files, setFiles, disabled, limits, error, retry}: {
   files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; retry: () => void;
 }) {
-  const picker = useRef<HTMLInputElement>(null);
   const [thumbnails, setThumbnails] = useState<Map<File, string>>(new Map());
   useEffect(() => {
     const urls = new Map(files.filter((file) => attachmentKind({media_type: file.type, file_name: file.name}) === "image")
@@ -69,11 +81,8 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
     return () => { for (const url of urls.values()) URL.revokeObjectURL(url); };
   }, [files]);
   const errors = attachmentErrors(files, limits);
+  if (files.length === 0 && !error) return null;
   return <div className="draft-attachments">
-    <button type="button" disabled={disabled} onClick={() => picker.current?.click()}><Icon name="attachment" /> Attach files</button>
-    <input ref={picker} type="file" multiple className="visually-hidden" aria-label="Choose attachments" disabled={disabled}
-      onChange={(event) => { setFiles([...files, ...Array.from(event.target.files ?? [])]); event.target.value = ""; }} />
-    {limits && <span className="field-note">Up to {attachmentBytes(limits.max_attachment_bytes)} per file · {limits.max_message_attachments} files. Paste screenshots or drop files here.</span>}
     {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={retry}>Retry limits</button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => <li key={index}>
       {thumbnails.has(file) && <img src={thumbnails.get(file)} alt="" />}
@@ -84,10 +93,9 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
   </div>;
 }
 
-export function AttachmentItem({item, controller, owner, afterRemove, returnTo}: {item: Attachment; controller: RoomController; owner: boolean; afterRemove?: () => void; returnTo?: RefObject<HTMLElement | null>}) {
+export function AttachmentItem({item, controller, owner, afterRemove, returnTo, details, actions}: {item: Attachment; controller: RoomController; owner: boolean; afterRemove?: () => void; returnTo?: RefObject<HTMLElement | null>; details?: React.ReactNode; actions?: React.ReactNode}) {
   const root = useRef<HTMLDivElement>(null);
   const [imageOpen, setImageOpen] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -95,16 +103,16 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo}:
   const url = browserURL(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   return <div ref={root} tabIndex={-1} className="attachment-item" data-attachment-id={item.id}>
     <Icon name="attachment" />
-    {item.removed ? <span className="attachment-name">{item.file_name} · removed</span> : <>
-      {kind === "image" ? <button type="button" className="attachment-name" onClick={() => { setUnavailable(false); setImageOpen(true); }}>{item.file_name}</button>
-        : <a className="attachment-name" href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}>{item.file_name}</a>}
+    {item.removed ? <span className="attachment-name" title={item.file_name}>{item.file_name} · removed</span> : <>
+      <div className="attachment-file"><div className="attachment-file-title">
+      {kind === "image" ? <button type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}>{item.file_name}</button>
+        : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}>{item.file_name}</a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
-      <a href={url} download={item.file_name}>Download</a>
+      </div>{details}</div>
+      <FileDownload url={url} name={item.file_name} />
+      {actions}
       {owner && <IconButton icon="close" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
-      {imageOpen && <ActionDialog title={item.file_name} onClose={() => setImageOpen(false)}>
-        {unavailable ? <p role="alert">File unavailable.</p> : <img className="attachment-image" src={url} alt={item.file_name} onError={() => setUnavailable(true)} />}
-        <a href={url} download={item.file_name}>Download</a>
-      </ActionDialog>}
+      {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
       {confirm && <ActionDialog title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
@@ -164,16 +172,23 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     {busy && !page && <p role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p>No attachments.</p>}
     <ul>{page?.attachments.map((item) => <li key={item.id}>
-      <AttachmentItem item={item} owner controller={controller} returnTo={region} afterRemove={() => {
+      <AttachmentItem item={item} owner controller={controller} returnTo={region}
+        details={<p className="field-note attachment-details"><span title={room.snapshot?.members.find((member) => member.id === item.sender_member_id)?.display_name ?? item.sender_member_id}>{room.snapshot?.members.find((member) => member.id === item.sender_member_id)?.display_name ?? item.sender_member_id}
+          {!channelID && ` · # ${room.snapshot?.channels.find((channel) => channel.id === item.channel_id)?.name ?? "deleted channel"}`}</span><time dateTime={item.created_at} title={new Date(item.created_at).toLocaleString()}>{fileWhen(item.created_at)}</time></p>}
+        actions={<IconButton icon="message" label="Show message" onClick={async () => { try { if (await showMessage(item) === false) setError("That message is no longer in the room."); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the message."); } }} />}
+        afterRemove={() => {
         const shown = current.current;
         if (!shown) return;
         const next = {...shown, attachments: shown.attachments.filter((entry) => entry.id !== item.id)};
         current.current = next; setPage(next);
       }} />
-      <p className="field-note">{room.snapshot?.members.find((member) => member.id === item.sender_member_id)?.display_name ?? item.sender_member_id}
-        {!channelID && ` · # ${room.snapshot?.channels.find((channel) => channel.id === item.channel_id)?.name ?? "deleted channel"}`} · {new Date(item.created_at).toLocaleString()}</p>
-      <button type="button" onClick={async () => { try { if (await showMessage(item) === false) setError("That message is no longer in the room."); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the message."); } }}>Show message</button>
     </li>)}</ul>
     {page?.next_cursor && <button type="button" disabled={busy} onClick={() => void read(true)}>Load more attachments</button>}
   </section>;
+}
+
+function fileWhen(value: string): string {
+  const date = new Date(value);
+  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})
+    : date.toLocaleDateString(undefined, {month: "short", day: "numeric"});
 }

@@ -18,9 +18,10 @@ interface Results { query: string; scope: Scope; channelID?: string; messages: M
  * result opens its channel at that message. An answer to an older query or
  * scope never replaces the current one.
  */
-export function SearchPanel({room, controller, memberByID, close, panelRef, open}: {
+export function SearchPanel({room, controller, memberByID, close, expand, expanded, inputRef, panelRef, open}: {
   room: RoomView; controller: RoomController; memberByID: Map<string, Member>;
   close: () => void; panelRef?: RefObject<HTMLElement | null>;
+  expand: () => void; expanded: boolean; inputRef: RefObject<HTMLInputElement | null>;
   /** False when gone; undefined when a newer navigation superseded it. */
   open: (message: Message) => Promise<boolean | undefined>;
 }) {
@@ -40,6 +41,18 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
   const channelID = room.selectedChannelID;
   const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
   const tooLong = new TextEncoder().encode(query).length > maxQueryBytes;
+
+  // Decision: one non-modal, anchored global search, not a channel drawer.
+  // Serves: the owner's banner/dropdown request. Evidence: a channel button
+  // made global search hard to find. Alternative: a second search surface
+  // duplicates state. Cost: outside-click/Escape handling; normal Tab order.
+  useEffect(() => { if (expanded) inputRef.current?.focus(); }, [expanded]);
+  useEffect(() => {
+    if (!expanded) return;
+    const outside = (event: PointerEvent) => { if (!panelRef?.current?.contains(event.target as Node)) close(); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [expanded, close]);
 
   // "Load older" continues the shown results with their own query, scope
   // and cursor; a new search starts from the current input.
@@ -74,6 +87,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
   // so an older answer or a stale "Load older" can never land.
   useEffect(() => {
     latest.current++;
+    if (!expanded) return;
     setStale(true);
     setBusy(false);
     pending.current = window.setTimeout(() => { pending.current = undefined; void run(false); }, typingPause);
@@ -81,11 +95,12 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // The open channel matters only when searching it; opening a result in
     // another channel must not restart an all-channels search.
-  }, [query, scope, scope === "channel" ? channelID : undefined]);
+  }, [query, scope, scope === "channel" ? channelID : undefined, expanded]);
 
   const count = results?.messages.length ?? 0;
-  return <aside ref={panelRef} className="details-panel search-panel" role="dialog" aria-modal="true" aria-labelledby="search-heading">
-    <div className="region-heading"><h2 id="search-heading">Search messages</h2><IconButton icon="close" label="Close" onClick={close} /></div>
+  return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
+    if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); inputRef.current?.focus(); }
+  }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
     <form role="search" className="search-form" onSubmit={(event) => {
       event.preventDefault();
       // Enter searches now; the pending pause would otherwise search again
@@ -94,14 +109,22 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
       pending.current = undefined;
       void run(false);
     }}>
-      <input autoFocus type="search" aria-label="Search text" aria-describedby={statusID} placeholder="Words, &quot;a phrase&quot;, or a prefix*"
-        aria-invalid={tooLong || undefined} value={query} onChange={(event) => setQuery(event.target.value)} />
+      <input ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
+        aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
+        onFocus={() => { if (!expanded) expand(); }} onClick={expand}
+        onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
+          const first = panelRef?.current?.querySelector<HTMLButtonElement>(".search-result");
+          if (first) { event.preventDefault(); first.focus(); }
+        } }}
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { expand(); setQuery(event.target.value); }} />
+    </form>
+    {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-labelledby={`${statusID}-heading`}>
+    <div className="region-heading"><h2 id={`${statusID}-heading`}>Search messages</h2><IconButton icon="close" label="Close search" onClick={() => { close(); inputRef.current?.focus(); }} /></div>
       <div className="search-scope" role="group" aria-label="Where to search">
         <label><input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
         <label><input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
-    </form>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
       {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "message" : "messages"}, newest first.`) : ""}
@@ -125,7 +148,8 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
       </li>)}
     </ol>}
     {results?.hasMore && !stale && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{busy ? "Loading…" : "Load older results"}</button>}
-  </aside>;
+    </section>}
+  </div>;
 }
 
 /** The excerpt with its matched spans marked; code points, never markup. */

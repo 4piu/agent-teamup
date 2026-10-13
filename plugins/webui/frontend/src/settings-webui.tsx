@@ -1,12 +1,13 @@
 import type {NotificationSupport} from "./notifications";
-import type {RecipientDefault} from "./preferences";
+import type {RecipientDefault, SendKey} from "./preferences";
 import type {ThemeChoice} from "./theme";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
   notifications: {enabled: boolean; support: NotificationSupport; toggle: () => void; sound: boolean; toggleSound: () => void};
   recipients: {choice: RecipientDefault; set: (choice: RecipientDefault) => void};
-  receipts: {show: boolean; set: (show: boolean) => void};
+  receipts: {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void};
+  sendKey: {choice: SendKey; set: (choice: SendKey) => void};
 }
 
 const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
@@ -16,7 +17,7 @@ const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
 };
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, notifications, recipients, receipts}: Props) {
+export function WebUISettings({theme, notifications, recipients, receipts, sendKey}: Props) {
   return <div className="webui-settings">
     <fieldset><legend>Theme</legend>
       {(["system", "light", "dark"] as const).map((value) => <label key={value}>
@@ -36,7 +37,13 @@ export function WebUISettings({theme, notifications, recipients, receipts}: Prop
     </fieldset>
     <fieldset><legend>Message display</legend>
       <label><input type="checkbox" checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} />Show read and seen receipts</label>
+      <label><input type="checkbox" checked={receipts.hideOwn} onChange={(event) => receipts.setHideOwn(event.target.checked)} />Hide my own read and seen receipts</label>
       <p className="field-note">Hides these indicators here only; messages are still marked read. Failure warnings stay visible.</p>
+    </fieldset>
+    <fieldset><legend>Send messages with</legend>
+      <label><input type="radio" name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} />Ctrl+Enter / ⌘+Enter</label>
+      <label><input type="radio" name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} />Enter</label>
+      <p className="field-note">Shift+Enter always adds a new line.</p>
     </fieldset>
     <p className="field-note">These choices are kept in this browser.</p>
   </div>;

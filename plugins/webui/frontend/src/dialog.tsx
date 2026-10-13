@@ -5,10 +5,10 @@ import {useEffect, useId, useRef} from "react";
  * Escape closes it). With a confirm label it asks to confirm, Cancel first
  * and focused; `bare` hands the buttons to its own form.
  */
-export function ActionDialog({title, children, confirmLabel, onConfirm, onClose, bare, returnTo}: {title: string; children: React.ReactNode; confirmLabel?: string;
+export function ActionDialog({title, children, confirmLabel, onConfirm, onClose, bare, returnTo, className}: {title: string; children: React.ReactNode; confirmLabel?: string;
   onConfirm?: () => void; onClose: () => void; bare?: boolean;
   /** Where focus goes on close, when the control that opened it is gone (a closed menu). */
-  returnTo?: React.RefObject<HTMLElement | null>}) {
+  returnTo?: React.RefObject<HTMLElement | null>; className?: string}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleID = useId();
   useEffect(() => {
@@ -22,7 +22,7 @@ export function ActionDialog({title, children, confirmLabel, onConfirm, onClose,
       requestAnimationFrame(() => target?.focus());
     };
   }, []);
-  return <dialog ref={ref} className="action-dialog" aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={ref} className={`action-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <h2 id={titleID}>{title}</h2>
     {children}
     {!bare && <div className="dialog-actions">

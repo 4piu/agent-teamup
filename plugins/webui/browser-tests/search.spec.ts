@@ -3,7 +3,7 @@ import {expect, test, type Page} from "@playwright/test";
 
 const mock = "http://127.0.0.1:4179";
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
-const field = (page: Page) => panel(page).getByRole("searchbox", {name: "Search text"});
+const field = (page: Page) => page.getByRole("combobox", {name: "Search messages"});
 const results = (page: Page) => panel(page).locator(".search-result");
 const query = 'cafe "deployment confirmed"';
 // Decision: pause the browser clock for debounce races and intercept only
@@ -12,7 +12,7 @@ const query = 'cafe "deployment confirmed"';
 // Alternative: timing sleeps do not pin that interleaving. Cost: focused
 // model-free fixtures; real-core tests separately prove matching semantics.
 async function open(page: Page) {
-  await page.getByRole("button", {name: "Search messages", exact: true}).click();
+  await field(page).click();
   await expect(field(page)).toBeFocused();
 }
 async function search(page: Page, text = query) {
@@ -151,7 +151,7 @@ test("a removed cross-channel result reports its absence and keeps the panel ope
   await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
 });
 
-test("slash respects text fields and dialog focus, and Escape restores the opener", async ({page}) => {
+test("slash respects typing and Escape closes the non-modal dropdown with focus on the banner input", async ({page}) => {
   const composer = page.getByRole("textbox", {name: "Message", exact: true});
   await composer.focus();
   await page.keyboard.type("/");
@@ -162,14 +162,12 @@ test("slash respects text fields and dialog focus, and Escape restores the opene
   await expect(field(page)).toBeFocused();
   await field(page).fill("/");
   await expect(field(page)).toHaveValue("/");
-  await panel(page).getByRole("button", {name: "Close", exact: true}).focus();
-  await page.keyboard.press("Shift+Tab");
-  await expect(panel(page).getByRole("radio", {name: "All channels", exact: true})).toBeFocused();
+  await field(page).focus();
   await page.keyboard.press("Tab");
-  await expect(panel(page).getByRole("button", {name: "Close", exact: true})).toBeFocused();
+  await expect(panel(page).getByRole("button", {name: "Close search", exact: true})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Search messages", exact: true})).toBeFocused();
+  await expect(field(page)).toBeFocused();
 });
 
 test("slash stays in ordinary and plaintext-only contenteditable fields", async ({page}) => {

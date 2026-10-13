@@ -5,6 +5,26 @@ export type RecipientDefault = "everyone" | "last";
 const defaultKey = "teamup.webui.recipient-default";
 const lastKey = "teamup.webui.last-recipients";
 const receiptsKey = "teamup.webui.show-read-receipts";
+const ownReceiptsKey = "teamup.webui.hide-own-receipts";
+const sendKey = "teamup.webui.send-key";
+export type SendKey = "modifier-enter" | "enter";
+
+// Decision: a browser-local two-choice shortcut, retaining the existing
+// default. Serves: the owner's send-key preference. Evidence: Ctrl/⌘+Enter
+// was hard-coded. Alternative: arbitrary key capture adds conflicts and
+// discoverability cost. Cost: one preference and two keyboard paths; no API.
+export function useSendKey(): {choice: SendKey; set: (choice: SendKey) => void} {
+  const [choice, setChoice] = useState<SendKey>(() => typeof window !== "undefined" && read(sendKey) === "enter" ? "enter" : "modifier-enter");
+  const set = useCallback((value: SendKey) => { setChoice(value); write(sendKey, value); }, []);
+  return {choice, set};
+}
+
+export function sendKeyAction(event: {key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; isComposing?: boolean}, choice: SendKey): "send" | "newline" | undefined {
+  if (event.key !== "Enter" || event.isComposing || event.altKey) return;
+  if (event.shiftKey) return "newline";
+  const modifier = event.ctrlKey || event.metaKey;
+  return (choice === "enter" ? !modifier : modifier) ? "send" : "newline";
+}
 
 function read(key: string): string | null {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -28,10 +48,12 @@ export function useRecipientDefault(): {choice: RecipientDefault; set: (choice: 
 // owner's UI-only receipts choice (2026-10-13). Evidence: read/seen indicators
 // are rendered separately from acknowledgment. Alternative: server privacy
 // settings would change semantics. Cost: one stored boolean; no server write.
-export function useReadReceiptDisplay(): {show: boolean; set: (show: boolean) => void} {
+export function useReadReceiptDisplay(): {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void} {
   const [show, setShow] = useState(() => typeof window === "undefined" || read(receiptsKey) !== "false");
+  const [hideOwn, setOwn] = useState(() => typeof window !== "undefined" && read(ownReceiptsKey) === "true");
   const set = useCallback((value: boolean) => { setShow(value); write(receiptsKey, String(value)); }, []);
-  return {show, set};
+  const setHideOwn = useCallback((value: boolean) => { setOwn(value); write(ownReceiptsKey, String(value)); }, []);
+  return {show, set, hideOwn, setHideOwn};
 }
 
 export function lastRecipients(channelID: string): string[] | undefined {

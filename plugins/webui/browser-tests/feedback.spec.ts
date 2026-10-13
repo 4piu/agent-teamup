@@ -1,0 +1,153 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
+const search = (page: Page) => page.getByRole("combobox", {name: "Search messages", exact: true});
+async function settings(page: Page) {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  return page.getByRole("dialog", {name: "Settings", exact: true});
+}
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await page.goto("./#test-secret");
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+});
+
+test("the attachment button sits below-left of the input with no idle helper row", async ({page}) => {
+  const button = page.getByRole("button", {name: "Attach files", exact: true});
+  const input = (await composer(page).boundingBox())!;
+  const attach = (await button.boundingBox())!;
+  expect(attach.y).toBeGreaterThanOrEqual(input.y + input.height);
+  expect(attach.x).toBeLessThanOrEqual(input.x + 2);
+  await expect(page.locator(".draft-attachments")).toHaveCount(0);
+  await expect(page.getByText(/Paste screenshots or drop files here/)).toHaveCount(0);
+});
+
+test("your profile is at the sidebar bottom, not in the roster", async ({page}) => {
+  await expect(page.locator(".self-profile")).toContainText("Owner");
+  await expect(page.locator("#roster-panel .person").filter({hasText: "Owner"})).toHaveCount(0);
+  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
+  const profile = (await page.locator(".self-profile").boundingBox())!;
+  const sidebar = (await page.locator("#channel-panel").boundingBox())!;
+  expect(sidebar.y + sidebar.height - (profile.y + profile.height)).toBeLessThan(20);
+});
+
+test("send-key choice persists and the other Enter combination inserts a line", async ({page, request}) => {
+  const panel = await settings(page);
+  await panel.getByRole("radio", {name: "Enter", exact: true}).check();
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.reload();
+  await composer(page).fill("beforeafter");
+  await composer(page).press("Home");
+  await composer(page).press("ArrowRight");
+  await composer(page).press("Control+Enter");
+  await expect(composer(page)).toHaveValue("b\neforeafter");
+  await composer(page).press("Shift+Enter");
+  await expect(composer(page)).toHaveValue("b\n\neforeafter");
+  expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
+  await composer(page).press("Enter");
+  await expect(composer(page)).toHaveValue("");
+  expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(1);
+});
+
+test("IME Enter never sends with either preference", async ({page, request}) => {
+  for (const choice of ["Enter", "Ctrl+Enter / ⌘+Enter"]) {
+    const panel = await settings(page);
+    await panel.getByRole("radio", {name: choice, exact: true}).check();
+    await panel.getByRole("button", {name: "Close", exact: true}).click();
+    await composer(page).fill("composing");
+    await composer(page).dispatchEvent("keydown", {key: "Enter", code: "Enter", ctrlKey: true, isComposing: true});
+    await composer(page).dispatchEvent("keydown", {key: "Enter", code: "Enter", isComposing: true});
+    await expect(composer(page)).toHaveValue("composing");
+  }
+  expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
+});
+
+test("hide-own receipts preserves other readers, closed warnings and presentation acknowledgment", async ({page, request}) => {
+  const at = "2026-10-13T22:00:00Z";
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_own_receipts", accepted_sequence: 82, sender_member_id: "mem_codex",
+    channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
+    priority: "normal", created_at: at, read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: at}, {member_id: "mem_claude", state: "acknowledged", acknowledged_at: at}]}});
+  const row = page.locator('[data-message-id="msg_own_receipts"]');
+  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(1);
+  const panel = await settings(page);
+  await panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true}).check();
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(0);
+  await expect(row.getByRole("img", {name: /^Read by Claude/})).toHaveCount(1);
+  await page.reload();
+  await expect(row.getByRole("img", {name: /^Read by Claude/})).toHaveCount(1);
+  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(0);
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
+    .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:acknowledge") && call.ids?.includes("msg_079"))).toBe(true);
+  await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_own_receipts", read_state: [
+    {member_id: "human_self", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}, {member_id: "mem_claude", state: "acknowledged", acknowledged_at: at}]}});
+  await expect(row.locator(".read-closed")).toContainText("Owner: recipient dismissed");
+});
+
+test("the image overlay fills the screen, zooms and pans, resets, and returns focus", async ({page}, info) => {
+  const buffer = await page.screenshot();
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "screen.png", mimeType: "image/png", buffer});
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const image = page.locator('[data-message-id="msg_upload_1"]').getByRole("button", {name: "screen.png", exact: true});
+  await image.click();
+  const viewer = page.getByRole("dialog", {name: "screen.png", exact: true});
+  const rectangle = (await viewer.boundingBox())!;
+  expect(rectangle.width).toBe(page.viewportSize()!.width);
+  expect(rectangle.height).toBe(page.viewportSize()!.height);
+  await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
+  await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
+  const canvas = viewer.getByRole("group", {name: /^Image view:/});
+  await canvas.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(40px, 0px\)/);
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 20); await page.mouse.up();
+  await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(70px, 20px\)/);
+  await viewer.getByRole("button", {name: "Fit", exact: true}).click();
+  await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(0px, 0px\) scale\(1\)/);
+  await expect(viewer.getByRole("link", {name: "Download screen.png", exact: true})).toHaveAttribute("download", "screen.png");
+  expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  await page.screenshot({path: info.outputPath("feedback-viewer.png")});
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(image).toBeFocused();
+});
+
+test("banner search is global by default, opens a dropdown and dismisses outside without losing the draft", async ({page}, info) => {
+  await composer(page).fill("keep this draft");
+  const header = (await page.locator(".topbar").boundingBox())!;
+  const box = (await search(page).boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(header.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(header.y + header.height);
+  if (info.project.name === "desktop") expect(Math.abs(box.x + box.width / 2 - (header.x + header.width / 2))).toBeLessThan(2);
+  await search(page).fill("Status");
+  await search(page).press("Enter");
+  const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
+  await expect(dropdown).toBeVisible();
+  await expect(dropdown.locator('.search-results[data-stale="false"]')).toHaveCount(1);
+  await expect(dropdown.getByRole("radio", {name: "All channels", exact: true})).toBeChecked();
+  expect(await dropdown.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  await composer(page).click();
+  await expect(dropdown).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("keep this draft");
+  await search(page).click();
+  await expect(dropdown).toBeVisible();
+  await search(page).press("Escape");
+  await expect(dropdown).toHaveCount(0);
+  await expect(search(page)).toBeFocused();
+});
+
+for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and are accessible in ${colorScheme}`, async ({page}, info) => {
+  await page.emulateMedia({colorScheme});
+  await search(page).fill("Status");
+  await search(page).press("Enter");
+  await expect(page.getByRole("dialog", {name: "Search messages", exact: true})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  await page.screenshot({path: info.outputPath(`feedback-${colorScheme}.png`)});
+});
