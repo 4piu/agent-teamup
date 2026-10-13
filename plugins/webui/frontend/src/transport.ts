@@ -53,3 +53,14 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
     cancelLater(handle) { window.clearTimeout(handle); }
   };
 }
+
+/**
+ * The Web UI process's own answer to a settings save. Its handlers answer
+ * definitely (they write a local file, not the room), so a 5xx is their
+ * stated failure, not a lost response.
+ */
+export function localAnswer(error: unknown): HTTPError | undefined {
+  if (error instanceof HTTPError) return error;
+  if (error instanceof TransportResponseLostError && error.cause instanceof HTTPError) return error.cause;
+  return undefined;
+}

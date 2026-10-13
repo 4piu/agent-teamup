@@ -1,4 +1,4 @@
-import {HTTPError, type RoomTransport} from "./transport";
+import {localAnswer, type RoomTransport} from "./transport";
 
 /** This project's Web UI settings shared by every browser: its alias. */
 export interface ProjectSettings { revision: number; alias: string | null }
@@ -29,8 +29,9 @@ export class ProjectStore {
       this.set(await this.transport.fetchJSON<ProjectSettings>("/project", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({expected_alias: expected, alias})}));
     } catch (error) {
-      if (error instanceof HTTPError) {
-        const document = error.document as {error?: {message?: string}; current?: ProjectSettings} | undefined;
+      const answer = localAnswer(error);
+      if (answer) {
+        const document = answer.document as {error?: {message?: string}; current?: ProjectSettings} | undefined;
         if (document?.current) this.set(document.current);
         throw new Error(document?.error?.message ?? "The project name was not saved.");
       }

@@ -1,7 +1,7 @@
 import {createAvatar} from "@dicebear/core";
 import * as thumbs from "@dicebear/thumbs";
 import {createContext, useContext} from "react";
-import {HTTPError, type RoomTransport} from "./transport";
+import {localAnswer, type RoomTransport} from "./transport";
 
 /** Pictures chosen in Edit details, saved in the Web UI's project config. */
 export interface AvatarChoices { revision: number; members: Record<string, {seed: string}> }
@@ -70,8 +70,9 @@ export class AvatarStore {
       this.set(await this.transport.fetchJSON<AvatarChoices>("/avatars", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({member_id: memberID, expected_seed: expected, seed})}));
     } catch (error) {
-      if (error instanceof HTTPError) {
-        const document = error.document as {error?: {message?: string}; current?: AvatarChoices} | undefined;
+      const answer = localAnswer(error);
+      if (answer) {
+        const document = answer.document as {error?: {message?: string}; current?: AvatarChoices} | undefined;
         if (document?.current) this.set(document.current);
         throw new Error(document?.error?.message ?? "The picture was not saved.");
       }

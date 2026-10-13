@@ -30,26 +30,31 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
 
 function RenameProject({store, settings, onDone, returnTo}: {store: ProjectStore; settings: ProjectSettings; onDone: () => void; returnTo: React.RefObject<HTMLButtonElement | null>}) {
   // The alias this edit started from; a save replaces only that one.
-  const base = useRef(settings.alias);
+  const [base, setBase] = useState(settings.alias);
   const [value, setValue] = useState(settings.alias ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const stale = settings.alias !== base.current;
+  const stale = settings.alias !== base;
+  // The limit is 128 characters as people count them (code points), not
+  // UTF-16 units, so the box does not cut a name short (Codex review).
+  const length = [...value.trim()].length;
+  const tooLong = length > 128;
   const save = async (alias: string | null) => {
     setBusy(true); setError(undefined);
-    try { await store.save(base.current, alias); onDone(); }
+    try { await store.save(base, alias); onDone(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "The project name was not saved."); }
     finally { setBusy(false); }
   };
   return <ActionDialog title="Rename project" onClose={onDone} returnTo={returnTo} bare>
     <form className="compact-form" onSubmit={(event) => { event.preventDefault(); const trimmed = value.trim(); void save(trimmed ? trimmed : null); }}>
-      <label>Project name<input autoFocus disabled={busy} value={value} maxLength={128} placeholder="Teamup" onChange={(event) => setValue(event.target.value)} /></label>
+      <label>Project name<input autoFocus disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} /></label>
+      {tooLong && <p id="project-name-length" className="validation-error">{length} characters; the limit is 128.</p>}
       <p className="field-note">Shown in the top bar and the browser tab for everyone using this project's Web UI. Leave it empty to show "Teamup".</p>
       {stale && <div className="notice warning"><p>Someone renamed the project while you were editing. Current name: {settings.alias ?? "none"}. Your draft is kept.</p>
-        <button type="button" onClick={() => { base.current = settings.alias; setError(undefined); setValue((draft) => draft); }}>Keep my name over the current one</button></div>}
+        <button type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button>
-        <button className="primary" type="submit" disabled={busy || stale || value.trim() === (base.current ?? "")}>Save</button></div>
+        <button className="primary" type="submit" disabled={busy || stale || tooLong || value.trim() === (base ?? "")}>Save</button></div>
     </form>
   </ActionDialog>;
 }
