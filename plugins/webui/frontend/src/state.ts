@@ -596,7 +596,7 @@ export class RoomController {
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
-        if (typeof document.event_type === "string" && ["message.created", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
+        if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         }
         // A read-state change names only its message; that

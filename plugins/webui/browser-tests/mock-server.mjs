@@ -168,7 +168,7 @@ createServer(async (request, response) => {
     const message = await body(request);
     history.push(message);
     snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
-    const event = {sequence: snapshot.through_sequence, event_type: "message.created", resource_type: "message", resource_id: message.id};
+    const event = {sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id};
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
@@ -329,7 +329,7 @@ createServer(async (request, response) => {
       messagesByKey.set(key, {input, files: declarations, message});
       if (files.length) {
         history.push(message); snapshot = {...snapshot, through_sequence: message.accepted_sequence};
-        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.created", resource_type: "message", resource_id: message.id})}\n\n`);
+        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id})}\n\n`);
       }
     }
     if (loseNextMessageResponse) {

@@ -143,8 +143,10 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await page.getByLabel("Choose attachments").setInputFiles(files);
   const attempts: Array<{key: string | undefined; message: string; files: Array<{name: string; type: string; hash: string}>}> = [];
   let admitted: MessageAdmissionResponse | undefined;
+  let csrfToken = "";
   await page.route("**/api/v1/messages", async (route) => {
     const request = route.request();
+    csrfToken = request.headers()["x-teamup-csrf"];
     const form = await new Request(request.url(), {method: "POST", headers: {"Content-Type": request.headers()["content-type"]}, body: request.postDataBuffer()!}).formData();
     const declarations: Array<{name: string; type: string; hash: string}> = [];
     for (const value of form.getAll("file")) {
@@ -191,9 +193,19 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list).toContainText("3 files");
   await expect(list).toContainText("real server.log");
+  // Another admission while the list stays open must refresh from the real
+  // durable message.accepted envelope, not a mock-only event name or reopen.
+  const other = await page.request.post(new URL("api/v1/messages", page.url()).href, {
+    headers: {"X-Teamup-CSRF": csrfToken, "Origin": new URL(page.url()).origin, "Idempotency-Key": `real-open-list-${Date.now()}`},
+    multipart: {message: {name: "blob", mimeType: "application/json", buffer: Buffer.from(attempts[0].message)},
+      file: {name: "arrived while open.log", mimeType: "text/plain", buffer: Buffer.from("new while open\n")}}
+  });
+  expect(other.status()).toBe(201);
+  await expect(list).toContainText("4 files");
+  await expect(list).toContainText("arrived while open.log");
   await list.getByRole("button", {name: "Remove attachment real server.log", exact: true}).click();
   await page.getByRole("dialog", {name: "Remove real server.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
-  await expect(list).toContainText("2 files");
+  await expect(list).toContainText("3 files");
   expect(existsSync(join(project, ".teamup", "data", "attachments", message.attachments![1].id))).toBe(false);
   const stored = await page.request.get(new URL(`api/v1/messages/${message.id}`, page.url()).href);
   expect((await stored.json()).attachments.map((item: {removed: boolean}) => item.removed)).toEqual([false, true, false]);
