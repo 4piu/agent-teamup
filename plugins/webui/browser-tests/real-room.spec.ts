@@ -1,6 +1,7 @@
 import {expect, test} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
+import {createHash} from "node:crypto";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
@@ -126,6 +127,78 @@ test.afterAll(async () => {
     catch (error) { throw new Error(`could not stop real test room at ${project}; retained for inspection`, {cause: error}); }
   }
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
+});
+
+test("real core admits browser files once, serves exact bytes, and removes only the selected file", async ({page}) => {
+  await page.goto(launchURL);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await clearDefaultRecipients(page);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
+  const log = Buffer.from("attachment integration log\nsecond line\n");
+  const html = Buffer.from("<h1>Download only</h1>");
+  const files = [{name: "real screenshot.png", mimeType: "image/png", buffer: png},
+    {name: "real server.log", mimeType: "application/octet-stream", buffer: log},
+    {name: "real page.html", mimeType: "text/html", buffer: html}];
+  await page.getByLabel("Choose attachments").setInputFiles(files);
+  const attempts: Array<{key: string | undefined; message: string; files: Array<{name: string; type: string; hash: string}>}> = [];
+  let admitted: MessageAdmissionResponse | undefined;
+  await page.route("**/api/v1/messages", async (route) => {
+    const request = route.request();
+    const form = await new Request(request.url(), {method: "POST", headers: {"Content-Type": request.headers()["content-type"]}, body: request.postDataBuffer()!}).formData();
+    const declarations: Array<{name: string; type: string; hash: string}> = [];
+    for (const value of form.getAll("file")) {
+      if (typeof value === "string") throw new Error("file part was text");
+      declarations.push({name: value.name, type: value.type, hash: createHash("sha256").update(Buffer.from(await value.arrayBuffer())).digest("hex")});
+    }
+    const message = form.get("message");
+    attempts.push({key: request.headers()["idempotency-key"], message: typeof message === "string" ? message : await message!.text(), files: declarations});
+    const response = await route.fetch();
+    expect(response.status()).toBe(attempts.length === 1 ? 201 : 200);
+    const result = await response.json() as MessageAdmissionResponse;
+    if (attempts.length === 1) { admitted = result; await route.abort("failed"); }
+    else { expect(result.idempotency_replayed).toBe(true); expect(result.message.id).toBe(admitted!.message.id); await route.fulfill({response}); }
+  });
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await expect(page.getByRole("button", {name: "Retry exact request"})).toHaveCount(0);
+  await page.unroute("**/api/v1/messages");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  const message = admitted!.message;
+  expect(message.content.text).toBe("");
+  expect(message.attachments).toHaveLength(3);
+  const article = page.getByRole("article", {name: /Message from/}).filter({has: page.locator(`[data-attachment-id="${message.attachments![0].id}"]`)});
+  await expect(article).toBeVisible();
+  await expect(article.locator(".message-attachments img")).toHaveCount(0);
+  for (const [index, attachment] of message.attachments!.entries()) {
+    const response = await page.request.get(new URL(`api/v1/attachments/${attachment.id}`, page.url()).href);
+    expect(response.status()).toBe(200);
+    expect(await response.body()).toEqual(files[index].buffer);
+    expect(attachment.sha256).toBe(createHash("sha256").update(files[index].buffer).digest("hex"));
+    expect(readFileSync(join(project, ".teamup", "data", "attachments", attachment.id))).toEqual(files[index].buffer);
+    expect(response.headers()["content-disposition"]).toContain(index === 2 ? "attachment;" : "inline;");
+    if (index === 1) expect(response.headers()["content-type"]).toBe("text/plain; charset=utf-8");
+  }
+  await article.getByRole("button", {name: "real screenshot.png", exact: true}).click();
+  const imageDialog = page.getByRole("dialog", {name: "real screenshot.png", exact: true});
+  await expect(imageDialog.locator("img")).toBeVisible();
+  await expect.poll(() => imageDialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await page.getByRole("tab", {name: "Attachments", exact: true}).click();
+  const list = page.getByRole("region", {name: "Room attachments", exact: true});
+  await expect(list).toContainText("3 files");
+  await expect(list).toContainText("real server.log");
+  await list.getByRole("button", {name: "Remove attachment real server.log", exact: true}).click();
+  await page.getByRole("dialog", {name: "Remove real server.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
+  await expect(list).toContainText("2 files");
+  expect(existsSync(join(project, ".teamup", "data", "attachments", message.attachments![1].id))).toBe(false);
+  const stored = await page.request.get(new URL(`api/v1/messages/${message.id}`, page.url()).href);
+  expect((await stored.json()).attachments.map((item: {removed: boolean}) => item.removed)).toEqual([false, true, false]);
+  const removed = await page.request.get(new URL(`api/v1/attachments/${message.attachments![1].id}`, page.url()).href);
+  expect(removed.status()).toBe(410);
 });
 
 test("real launcher shares a persisted project alias and clears it without changing room identity", async ({page, context}) => {

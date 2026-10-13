@@ -288,7 +288,7 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 func setBrowserSecurityHeaders(header http.Header) {
 	// data: images are the generated member avatars; message Markdown renders no images.
 	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
+	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
 	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
@@ -441,7 +441,12 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}
-	request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
+	// Multipart messages stream to core, which owns configured file/count
+	// limits. Applying the JSON cap here would silently lower those limits.
+	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if request.Method != http.MethodPost || corePath != "/v1/messages" || mediaType != "multipart/form-data" {
+		request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
+	}
 	headers := make(http.Header)
 	for _, name := range []string{"Content-Type", "Idempotency-Key", "If-Match", "Last-Event-ID"} {
 		if value := request.Header.Get(name); value != "" {
@@ -499,7 +504,10 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 }
 
 func copySafeResponseHeaders(destination, source http.Header) {
-	for _, name := range []string{"Content-Type", "ETag", "Last-Modified", "Retry-After"} {
+	for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag", "Last-Modified", "Retry-After", "Cache-Control", "X-Content-Type-Options"} {
+		if len(source.Values(name)) > 0 {
+			destination.Del(name)
+		}
 		for _, value := range source.Values(name) {
 			destination.Add(name, value)
 		}
@@ -648,7 +656,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	}
 	if method == http.MethodGet {
 		switch segments[0] {
-		case "project", "snapshot":
+		case "project":
+			return false, len(segments) == 1 || len(segments) == 2 && segments[1] == "limits"
+		case "snapshot":
 			return false, len(segments) == 1
 		case "events":
 			return len(segments) == 1, len(segments) == 1
@@ -659,9 +669,12 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
-		case "messages", "plugins", "services", "service-commands":
+		case "messages", "plugins", "services", "service-commands", "attachments":
 			return false, len(segments) == 1 || len(segments) == 2
 		}
+	}
+	if method == http.MethodDelete {
+		return false, len(segments) == 2 && segments[0] == "attachments" && segments[1] != ""
 	}
 	if method == http.MethodPatch {
 		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")

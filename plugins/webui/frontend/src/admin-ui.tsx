@@ -3,6 +3,8 @@ import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
 import {AvatarImage, randomSeed, useAvatarChoice} from "./avatar";
 import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
+import {AttachmentList} from "./attachments";
+import type {AttachmentEntry} from "./types";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 
@@ -47,7 +49,7 @@ export function NewChannelPanel({room, controller, close, panelRef}: {room: Room
  * one form with one Save; anyone else reads the same facts. "Agents in this
  * channel" is the channel's cohort.
  */
-export function ChannelPanel({room, controller, channelID, close, panelRef}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
+export function ChannelPanel({room, controller, channelID, close, panelRef, showAttachmentMessage}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; panelRef?: RefObject<HTMLElement | null>; showAttachmentMessage: (item: AttachmentEntry) => Promise<boolean | undefined>}) {
   const snapshot = room.snapshot;
   const channel = snapshot?.channels.find((value) => value.id === channelID);
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
@@ -67,6 +69,7 @@ export function ChannelPanel({room, controller, channelID, close, panelRef}: {ro
             <dt>Instruction</dt><dd className="instruction-text">{instruction?.text || "None"}
               {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, {new Date(instruction.updated_at).toLocaleString()}</small>}</dd>
           </dl>}
+    {channel && snapshot?.caller.role === "operator" && <AttachmentList room={room} controller={controller} channelID={channel.id} showMessage={showAttachmentMessage} />}
   </aside>;
 }
 

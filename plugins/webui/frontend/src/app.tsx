@@ -14,6 +14,8 @@ import {WebUISettings} from "./settings-webui";
 import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
+import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, DraftAttachments, useAttachmentLimits} from "./attachments";
+import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
 import {lastRecipients, rememberRecipients, useRecipientDefault, useReadReceiptDisplay} from "./preferences";
@@ -55,6 +57,7 @@ export function App({controller}: AppProps) {
   const [recipients, setRecipients] = useState<string[]>([]);
   const [priority, setPriority] = useState<MessageCreateRequest["priority"]>("normal");
   const [content, setContent] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
   const [replyTo, setReplyTo] = useState<string>();
   const [draftChannelID, setDraftChannelID] = useState<string>();
@@ -131,6 +134,7 @@ export function App({controller}: AppProps) {
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
   const theme = useTheme();
+  const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.
@@ -145,7 +149,7 @@ export function App({controller}: AppProps) {
   };
   // Search and For-you results open their channel first, then the message:
   // false when gone, undefined when superseded by a newer navigation.
-  const openSearchResult = async (message: Message): Promise<boolean | undefined> => {
+  const openSearchResult = async (message: Pick<Message, "id" | "channel_id">): Promise<boolean | undefined> => {
     const request = ++messageNavigation.current;
     if (message.channel_id !== room.selectedChannelID) await controller.selectChannel(message.channel_id);
     if (request !== messageNavigation.current) return undefined;
@@ -153,6 +157,11 @@ export function App({controller}: AppProps) {
     const shown = await showMessage(message.id, request);
     if (request !== messageNavigation.current) return undefined;
     if (shown) { setSearchOpen(false); setForYou(false); }
+    return shown;
+  };
+  const openAttachmentMessage = async (entry: AttachmentEntry): Promise<boolean | undefined> => {
+    const shown = await openSearchResult({id: entry.message_id, channel_id: entry.channel_id});
+    if (shown) { setRuntimeOpen(false); setChannelDialog(null); }
     return shown;
   };
   const showMessage = async (messageID: string, request = ++messageNavigation.current): Promise<boolean> => {
@@ -211,27 +220,34 @@ export function App({controller}: AppProps) {
   // A new draft in a channel starts addressed by the default (owner,
   // 2026-10-13); a draft in progress keeps its recipients.
   const hasDraftText = content.trim().length > 0;
+  const hasDraftContent = hasDraftText || files.length > 0;
   const addressedChannel = useRef<string>(undefined);
   useEffect(() => {
     if (!selected || !snapshot || addressedChannel.current === selected.id) return;
     addressedChannel.current = selected.id;
-    if (!hasDraftText && !replyTo && !room.submission) {
+    if (!hasDraftContent && !replyTo && !room.submission) {
       setDraftChannelID(undefined);
       setRecipients(defaultRecipients(selected.id));
     }
   });
   const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
   const draftChannel = snapshot?.channels.find((channel) => channel.id === draftChannelID);
-  // Decision: only text needs a retarget warning. Serves: empty composers
+  // Decision: text or files need a retarget warning. Serves: empty composers
   // stay quiet (owner report). Alternative: warn on addressing changes alone
   // (the reported false alarm). Cost: retain the target gate for real drafts.
-  const draftTargetChanged = Boolean(hasDraftText && draftChannelID && draftChannelID !== selected?.id);
+  const draftTargetChanged = Boolean(hasDraftContent && draftChannelID && draftChannelID !== selected?.id);
   const composeLocked = room.submission !== undefined;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
-  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && content.trim().length > 0 &&
+  const fileErrors = attachmentErrors(files, attachmentPolicy.limits);
+  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
+  const changeFiles = (next: File[]) => {
+    if (composeLocked) return;
+    markDraft(); setFiles(next);
+    if (!hasDraftText && next.length === 0 && !replyTo) setDraftChannelID(undefined);
+  };
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot) return;
@@ -262,11 +278,11 @@ export function App({controller}: AppProps) {
     const focusedInComposer = form.contains(document.activeElement);
     setComposeError(undefined);
     try {
-      await controller.submitMessage(request);
+      await controller.submitMessage(request, files);
       rememberRecipients(request.channel_id, request.recipient_member_ids);
-      if (draftVersion.current === submittedVersion) { setContent(""); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
+      if (draftVersion.current === submittedVersion) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
     } catch (error) {
-      if (draftVersion.current === submittedVersion) setComposeError(error instanceof Error ? error.message : "Message submission failed.");
+      if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) composerRef.current?.focus(); });
     }
@@ -382,6 +398,7 @@ export function App({controller}: AppProps) {
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} />}
+                  attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
             })}</ol>}
@@ -394,14 +411,16 @@ export function App({controller}: AppProps) {
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
-      {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}>
+      {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+        onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); changeFiles([...files, ...Array.from(event.dataTransfer.files)]); } }}>
         <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
         </div>
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftText) setDraftChannelID(undefined); }} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
@@ -447,7 +466,16 @@ export function App({controller}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); if (!event.target.value.trim() && !replyTo) setDraftChannelID(undefined); }}
+        <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
+        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); if (!event.target.value.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
+          onPaste={(event) => {
+            const pasted = Array.from(event.clipboardData.files);
+            if (pasted.length === 0) return;
+            event.preventDefault();
+            const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
+            changeFiles([...files, ...pasted.map((file, index) => file.type === "image/png"
+              ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
+          }}
           onKeyDown={(event) => {
             // Enter adds a line; Ctrl/Cmd+Enter sends, but never while an IME is composing (plan D2).
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -455,13 +483,15 @@ export function App({controller}: AppProps) {
               if (canSubmit) event.currentTarget.form?.requestSubmit();
             }
           }}
-          aria-describedby="composer-keys" required maxLength={65536} />
+          aria-describedby="composer-keys" required={files.length === 0} />
+        {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
+          value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {/* While a send is in flight the Send button shows a spinner; the
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setContent(""); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
+            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
@@ -500,12 +530,13 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} />}
+	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
 	{searchOpen && <SearchPanel panelRef={searchPanelRef} room={room} controller={controller} memberByID={memberByID} open={openSearchResult}
 	  close={() => { setSearchOpen(false); restoreFocus(searchButtonRef); }} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
+          attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} />} />}
   </div></AvatarContext.Provider>;
 }
@@ -682,7 +713,7 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
     const original = loaded.get(id) ?? fetched.get(id);
     if (original === null) return [id, {state: "missing"}];
     if (!original) return [id, {state: "loading"}];
-    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), channelID: original.channel_id}];
+    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
   })), [wanted, loaded, fetched, memberByID]);
 }
 

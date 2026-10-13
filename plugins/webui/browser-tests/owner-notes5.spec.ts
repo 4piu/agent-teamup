@@ -124,15 +124,18 @@ test("last-used defaults exclude dismissed recipients without changing an active
   await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # global"]);
 });
 
-test("Settings separates Web UI, Plugins and Diagnostics with keyboard tabs", async ({page}) => {
+test("Settings separates Web UI, Attachments, Plugins and Diagnostics with keyboard tabs", async ({page}) => {
   await load(page);
   const panel = await settings(page);
-  await expect(panel.getByRole("tab")).toHaveText(["Web UI", "Plugins", "Diagnostics"]);
+  await expect(panel.getByRole("tab")).toHaveText(["Web UI", "Attachments", "Plugins", "Diagnostics"]);
   const web = panel.getByRole("tab", {name: "Web UI", exact: true});
   await expect(web).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toBeChecked();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
   await web.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(panel.getByRole("tab", {name: "Attachments", exact: true})).toBeFocused();
+  await expect(panel.getByRole("region", {name: "Room attachments", exact: true})).toBeVisible();
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Plugins", exact: true})).toBeFocused();
   await expect(panel.locator(".plugin-row").first()).toBeVisible();

@@ -119,6 +119,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
             <Excerpt excerpt={message.search_excerpt} />
+            {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
           </span>
         </button>
       </li>)}

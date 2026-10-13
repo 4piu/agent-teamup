@@ -15,6 +15,7 @@ export interface ReplyPreview {
   snippet?: string;
   /** The channel the original was posted in. */
   channelID?: string;
+  attachmentCount?: number;
   /** "loading" while it is fetched; "missing" when it no longer exists. */
   state: "known" | "loading" | "missing";
 }
@@ -33,6 +34,7 @@ export interface MessageRowProps {
   /** Brings the replied-to message into view (loading older history if needed). */
   onShowOriginal?: () => void;
   receipts: React.ReactNode;
+  attachments?: React.ReactNode;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
 }
@@ -45,7 +47,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. One "Message actions"
  * button opens a small menu beside it with Reply, Reply all and Copy.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, composeLocked, onReply}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, composeLocked, onReply}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
@@ -89,6 +91,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} />
+    {attachments}
     {/* Below the body, where the folded text continues. */}
     {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
@@ -111,7 +114,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 export function ReplyQuote({reply, onShowOriginal, label = "Reply to"}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string}) {
   const text = reply.state === "loading" ? "Loading the original message…"
     : reply.state === "missing" ? "The original message no longer exists."
-    : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}`;
+    : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal
       ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</button>

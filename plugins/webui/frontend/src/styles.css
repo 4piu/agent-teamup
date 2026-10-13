@@ -550,3 +550,26 @@ button.danger:disabled { opacity: .6; }
 .for-you { padding-top: .5rem; }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .for-you-nav { margin-top: .4rem; }
+.draft-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; }
+.draft-attachments > button { display: inline-flex; align-items: center; gap: .35rem; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; padding: .25rem .45rem; cursor: pointer; }
+.draft-attachments > .field-note { font-size: .75rem; }
+.attachment-chips, .message-attachments, .attachment-list > ul { list-style: none; margin: .35rem 0; padding: 0; width: 100%; }
+.attachment-chips { display: flex; flex-wrap: wrap; gap: .4rem; max-height: 8rem; overflow-y: auto; }
+.attachment-chips li { display: flex; align-items: center; gap: .4rem; min-width: 0; max-width: 100%; padding: .25rem .4rem; border: 1px solid var(--line); border-radius: .4rem; }
+.attachment-chips li > span { overflow-wrap: anywhere; min-width: 0; }
+.attachment-chips img { width: 32px; height: 32px; object-fit: contain; }
+.attachment-chips small { display: block; color: var(--muted); }
+.attachment-item { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-block: .35rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .4rem; }
+.attachment-item > svg, .attachment-item > small, .attachment-item > .icon-button { flex: none; }
+.attachment-name { flex: 1 1 5rem; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.attachment-item a { color: var(--accent); }
+button.attachment-name { border: 0; background: none; color: var(--accent); font: inherit; padding: 0; cursor: pointer; }
+.attachment-image { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; margin-block: 1rem; }
+.attachment-list-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.attachment-list-heading label { display: flex; align-items: center; gap: .4rem; }
+.attachment-list > ul > li { padding-block: .5rem; border-bottom: 1px solid var(--line); }
+.attachment-list > ul > li > p { margin-block: .25rem; }
+.attachment-list > ul > li > button { font: inherit; color: var(--ink); background: var(--accent-soft); border: 1px solid var(--line); border-radius: .35rem; padding: .25rem .5rem; cursor: pointer; }
+.attachment-list select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; padding: .2rem; }
+.settings-tabs { overflow-x: auto; flex-shrink: 0; }
+.settings-tabs button { flex: none; }

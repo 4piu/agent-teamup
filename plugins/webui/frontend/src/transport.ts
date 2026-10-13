@@ -7,11 +7,12 @@ export interface EventSourceLike {
   onmessage: (() => void) | null;
 }
 export interface RoomTransport {
-  fetchJSON<T>(path: string, init?: RequestInit): Promise<T>;
+  fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T>;
   events(path: string): EventSourceLike;
   later(callback: () => void, milliseconds: number): number;
   cancelLater(handle: number): void;
 }
+export type RoomRequestInit = RequestInit & {uploadProgress?: (loaded: number, total?: number) => void};
 export class HTTPError extends Error {
   constructor(readonly status: number, readonly document?: unknown) { super(`Teamup request failed (${status})`); }
 }
@@ -25,10 +26,11 @@ export function browserURL(path: string): string {
 }
 export function createBrowserTransport(session: BrowserSession): RoomTransport {
   return {
-    async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
+    async fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T> {
       const method = (init?.method ?? "GET").toUpperCase();
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
+      if (init?.body instanceof FormData) return await uploadJSON<T>(browserURL(path), init, headers);
       let response: Response;
       try { response = await fetch(browserURL(path), {...init, method, headers, credentials: "same-origin"}); }
       catch (error) { throw new TransportResponseLostError(error); }
@@ -52,6 +54,43 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };
+}
+
+// Decision: XHR for multipart only, for actual encoded-body progress.
+// Serves: the request progress bar. Fetch has no portable upload-progress
+// event. Alternative: pretend file-read progress was transfer progress.
+// Cost: a small transport with the same definitive/uncertain error rules.
+function uploadJSON<T>(path: string, init: RoomRequestInit, headers: Headers): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const stop = () => xhr.abort();
+    const finish = (error?: unknown, value?: T) => {
+      init.signal?.removeEventListener("abort", stop);
+      if (error) reject(error); else resolve(value as T);
+    };
+    xhr.open(init.method ?? "POST", path);
+    xhr.withCredentials = true;
+    headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+    xhr.upload.onprogress = (event) => init.uploadProgress?.(event.loaded, event.lengthComputable ? event.total : undefined);
+    xhr.onerror = () => finish(new TransportResponseLostError());
+    xhr.onabort = () => finish(new TransportResponseLostError());
+    xhr.onload = () => {
+      let document: unknown;
+      let decodeError: unknown;
+      try { document = xhr.responseText ? JSON.parse(xhr.responseText) : undefined; }
+      catch (cause) { decodeError = cause; }
+      if (xhr.status === 0) { finish(new TransportResponseLostError()); return; }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const error = new HTTPError(xhr.status, document);
+        finish(xhr.status >= 500 && xhr.getResponseHeader("X-Teamup-Proxy-Admission") !== "not-sent"
+          ? new TransportResponseLostError(error) : error);
+      } else if (decodeError) finish(new TransportResponseLostError(decodeError));
+      else finish(undefined, document as T);
+    };
+    if (init.signal?.aborted) { finish(new TransportResponseLostError()); return; }
+    init.signal?.addEventListener("abort", stop, {once: true});
+    xhr.send(init.body as FormData);
+  });
 }
 
 /**

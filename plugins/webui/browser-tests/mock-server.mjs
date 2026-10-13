@@ -1,5 +1,7 @@
 import {createReadStream} from "node:fs";
 import {createServer} from "node:http";
+import {Readable} from "node:stream";
+import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom} from "./demo-room.mjs";
@@ -8,6 +10,9 @@ import {searchExcerpt} from "./mock-search.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
+const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes: 25 * 1024 * 1024, max_message_attachments: 10};
+let attachmentLimits = {...defaultAttachmentLimits};
+let attachmentFiles = new Map();
 const members = [
   {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now},
   {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
@@ -52,7 +57,7 @@ const roomStreams = new Set();
 
 const securityHeaders = {
   "Cache-Control": "no-store",
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
@@ -133,6 +138,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
+    attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
@@ -141,6 +147,12 @@ createServer(async (request, response) => {
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/attachments" && request.method === "POST") {
+    const input = await body(request);
+    if (input.limits) attachmentLimits = input.limits;
+    if (input.entries) attachmentFiles = new Map(input.entries.map(({base64, ...entry}) => [entry.id, {...entry, bytes: Buffer.from(base64 ?? "", "base64")}])) ;
+    return json(response, {ok: true});
+  }
   // A recipient's read state changes (seen, then acknowledged), announced as
   // the core does: an envelope-only read-state event naming the message.
   if (url.pathname === "/test/update-read-state" && request.method === "POST") {
@@ -176,6 +188,43 @@ createServer(async (request, response) => {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
+  if (request.method === "GET" && path === "/api/v1/project") return json(response, snapshot.project);
+  if (request.method === "GET" && path === "/api/v1/project/limits") return json(response, attachmentLimits);
+  if (request.method === "GET" && path === "/api/v1/attachments") {
+    const order = url.searchParams.get("order"), channel = url.searchParams.get("channel_id") ?? "";
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    if (!["size", "newest"].includes(order) || limit < 1 || limit > 100) return json(response, {error: {code: "invalid_request"}}, 400);
+    const rows = [...attachmentFiles.values()].filter((item) => !item.removed && (!channel || item.channel_id === channel));
+    const key = (item) => order === "size" ? item.size_bytes : item.accepted_sequence;
+    rows.sort((a, b) => key(b) - key(a) || b.id.localeCompare(a.id));
+    let cursor;
+    try { if (url.searchParams.has("cursor")) cursor = JSON.parse(Buffer.from(url.searchParams.get("cursor"), "base64url")); }
+    catch { return json(response, {error: {code: "invalid_request"}}, 400); }
+    if (cursor && (cursor.order !== order || cursor.channel !== channel)) return json(response, {error: {code: "invalid_request"}}, 400);
+    const eligible = cursor ? rows.filter((item) => key(item) < cursor.key || key(item) === cursor.key && item.id < cursor.id) : rows;
+    const picked = eligible.slice(0, limit), last = picked.at(-1);
+    return json(response, {attachments: picked.map(({bytes, ...entry}) => entry), total_bytes: rows.reduce((total, item) => total + BigInt(item.size_bytes), 0n).toString(),
+      total_count: rows.length, next_cursor: eligible.length > picked.length ? Buffer.from(JSON.stringify({order, channel, key: key(last), id: last.id})).toString("base64url") : null});
+  }
+  if (path.startsWith("/api/v1/attachments/")) {
+    const item = attachmentFiles.get(decodeURIComponent(path.split("/").at(-1)));
+    if (!item) return json(response, {error: {code: "not_found"}}, 404);
+    if (request.method === "DELETE") {
+      item.removed = true; item.bytes = undefined;
+      history = history.map((message) => ({...message, attachments: message.attachments?.map((file) => file.id === item.id ? {...file, removed: true} : file)}));
+      snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.attachment_removed", resource_type: "message", resource_id: item.message_id})}\n\n`);
+      const {bytes, ...entry} = item;
+      return json(response, {attachment: entry});
+    }
+    if (item.removed) return json(response, {error: {code: "attachment_removed"}}, 410);
+    if (!item.bytes) return json(response, {error: {code: "attachment_file_missing"}}, 404);
+    const image = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.media_type);
+    const text = item.media_type === "text/plain" || /\.(txt|log)$/i.test(item.file_name);
+    response.writeHead(200, {...securityHeaders, "Content-Type": text ? "text/plain; charset=utf-8" : item.media_type,
+      "Content-Length": item.bytes.length, "Content-Disposition": `${image || text ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(item.file_name)}`});
+    return response.end(item.bytes);
+  }
   if (request.method === "GET" && path === "/api/v1/messages") {
     if (url.searchParams.has("involving_member_id")) {
       const member = url.searchParams.get("involving_member_id");
@@ -250,19 +299,44 @@ createServer(async (request, response) => {
   }
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
   if (request.method === "POST" && path === "/api/v1/messages") {
-    const input = await body(request);
+    let input, files = [];
+    if (request.headers["content-type"]?.startsWith("multipart/form-data")) {
+      const form = await new Request("http://local/messages", {method: "POST", headers: request.headers, body: Readable.toWeb(request), duplex: "half"}).formData();
+      input = JSON.parse(await form.get("message").text());
+      files = await Promise.all(form.getAll("file").map(async (file) => {
+        const bytes = Buffer.from(await file.arrayBuffer());
+        return {file_name: file.name, media_type: file.type || "application/octet-stream", size_bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), bytes};
+      }));
+    } else input = await body(request);
     const key = request.headers["idempotency-key"] ?? "";
-    messageAttempts.push({key, body: input});
+    const declarations = files.map(({bytes, ...file}) => file);
+    messageAttempts.push({key, body: input, ...(files.length ? {files: declarations} : {})});
     const previous = messagesByKey.get(key);
-    if (previous && JSON.stringify(previous) !== JSON.stringify(input)) return json(response, {error: {code: "idempotency_conflict"}}, 409);
-    if (!previous) { messagesByKey.set(key, input); messageAdmissions++; lastMessage = input; }
+    if (previous && (JSON.stringify(previous.input) !== JSON.stringify(input) || JSON.stringify(previous.files) !== JSON.stringify(declarations))) return json(response, {error: {code: "idempotency_conflict"}}, 409);
+    if (!previous) {
+      if (files.length > attachmentLimits.max_message_attachments) return json(response, {error: {code: "invalid_request", message: `max_message_attachments is ${attachmentLimits.max_message_attachments}`}}, 400);
+      if (files.some((file) => file.size_bytes > attachmentLimits.max_attachment_bytes)) return json(response, {error: {code: "invalid_request", message: `max_attachment_bytes is ${attachmentLimits.max_attachment_bytes}`}}, 400);
+      messageAdmissions++; lastMessage = input;
+      const messageID = files.length ? `msg_upload_${messageAdmissions}` : "msg_browser";
+      const attachments = files.map((file, index) => {
+        const id = `att_browser_${messageAdmissions}_${index}`;
+        attachmentFiles.set(id, {...file, id, removed: false, message_id: messageID, channel_id: input.channel_id,
+          sender_member_id: "human_self", created_at: now, accepted_sequence: snapshot.through_sequence + 1});
+        const {bytes, ...metadata} = file; return {...metadata, id, removed: false};
+      });
+      const message = {id: messageID, accepted_sequence: snapshot.through_sequence + 1, sender_member_id: "human_self", ...input, created_at: now, attachments,
+        read_state: input.recipient_member_ids.map((member_id) => ({member_id, state: "unread"}))};
+      messagesByKey.set(key, {input, files: declarations, message});
+      if (files.length) {
+        history.push(message); snapshot = {...snapshot, through_sequence: message.accepted_sequence};
+        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.created", resource_type: "message", resource_id: message.id})}\n\n`);
+      }
+    }
     if (loseNextMessageResponse) {
       loseNextMessageResponse = false;
       return json(response, {error: {code: "upstream_unavailable"}}, 502, {"X-Teamup-Proxy-Admission": "unknown"});
     }
-    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...input, created_at: now,
-      read_state: input.recipient_member_ids.map((member_id) => ({member_id, state: "unread"}))};
-    return json(response, {message, idempotency_replayed: Boolean(previous)}, 201);
+    return json(response, {message: messagesByKey.get(key).message, idempotency_replayed: Boolean(previous)}, previous ? 200 : 201);
   }
   if (request.method === "POST" && path === "/api/v1/channels") {
     const input = await body(request);

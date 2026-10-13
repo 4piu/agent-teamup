@@ -231,8 +231,36 @@ export interface Message {
   reply_to_message_id?: string | null;
   created_at: string;
   read_state?: ReadState[] | null;
+  attachments?: Attachment[];
   /** Present only in search results. */
   search_excerpt?: SearchExcerpt;
+}
+
+export interface Attachment {
+  id: string;
+  file_name: string;
+  media_type: string;
+  size_bytes: number;
+  sha256: string;
+  removed: boolean;
+}
+export interface AttachmentEntry extends Attachment {
+  message_id: string;
+  channel_id: string;
+  sender_member_id: string;
+  created_at: string;
+  accepted_sequence: number;
+}
+export interface AttachmentPage {
+  attachments: AttachmentEntry[];
+  next_cursor: string | null;
+  total_bytes: string;
+  total_count: number;
+}
+export interface AttachmentLimits {
+  max_message_bytes: number;
+  max_attachment_bytes: number;
+  max_message_attachments: number;
 }
 
 /** Where a search result matched: ranges are half-open code-point spans within text. */
@@ -321,6 +349,7 @@ export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "rea
 export interface MessageChange { reason: MessageChangeReason; serial: number }
 
 export interface RoomView {
+  attachmentRevision?: number;
   connection: ConnectionState;
   error?: string;
   snapshot?: RoomSnapshot;
@@ -335,6 +364,6 @@ export interface RoomView {
   olderCursor?: number;
   hasMore: boolean;
   loadingOlder: boolean;
-  submission?: {state: "sending" | "uncertain"; message: string};
+  submission?: {state: "sending" | "uncertain"; message: string; progress?: {loaded: number; total?: number}};
   messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
 }

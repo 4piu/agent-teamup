@@ -145,6 +145,27 @@ newest first. Load older to continue. These are previews; opening one takes
 you to the message in its channel, where it is marked read as usual. Your
 draft stays intact while browsing.
 
+Attach files with the composer's picker, by dropping files, or by pasting a
+screenshot. A message can contain files without text. Selected files stay with
+the draft's original channel until you explicitly retarget it. The current
+`max_attachment_bytes` and `max_message_attachments` settings are shown in the
+composer; an over-limit selection stays intact so you can remove files. Upload
+progress measures the request body, not durable admission. An uncertain send
+keeps its exact message, files, order and request key for an explicit retry.
+
+Sent files appear by name, never as inline images. Click a PNG, JPEG, GIF or
+WebP for a popup; plain text and `.log`/`.txt` files open in a new tab. Other
+types, including HTML, SVG and PDF, download. Every file also has Download.
+Replies, search and For you show attachment counts rather than file previews.
+
+Operators can manage files in Settings → Attachments for the whole room, or
+in a channel's settings for that channel. Sort largest or newest first, load
+more, or jump to the original message. Totals describe tracked, non-removed
+files; they do not measure the filesystem. Removing a file requires
+confirmation and is permanent: its message and metadata stay, marked removed.
+Copies already opened or downloaded cannot be recalled. Channel deletion also
+deletes its files; files otherwise have no automatic age-based cleanup.
+
 Only the Web UI's actions count as use of the room: sending, dismissing,
 changing settings, pausing. Viewing, scrolling history and the live stream do
 not. So an open but unused tab does not keep the server up. When the server

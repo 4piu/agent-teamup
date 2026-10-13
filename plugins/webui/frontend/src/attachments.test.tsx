@@ -1,0 +1,60 @@
+import {renderToStaticMarkup} from "react-dom/server";
+import {describe, expect, it} from "vitest";
+import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem} from "./attachments";
+import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
+import type {RoomRequestInit} from "./transport";
+
+describe("attachments", () => {
+  it("uses the ordered image/plain-text/download policy", () => {
+    expect(attachmentKind({media_type: "image/png", file_name: "a.log"})).toBe("image");
+    expect(attachmentKind({media_type: "application/octet-stream", file_name: "a.LOG"})).toBe("text");
+    expect(attachmentKind({media_type: "text/html", file_name: "a.html"})).toBe("download");
+    expect(attachmentKind({media_type: "image/svg+xml", file_name: "a.svg"})).toBe("download");
+  });
+  it("formats exact totals without losing integer precision", () => {
+    expect(attachmentBytes("9007199254740993")).toBe("8.0 PiB");
+    expect(attachmentBytes("9223372036854775807")).toBe("8.0 EiB");
+    expect(attachmentBytes(25 * 1024 * 1024)).toBe("25.0 MiB");
+    expect(attachmentBytes("12")).toBe("12 B");
+  });
+  it("names the configured file/count limits at the exact boundary", () => {
+    const limits = {max_message_bytes: 100, max_attachment_bytes: 3, max_message_attachments: 1};
+    const file = new File(["abc"], "a.log");
+    expect(attachmentErrors([file], limits)).toEqual([]);
+    expect(attachmentErrors([file, file], limits)[0]).toContain("max_message_attachments is 1");
+    expect(attachmentErrors([new File(["abcd"], "a.log")], limits)[0]).toContain("max_attachment_bytes is 3");
+    expect(attachmentErrors([file])).toEqual(["Attachment limits are not available yet."]);
+  });
+  it("never renders images inline and keeps removed names without links", () => {
+    const item = {id: "att_x", file_name: "<image>.png", media_type: "image/png", size_bytes: 1, sha256: "a".repeat(64), removed: false};
+    const html = renderToStaticMarkup(<AttachmentItem item={item} controller={{} as RoomController} owner={false} />);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;image&gt;.png");
+    const removed = renderToStaticMarkup(<AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner />);
+    expect(removed).toContain("removed");
+    expect(removed).not.toContain("href=");
+  });
+  it("replays frozen files, order, JSON and key after an uncertain upload", async () => {
+    const calls: RoomRequestInit[] = [];
+    let first = true;
+    const room = new RoomController({fetchJSON: async (_path: string, init: RoomRequestInit) => {
+      calls.push(init);
+      if (first) { first = false; throw new TransportResponseLostError(); }
+      return {message: {id: "msg_x", channel_id: "chn_x", accepted_sequence: 1}, idempotency_replayed: true};
+    }} as unknown as RoomTransport);
+    const request = {channel_id: "chn_x", recipient_member_ids: ["mem_x"], content: {format: "text/plain" as const, text: "original"},
+      priority: "normal" as const, reply_to_message_id: null, selector_provenance: null};
+    const files = [new File(["abc"], "first.log", {type: "text/plain"}), new File(["xyz"], "second.log", {type: "text/plain"})];
+    await expect(room.submitMessage(request, files)).rejects.toBeInstanceOf(TransportResponseLostError);
+    files.reverse(); request.content.text = "edited";
+    await room.retryUncertainMessage("chn_x");
+    expect(calls[0].headers).toEqual(calls[1].headers);
+    for (const call of calls) {
+      const form = call.body as FormData;
+      expect(JSON.parse(await (form.get("message") as Blob).text()).content.text).toBe("original");
+      const replayed = form.getAll("file") as File[];
+      expect(replayed.map((file) => file.name)).toEqual(["first.log", "second.log"]);
+      expect(await Promise.all(replayed.map((file) => file.text()))).toEqual(["abc", "xyz"]);
+    }
+  });
+});

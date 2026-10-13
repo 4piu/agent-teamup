@@ -1,0 +1,289 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
+const file = (name = "a.log", text = "log contents") => ({name, mimeType: "text/plain", buffer: Buffer.from(text)});
+const picker = (page: Page) => page.getByLabel("Choose attachments", {exact: true});
+async function load(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await expect(page.locator(".draft-attachments")).toContainText("25.0 MiB");
+}
+async function settings(page: Page) {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  await panel.getByRole("tab", {name: "Attachments", exact: true}).click();
+  await expect(panel.getByRole("region", {name: "Room attachments"})).not.toHaveAttribute("aria-busy", "true");
+  return panel;
+}
+async function send(page: Page) { await page.getByRole("button", {name: "Send message", exact: true}).click(); }
+test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("picker sends an attachment-only message and text logs open separately with download names", async ({page, request}) => {
+  await load(page);
+  await picker(page).setInputFiles(file("build.log"));
+  await expect(page.locator(".attachment-chips")).toContainText("build.log");
+  await send(page);
+  const item = page.locator('[data-message-id="msg_upload_1"] .attachment-item');
+  await expect(item).toContainText("build.log");
+  await expect(page.locator(".attachment-chips")).toHaveCount(0);
+  await expect(item.getByRole("link", {name: "build.log", exact: true})).toHaveAttribute("target", "_blank");
+  const opened = page.waitForEvent("popup");
+  await item.getByRole("link", {name: "build.log", exact: true}).click();
+  const log = await opened;
+  await expect(log.locator("body")).toHaveText("log contents");
+  await log.close();
+  await expect(item.getByRole("link", {name: "Download", exact: true})).toHaveAttribute("download", "build.log");
+  const downloading = page.waitForEvent("download");
+  await item.getByRole("link", {name: "Download", exact: true}).click();
+  expect((await downloading).suggestedFilename()).toBe("build.log");
+  const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();
+  expect(attempts.admissions).toBe(1);
+  expect(attempts.attempts[0].body.content.text).toBe("");
+  expect(attempts.attempts[0].files[0]).toMatchObject({file_name: "build.log", size_bytes: 12});
+});
+
+test("paste creates a removable screenshot and opens the sent image only in a popup", async ({page}) => {
+  await load(page);
+  await page.getByRole("textbox", {name: "Message", exact: true}).evaluate((element, base64) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))], "image.png", {type: "image/png"}));
+    element.dispatchEvent(new ClipboardEvent("paste", {clipboardData: transfer, bubbles: true, cancelable: true}));
+  }, png.toString("base64"));
+  await expect(page.locator(".attachment-chips")).toContainText("screenshot-");
+  await expect(page.locator(".attachment-chips img")).toHaveCount(1);
+  await send(page);
+  const item = page.locator('[data-message-id="msg_upload_1"] .attachment-item');
+  await expect(item.locator("img")).toHaveCount(0);
+  await item.getByRole("button", {name: /^screenshot-/}).click();
+  const dialog = page.getByRole("dialog", {name: /^screenshot-/});
+  await expect(dialog.locator("img")).toBeVisible();
+  await expect.poll(async () => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(dialog.getByRole("link", {name: "Download", exact: true})).toHaveAttribute("download", /screenshot-.*\.png/);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(item.getByRole("button", {name: /^screenshot-/})).toBeFocused();
+});
+
+test("drop adds files, and draft removal leaves text and other files intact", async ({page}) => {
+  await load(page);
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill("Keep this text");
+  await page.locator(".composer").evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["first"], "first.log", {type: "text/plain"}));
+    transfer.items.add(new File(["second"], "second.log", {type: "text/plain"}));
+    element.dispatchEvent(new DragEvent("drop", {dataTransfer: transfer, bubbles: true, cancelable: true}));
+  });
+  await page.getByRole("button", {name: "Remove draft attachment first.log", exact: true}).click();
+  await expect(page.locator(".attachment-chips")).not.toContainText("first.log");
+  await expect(page.locator(".attachment-chips")).toContainText("second.log");
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Keep this text");
+});
+
+test("configured limits name the offending setting and never silently truncate the file selection", async ({page, request}) => {
+  await load(page);
+  await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 3, max_message_attachments: 1}}});
+  await page.reload();
+  await expect(page.locator(".draft-attachments")).toContainText("3 B per file");
+  await picker(page).setInputFiles([file("first.log", "abcd"), file("second.log", "x")]);
+  await expect(page.locator(".draft-attachments")).toContainText("max_attachment_bytes is 3");
+  await expect(page.locator(".draft-attachments")).toContainText("max_message_attachments is 1");
+  await expect(page.locator(".attachment-chips li")).toHaveCount(2);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
+});
+
+test("an uncertain multipart send replays the same files, order, message and key after lower limits", async ({page, request}) => {
+  await load(page);
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill("One upload");
+  await picker(page).setInputFiles([file("one.log", "abc"), file("two.log", "xyz")]);
+  await request.post(`${mock}/test/lose-next-message-response`);
+  await send(page);
+  await expect(page.getByRole("button", {name: "Retry exact request", exact: true})).toBeVisible();
+  await expect(picker(page)).toBeDisabled();
+  await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 1, max_attachment_bytes: 1, max_message_attachments: 1}}});
+  await page.getByRole("button", {name: "Retry exact request", exact: true}).click();
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  const result = await (await request.get(`${mock}/test/message-attempts`)).json();
+  expect(result.admissions).toBe(1);
+  expect(result.attempts).toHaveLength(2);
+  expect(result.attempts[1]).toEqual(result.attempts[0]);
+});
+
+test("a file over the old proxy JSON cap uploads with request progress", async ({page}) => {
+  await load(page);
+  await picker(page).setInputFiles({name: "large.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(9 * 1024 * 1024, 97)});
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/messages", async (route) => { const response = await route.fetch(); await gate; await route.fulfill({response}); });
+  try {
+    await send(page);
+    await expect(page.getByRole("progressbar", {name: "Upload progress"})).toBeVisible();
+    release();
+    await expect(page.locator('[data-message-id="msg_upload_1"] .attachment-item')).toContainText("9.0 MiB");
+  } finally { release(); }
+});
+
+test("an attachment-only draft keeps its original channel until explicitly retargeted", async ({page}) => {
+  await load(page);
+  await picker(page).setInputFiles(file());
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  await expect(page.locator(".composer")).toContainText("global");
+  await expect(page.locator(".attachment-chips")).toContainText("a.log");
+});
+
+async function seedList(request: APIRequestContext, count = 55) {
+  const entries = Array.from({length: count}, (_, index) => ({id: `att_list_${String(index).padStart(3, "0")}`, file_name: `log-${index}.log`, media_type: "text/plain",
+    size_bytes: 1000 + count - index, sha256: "a".repeat(64), removed: false, message_id: index === count - 1 ? "msg_ops_files" : "msg_077",
+    channel_id: index === count - 1 ? "chn_ops" : "chn_global", sender_member_id: "mem_codex", created_at: "2026-10-13T20:00:00Z", accepted_sequence: 100 + index,
+    base64: Buffer.from("log").toString("base64")}));
+  await request.post(`${mock}/test/attachments`, {data: {entries}});
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_ops_files", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_ops",
+    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "Files in operations"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-13T20:00:00Z", read_state: [{member_id: "human_self", state: "unread"}], attachments: [entries.at(-1)]}});
+  return entries;
+}
+
+test("room file management pages, sorts, shows tracked totals, and jumps across channels", async ({page, request}) => {
+  await seedList(request);
+  await load(page);
+  const panel = await settings(page);
+  const list = panel.getByRole("region", {name: "Room attachments"});
+  await expect(list.locator(".attachment-item")).toHaveCount(50);
+  await expect(list.locator(".attachment-item").first()).toContainText("log-0.log");
+  await expect(list).toContainText("55 files");
+  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await expect(list.locator(".attachment-item")).toHaveCount(55);
+  await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+  await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
+  await expect(list.locator(".attachment-item")).toHaveCount(50);
+  await list.locator("li").filter({has: page.locator('[data-attachment-id="att_list_054"]')}).getByRole("button", {name: "Show message", exact: true}).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await expect(page.locator('[data-message-id="msg_ops_files"] article')).toBeFocused();
+});
+
+test("channel management scopes rows and totals, and removal is confirmed without deleting its message", async ({page, request}) => {
+  await seedList(request);
+  await load(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: "Edit # ops", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "# ops", exact: true});
+  const list = panel.getByRole("region", {name: "Channel attachments"});
+  await expect(list.locator(".attachment-item")).toHaveCount(1);
+  await expect(list).toContainText("1 file");
+  await expect(list.locator('[title="1001 bytes"]')).toBeVisible();
+  await list.getByRole("button", {name: "Remove attachment log-54.log", exact: true}).click();
+  const confirmation = page.getByRole("dialog", {name: "Remove log-54.log?", exact: true});
+  await expect(confirmation).toContainText("cannot be recalled");
+  await confirmation.getByRole("button", {name: "Remove permanently", exact: true}).click();
+  await expect(list.locator(".attachment-item")).toHaveCount(0);
+  await expect(list).toContainText("0 files");
+  const message = await (await request.get(`${mock}/test-launch/api/v1/messages/msg_ops_files`)).json();
+  expect(message.content.text).toBe("Files in operations");
+  expect(message.attachments[0].removed).toBe(true);
+});
+
+test("a missing image opens an honest unavailable state, not an inline broken image", async ({page}) => {
+  await load(page);
+  await picker(page).setInputFiles({name: "screen.png", mimeType: "image/png", buffer: png});
+  await send(page);
+  await page.route("**/api/v1/attachments/*", (route) => route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "attachment_file_missing"}})}));
+  await page.locator('[data-message-id="msg_upload_1"] .attachment-item').getByRole("button", {name: "screen.png", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: "screen.png", exact: true})).toContainText("File unavailable.");
+});
+
+test("non-operators have no attachment management controls", async ({page, request}) => {
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
+  await load(page);
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await expect(page.getByRole("tab", {name: "Attachments", exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: /^Remove attachment /})).toHaveCount(0);
+});
+
+test("live file refresh keeps the loaded count and uses fresh totals without duplicating entries", async ({page, request}) => {
+  const entries = await seedList(request);
+  await load(page);
+  const panel = await settings(page);
+  const list = panel.getByRole("region", {name: "Room attachments"});
+  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await expect(list.locator(".attachment-item")).toHaveCount(55);
+  const fresh = {...entries[0], id: "att_newest", file_name: "new.log", size_bytes: 9999};
+  await request.post(`${mock}/test/attachments`, {data: {entries: [...entries, fresh]}});
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_file_refresh", accepted_sequence: 82, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "New file"}, priority: "normal", reply_to_message_id: null,
+    created_at: "2026-10-13T20:00:00Z", read_state: [], attachments: [fresh]}});
+  await expect(list.locator(".attachment-item").first()).toContainText("new.log");
+  await expect(list.locator(".attachment-item")).toHaveCount(55);
+  await expect(list).toContainText("56 files");
+  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await expect(list.locator(".attachment-item")).toHaveCount(56);
+  const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
+  expect(new Set(ids).size).toBe(56);
+});
+
+test("a stale file page cannot replace a different sort", async ({page, request}) => {
+  await seedList(request);
+  await load(page);
+  const panel = await settings(page);
+  const list = panel.getByRole("region", {name: "Room attachments"});
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let captured!: () => void;
+  const sent = new Promise<void>((resolve) => { captured = resolve; });
+  await page.route("**/api/v1/attachments?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("order") === "size" && url.searchParams.has("cursor")) { const response = await route.fetch(); captured(); await gate; await route.fulfill({response}); }
+    else await route.continue();
+  });
+  try {
+    await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+    await sent;
+    await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+    await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
+    release();
+    await expect(list.locator(".attachment-item")).toHaveCount(50);
+  } finally { release(); }
+});
+
+test("removing a file refills the already-loaded range from later pages", async ({page, request}) => {
+  await seedList(request, 110);
+  await load(page);
+  const panel = await settings(page);
+  const list = panel.getByRole("region", {name: "Room attachments"});
+  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await expect(list.locator(".attachment-item")).toHaveCount(100);
+  await list.getByRole("button", {name: "Remove attachment log-0.log", exact: true}).click();
+  await page.getByRole("dialog", {name: "Remove log-0.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
+  await expect(list).toContainText("109 files");
+  await expect(list.locator(".attachment-item")).toHaveCount(100);
+  await expect(list).not.toContainText("log-0.log");
+  await expect(list).toContainText("log-100.log");
+});
+
+test("byte totals above the JavaScript integer range retain their exact decimal tooltip", async ({page, request}) => {
+  const entries = await seedList(request, 2);
+  entries[0].size_bytes = 4503599627370496;
+  entries[1].size_bytes = 4503599627370497;
+  await request.post(`${mock}/test/attachments`, {data: {entries}});
+  await load(page);
+  const panel = await settings(page);
+  await expect(panel.locator('[title="9007199254740993 bytes"]')).toHaveText("2 files · 8.0 PiB tracked");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`attachment controls fit and have no axe violations in ${colorScheme}`, async ({page, request}, testInfo) => {
+    await seedList(request, 3);
+    await page.emulateMedia({colorScheme});
+    await load(page);
+    const panel = await settings(page);
+    expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    await page.screenshot({path: testInfo.outputPath(`attachments-${colorScheme}.png`)});
+  });
+}

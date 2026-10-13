@@ -6,6 +6,7 @@ import type {ButtonHTMLAttributes, ReactNode, Ref} from "react";
  * carries the accessible name.
  */
 const paths = {
+  attachment: <path d="M8 13l7-7a3 3 0 014 4l-9 9a5 5 0 01-7-7l9-9M6 15l9-9" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></>,
   plus: <path d="M12 5v14M5 12h14" />,

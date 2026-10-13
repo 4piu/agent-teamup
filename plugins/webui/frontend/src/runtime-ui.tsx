@@ -14,19 +14,19 @@ import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperat
  * action gate and uncertainty statement is unchanged; binding internals sit in
  * a Diagnostics disclosure on each card.
  */
-type SettingsTab = "webui" | "plugins" | "diagnostics";
-const tabNames: Record<SettingsTab, string> = {webui: "Web UI", plugins: "Plugins", diagnostics: "Diagnostics"};
+type SettingsTab = "webui" | "attachments" | "plugins" | "diagnostics";
+const tabNames: Record<SettingsTab, string> = {webui: "Web UI", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
 
 /**
  * Settings, in tabs so this browser's choices, plugins and diagnostics do
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode}) {
+export function SettingsPanel({controller, close, panelRef, webui, attachments}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; attachments: ReactNode}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
-  const tabs: SettingsTab[] = allowed ? ["webui", "plugins", "diagnostics"] : ["webui"];
+  const tabs: SettingsTab[] = allowed ? ["webui", "attachments", "plugins", "diagnostics"] : ["webui"];
   const [tab, setTab] = useState<SettingsTab>("webui");
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
@@ -46,7 +46,7 @@ export function SettingsPanel({controller, close, panelRef, webui}: {controller:
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</button>)}
     </div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
-      {shown === "webui" ? webui : <RuntimeSections controller={controller} part={shown} />}
+      {shown === "webui" ? webui : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
   </aside>;
 }

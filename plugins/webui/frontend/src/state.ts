@@ -3,6 +3,7 @@ import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {ProjectStore} from "./project";
+import type {AttachmentLimits, AttachmentPage} from "./types";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -106,7 +107,7 @@ export class RoomController {
   private inboxReading = false;
   private inboxStale = false;
   private channelRequest = 0;
-  private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; idempotencyKey: string; state: "sending" | "uncertain"}>();
+  private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; files: File[]; idempotencyKey: string; state: "sending" | "uncertain"; progress?: {loaded: number; total?: number}}>();
   private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
   private readonly preparingMembers = new Set<string>();
   private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
@@ -205,9 +206,11 @@ export class RoomController {
     }
   }
 
-  async submitMessage(request: MessageCreateRequest): Promise<MessageAdmissionResponse> {
+  async submitMessage(request: MessageCreateRequest, files: File[] = []): Promise<MessageAdmissionResponse> {
     if (this.pendingMessages.has(request.channel_id)) throw new Error("Resolve the previous exact message submission before sending another message.");
-    const pending = {request: structuredClone(request), idempotencyKey: crypto.randomUUID(), state: "sending" as const};
+    // Files are immutable browser blobs. Retain this exact ordered snapshot,
+    // not the editable draft, for every uncertain response's exact-key retry.
+    const pending = {request: structuredClone(request), files: [...files], idempotencyKey: crypto.randomUUID(), state: "sending" as const};
     this.pendingMessages.set(request.channel_id, pending);
     return await this.performMessageSubmission(pending);
   }
@@ -455,6 +458,27 @@ export class RoomController {
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
   }
 
+  async attachmentLimits(): Promise<AttachmentLimits> {
+    const limits = await this.transport.fetchJSON<AttachmentLimits>("/api/v1/project/limits");
+    if (!limits || !Number.isSafeInteger(limits.max_attachment_bytes) || limits.max_attachment_bytes < 1 ||
+      !Number.isSafeInteger(limits.max_message_attachments) || limits.max_message_attachments < 1 ||
+      !Number.isSafeInteger(limits.max_message_bytes) || limits.max_message_bytes < 1) throw new Error("The room did not provide valid attachment limits.");
+    return limits;
+  }
+
+  async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50): Promise<AttachmentPage> {
+    const query = new URLSearchParams({order, limit: String(limit)});
+    if (channelID) query.set("channel_id", channelID);
+    if (cursor) query.set("cursor", cursor);
+    return await this.transport.fetchJSON<AttachmentPage>(`/api/v1/attachments?${query}`);
+  }
+
+  async removeAttachment(id: string): Promise<void> {
+    await this.transport.fetchJSON(`/api/v1/attachments/${encodeURIComponent(id)}`, {method: "DELETE"});
+    this.patch({messages: this.state.messages.map((message) => ({...message, attachments: message.attachments?.map((item) => item.id === id ? {...item, removed: true} : item)})),
+      attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
+  }
+
   private async fetchHistory(channelID: string, atOrBefore: number): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
@@ -464,17 +488,33 @@ export class RoomController {
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
   }
 
-  private async performMessageSubmission(pending: {request: MessageCreateRequest; idempotencyKey: string}): Promise<MessageAdmissionResponse> {
+  private async performMessageSubmission(pending: {request: MessageCreateRequest; files: File[]; idempotencyKey: string}): Promise<MessageAdmissionResponse> {
     const channelID = pending.request.channel_id;
     this.pendingMessages.set(channelID,{...pending,state:"sending"});
     this.patch(this.state.selectedChannelID === channelID ? {submission:this.messageSubmission(channelID),error:undefined} : {});
     let response: MessageAdmissionResponse;
     try {
+      let body: string | FormData = JSON.stringify(pending.request);
+      if (pending.files.length > 0) {
+        const multipart = new FormData();
+        multipart.append("message", new Blob([body], {type: "application/json"}));
+        for (const file of pending.files) multipart.append("file", file, file.name);
+        body = multipart;
+      }
       response = await this.transport.fetchJSON<MessageAdmissionResponse>("/api/v1/messages", {
         method: "POST",
-        headers: {"Content-Type": "application/json", "Idempotency-Key": pending.idempotencyKey},
-        body: JSON.stringify(pending.request)
+        headers: {...(pending.files.length ? {} : {"Content-Type": "application/json"}), "Idempotency-Key": pending.idempotencyKey},
+        body,
+        uploadProgress: (loaded, total) => {
+          const current = this.pendingMessages.get(channelID);
+          if (!current || current.idempotencyKey !== pending.idempotencyKey || current.state !== "sending") return;
+          this.pendingMessages.set(channelID, {...current, progress: {loaded, total}});
+          this.patch({submission: this.messageSubmission(this.state.selectedChannelID)});
+        }
       });
+      if (!response?.message || typeof response.message.id !== "string" || response.message.channel_id !== channelID) {
+        throw new TransportResponseLostError(new Error("The room returned an invalid admission receipt."));
+      }
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
         this.pendingMessages.set(channelID,{...pending,state:"uncertain"});
@@ -495,7 +535,7 @@ export class RoomController {
 
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
-    return pending ? {state:pending.state,message:pending.state === "sending" ? "Sending the message…" :
+    return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? "Sending the message…" :
       "The message may have been admitted. Retry only this exact request with its existing key. Sending again may duplicate."} : undefined;
   }
 
@@ -556,6 +596,9 @@ export class RoomController {
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
+        if (typeof document.event_type === "string" && ["message.created", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
+          this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
+        }
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.
         if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&

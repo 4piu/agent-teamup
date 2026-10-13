@@ -14,7 +14,7 @@ describe("room shell", () => {
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
     // Channel settings live in Channel details; creation in New channel.
-    const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} />)
+    const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />)
       + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
     // One Save for the whole form; an emptied instruction is an ordinary save.
     expect(markup).toMatch(/<button class="primary" type="submit" disabled="">Save<\/button>/);

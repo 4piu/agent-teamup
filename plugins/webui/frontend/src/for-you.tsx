@@ -70,6 +70,7 @@ export function ForYou({snapshot, controller, memberByID, open}: {
               <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
               {message.priority === "priority" && <span>Priority</span>}</span>
             <span className="for-you-excerpt">{preview(message.content.text)}</span>
+            {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
           </span>
         </button>
       </li>)}
