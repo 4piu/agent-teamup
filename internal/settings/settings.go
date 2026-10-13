@@ -31,6 +31,13 @@ type Settings struct {
 	// MaxToolResultBytes bounds every model-facing result; reads page by it
 	// and a new message must fit one result as encoded.
 	MaxToolResultBytes int64 `json:"max_tool_result_bytes"`
+	// MaxAttachmentBytes bounds one attached file. A send over it fails with
+	// an error naming the limit.
+	MaxAttachmentBytes int64 `json:"max_attachment_bytes"`
+	// MaxMessageAttachments bounds how many files one message carries. Its
+	// only upper bound is that a new message's receipt must fit
+	// max_tool_result_bytes.
+	MaxMessageAttachments int64 `json:"max_message_attachments"`
 	// ExcerptBytes is the length of a message excerpt: in history by
 	// default, and in a notice about a message that was not delivered.
 	ExcerptBytes int64 `json:"excerpt_bytes"`
@@ -49,6 +56,11 @@ const MaxMessageBytesCeiling = 1 << 20
 // their frames from it.
 const MaxToolResultBytesCeiling = 16 << 20
 
+// MaxAttachmentBytesCeiling is the largest max_attachment_bytes: the Web UI
+// reads sizes as JavaScript numbers, which are exact only up to 2^53-1.
+// Admission streams files, so memory does not bound it.
+const MaxAttachmentBytesCeiling = 1<<53 - 1
+
 func Defaults() Settings {
 	return Settings{
 		WatchInlineObservationMS: 5000, WatchDecisionDeadlineMS: 35000,
@@ -58,6 +70,7 @@ func Defaults() Settings {
 		OperationQueueCapacity: 8,
 		IdleTimeoutMS:          600000, DormantProbeIntervalMS: 2000,
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 512,
+		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		WakeReminderIntervalMS: 600000,
 	}
 }
@@ -91,6 +104,7 @@ func (s Settings) Validate() error {
 		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
+		{"max_attachment_bytes", s.MaxAttachmentBytes, 1, MaxAttachmentBytesCeiling},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
@@ -105,8 +119,11 @@ func (s Settings) Validate() error {
 	if s.JobsRunningPerRoom < s.JobsRunningPerOwner {
 		return fmt.Errorf("jobs_running_per_room must be at least jobs_running_per_owner")
 	}
-	if minimum := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes); s.MaxToolResultBytes < minimum {
-		return fmt.Errorf("max_tool_result_bytes must be at least %d to hold max_message_bytes and one message receipt", minimum)
+	if s.MaxMessageAttachments < 1 {
+		return fmt.Errorf("max_message_attachments must be at least 1")
+	}
+	if minimum, ok := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes, s.MaxMessageAttachments); !ok || s.MaxToolResultBytes < minimum {
+		return fmt.Errorf("max_tool_result_bytes must be at least %d to hold one message receipt with max_message_bytes of text and max_message_attachments files; raise it or lower one of the other two", minimum)
 	}
 	if s.RecoveryBackoffMinMS > s.RecoveryBackoffMaxMS {
 		return fmt.Errorf("recovery_backoff_min_ms must not exceed recovery_backoff_max_ms")

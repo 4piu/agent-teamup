@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/activity"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,12 @@ type Repository struct {
 	// pendingSettles are members whose unread entries a transaction
 	// acknowledged or closed; they are settled only after it commits.
 	pendingSettles []string
+	// pendingUnlinks are attachment files a transaction removed or deleted
+	// with its rows; they are unlinked only after it commits.
+	pendingUnlinks []string
+	// missingAttachmentFiles counts current attachments without a file at
+	// startup.
+	missingAttachmentFiles int
 }
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
@@ -101,6 +108,9 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		wakes:            make(map[string]*wakeState),
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
+		return nil, err
+	}
+	if repository.missingAttachmentFiles, err = repository.sweepAttachments(ctx); err != nil {
 		return nil, err
 	}
 	if err := repository.seedLiveMembers(ctx); err != nil {
@@ -190,6 +200,7 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	r.wroteEvent = false
 	r.pendingWakes = nil
 	r.pendingSettles = nil
+	r.pendingUnlinks = nil
 	defer func() {
 		r.inWrite = false
 		r.writeNow = time.Time{}
@@ -204,6 +215,11 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	if r.wroteEvent {
 		r.live.notifyDurable()
 	}
+	// A failed unlink leaves a file the startup sweep removes.
+	for _, path := range r.pendingUnlinks {
+		os.Remove(path)
+	}
+	r.pendingUnlinks = nil
 	r.inWrite = false
 	r.flushWakesLocked(ctx)
 	return nil

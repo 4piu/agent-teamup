@@ -264,6 +264,10 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/project/limits", server.roomReadAuthenticatedNoQuery(server.getProjectLimits))
+	mux.HandleFunc("GET /v1/attachments", server.authenticated(server.listAttachments))
+	mux.HandleFunc("GET /v1/attachments/{attachment_id}", server.roomReadAuthenticatedNoQuery(server.getAttachment))
+	mux.HandleFunc("DELETE /v1/attachments/{attachment_id}", server.authenticatedNoQuery(server.removeAttachment))
 	mux.HandleFunc("GET /v1/room/settings", server.authenticatedNoQuery(server.getRoomSettings))
 	mux.HandleFunc("PATCH /v1/room/settings", server.authenticatedNoQuery(server.patchRoomSettings))
 	mux.HandleFunc("GET /v1/snapshot", server.roomReadAuthenticatedNoQuery(server.getSnapshot))
@@ -294,6 +298,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
+		"/v1/attachments", "/v1/attachments/{attachment_id}", "/v1/project/limits",
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
@@ -912,11 +917,18 @@ func decodeStrictRequired(request *http.Request, target any, maximum int64, requ
 }
 
 func decodeStrictLimit(request *http.Request, target any, maximum int64) error {
-	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	return decodeStrictReader(request.Header.Get("Content-Type"), request.Body, target, maximum)
+}
+
+// decodeStrictReader applies the strict JSON rules to one body: a JSON
+// Content-Type, at most maximum bytes, valid UTF-8, no duplicate or unknown
+// names and no trailing value.
+func decodeStrictReader(contentType string, body io.Reader, target any, maximum int64) error {
+	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "application/json" {
 		return errors.New("Content-Type must be application/json")
 	}
-	data, err := io.ReadAll(io.LimitReader(request.Body, maximum+1))
+	data, err := io.ReadAll(io.LimitReader(body, maximum+1))
 	if err != nil {
 		return errors.New("could not read request body")
 	}

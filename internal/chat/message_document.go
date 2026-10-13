@@ -38,7 +38,12 @@ func (value Message) Document() messagewire.Message {
 		excerpt = &messagewire.SearchExcerpt{Text: value.SearchExcerpt.Text, Ranges: value.SearchExcerpt.Ranges,
 			CutBefore: value.SearchExcerpt.CutBefore, CutAfter: value.SearchExcerpt.CutAfter}
 	}
-	return messagewire.Message{ID: value.ID, AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
+	attachments := make([]messagewire.Attachment, 0, len(value.Attachments))
+	for _, item := range value.Attachments {
+		attachments = append(attachments, messagewire.Attachment{ID: item.ID, FileName: item.FileName,
+			MediaType: item.MediaType, SizeBytes: item.SizeBytes, SHA256: item.SHA256Hex(), Removed: item.Removed})
+	}
+	return messagewire.Message{ID: value.ID, Attachments: attachments, AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,
 		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,

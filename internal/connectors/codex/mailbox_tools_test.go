@@ -137,7 +137,7 @@ func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *test
 	connector.managed = true
 	connector.settings = func(context.Context) (settings.Settings, error) {
 		policy := settings.Defaults()
-		policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 8192
+		policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
 		return policy, nil
 	}
 	client := connectTestMCP(t, connector)
@@ -206,7 +206,7 @@ func TestManagedCodexWithheldInstructionDoesNotStarveRemoval(t *testing.T) {
 	connector.managed = true
 	connector.settings = func(context.Context) (settings.Settings, error) {
 		policy := settings.Defaults()
-		policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 8192
+		policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
 		return policy, nil
 	}
 	client := connectTestMCP(t, connector)

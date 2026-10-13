@@ -25,6 +25,8 @@ type apiFixture struct {
 	store   *storage.Store
 	repo    *chat.Repository
 	server  *Server
+	// sessions lets a test reopen the repository with other settings.
+	sessions *session.Manager
 }
 
 func newAPIFixture(t *testing.T, policy AgentBootstrapPolicy) *apiFixture {
@@ -55,7 +57,7 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	}
 	mux := http.NewServeMux()
 	server.Register(mux)
-	return &apiFixture{t: t, handler: mux, store: store, repo: repository, server: server}
+	return &apiFixture{t: t, handler: mux, store: store, repo: repository, server: server, sessions: manager}
 }
 
 // joinAndBootstrap models a BYOC connector after P3: an explicit join with a

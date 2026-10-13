@@ -78,7 +78,16 @@ func invalidRequest(err error) apiError {
 }
 
 func mapError(err error) apiError {
+	var tooLarge *chat.ErrMessageTooLarge
+	if errors.As(err, &tooLarge) {
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error(),
+			Details: map[string]any{"setting": tooLarge.Setting, "limit": tooLarge.Limit, "size": tooLarge.Size}}
+	}
 	switch {
+	case errors.Is(err, chat.ErrAttachmentRemoved):
+		return apiError{Status: http.StatusGone, Code: "attachment_removed", Message: "the operator removed this attachment"}
+	case errors.Is(err, chat.ErrAttachmentFileMissing):
+		return apiError{Status: http.StatusNotFound, Code: "attachment_file_missing", Message: "this attachment's file is missing from the project"}
 	case errors.Is(err, chat.ErrBindingRetired):
 		return apiError{Status: http.StatusConflict, Code: "binding_retired", Message: err.Error()}
 	case errors.Is(err, chat.ErrCleanupHoldRequired):

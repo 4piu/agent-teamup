@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 512, 600000}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 512, 600000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -47,6 +47,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"MaxMessageBytes", "max_message_bytes", 1024, 1 << 20},
 		{"MaxToolResultBytes", "max_tool_result_bytes", 8192, 16 << 20},
 		{"ExcerptBytes", "excerpt_bytes", 64, 16384},
+		{"MaxAttachmentBytes", "max_attachment_bytes", 1, 1<<53 - 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {
@@ -60,6 +61,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 				s.RecoveryBackoffMaxMS = 3600000
 				s.MaxMessageBytes = 1024
 				s.MaxToolResultBytes = 16 << 20
+				s.MaxMessageAttachments = 1
 				reflect.ValueOf(&s).Elem().FieldByName(tc.field).SetInt(value)
 				err := s.Validate()
 				valid := value >= tc.min && value <= tc.max
@@ -79,7 +81,13 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"watch_decision_deadline_ms", func(s *Settings) { s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 999 }},
 		{"jobs_running_per_room", func(s *Settings) { s.JobsRunningPerRoom = s.JobsRunningPerOwner - 1 }},
 		{"recovery_backoff_min_ms", func(s *Settings) { s.RecoveryBackoffMinMS = s.RecoveryBackoffMaxMS + 1 }},
-		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes) - 1 }},
+		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = minimumReceipt(t, s) - 1 }},
+		{"max_tool_result_bytes", func(s *Settings) {
+			// More attachments than the result budget can describe.
+			s.MaxMessageAttachments = s.MaxMessageAttachments * 100
+		}},
+		{"max_tool_result_bytes", func(s *Settings) { s.MaxMessageAttachments = 1 << 62 }},
+		{"max_message_attachments", func(s *Settings) { s.MaxMessageAttachments = 0 }},
 	} {
 		s := Defaults()
 		tc.change(&s)
@@ -91,7 +99,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 1000
 	s.JobsRunningPerRoom = s.JobsRunningPerOwner
 	s.RecoveryBackoffMaxMS = s.RecoveryBackoffMinMS
-	s.MaxToolResultBytes = messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes)
+	s.MaxToolResultBytes = minimumReceipt(t, &s)
 	if err := s.Validate(); err != nil {
 		t.Fatalf("equality boundaries: %v", err)
 	}
@@ -105,4 +113,13 @@ func TestWakeReminderIntervalIsZeroOrBounded(t *testing.T) {
 			t.Fatalf("wake_reminder_interval_ms=%d valid=%t err=%v", value, valid, err)
 		}
 	}
+}
+
+func minimumReceipt(t *testing.T, s *Settings) int64 {
+	t.Helper()
+	minimum, ok := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes, s.MaxMessageAttachments)
+	if !ok {
+		t.Fatal("minimum receipt overflowed")
+	}
+	return minimum
 }

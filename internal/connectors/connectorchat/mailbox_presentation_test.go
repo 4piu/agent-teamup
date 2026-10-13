@@ -8,7 +8,7 @@ import (
 
 func TestMailboxPresentationUsesTheSelectedProjectSettingsAndSnapshot(t *testing.T) {
 	policy := settings.Defaults()
-	policy.MaxToolResultBytes, policy.ExcerptBytes = 32<<10, 128
+	policy.MaxToolResultBytes, policy.ExcerptBytes, policy.MaxMessageAttachments = 32<<10, 128, 1
 	snapshot := map[string]any{"members": []Member{{ID: "mem_self", DisplayName: "Self"}},
 		"channels": []map[string]string{{"id": "chn_a", "name": "alpha"}}}
 	p, err := MailboxPresentationFromSnapshot("mem_self", snapshot, policy, renderTestFrameSize)

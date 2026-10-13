@@ -510,6 +510,10 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		writeError(writer, invalidRequest(err))
 		return
 	}
+	if isMultipartSend(request) {
+		server.createMessageWithAttachments(writer, request, actor, key)
+		return
+	}
 	var body messageCreateRequest
 	if err := decodeStrictLimit(request, &body, messageRequestBodyBytes); err != nil {
 		writeError(writer, invalidRequest(err))

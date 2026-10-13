@@ -47,6 +47,7 @@ func TestFullReadIsWholeAboveLoweredLimit(t *testing.T) {
 	lowered := settings.Defaults()
 	lowered.MaxMessageBytes = 1024
 	lowered.MaxToolResultBytes = 8192
+	lowered.MaxMessageAttachments = 1
 	reopened, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Settings: &lowered})
 	if err != nil {
 		t.Fatal(err)

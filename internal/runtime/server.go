@@ -442,6 +442,10 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("create chat repository: %w", err)
 	}
+	if missing := repository.MissingAttachmentFiles(); missing > 0 {
+		// Lands in the server's stderr log; the rows stay and read as missing.
+		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %d attachments have no file in .teamup/data/attachments; they read as unavailable\n", missing)
+	}
 	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
 		_ = store.Close()
 		return fmt.Errorf("bootstrap project chat: %w", err)

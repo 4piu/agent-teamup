@@ -97,7 +97,7 @@ func TestRouterWithheldInstructionsSurviveReplacementAndExplicitWholeRead(t *tes
 	}, nil)
 	router.settings = func(context.Context) (settings.Settings, error) {
 		policy := settings.Defaults()
-		policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 8192
+		policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
 		return policy, nil
 	}
 	routerTestCleanup(t, router)

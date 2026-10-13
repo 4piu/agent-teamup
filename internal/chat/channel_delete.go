@@ -202,6 +202,7 @@ FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_i
 		// above, and the schema refuses to delete an unread entry.
 		{`DELETE FROM mailbox_entries WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM message_attachments WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`UPDATE messages SET reply_to_message_id = NULL WHERE reply_to_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM messages WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM channel_cohort_members WHERE channel_id = ?`, []any{channelID}},
@@ -210,6 +211,23 @@ FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_i
 		{`DELETE FROM channels WHERE channel_id = ?`, []any{channelID}},
 		{`DROP TABLE channel_delete_events`, nil},
 		{`DROP TABLE channel_delete_messages`, nil},
+	}
+	// The channel's attachment files are unlinked after the deletion commits.
+	rows, err := tx.QueryContext(ctx, `SELECT attachment_id FROM message_attachments
+WHERE message_id IN (SELECT message_id FROM messages WHERE channel_id = ?)`, channelID)
+	if err != nil {
+		return fmt.Errorf("list channel attachments: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("list channel attachments: %w", err)
+		}
+		r.pendingUnlinks = append(r.pendingUnlinks, r.attachmentPath(id))
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("list channel attachments: %w", err)
 	}
 	for index, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {

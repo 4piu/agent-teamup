@@ -50,6 +50,19 @@ func (server *Server) getProject(writer http.ResponseWriter, _ *http.Request, _ 
 	writeJSON(writer, http.StatusOK, map[string]string{"project_id": server.repository.ProjectID()})
 }
 
+// getProjectLimits reports the configured send limits, read at server start.
+// Decision: a route of its own, not fields on /v1/project. Serves: connectors
+// of the previous build keep working across an upgrade; they decode
+// /v1/project as a map of strings. Alternative: nested limits on /v1/project,
+// which those connectors fail to decode. Cost: one more read route.
+func (server *Server) getProjectLimits(writer http.ResponseWriter, _ *http.Request, _ session.Session, _ chat.Actor) {
+	limits := server.repository.Settings()
+	writeJSON(writer, http.StatusOK, map[string]int64{
+		"max_message_bytes": limits.MaxMessageBytes, "max_attachment_bytes": limits.MaxAttachmentBytes,
+		"max_message_attachments": limits.MaxMessageAttachments,
+	})
+}
+
 func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
 	durable, err := server.repository.ReadDurableSnapshot(request.Context())
 	if err != nil {

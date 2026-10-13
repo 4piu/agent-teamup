@@ -212,6 +212,9 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 			return MessagePage{}, err
 		}
 		messages[index].RecipientIDs = recipients
+		if messages[index].Attachments, err = loadMessageAttachments(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
 		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
 			return MessagePage{}, err
 		}
@@ -280,6 +283,9 @@ func loadMessage(ctx context.Context, database queryer, messageID string, afterE
 		}
 	}
 	if message.RecipientIDs, err = loadMessageRecipients(ctx, database, messageID); err != nil {
+		return Message{}, err
+	}
+	if message.Attachments, err = loadMessageAttachments(ctx, database, messageID); err != nil {
 		return Message{}, err
 	}
 	message.ReadState, err = loadReadState(ctx, database, messageID)

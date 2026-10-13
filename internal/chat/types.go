@@ -248,6 +248,9 @@ type SendMessageRequest struct {
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
+	// Attachments are the received files, in order. Their metadata is part
+	// of the request an idempotency key fixes.
+	Attachments []StagedAttachment
 }
 
 // BridgeMessageActor is derived from a current service session. SendBridgeMessage
@@ -286,6 +289,8 @@ type Message struct {
 	// ReadState has one item per recipient, in RecipientIDs order. It is nil
 	// for a message admitted before read tracking began ("not tracked").
 	ReadState []ReadState
+	// Attachments are the message's files in send order.
+	Attachments []Attachment
 	// SearchExcerpt is set only in search results.
 	SearchExcerpt *SearchExcerpt
 }

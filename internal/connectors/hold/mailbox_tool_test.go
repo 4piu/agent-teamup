@@ -180,7 +180,7 @@ func TestHoldMeasuresTheReadersResultEnvelope(t *testing.T) {
 	saved := holdProjectSettings
 	defer func() { holdProjectSettings = saved }()
 	policy := settings.Defaults()
-	policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 8192
+	policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
 	holdProjectSettings = func(context.Context) (settings.Settings, error) { return policy, nil }
 	envelope := &resultEnvelope{Kind: "mcp", ProtocolVersion: "2026-07-28", ServerName: "teamup-copilot-managed", ServerVersion: "1"}
 	mcpSize, err := resultSizer(1, envelope)

@@ -33,6 +33,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		OperationQueueCapacity: 9,
 		IdleTimeoutMS:          900000, DormantProbeIntervalMS: 3000,
 		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
+		MaxAttachmentBytes: 1 << 20, MaxMessageAttachments: 9,
 		WakeReminderIntervalMS: 120000,
 	}
 	config.Settings = &chosen

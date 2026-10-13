@@ -76,7 +76,7 @@ func TestSendReceiptSizeRefusalRollsBackMailAndWake(t *testing.T) {
 
 func TestSendReceiptCountsEveryRecipientReadState(t *testing.T) {
 	policy := settings.Defaults()
-	policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 12000
+	policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 12000, 1
 	room := newRoomFixtureWithConfig(t, Config{Settings: &policy})
 	ids := []string{room.boot.Human.ID}
 	for i := 1; i < maxMessageRecipients; i++ {

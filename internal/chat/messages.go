@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,6 +48,15 @@ type canonicalMessageRequest struct {
 	ReplyToMessageID string          `json:"reply_to_message_id"`
 	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
 	CorrelationID    string          `json:"correlation_id"`
+	// Absent for a send without attachments, so earlier digests still match.
+	Attachments []canonicalAttachment `json:"attachments,omitempty"`
+}
+
+type canonicalAttachment struct {
+	FileName  string `json:"file_name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
 }
 
 type messageAdmission struct {
@@ -55,12 +66,25 @@ type messageAdmission struct {
 	bridge    *BridgeMessageActor
 	source    *BridgeSource
 	digest    [sha256.Size]byte
+	// renamed collects attachment files stored by this admission.
+	renamed *[]string
 }
 
 // SendMessage admits an immutable message. It authenticates/fences the sender
 // durably, but read APIs below deliberately leave transport authentication to
 // R3 so one policy is not duplicated between repository and HTTP layers.
-func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendMessageRequest) (SendMessageResult, error) {
+func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendMessageRequest) (_ SendMessageResult, err error) {
+	var renamed []string
+	defer func() {
+		// Files not admitted: the incoming ones a replay or failure left, and
+		// any stored by a transaction that did not commit.
+		DiscardStaged(request.Attachments)
+		if err != nil {
+			for _, path := range renamed {
+				os.Remove(path)
+			}
+		}
+	}()
 	prepared, err := prepareMessageRequest(request)
 	if err != nil {
 		return SendMessageResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
@@ -92,6 +116,7 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 
 		result, err = r.admitMessageTx(ctx, tx, prepared, messageAdmission{
 			actor: actor, sender: sender, rateScope: createRateScope(actor.Role, sender.ID), digest: prepared.digest,
+			renamed: &renamed,
 		})
 		return err
 	})
@@ -103,6 +128,10 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessageActor, source BridgeSource, request SendMessageRequest) (SendMessageResult, error) {
 	if err := validateBridgeSource(source); err != nil {
 		return SendMessageResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	if len(request.Attachments) > 0 {
+		DiscardStaged(request.Attachments)
+		return SendMessageResult{}, fmt.Errorf("%w: bridge messages do not carry attachments", ErrInvalidRequest)
 	}
 	prepared, err := prepareMessageRequest(request)
 	if err != nil {
@@ -218,6 +247,11 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			return SendMessageResult{}, fmt.Errorf("insert message recipient: %w", err)
 		}
 	}
+	if len(request.Attachments) > 0 {
+		if err := r.admitAttachmentsTx(ctx, tx, messageID, request.Attachments, admission.renamed); err != nil {
+			return SendMessageResult{}, err
+		}
+	}
 	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
@@ -293,8 +327,21 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	// Size is checked against the configured limits after an exact replay
 	// lookup, so lowering a limit never breaks a valid replay. The fixed
 	// ceiling only bounds work before that lookup.
-	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 || len(request.ContentText) > maxMessageContentBytes {
+	// Text may be empty only when the message carries a file.
+	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 || len(request.ContentText) > maxMessageContentBytes {
 		return preparedMessageRequest{}, errors.New("message content is empty, invalid, or too large")
+	}
+	var attachments []canonicalAttachment
+	for _, item := range request.Attachments {
+		if err := ValidateAttachmentFileName(item.FileName); err != nil {
+			return preparedMessageRequest{}, err
+		}
+		mediaType, err := NormalizeAttachmentMediaType(item.MediaType)
+		if err != nil || mediaType != item.MediaType {
+			return preparedMessageRequest{}, errors.New("invalid attachment media type")
+		}
+		attachments = append(attachments, canonicalAttachment{FileName: item.FileName, MediaType: item.MediaType,
+			SizeBytes: item.SizeBytes, SHA256: hex.EncodeToString(item.SHA256[:])})
 	}
 	if request.ContentFormat != "text/plain" && request.ContentFormat != "text/markdown" {
 		return preparedMessageRequest{}, errors.New("invalid message content format")
@@ -326,7 +373,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		ChannelID: request.ChannelID, RecipientIDs: recipients,
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
 		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
-		Selector: selector, CorrelationID: request.CorrelationID,
+		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -679,6 +726,13 @@ type ErrMessageTooLarge struct {
 }
 
 func (e *ErrMessageTooLarge) Error() string {
+	switch e.Setting {
+	case "max_attachment_bytes":
+		// Reading stops one byte past the limit, so Size is a lower bound.
+		return fmt.Sprintf("an attachment is larger than max_attachment_bytes (%d bytes); send a smaller file", e.Limit)
+	case "max_message_attachments":
+		return fmt.Sprintf("a message may carry at most max_message_attachments (%d) files; send the rest in another message", e.Limit)
+	}
 	return fmt.Sprintf("message is %d bytes, over %s (%d); shorten it or split it into several messages", e.Size, e.Setting, e.Limit)
 }
 

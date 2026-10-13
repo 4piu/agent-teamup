@@ -22,6 +22,25 @@ type Source struct {
 	ExternalActorRef string `json:"external_actor_ref"`
 }
 
+// Attachment describes one file attached to a message. Removed attachments
+// keep their metadata; only the file is gone.
+type Attachment struct {
+	ID        string `json:"id"`
+	FileName  string `json:"file_name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+	Removed   bool   `json:"removed"`
+}
+
+// Attachment name and media-type bounds. A file name is at most NAME_MAX (255
+// bytes) so it survives a download; a media type is at most 255 bytes of
+// RFC 6838 restricted-name characters.
+const (
+	MaxAttachmentFileNameBytes  = 255
+	MaxAttachmentMediaTypeBytes = 255
+)
+
 type ReadState struct {
 	MemberID       string  `json:"member_id"`
 	State          string  `json:"state"`
@@ -44,6 +63,8 @@ type Message struct {
 	CreatedAt          string          `json:"created_at"`
 	Source             *Source         `json:"source"`
 	ReadState          []ReadState     `json:"read_state"`
+	// Attachments are the message's files in send order; empty when none.
+	Attachments []Attachment `json:"attachments"`
 	// SearchExcerpt is present only in search results.
 	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
 }
@@ -124,20 +145,79 @@ var maximumEnvelopeBytes = func() int {
 
 // MinimumSendReceiptBytes derives the configuration cross-rule: one maximal
 // ordinary-text message to one recipient, with full IDs, reply ID, timestamp,
-// sequence and a maximal key. Escaping, selectors and larger recipient sets
-// are checked per actual admission, not banned by a content restriction.
-func MinimumSendReceiptBytes(textBytes int64) int64 {
+// sequence and a maximal key, plus the given number of worst-case attachments.
+// Escaping, selectors and larger recipient sets in the text are checked per
+// actual admission, not banned by a content restriction. Attachment metadata
+// is bounded, so its worst case is measured here with the real encoders: each
+// further identical attachment adds the same bytes, so two encodings give the
+// exact total for any count. ok is false when the total overflows int64.
+func MinimumSendReceiptBytes(textBytes, attachments int64) (int64, bool) {
 	id := strings.Repeat("0", 26)
 	reply := "msg_" + id
 	message := Message{ID: reply, AcceptedSequence: math.MaxInt64,
 		SenderMemberID: "mem_" + id, ChannelID: "chn_" + id,
 		RecipientMemberIDs: []string{"mem_" + id}, Content: Content{Format: "text/markdown"},
 		Priority: "priority", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
-		ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}},
+		ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}}, Attachments: []Attachment{},
 	}
-	n, err := SendReceiptBytes(message, strings.Repeat("x", 128))
-	if err != nil {
-		panic(err)
+	receipt := func(count int) int64 {
+		message.Attachments = make([]Attachment, count)
+		for index := range message.Attachments {
+			message.Attachments[index] = worstAttachment
+		}
+		n, err := SendReceiptBytes(message, strings.Repeat("x", 128))
+		if err != nil {
+			panic(err)
+		}
+		return n
 	}
-	return n + textBytes // ordinary ASCII adds one encoded byte per text byte
+	total := receipt(0)
+	if attachments > 0 {
+		one := receipt(1)
+		each := receipt(2) - one
+		if attachments-1 > (math.MaxInt64-one)/each {
+			return 0, false
+		}
+		total = one + (attachments-1)*each
+	}
+	if textBytes > math.MaxInt64-total {
+		return 0, false
+	}
+	return total + textBytes, true // ordinary ASCII adds one encoded byte per text byte
 }
+
+// worstAttachment has the longest encoding any admitted attachment can have:
+// file name and media type filled with the character the receipt encoders
+// expand most (measured, not assumed), the largest size and a SHA-256.
+var worstAttachment = func() Attachment {
+	costliest := func(limit int, candidates []string) string {
+		best, bestBytes := "", -1
+		for _, candidate := range candidates {
+			value := strings.Repeat(candidate, limit/len(candidate))
+			n, err := SendReceiptBytes(Message{Attachments: []Attachment{{FileName: value}}}, "")
+			if err != nil {
+				panic(err)
+			}
+			if int(n) > bestBytes {
+				best, bestBytes = value, int(n)
+			}
+		}
+		return best
+	}
+	// File names exclude NUL, '/' and control characters; media types are
+	// restricted-name characters. Every other ASCII byte and the characters
+	// JSON encoders escape are candidates.
+	var names, types []string
+	for b := 0x20; b < 0x7f; b++ {
+		if b != '/' {
+			names = append(names, string(rune(b)))
+		}
+	}
+	names = append(names, "\u2028", "\u2029", "\ufffd")
+	for _, b := range "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&-^_.+" {
+		types = append(types, string(b))
+	}
+	return Attachment{ID: "att_" + strings.Repeat("0", 26),
+		FileName: costliest(MaxAttachmentFileNameBytes, names), MediaType: costliest(MaxAttachmentMediaTypeBytes, types),
+		SizeBytes: math.MaxInt64, SHA256: strings.Repeat("0", 64), Removed: false} // "false" is the longer boolean
+}()
