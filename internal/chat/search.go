@@ -68,9 +68,10 @@ func searchExpression(q string) (string, error) {
 			for end < len(runes) && runes[end] != '"' {
 				end++
 			}
-			terms = append(terms, searchTerm{text: string(runes[index+1 : end])})
+			terms = append(terms, searchTerm{text: strings.ReplaceAll(string(runes[index+1:end]), "\x00", " ")})
 			index = end
-		case unicode.IsSpace(r):
+		case unicode.IsSpace(r) || r == 0:
+			// NUL cannot travel inside an FTS5 string; it separates words.
 			if word.Len() > 0 {
 				flushWord()
 			}
@@ -136,20 +137,34 @@ WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expressi
 	if err != nil {
 		return nil, fmt.Errorf("highlight search match: %w", err)
 	}
-	var plain []rune
+	// highlight() can drop characters (around a NUL, for one), so its output
+	// is aligned against the original text, which it is a subsequence of:
+	// each range starts at the original position of its first matched
+	// character and ends after its last.
+	plain := []rune(text)
 	var ranges [][2]int
-	start := -1
+	position, start, opening := 0, -1, false
 	for _, r := range marked.String {
 		switch r {
 		case open:
-			start = len(plain)
+			opening = true
 		case close:
-			if start >= 0 && len(plain) > start {
-				ranges = append(ranges, [2]int{start, len(plain)})
+			if start >= 0 && position > start {
+				ranges = append(ranges, [2]int{start, position})
 			}
-			start = -1
+			start, opening = -1, false
 		default:
-			plain = append(plain, r)
+			for position < len(plain) && plain[position] != r {
+				position++
+			}
+			if position == len(plain) {
+				// Not a subsequence: report the text without ranges.
+				return cutExcerpt(plain, nil, limit), nil
+			}
+			if opening {
+				start, opening = position, false
+			}
+			position++
 		}
 	}
 	return cutExcerpt(plain, ranges, limit), nil

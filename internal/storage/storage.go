@@ -213,15 +213,16 @@ func verifyProjectBinding(ctx context.Context, db *sql.DB, projectID string) (bo
 
 // hasUnboundApplicationRows inspects every application table, including
 // tables added by later migrations. The message search index and its FTS5
-// shadow tables are derived from messages (inspected itself) and always
-// hold FTS5's own configuration rows, so they are not application data. Migration records alone do not bind a
+// shadow tables, by their exact names, are derived from messages (inspected
+// itself) and always hold FTS5's own configuration rows, so they are not
+// application data. Migration records alone do not bind a
 // room; application rows without the metadata singleton make it unsafe to
 // adopt the database under any room ID.
 func hasUnboundApplicationRows(ctx context.Context, db *sql.DB) (bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_schema
 WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
   AND name NOT IN ('project_metadata', 'schema_migrations')
-  AND name NOT GLOB 'messages_fts*'`)
+  AND name NOT IN ('messages_fts', 'messages_fts_data', 'messages_fts_idx', 'messages_fts_docsize', 'messages_fts_config')`)
 	if err != nil {
 		return false, fmt.Errorf("inspect unbound application tables: %w", err)
 	}

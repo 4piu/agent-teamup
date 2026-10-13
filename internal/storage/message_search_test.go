@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -34,4 +35,20 @@ func TestSearchMigrationIndexesExistingMessages(t *testing.T) {
 	// FTS5's own consistency check against the messages table.
 	mustExec(t, db, `INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)`)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}
+
+// Only the search index's own tables are exempt from the empty-room check; an
+// application table that merely shares the prefix still counts.
+func TestUnboundCheckExemptsOnlyTheSearchIndexTables(t *testing.T) {
+	path := privateDBPath(t)
+	store := openTestStore(t, testProjectA, path)
+	mustExec(t, store.DB(), "CREATE TABLE messages_fts_history(note TEXT)")
+	mustExec(t, store.DB(), "INSERT INTO messages_fts_history VALUES ('kept')")
+	mustExec(t, store.DB(), "DELETE FROM project_metadata WHERE singleton = 1")
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(testProjectB, path); !errors.Is(err, ErrUnboundPopulated) {
+		t.Fatalf("open = %v; want ErrUnboundPopulated", err)
+	}
 }

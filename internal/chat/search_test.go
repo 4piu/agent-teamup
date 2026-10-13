@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -20,6 +21,8 @@ func TestSearchExpressionNeverPassesOperators(t *testing.T) {
 		`say "hi" !!! *`:        `"say" "hi"`,
 		`it's`:                  `"it's"`,
 		`"a ""quoted"" word"`:   `"a " "quoted" " word"`,
+		"a\x00b":                `"a" "b"`,
+		"\"a\x00b\"":            `"a b"`,
 	}
 	for input, want := range cases {
 		got, err := searchExpression(input)
@@ -191,11 +194,43 @@ func TestSearchMarkersNeverCollideWithMessageText(t *testing.T) {
 		t.Fatalf("collision excerpt = %+v", excerpt)
 	}
 	var everyPrivateUse strings.Builder
-	for r := rune(0xE000); r <= 0xF8FF; r++ {
-		everyPrivateUse.WriteRune(r)
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.Is(unicode.Co, r) {
+			everyPrivateUse.WriteRune(r)
+		}
 	}
-	open, close, ok := searchMarkers(everyPrivateUse.String())
-	if !ok || open <= 0xF8FF || close <= open || strings.ContainsRune(everyPrivateUse.String(), open) {
-		t.Fatalf("markers past the private use area = %U %U %v", open, close, ok)
+	every := everyPrivateUse.String()
+	open, close, ok := searchMarkers(every)
+	if !ok || close <= open || strings.ContainsRune(every, open) || strings.ContainsRune(every, close) {
+		t.Fatalf("markers outside every private use code point = %U %U %v", open, close, ok)
+	}
+	// A message holding every private use code point still gets exact ranges.
+	if len(every)+len(" needle") > settings.MaxMessageBytesCeiling {
+		t.Fatalf("fixture is %d bytes", len(every))
+	}
+}
+
+// highlight() drops characters around a NUL; the excerpt and its ranges still
+// follow the original text.
+func TestSearchExcerptKeepsCharactersHighlightDrops(t *testing.T) {
+	room, send := searchFixture(t, 512)
+	nul := send("before\x00 target after")
+	excerpt := excerptFor(t, room, "target", nul.ID)
+	if excerpt.Text != "before\x00 target after" || len(excerpt.Ranges) != 1 || excerpt.Ranges[0] != [2]int{8, 14} || spans(excerpt)[0] != "target" {
+		t.Fatalf("excerpt = %q %v", excerpt.Text, excerpt.Ranges)
+	}
+	// A NUL in the query is a word break, not an FTS5 syntax error.
+	latest := int64(1 << 40)
+	if _, err := room.repo.ListMessages(room.ctx, MessageFilter{Text: "target\x00after", AtOrBeforeSequence: &latest, Limit: 50}); err != nil {
+		t.Fatalf("NUL query: %v", err)
+	}
+	if ids := searchIDs(t, room, MessageFilter{Text: "target\x00after", AtOrBeforeSequence: &latest, Limit: 50}); len(ids) != 1 || ids[0] != nul.ID {
+		t.Fatalf("NUL query results = %v", ids)
+	}
+	// Text after a NUL that the budget keeps is not lost, and cuts are honest.
+	long := send("lead\x00 needle " + strings.Repeat("tail ", 200))
+	excerpt = excerptFor(t, room, "needle", long.ID)
+	if !strings.HasPrefix(excerpt.Text, "lead\x00 needle tail") || !excerpt.CutAfter || spans(excerpt)[0] != "needle" {
+		t.Fatalf("long NUL excerpt = %q cut_after=%v", excerpt.Text[:40], excerpt.CutAfter)
 	}
 }
