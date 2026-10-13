@@ -258,8 +258,8 @@ func validateChatOptions(options chatOptions) error {
 			return errors.New("--order must be size or newest")
 		}
 	case "remove-attachment":
-		if len(options.args) < 1 || len(options.args) > maxAcknowledgeIDs {
-			return fmt.Errorf("usage: teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json] (1 to %d att_ IDs)", maxAcknowledgeIDs)
+		if len(options.args) < 1 {
+			return errors.New("usage: teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]")
 		}
 		for _, id := range options.args {
 			if identity.Validate(id, "att") != nil {

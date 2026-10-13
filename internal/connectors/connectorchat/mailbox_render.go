@@ -485,8 +485,12 @@ func writeRenderedAttachments(text *strings.Builder, message *renderMessage, dir
 			fmt.Fprintf(text, "[attachment %s · %s · removed by the owner]\n", item.ID, singleLine(item.FileName))
 			continue
 		}
+		path := "path unavailable" // the project's directory was not found
+		if dir != "" {
+			path = filepath.Join(dir, item.ID)
+		}
 		fmt.Fprintf(text, "[attachment %s · %s · %s · %d bytes · %s]\n", item.ID, singleLine(item.FileName),
-			item.MediaType, item.SizeBytes, filepath.Join(dir, item.ID))
+			item.MediaType, item.SizeBytes, path)
 	}
 }
 

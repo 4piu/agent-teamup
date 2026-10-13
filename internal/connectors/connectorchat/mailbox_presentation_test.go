@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -21,5 +22,21 @@ func TestMailboxPresentationUsesTheSelectedProjectSettingsAndSnapshot(t *testing
 	policy.MaxToolResultBytes = 0
 	if _, err := MailboxPresentationFromSnapshot("mem_self", snapshot, policy, renderTestFrameSize); err == nil {
 		t.Fatal("invalid explicit setting silently became a default")
+	}
+}
+
+// Without a found attachment directory a read says the path is unavailable;
+// it never prints a relative path that only looks like one.
+func TestAttachmentLineWithoutDirectory(t *testing.T) {
+	var text strings.Builder
+	message := &renderMessage{Attachments: []renderAttachment{{ID: "att_00000000000000000000000000", FileName: "a.log", MediaType: "text/plain", SizeBytes: 3}}}
+	writeRenderedAttachments(&text, message, "")
+	if got := text.String(); got != "[attachment att_00000000000000000000000000 · a.log · text/plain · 3 bytes · path unavailable]\n" {
+		t.Fatalf("line = %q", got)
+	}
+	text.Reset()
+	writeRenderedAttachments(&text, message, "/p/.teamup/data/attachments")
+	if got := text.String(); !strings.HasSuffix(got, " · /p/.teamup/data/attachments/att_00000000000000000000000000]\n") {
+		t.Fatalf("line = %q", got)
 	}
 }
