@@ -135,7 +135,9 @@ describe("RoomController synchronization", () => {
     const old = transport.sources[0];
     old.emit("live.snapshot", live("live-old"));
     old.onerror?.();
-    expect(controller.current().connection).toBe("disconnected");
+    // A dropped stream reconnects quietly before it is shown as disconnected.
+    expect(controller.current().connection).toBe("reconnecting");
+    expect(controller.current().error).toBeUndefined();
     expect(transport.timers[0].delay).toBe(250);
     transport.runTimer(0);
     await settle();
@@ -231,6 +233,50 @@ describe("RoomController synchronization", () => {
     expect(controller.current().hasMore).toBe(false);
   });
 
+  it("keeps showing connected while a durable event refreshes the room", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2), snapshot(4), page(3)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    transport.sources[0].emit("live.snapshot", live());
+    const seen: string[] = [];
+    controller.subscribe((view) => seen.push(view.connection));
+    transport.sources[0].emit("durable.event", {sequence: 4, event_type: "message.accepted"});
+    transport.runTimer(0);
+    await settle();
+    // The room is re-read beside the open stream, which stays open.
+    expect(transport.requests.filter((path) => path === "/api/v1/snapshot")).toHaveLength(2);
+    expect(transport.sources).toHaveLength(1);
+    expect(transport.sources[0].closed).toBe(false);
+    expect(new Set(seen)).toEqual(new Set(["connected"]));
+    // Events keep arriving on it; an already-seen sequence is not an error.
+    transport.sources[0].emit("durable.event", {sequence: 4, event_type: "message.accepted"});
+    expect(controller.current().connection).toBe("connected");
+  });
+
+  it("shows disconnected only after three failed reconnect attempts, and stays so until connected", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2), new Error("room down"), new Error("room down"), new Error("room down")];
+    const controller = new RoomController(transport);
+    await controller.start();
+    transport.sources[0].emit("live.snapshot", live());
+    transport.sources[0].onerror?.();
+    expect(controller.current().connection).toBe("reconnecting");
+    transport.runTimer(0); await settle();
+    expect(controller.current().connection).toBe("reconnecting");
+    transport.runTimer(1); await settle();
+    expect(controller.current().connection).toBe("reconnecting");
+    transport.runTimer(2); await settle();
+    expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().error).toContain("room down");
+    transport.responses = [snapshot(5), page(4)];
+    transport.runTimer(3); await settle();
+    // The next attempt does not flip back to reconnecting while it runs.
+    expect(controller.current().connection).toBe("disconnected");
+    transport.sources.at(-1)!.emit("live.snapshot", live());
+    expect(controller.current().connection).toBe("connected");
+  });
+
   it("rejects a known non-snapshot first event and recovers through full resync", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(1), page(1)];
@@ -257,7 +303,7 @@ describe("RoomController synchronization", () => {
     await settle();
     expect(transport.timers[1].cancelled).toBe(true);
     expect(transport.timers).toHaveLength(3);
-    expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().connection).toBe("reconnecting");
 
     transport.responses = [snapshot(5), page(4)];
     transport.runTimer(2);

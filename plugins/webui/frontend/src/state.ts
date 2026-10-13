@@ -7,6 +7,9 @@ export type {BrowserSession, EventSourceLike, RoomTransport};
 
 const historyPageSize = 40;
 const inboxPageSize = 100;
+// Failed reconnect attempts (250, 500, 1000 ms apart) before a lost stream is
+// shown as disconnected.
+const disconnectAfterAttempts = 3;
 const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 
@@ -88,6 +91,8 @@ export class RoomController {
   private durableCursor = 0;
   private stopped = false;
   private retry = 0;
+  // Each re-read; only the newest one applies its result.
+  private refreshRequest = 0;
   private retryTimer?: number;
   private refetchTimer?: number;
   private readStateTimer?: number;
@@ -218,7 +223,7 @@ export class RoomController {
         const actions = {...this.state.memberActions}; delete actions[memberID]; this.patch({memberActions:actions});
       }
       // The action result is definitive before any presentation refresh.
-      void this.resynchronize("reconnecting");
+      void this.resynchronize("refresh");
     }
   }
 
@@ -245,12 +250,12 @@ export class RoomController {
         this.pendingChannelCreation = undefined;
         this.patch({channelCreation: undefined});
       }
-      void this.resynchronize("reconnecting");
+      void this.resynchronize("refresh");
       throw error;
     }
     this.pendingChannelCreation = undefined;
     this.patch({channelCreation: undefined});
-    await this.resynchronize("reconnecting");
+    await this.resynchronize("refresh");
   }
   async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
   async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
@@ -266,11 +271,18 @@ export class RoomController {
     let failure: unknown;
     try { await this.transport.fetchJSON(path, {method, headers: {...(body === undefined ? {} : {"Content-Type": "application/json"}), ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})}, ...(body === undefined ? {} : {body: JSON.stringify(body)})}); }
     catch (error) { failure = error; }
-    await this.resynchronize("reconnecting");
+    await this.resynchronize("refresh");
     if (failure) throw failure;
   }
 
-  private async resynchronize(connection: ConnectionState, reason: "live" | "resync" = "resync"): Promise<void> {
+  /**
+   * Re-reads the room and reopens the stream. "refresh" re-reads after a
+   * change (an event, or this view's own action) and leaves the shown
+   * connection as it is: a refresh is not a reconnect. A reconnect after a
+   * failure never turns "disconnected" back into "reconnecting"; only the
+   * stream's live snapshot reports "connected" again.
+   */
+  private async resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync"): Promise<void> {
     if (this.retryTimer !== undefined) {
       this.transport.cancelLater(this.retryTimer);
       this.retryTimer = undefined;
@@ -286,15 +298,25 @@ export class RoomController {
       this.readStateTimer = undefined;
     }
     this.readStatePending.clear();
-    const generation = ++this.generation;
-    this.source?.close();
-    this.source = undefined;
+    // A refresh while connected keeps the open stream: it re-reads the room
+    // beside it, and events arriving meanwhile schedule another refresh.
+    // Closing and reopening a healthy stream on every change made a
+    // forwarded connection (SSH, VS Code Remote) fail and flash
+    // "disconnected".
+    const keepStream = connection === "refresh" && this.source !== undefined && this.state.connection === "connected";
+    const generation = keepStream ? this.generation : ++this.generation;
+    if (!keepStream) {
+      this.source?.close();
+      this.source = undefined;
+    }
+    const refresh = ++this.refreshRequest;
+    const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
-    this.patch({connection, error: undefined});
+    if (connection !== "refresh" && !(connection === "reconnecting" && this.state.connection === "disconnected")) this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
       if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember)) throw new Error("The room snapshot uses an unsupported member contract.");
-      if (generation !== this.generation || this.stopped) return;
+      if (stale()) return;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
       // A refresh of the channel being read keeps the range the reader had
       // loaded: it re-reads that whole range from the room, so messages
@@ -303,22 +325,29 @@ export class RoomController {
       const page = selectedChannelID
         ? await this.fetchHistoryThrough(selectedChannelID, snapshot.through_sequence, keepFrom)
         : {messages: [], has_more: false} satisfies MessagePage;
-      if (generation !== this.generation || this.stopped) return;
+      if (stale()) return;
       if (channelRequest !== this.channelRequest) {
         // A user selection made while history was in flight owns the visible
         // channel. Restarting also invalidates that older selection request
         // and binds the latest choice to one fresh snapshot watermark.
-        void this.resynchronize("reconnecting");
+        void this.resynchronize("refresh");
         return;
       }
-      this.durableCursor = snapshot.through_sequence;
       this.presentedAcknowledgments.clear();
-      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
-      this.openEvents(generation, snapshot.through_sequence);
+      if (keepStream) {
+        // The open stream owns the durable cursor and the live member state;
+        // a snapshot read beside it may be older than what it delivered.
+        this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+      } else {
+        this.durableCursor = snapshot.through_sequence;
+        this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.openEvents(generation, snapshot.through_sequence);
+      }
       void this.refreshInbox();
     } catch (error) {
-      if (generation !== this.generation || this.stopped) return;
-      this.patch({connection: "disconnected", error: describeError(error)});
+      if (stale()) return;
+      if (keepStream) { this.recoverStream(generation); return; }
+      this.reportLost(describeError(error));
       this.scheduleReconnect(generation);
     }
   }
@@ -405,7 +434,8 @@ export class RoomController {
     };
 
     source.onopen = () => {
-      if (current()) this.patch({connection: "reconnecting"});
+      // A stream reopened by a refresh keeps showing "connected".
+      if (current() && this.state.connection !== "connected" && this.state.connection !== "disconnected") this.patch({connection: "reconnecting"});
     };
     source.addEventListener("live.snapshot", (event) => {
       if (!current() || !requireSnapshotFirst("live.snapshot")) return;
@@ -472,8 +502,22 @@ export class RoomController {
     if (generation !== this.generation || this.stopped) return;
     this.source?.close();
     this.source = undefined;
-    this.patch({connection: "disconnected", error});
+    // A room that sent something invalid is reported at once; a dropped
+    // stream is reported only if reconnecting keeps failing.
+    if (error) this.patch({connection: "disconnected", error});
+    else this.reportLost();
     this.scheduleReconnect(generation);
+  }
+
+  /**
+   * A lost stream or a failed re-read. The first attempts to reconnect show
+   * "reconnecting" without an error; only after disconnectAfterAttempts
+   * failed attempts in a row (about two seconds) does the view say
+   * "disconnected" and show why.
+   */
+  private reportLost(error?: string): void {
+    if (this.state.connection === "disconnected" || this.retry >= disconnectAfterAttempts) this.patch({connection: "disconnected", error});
+    else this.patch({connection: "reconnecting"});
   }
 
   private scheduleReconnect(generation: number): void {
@@ -490,7 +534,7 @@ export class RoomController {
     this.refetchTimer = this.transport.later(() => {
       this.refetchTimer = undefined;
       // A durable event on the open stream: what it brings is a live change.
-      if (generation === this.generation && !this.stopped) void this.resynchronize("reconnecting", "live");
+      if (generation === this.generation && !this.stopped) void this.resynchronize("refresh", "live");
     }, 50);
   }
 
