@@ -114,7 +114,11 @@ func (observer Observer) Absent(identity Identity) (bool, error) {
 		return true, nil
 	}
 	stat, err := observer.stat(identity.PID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Decision: ESRCH, like ENOENT, permits checking the captured group.
+	// Serves: exact cleanup/recovery; proc stat can return ESRCH on task exit.
+	// Alternative: retrying masks the kernel's definite leader-exit evidence.
+	// Cost: two accepted stat errors; neither proves group absence by itself.
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ESRCH) {
 		return false, fmt.Errorf("inspect native process %d: %w", identity.PID, err)
 	}
 	if err == nil && stat.start == identity.StartTicks && stat.state != "Z" && stat.state != "X" {
@@ -142,7 +146,7 @@ var ErrIdentityMismatch = errors.New("recorded native process identity no longer
 // held by a different process is a mismatch.
 func (observer Observer) ownedGroupLive(identity Identity) (bool, error) {
 	stat, err := observer.stat(identity.PID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ESRCH) {
 		return false, fmt.Errorf("inspect native process %d: %w", identity.PID, err)
 	}
 	if err == nil && stat.start != identity.StartTicks {
