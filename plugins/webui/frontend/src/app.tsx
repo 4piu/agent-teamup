@@ -108,14 +108,17 @@ export function App({controller}: AppProps) {
   // then moves focus to it and marks it briefly.
   const showMessage = async (messageID: string) => {
     if (!await controller.loadThrough(messageID)) return;
-    requestAnimationFrame(() => {
+    // The loaded page renders on a later frame under load: wait for the row
+    // as long as the message is still in the loaded history.
+    const reveal = () => {
       const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
-      if (!article) return;
+      if (!article) { if (controller.current().messages.some((message) => message.id === messageID)) requestAnimationFrame(reveal); return; }
       article.scrollIntoView({block: "center"});
       article.focus({preventScroll: true});
       article.dataset.highlight = "true";
       window.setTimeout(() => { delete article.dataset.highlight; }, 2000);
-    });
+    };
+    requestAnimationFrame(reveal);
   };
   const closeDrawers = () => {
 	if (channelsOpen) restoreFocus(channelsButtonRef);
@@ -125,12 +128,16 @@ export function App({controller}: AppProps) {
   // Focus returns to the control that opened the dialog, or, when that sat in
   // the now-closed phone drawer, to the drawer's own button.
   const closeChannelDialog = () => {
+    // A channel-list pencil returns focus to itself when it is still shown.
+    // On a phone the row sits in the channel drawer, which closed when the
+    // dialog opened (it slides away rather than disappearing, so the pencil
+    // still counts as visible); the Channels button is shown only there.
+    const drawerLayout = Boolean(channelsButtonRef.current?.checkVisibility());
+    const own = channelDialog?.kind === "details" && !drawerLayout && channelDialog.opener?.isConnected && channelDialog.opener.checkVisibility() ? channelDialog.opener : undefined;
     // A hidden row pencil (the phone's closed drawer) hands focus to the
     // Channels button that showed it, not to another channel's header pencil.
-    const opener = channelDialog?.kind === "details" ? (channelDialog.opener && channelsButtonRef.current?.checkVisibility() ? channelsButtonRef : channelDetailsButtonRef)
+    const opener = channelDialog?.kind === "details" ? (channelDialog.opener && drawerLayout ? channelsButtonRef : channelDetailsButtonRef)
       : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
-    // A channel-list pencil returns focus to itself when it is still shown.
-    const own = channelDialog?.kind === "details" && channelDialog.opener?.isConnected && channelDialog.opener.checkVisibility() ? channelDialog.opener : undefined;
     setChannelDialog(null);
     if (own) requestAnimationFrame(() => own.focus());
     else restoreFocus(opener);
