@@ -18,6 +18,10 @@ func TestCopilotRoomAdminPreflightAndReceipt(t *testing.T) {
 	o := ownerFixture(t)
 	var calls atomic.Int32
 	r := newTransportRoomWithLifetime(t, o.ctx, ownerRoundTrip(func(request *http.Request) (*http.Response, error) {
+		// The ordinary access check that precedes the one-exchange write.
+		if request.URL.Path == "/v1/project" && request.Method == http.MethodGet {
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"project_id":"prj_test"}`))}, nil
+		}
 		if request.URL.Path == "/v1/channels" && request.Method == http.MethodPost {
 			calls.Add(1)
 			if request.Header.Get("Idempotency-Key") != "create-once" || request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentUse {
