@@ -19,10 +19,12 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-// TestLiveCodexManagedExactIdentityRoundTrip is the complete exact-identity
+// TestLiveCodexManagedExactIdentityRoundTrip is the exact-identity
 // managed-profile and adjacent BYOC gate. Spawn, attachment, native
-// delivery, configuration, release, acquire, BYOC queueing, lazy reconnect,
-// and enrollment all use production code. The test copies authentication into
+// mailbox reading, configuration, release, acquire, BYOC queueing, lazy reconnect,
+// and enrollment use production paths, with a record-only forwarding executable
+// observing BYOC queue submissions. It proves mailbox acknowledgment, not a
+// server steer receipt or an idle wake for BYOC. The test copies authentication into
 // a disposable Codex home and records trust only for the exact hook identity
 // read back from that disposable project.
 func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
@@ -66,6 +68,9 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	queueLog := filepath.Join(artifacts, "codex-queue.log")
+	queueObserver := installLiveCodexQueueObserver(t, artifacts, codexBinary, queueLog)
+	t.Setenv("PATH", filepath.Dir(queueObserver)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	copyPrivateLiveFile(t, filepath.Join(sourceCodexHome, "auth.json"), filepath.Join(codexHome, "auth.json"))
 	for name, value := range map[string]string{
 		"CODEX_HOME":      codexHome,
@@ -111,8 +116,8 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("authorize managed Codex connector: %v (%s)", commandErr, output)
 	}
 	installedConfig, err := os.ReadFile(filepath.Join(workspace, ".codex", "config.toml"))
-	if err != nil || !strings.Contains(string(installedConfig), strconv.Quote(codexBinary)) {
-		t.Fatal("disposable project connector did not pin the selected exact Codex binary")
+	if err != nil || !strings.Contains(string(installedConfig), strconv.Quote(queueObserver)) {
+		t.Fatal("disposable project connector did not pin the forwarding Codex queue observer")
 	}
 	trustDisposableCodexHook(t, codexBinary, workspace, codexHome)
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
@@ -208,7 +213,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	if control == nil {
 		t.Fatal("managed Codex controller is unavailable")
 	}
-	turn, err := control.controller.StartOnboarding(gateCtx, nativeID, "codex-live-active-turn", "Run `sleep 8` using the shell, then reply with exactly READY.")
+	turn, err := control.controller.StartOnboarding(gateCtx, nativeID, "codex-live-active-turn", "Run `sleep 8` using the shell. Then read the Teamup inbox and acknowledge the IDs of messages you actually read. Do not send a Teamup reply. Finally reply with exactly READY.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,13 +222,15 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		return readErr == nil && thread.Status.Type == "active"
 	})
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
-	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, *managed.MemberID,
-		"Acknowledge this steering instruction after the running command.", "priority",
-		"codex-managed-live-priority", "steered", "", "steer", "applied")
+	priorityMessage := sendLiveCodexMailboxMessage(t, workspace, teamupBinary, channelID, *managed.MemberID,
+		"Read this Teamup message and acknowledge its ID with the Teamup acknowledge tool. Marker: codex-managed-live-priority. Do not send a reply.",
+		"priority", "codex-managed-live-priority")
 	terminal, err := control.controller.WaitTurnTerminal(gateCtx, nativeID, turn.ID)
 	if err != nil || terminal.Status != "completed" {
-		t.Fatalf("steered native turn did not complete: status=%q err=%v", terminal.Status, err)
+		t.Fatalf("native turn during priority mail did not complete: status=%q err=%v", terminal.Status, err)
 	}
+	waitLiveCodexMailboxAcknowledged(t, gateCtx, workspace, teamupBinary, priorityMessage.ID, *managed.MemberID)
+	assertLiveCodexMailboxHistory(t, gateCtx, control.controller, nativeID, priorityMessage)
 
 	released := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_release", InputDigest: testDigest("codex-live-release"), Operation: "controller.release",
@@ -240,8 +247,8 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("exact acquire changed adapter version, identity, or settings: before=%+v after=%+v", managed, acquired)
 	}
 	// Exercise the manager's native Pause/Stop sequence with a deterministic
-	// fence client. The separate core tests prove fence persistence and queued
-	// delivery cancellation; this gate proves the real Codex controller stays
+	// fence client. The separate core tests prove fence persistence and unread
+	// mail retention; this gate proves the real Codex controller stays
 	// alive during Pause and interrupts only on the explicit Stop request.
 	manager.mu.Lock()
 	activeControl := manager.controls[managed.BindingID]
@@ -349,20 +356,26 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		return false
 	})
 	logPhase("byoc_attached member_id=" + rawMemberID)
-	beforeQueue, err := rawController.Read(gateCtx, rawThread.Thread.ID, true)
+	channelID = liveGlobalChannel(t, workspace, teamupBinary)
+	byocMessage := sendLiveCodexMailboxMessage(t, workspace, teamupBinary, channelID, rawMemberID,
+		"Read this Teamup message and acknowledge its ID with the Teamup acknowledge tool. Marker: codex-byoc-live-normal. Do not send a reply.",
+		"normal", "codex-byoc-live-normal")
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex successful queue submission for the exact thread", func() bool {
+		data, readErr := os.ReadFile(queueLog)
+		return readErr == nil && liveCodexQueueObserved(string(data), rawThread.Thread.ID)
+	})
+	// The BYOC route is queued-only: admission to its native queue does not
+	// promise an idle turn. Start one explicitly, after observing submission.
+	readTurn, err := rawController.StartOnboarding(gateCtx, rawThread.Thread.ID, "codex-live-byoc-read-mail",
+		"Read the Teamup inbox and acknowledge the IDs of messages you actually read. Do not send a Teamup reply. Finally reply with exactly QUEUED.")
 	if err != nil {
 		t.Fatal(err)
 	}
-	channelID = liveGlobalChannel(t, workspace, teamupBinary)
-	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, rawMemberID,
-		"Reply with exactly QUEUED.", "normal", "codex-byoc-live-normal", "queued", "native", "", "")
-	waitForLiveEvidence(t, gateCtx, "BYOC Codex queued turn completion", func() bool {
-		thread, readErr := rawController.Read(gateCtx, rawThread.Thread.ID, true)
-		if readErr != nil || thread.Status.Type != "idle" || len(thread.Turns) <= len(beforeQueue.Turns) {
-			return false
-		}
-		return thread.Turns[len(thread.Turns)-1].Status == "completed"
-	})
+	if terminal, waitErr := rawController.WaitTurnTerminal(gateCtx, rawThread.Thread.ID, readTurn.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("explicit BYOC mailbox-reading turn did not complete: status=%q err=%v", terminal.Status, waitErr)
+	}
+	waitLiveCodexMailboxAcknowledged(t, gateCtx, workspace, teamupBinary, byocMessage.ID, rawMemberID)
+	assertLiveCodexMailboxHistory(t, gateCtx, rawController, rawThread.Thread.ID, byocMessage)
 	if err = rawController.Close(gateCtx); err != nil {
 		t.Fatal(err)
 	}
@@ -434,90 +447,6 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_enroll_release", InputDigest: testDigest("codex-live-enroll-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: enrolled.BindingID, ExpectedRevision: enrolled.Revision},
 	}))
-}
-
-func sendLiveNativeInput(t *testing.T, ctx context.Context, workspace, teamupBinary, channelID, memberID,
-	message, priority, idempotencyKey, wantDisposition, wantQueue, wantPriorityAction, wantPriorityOutcome string,
-) (string, string) {
-	t.Helper()
-	arguments := []string{"chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", message, "--priority", priority, "--idempotency-key", idempotencyKey, "--json"}
-	type admissionDocument struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
-		RecipientResults []struct {
-			MemberID       string  `json:"recipient_member_id"`
-			DeliveryID     *string `json:"delivery_id"`
-			Disposition    string  `json:"disposition"`
-			QueueLocation  *string `json:"queue_location"`
-			PriorityResult *struct {
-				Action  string `json:"action"`
-				Outcome string `json:"outcome"`
-			} `json:"priority_result"`
-		} `json:"recipient_results"`
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	messageID, deliveryID := "", ""
-	for {
-		output, commandErr := runLiveCommand(workspace, teamupBinary, arguments...)
-		if commandErr != nil {
-			t.Fatalf("send canonical %s live input: %v (%s)", priority, commandErr, output)
-		}
-		var admission admissionDocument
-		if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" ||
-			len(admission.RecipientResults) != 1 || admission.RecipientResults[0].MemberID != memberID ||
-			admission.RecipientResults[0].DeliveryID == nil {
-			t.Fatalf("decode canonical live admission: %v (%s)", err, output)
-		}
-		result := admission.RecipientResults[0]
-		if messageID == "" {
-			messageID, deliveryID = admission.Message.ID, *result.DeliveryID
-		} else if admission.Message.ID != messageID || *result.DeliveryID != deliveryID {
-			t.Fatalf("same-key live admission changed identity: message %s/%s delivery %s/%s", messageID, admission.Message.ID, deliveryID, *result.DeliveryID)
-		}
-		if result.Disposition == wantDisposition {
-			if wantQueue != "" && (result.QueueLocation == nil || *result.QueueLocation != wantQueue) {
-				t.Fatalf("live input lacks %s queue receipt: %s", wantQueue, output)
-			}
-			if wantPriorityAction != "" && (result.PriorityResult == nil || result.PriorityResult.Action != wantPriorityAction || result.PriorityResult.Outcome != wantPriorityOutcome) {
-				t.Fatalf("live priority input lacks %s/%s receipt: %s", wantPriorityAction, wantPriorityOutcome, output)
-			}
-			break
-		}
-		if result.Disposition != "awaiting_receipt" {
-			t.Fatalf("live input reached unexpected disposition %q: %s", result.Disposition, output)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("live input receipt remained pending: %s", output)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("live input receipt: %v", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	deadline = time.Now().Add(30 * time.Second)
-	for {
-		shown, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "delivery", deliveryID, "--json")
-		if commandErr != nil {
-			t.Fatalf("read exact live delivery %s: %v (%s)", deliveryID, commandErr, shown)
-		}
-		if strings.Contains(shown, `"state":"succeeded"`) {
-			return messageID, deliveryID
-		}
-		if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || strings.Contains(shown, `"state":"cancelled"`) {
-			t.Fatalf("exact live delivery did not succeed: %s", shown)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("exact live delivery did not finish: %s", shown)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait exact live delivery: %v", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 }
 
 func liveOnlineAgentIDs(workspace, teamupBinary string) ([]string, bool) {
