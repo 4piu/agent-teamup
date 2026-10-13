@@ -24,7 +24,7 @@ import (
 // acknowledges anything either.
 func readOnlyChat(options chatOptions) bool {
 	switch options.command {
-	case "members", "channels", "snapshot", "history", "inbox", "show":
+	case "members", "channels", "snapshot", "history", "inbox", "show", "attachments":
 		return true
 	case "settings":
 		return one(options, "allow-dismissed-rejoin") == ""
@@ -109,6 +109,10 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.send(ctx, options, session, stdin)
 	case "settings":
 		output, err = client.roomSettings(ctx, options, session)
+	case "attachments":
+		output, err = client.attachments(ctx, options, session)
+	case "remove-attachment":
+		output, err = client.removeAttachments(ctx, options.args, session)
 	case "dismiss":
 		// The retry line goes to stderr in JSON mode so stdout stays one document.
 		var retry io.Writer = stdout

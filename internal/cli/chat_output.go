@@ -17,6 +17,10 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 	}
 	object, _ := value.(map[string]any)
 	switch command {
+	case "attachments":
+		return writeHumanAttachments(writer, object)
+	case "remove-attachment":
+		return writeHumanRemovedAttachments(writer, object)
 	case "members":
 		return writeHumanMembers(writer, object["members"])
 	case "channels":

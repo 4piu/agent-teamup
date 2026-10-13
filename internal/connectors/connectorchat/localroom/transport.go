@@ -59,12 +59,21 @@ func (failure *apiError) APIErrorCode() string { return failure.code }
 func (failure *apiError) APIErrorStatus() int  { return failure.status }
 
 func request(ctx context.Context, client *http.Client, method, path string, body []byte, handle string, headers map[string]string, target any) error {
-	httpRequest, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
+	contentType := ""
+	if body != nil {
+		contentType = "application/json"
+	}
+	return requestReader(ctx, client, method, path, bytes.NewReader(body), contentType, handle, headers, target)
+}
+
+// requestReader is request with a streamed body of the given content type.
+func requestReader(ctx context.Context, client *http.Client, method, path string, body io.Reader, contentType, handle string, headers map[string]string, target any) error {
+	httpRequest, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, body)
 	if err != nil {
 		return err
 	}
-	if body != nil {
-		httpRequest.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		httpRequest.Header.Set("Content-Type", contentType)
 	}
 	if handle != "" {
 		httpRequest.Header.Set("Authorization", "TeamupSession "+handle)

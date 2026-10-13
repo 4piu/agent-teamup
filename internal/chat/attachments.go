@@ -148,8 +148,8 @@ func (r *Repository) StageAttachment(body io.Reader, fileName, mediaType string,
 	var sink io.Writer = digest
 	var file *os.File
 	if keep {
-		if err := os.MkdirAll(r.AttachmentsDir(), 0o700); err != nil {
-			return StagedAttachment{}, false, fmt.Errorf("create attachments directory: %w", err)
+		if err := r.ensureAttachmentsDir(); err != nil {
+			return StagedAttachment{}, false, err
 		}
 		if file, err = os.CreateTemp(r.AttachmentsDir(), incomingPrefix+"*"); err != nil {
 			return StagedAttachment{}, false, fmt.Errorf("create incoming attachment: %w", err)
@@ -256,6 +256,19 @@ VALUES(?, ?, ?, ?, ?, ?, ?)`, id, messageID, position, item.FileName, item.Media
 		}
 	}
 	return syncDir(r.AttachmentsDir())
+}
+
+// ensureAttachmentsDir creates the attachments directory if needed and syncs
+// its parent, so the directory entry is as durable as the files a committed
+// row will name in it. It syncs on every staging: an existing directory does
+// not prove that its creator's sync finished or succeeded, and one sync per
+// upload costs little.
+func (r *Repository) ensureAttachmentsDir() error {
+	dir := r.AttachmentsDir()
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("create attachments directory: %w", err)
+	}
+	return syncDir(filepath.Dir(dir))
 }
 
 func syncDir(path string) error {
@@ -376,8 +389,16 @@ func (r *Repository) RemoveAttachment(ctx context.Context, actor Actor, id strin
 		if entry.Removed {
 			return nil
 		}
+		// An operator session not attached to the human still removes as
+		// the room's human, the only operator member.
+		removedBy := actor.MemberID
+		if removedBy == "" {
+			if err := tx.QueryRowContext(ctx, "SELECT member_id FROM members WHERE kind = 'human' AND status = 'active'").Scan(&removedBy); err != nil {
+				return fmt.Errorf("resolve removing member: %w", err)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE message_attachments SET removed_at_us = ?, removed_by_member_id = ?
-WHERE attachment_id = ?`, r.now().UnixMicro(), actor.MemberID, id); err != nil {
+WHERE attachment_id = ?`, r.now().UnixMicro(), removedBy, id); err != nil {
 			return fmt.Errorf("remove attachment: %w", err)
 		}
 		if err := r.appendEvent(ctx, tx, actor, "message.attachment_removed", "message", entry.MessageID, nil,

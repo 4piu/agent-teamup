@@ -35,12 +35,16 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		writeError(writer, invalidRequest(fmt.Errorf("invalid multipart body: %w", err)))
 		return
 	}
-	part, err := reader.NextPart()
+	// Raw parts: NextPart would decode a quoted-printable part and drop its
+	// Content-Transfer-Encoding before plainPart could refuse it.
+	part, err := reader.NextRawPart()
 	if err != nil {
 		writeError(writer, invalidRequest(errors.New("a multipart send starts with a message part")))
 		return
 	}
-	if part.FormName() != "message" || partFileName(part) != "" {
+	// A filename on the message part means nothing; browsers add
+	// filename="blob" when a FormData field is a Blob.
+	if part.FormName() != "message" {
 		writeError(writer, invalidRequest(errors.New("the first part must be the message part (name=\"message\")")))
 		return
 	}
@@ -68,7 +72,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		writeError(writer, value)
 	}
 	for {
-		part, err := reader.NextPart()
+		part, err := reader.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}

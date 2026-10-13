@@ -247,6 +247,31 @@ func validateChatOptions(options chatOptions) error {
 		if value := one(options, "allow-dismissed-rejoin"); value != "" && value != "on" && value != "off" {
 			return errors.New("--allow-dismissed-rejoin must be on or off")
 		}
+	case "attachments":
+		if len(options.args) != 0 {
+			return errors.New("usage: teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]")
+		}
+		if err := allowed("order", "channel", "limit", "cursor"); err != nil {
+			return err
+		}
+		if order := one(options, "order"); order != "" && order != "size" && order != "newest" {
+			return errors.New("--order must be size or newest")
+		}
+	case "remove-attachment":
+		if len(options.args) < 1 || len(options.args) > maxAcknowledgeIDs {
+			return fmt.Errorf("usage: teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json] (1 to %d att_ IDs)", maxAcknowledgeIDs)
+		}
+		for _, id := range options.args {
+			if identity.Validate(id, "att") != nil {
+				return fmt.Errorf("remove-attachment accepts only att_ IDs, not %q", id)
+			}
+		}
+		if err := allowed("yes"); err != nil {
+			return err
+		}
+		if one(options, "yes") == "" {
+			return errors.New("removing an attachment deletes its file for good and requires --yes")
+		}
 	case "watch":
 		if len(options.args) != 0 {
 			return errors.New("teamup chat watch accepts no positional arguments")

@@ -366,3 +366,37 @@ func TestAttachmentListRemoveAndRead(t *testing.T) {
 	_ = session.RoleOperator
 	_ = json.Valid
 }
+
+// A browser's FormData sends the JSON message Blob with filename="blob"; the
+// message part's filename means nothing. A part with any
+// Content-Transfer-Encoding is refused, never decoded.
+func TestMultipartMessagePartFilenameAndTransferEncoding(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	message := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"content":{"format":"text/plain","text":"x"}}`, f.channelID, f.agentMember)
+	build := func(fileHeader textproto.MIMEHeader) (string, string) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", `form-data; name="message"; filename="blob"`)
+		header.Set("Content-Type", "application/json")
+		part, _ := writer.CreatePart(header)
+		part.Write([]byte(message))
+		part, _ = writer.CreatePart(fileHeader)
+		part.Write([]byte("a=3Db"))
+		writer.Close()
+		return body.String(), writer.FormDataContentType()
+	}
+	plain := textproto.MIMEHeader{}
+	plain.Set("Content-Disposition", `form-data; name="file"; filename="a.txt"`)
+	body, contentType := build(plain)
+	if r := f.api.request(http.MethodPost, "/v1/messages", body, f.operator, map[string]string{"Idempotency-Key": "blob-name", "Content-Type": contentType}); r.Code != http.StatusCreated {
+		t.Fatalf("blob-named message part: %d %s", r.Code, r.Body.String())
+	}
+	encoded := textproto.MIMEHeader{}
+	encoded.Set("Content-Disposition", `form-data; name="file"; filename="a.txt"`)
+	encoded.Set("Content-Transfer-Encoding", "quoted-printable")
+	body, contentType = build(encoded)
+	if r := f.api.request(http.MethodPost, "/v1/messages", body, f.operator, map[string]string{"Idempotency-Key": "qp-file", "Content-Type": contentType}); r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "Content-Transfer-Encoding") {
+		t.Fatalf("quoted-printable part: %d %s", r.Code, r.Body.String())
+	}
+}

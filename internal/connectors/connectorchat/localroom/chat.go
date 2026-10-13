@@ -4,15 +4,54 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
+// Snapshot is the room snapshot plus attachments_dir, this project's
+// attachment directory, for agent presentations. The core's API carries no
+// local path; the connector knows its project root.
 func (room *Room) Snapshot(ctx context.Context) (map[string]any, error) {
-	return room.getObject(ctx, "/v1/snapshot")
+	snapshot, err := room.getObject(ctx, "/v1/snapshot")
+	if err == nil {
+		if dir := room.attachmentsDir(ctx); dir != "" {
+			snapshot["attachments_dir"] = dir
+		}
+	}
+	return snapshot, err
+}
+
+// attachmentsDir is the project's attachment directory: from the configured
+// project root, or else the project discovered from the working directory,
+// as connect discovers it. Found once; empty if discovery fails, and then
+// attachments render without a directory.
+func (room *Room) attachmentsDir(ctx context.Context) string {
+	room.attachmentsOnce.Do(func() {
+		root := room.options.ProjectRoot
+		if root == "" {
+			directory, err := os.Getwd()
+			if err != nil {
+				return
+			}
+			selected, err := project.Discover(ctx, directory)
+			if err != nil {
+				return
+			}
+			root = selected.Root
+		}
+		room.attachments = localruntime.AttachmentsDir(root)
+	})
+	return room.attachments
 }
 
 func (room *Room) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
@@ -69,6 +108,9 @@ func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (ma
 	body, key, err := connectorchat.EncodeSend(input)
 	if err != nil {
 		return nil, err
+	}
+	if len(input.AttachmentPaths) > 0 {
+		return room.sendWithAttachments(ctx, body, key, input.AttachmentPaths)
 	}
 	var response map[string]any
 	sendCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
@@ -127,4 +169,68 @@ func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCal
 		return connectorchat.RoomAdminResponse{}, errors.New("Teamup API returned an empty response")
 	}
 	return connectorchat.RoomAdminResponse{Status: answer.Status, Body: answer.Body}, nil
+}
+
+// sendWithAttachments streams a multipart send. The upload runs on the
+// caller's context: the configured size is the only size limit, so no fixed
+// deadline covers reading the files. RequestTimeout starts once the last
+// body byte is handed to the transport and bounds only the wait for the
+// answer. That point is a client-side read boundary, never proof of
+// admission: only the response decides.
+func (room *Room) sendWithAttachments(ctx context.Context, message []byte, key string, paths []string) (map[string]any, error) {
+	files, err := connectorchat.AttachmentFiles(paths)
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]any
+	_, err = room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+		attemptCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		reader, writer := io.Pipe()
+		form := multipart.NewWriter(writer)
+		go func() { writer.CloseWithError(connectorchat.WriteMultipartSend(form, message, files)) }()
+		defer reader.Close()
+		body := &endTimer{reader: reader, after: room.options.RequestTimeout, expire: cancel}
+		defer body.stop()
+		return requestReader(attemptCtx, client, http.MethodPost, "/v1/messages", body, form.FormDataContentType(),
+			handle, map[string]string{"Idempotency-Key": key}, &response)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if response == nil {
+		return nil, errors.New("Teamup API returned an empty message response")
+	}
+	response["idempotency_key"] = key
+	return response, nil
+}
+
+// endTimer passes a body through and, at its end, starts a timer that
+// cancels the request if no answer arrives in time.
+type endTimer struct {
+	reader io.Reader
+	after  time.Duration
+	expire func()
+	mu     sync.Mutex
+	timer  *time.Timer
+}
+
+func (body *endTimer) Read(buffer []byte) (int, error) {
+	n, err := body.reader.Read(buffer)
+	if errors.Is(err, io.EOF) {
+		body.mu.Lock()
+		if body.timer == nil {
+			body.timer = time.AfterFunc(body.after, body.expire)
+		}
+		body.mu.Unlock()
+	}
+	return n, err
+}
+
+func (body *endTimer) stop() {
+	body.mu.Lock()
+	defer body.mu.Unlock()
+	if body.timer != nil {
+		body.timer.Stop()
+	}
 }

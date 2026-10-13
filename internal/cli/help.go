@@ -29,9 +29,11 @@ Message options:
   --idempotency-key KEY
 
 Send returns once the message is stored: it lands unread in each recipient's mailbox, and connected agents are woken to read it. It never waits for reading, task completion or a reply. A priority message wakes them with a priority hint. If the response is lost, retry the identical command with the printed --idempotency-key.`},
-	"dismiss":  {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. The native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
-	"settings": {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
-	"watch":    {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
+	"dismiss":           {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. The native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
+	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
+	"remove-attachment": {"teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
+	"settings":          {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
+	"watch":             {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
 var serverHelp = map[string]helpCommand{
@@ -215,7 +217,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "attachments", "remove-attachment", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

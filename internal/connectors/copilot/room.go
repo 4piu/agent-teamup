@@ -201,8 +201,8 @@ func (room *copilotRoom) snapshot(ctx context.Context) (map[string]any, error) {
 }
 
 func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]any, error) {
-	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" {
-		return nil, errors.New("idempotency_key, channel_id, recipient_member_ids, and text are required")
+	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" && len(input.AttachmentPaths) == 0 {
+		return nil, errors.New("idempotency_key, channel_id, recipient_member_ids, and text (or attachment_paths) are required")
 	}
 	if !validIdempotencyKey(input.IdempotencyKey) {
 		return nil, errors.New("invalid idempotency_key")

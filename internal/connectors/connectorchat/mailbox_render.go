@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ type MailboxPresentation struct {
 	ExcerptBytes int
 	MaxBytes     int
 	EncodedSize  func(text string) (int, error)
+	// AttachmentsDir is the absolute directory of attachment files; each
+	// rendered attachment names its file there.
+	AttachmentsDir string
 }
 
 // RenderedMailbox keeps selection metadata for the adapter. Only Text is
@@ -65,6 +69,15 @@ type renderMessage struct {
 		SeenAt   *time.Time `json:"seen_at"`
 	} `json:"read_state"`
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
+	Attachments   []renderAttachment   `json:"attachments"`
+}
+
+type renderAttachment struct {
+	ID        string `json:"id"`
+	FileName  string `json:"file_name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	Removed   bool   `json:"removed"`
 }
 
 type renderSearchExcerpt struct {
@@ -287,6 +300,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			if excerpt {
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
 			}
+			writeRenderedAttachments(&text, message, p.AttachmentsDir)
 			writeRenderedReadState(&text, message, labels)
 		} else {
 			notice := entry.notice
@@ -459,6 +473,20 @@ func writeRenderedReadState(text *strings.Builder, message *renderMessage, label
 	}
 	if len(closed) > 0 {
 		fmt.Fprintf(text, "Closed: %s.\n", strings.Join(closed, ", "))
+	}
+}
+
+// writeRenderedAttachments lists a message's files, one line each, with the
+// absolute path the agent opens with its own file tools. A file name is the
+// sender's display name only; the path is built from the attachment ID.
+func writeRenderedAttachments(text *strings.Builder, message *renderMessage, dir string) {
+	for _, item := range message.Attachments {
+		if item.Removed {
+			fmt.Fprintf(text, "[attachment %s · %s · removed by the owner]\n", item.ID, singleLine(item.FileName))
+			continue
+		}
+		fmt.Fprintf(text, "[attachment %s · %s · %s · %d bytes · %s]\n", item.ID, singleLine(item.FileName),
+			item.MediaType, item.SizeBytes, filepath.Join(dir, item.ID))
 	}
 }
 

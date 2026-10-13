@@ -3,7 +3,14 @@ package connectorchat
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/textproto"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -62,8 +69,8 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 }
 
 func EncodeSend(input SendRequest) ([]byte, string, error) {
-	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" {
-		return nil, "", errors.New("idempotency_key, channel_id, recipient_member_ids, and text are required")
+	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" && len(input.AttachmentPaths) == 0 {
+		return nil, "", errors.New("idempotency_key, channel_id, recipient_member_ids, and text (or attachment_paths) are required")
 	}
 	if !ValidIdempotencyKey(input.IdempotencyKey) {
 		return nil, "", errors.New("idempotency_key must be 1-128 ASCII letters, digits, '.', '_', '~', or '-'")
@@ -105,4 +112,69 @@ func ValidIdempotencyKey(value string) bool {
 		return false
 	}
 	return true
+}
+
+// AttachmentFile is one file a send attaches, checked before sending.
+type AttachmentFile struct {
+	Path      string
+	Name      string
+	MediaType string
+}
+
+// AttachmentFiles checks attachment paths before anything is sent: each must
+// be absolute and name an existing regular file. The file name is the path's
+// last element; the media type comes from its extension, if known.
+func AttachmentFiles(paths []string) ([]AttachmentFile, error) {
+	files := make([]AttachmentFile, 0, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("attachment path %q must be absolute", path)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("attachment %q: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("attachment %q is not a regular file", path)
+		}
+		files = append(files, AttachmentFile{Path: path, Name: filepath.Base(path), MediaType: mime.TypeByExtension(filepath.Ext(path))})
+	}
+	return files, nil
+}
+
+// WriteMultipartSend writes a send with files: the message part (the JSON
+// body EncodeSend made), then each file as it is read from disk. The file
+// name travels as RFC 2231 filename*, so any name arrives exactly.
+func WriteMultipartSend(writer *multipart.Writer, message []byte, files []AttachmentFile) error {
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Disposition", `form-data; name="message"`)
+	header.Set("Content-Type", "application/json")
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(message); err != nil {
+		return err
+	}
+	for _, file := range files {
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", `form-data; name="file"; filename*=UTF-8''`+url.PathEscape(file.Name))
+		if file.MediaType != "" {
+			header.Set("Content-Type", file.MediaType)
+		}
+		part, err := writer.CreatePart(header)
+		if err != nil {
+			return err
+		}
+		source, err := os.Open(file.Path)
+		if err != nil {
+			return fmt.Errorf("attachment %q: %w", file.Path, err)
+		}
+		_, err = io.Copy(part, source)
+		source.Close()
+		if err != nil {
+			return fmt.Errorf("attachment %q: %w", file.Path, err)
+		}
+	}
+	return writer.Close()
 }

@@ -18,8 +18,9 @@ func MailboxPresentationFromSnapshot(selfMemberID string, snapshot map[string]an
 		return MailboxPresentation{}, err
 	}
 	var document struct {
-		Members  []Member `json:"members"`
-		Channels []struct {
+		AttachmentsDir string   `json:"attachments_dir"`
+		Members        []Member `json:"members"`
+		Channels       []struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"channels"`
@@ -29,7 +30,8 @@ func MailboxPresentationFromSnapshot(selfMemberID string, snapshot map[string]an
 	}
 	p := MailboxPresentation{SelfMemberID: selfMemberID, Members: document.Members,
 		ChannelNames: make(map[string]string, len(document.Channels)),
-		MaxBytes:     int(policy.MaxToolResultBytes), ExcerptBytes: int(policy.ExcerptBytes), EncodedSize: encodedSize}
+		MaxBytes:     int(policy.MaxToolResultBytes), ExcerptBytes: int(policy.ExcerptBytes), EncodedSize: encodedSize,
+		AttachmentsDir: document.AttachmentsDir}
 	for _, channel := range document.Channels {
 		p.ChannelNames[channel.ID] = channel.Name
 	}

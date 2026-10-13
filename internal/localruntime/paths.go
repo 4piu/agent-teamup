@@ -40,6 +40,12 @@ func ProjectConfigPath(projectRoot, projectID string) (string, error) {
 	return filepath.Join(root, ".teamup", "config.json"), nil
 }
 
+// AttachmentsDir is where a project's attachment files live: in its data
+// directory, beside the room database. A file is named by its attachment ID.
+func AttachmentsDir(projectRoot string) string {
+	return filepath.Join(projectRoot, ".teamup", "data", "attachments")
+}
+
 // ResolvePaths validates the project binding and creates project-local state.
 func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 	root, err := validateProjectRoot(projectRoot, projectID)

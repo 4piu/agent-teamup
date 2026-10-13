@@ -46,7 +46,10 @@ type Room struct {
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool
 	terminal error
-	fenced   chan struct{}
+	// attachments is the project's attachment directory, found once.
+	attachmentsOnce sync.Once
+	attachments     string
+	fenced          chan struct{}
 	// One cleanup per fence: cleanupDone is created by markFenced and closed
 	// when the claimed DELETE completes; cleanupResult then stays stable.
 	cleanupTarget  session
@@ -657,6 +660,15 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 // response it returns, so a caller can tell an old session's late response
 // from one that followed a reattach.
 func (room *Room) doOnSession(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) (uint64, error) {
+	return room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+		return request(ctx, client, method, path, body, handle, headers, target)
+	})
+}
+
+// attemptOnSession runs one request attempt on the current session and, if
+// the transport failed, once more on a reattached session. attempt builds its
+// request afresh each time, so a streamed body is reopened for the retry.
+func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *http.Client, handle string) error) (uint64, error) {
 	if err := room.closedErr(); err != nil {
 		return 0, err
 	}
@@ -664,7 +676,7 @@ func (room *Room) doOnSession(ctx context.Context, method, path string, body []b
 	if current.client == nil || current.handle == "" {
 		return 0, errors.New("Teamup agent session is disconnected")
 	}
-	err := request(ctx, current.client, method, path, body, current.handle, headers, target)
+	err := attempt(current.client, current.handle)
 	if err == nil {
 		room.setConnected(true)
 		return current.generation, nil
@@ -701,7 +713,7 @@ func (room *Room) doOnSession(ctx context.Context, method, path string, body []b
 	if replacement.generation == current.generation {
 		return current.generation, err
 	}
-	err = request(ctx, replacement.client, method, path, body, replacement.handle, headers, target)
+	err = attempt(replacement.client, replacement.handle)
 	if err == nil || !reconnectable(err) {
 		room.setConnected(true)
 	} else {
