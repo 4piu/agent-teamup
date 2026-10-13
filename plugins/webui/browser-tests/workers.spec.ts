@@ -11,7 +11,7 @@ async function openWorkers(page: Page) {
   // Worker records live in Settings › Diagnostics.
   await page.getByRole("button", {name: "Settings"}).click();
   const panel = page.getByRole("dialog", {name: "Settings"});
-  await panel.locator("details.diagnostics > summary").click();
+  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(panel.locator(".worker-card").first()).toBeVisible();
   return panel;
 }

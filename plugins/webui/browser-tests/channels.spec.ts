@@ -78,7 +78,7 @@ test("New channel opens from the channel list and the channel appears there", as
   const dialog = page.getByRole("dialog", {name: "New channel"});
   await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
   await dialog.getByRole("textbox", {name: "Name"}).fill("design");
-  await dialog.getByRole("button", {name: "Create channel"}).click();
+  await dialog.getByRole("button", {name: "Create"}).click();
   await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("");
   await dialog.getByRole("button", {name: "Close"}).click();
   // On a phone the list sat in the closed drawer, so focus returns to its button.

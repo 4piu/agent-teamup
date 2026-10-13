@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 
 // The owner's third round of notes (2026-10-13): thinner bars, aligned
 // heading actions, no unread total, a theme override, resizable panels,
@@ -54,6 +55,7 @@ test("the theme follows the system, or light or dark, and is remembered", async 
 
 test("sending without a recipient marks the To field instead of doing nothing", async ({page, request}) => {
   await loadDemo(page);
+  await clearDefaultRecipients(page);
   await page.getByRole("textbox", {name: "Message"}).fill("Who is this for?");
   await page.keyboard.press("Control+Enter");
   await expect(page.getByRole("alert").filter({hasText: "Choose who this message is for."})).toBeVisible();
@@ -66,6 +68,7 @@ test("sending without a recipient marks the To field instead of doing nothing", 
 
 test("a corrected send leaves the next empty draft unmarked", async ({page}) => {
   await loadDemo(page);
+  await clearDefaultRecipients(page);
   const text = page.getByRole("textbox", {name: "Message"});
   await text.fill("First try");
   await page.keyboard.press("Control+Enter");
@@ -190,6 +193,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`this round's views have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
+    await clearDefaultRecipients(page);
     await page.getByRole("textbox", {name: "Message"}).fill("no recipient");
     await page.keyboard.press("Control+Enter");
     await expect(page.getByText("Choose who this message is for.")).toBeVisible();

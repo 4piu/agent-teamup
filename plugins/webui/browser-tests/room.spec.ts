@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 
 async function loadRoom(page: Page) {
   await page.goto("./#test-secret");
@@ -41,6 +42,7 @@ test("room dismissal retains the native conversation and offers no deletion", as
 test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Only one admission");
   await request.post("http://127.0.0.1:4179/test/lose-next-message-response");
@@ -64,6 +66,7 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
   await loadRoom(page);
   await page.locator(".channel-button").filter({hasText: "# build"}).click();
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
@@ -105,7 +108,7 @@ test("lost channel creation retries its exact request after refresh and navigati
   const admin = page.getByRole("dialog", {name: "New channel"});
   await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("original-name");
   await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Original description");
-  await admin.getByRole("button", {name: "Create channel", exact: true}).click();
+  await admin.getByRole("button", {name: "Create", exact: true}).click();
   await expect(admin.getByRole("button", {name: "Retry exact channel creation"})).toBeVisible();
   expect(attempts).toHaveLength(1);
   await page.keyboard.press("Escape");
@@ -114,12 +117,12 @@ test("lost channel creation retries its exact request after refresh and navigati
   await expect(admin.getByRole("status")).toContainText("Original channel: original-name.");
   await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("newer-draft");
   await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Newer description");
-  await expect(admin.getByRole("button", {name: "Create channel", exact: true})).toBeDisabled();
+  await expect(admin.getByRole("button", {name: "Create", exact: true})).toBeDisabled();
   await admin.getByRole("button", {name: "Retry exact channel creation"}).click();
   await expect(admin.getByRole("button", {name: "Retry exact channel creation"})).toHaveCount(0);
   await expect(admin.getByRole("textbox", {name: "Name", exact: true}).first()).toHaveValue("newer-draft");
   await expect(admin.getByRole("textbox", {name: "Description", exact: true}).first()).toHaveValue("Newer description");
-  await expect(admin.getByRole("button", {name: "Create channel", exact: true})).toBeEnabled();
+  await expect(admin.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
   const stored = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   expect(stored.channels.filter((channel: {name: string}) => channel.name === "original-name")).toHaveLength(1);
   expect(stored.channels.some((channel: {name: string}) => channel.name === "newer-draft")).toBe(false);
@@ -194,11 +197,11 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   const admin = page.getByRole("dialog", {name: "New channel"});
   await admin.getByRole("textbox", {name: "Name"}).first().fill("draft-name");
   await admin.getByRole("textbox", {name: "Description"}).first().fill("draft-description");
-  await admin.getByRole("button", {name: "Create channel"}).click();
+  await admin.getByRole("button", {name: "Create"}).click();
   await expect(admin.getByRole("alert")).toContainText("400");
   await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("draft-name");
   await expect(admin.getByRole("textbox", {name: "Description"}).first()).toHaveValue("draft-description");
-  await admin.getByRole("button", {name: "Create channel"}).click();
+  await admin.getByRole("button", {name: "Create"}).click();
   await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("");
   const created = await (await request.get("http://127.0.0.1:4179/test/last-channel-create")).json();
   expect(created.body).toEqual({name: "draft-name", description: "draft-description"});
@@ -212,6 +215,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await expectAccessible(page);
 
   // The recipient picker works from the keyboard: focus it and choose.
+  await clearDefaultRecipients(page);
   const recipient = page.getByRole("combobox", {name: "Add recipient"});
   await recipient.focus(); await recipient.selectOption({label: "Remote Boss"});
   await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
@@ -221,7 +225,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await send.focus(); await page.keyboard.press("Enter");
 	await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Browser keyboard proof")).toBeVisible();
   const recorded = await (await request.get("http://127.0.0.1:4179/test/last-message")).json();
-  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/plain",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null});
+  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/markdown",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null});
 
   const admin = page.getByRole("button", {name: "Settings"});
   await admin.focus(); await page.keyboard.press("Enter");
@@ -288,7 +292,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   // Worker records are diagnostics: Settings › Diagnostics.
   await page.getByRole("button", {name: "Settings"}).click();
   const panel = page.getByRole("dialog", {name: "Settings"});
-  await panel.locator("details.diagnostics > summary").click();
+  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   const workerView = panel.locator(".binding");
   await expect(workerView.locator(".binding-id")).toContainText("bnd_00000000000000000000000000");
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
@@ -358,8 +362,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(runtime).toContainText("Weekly limit 87%");
   await expect(runtime).toContainText("2 subagents");
   await expect(runtime).toContainText("Compacting…");
-  await expect(busy.locator(".session-title")).toHaveText("Release review");
+  await expect(busy.locator(".session-title")).toHaveCount(0);
   await busy.getByText("More",{exact:true}).click();
+  await expect(busy.locator(".runtime-details")).toContainText("Release review");
   await expect(busy.locator(".runtime-details")).toContainText("Branch");
   await expect(busy.locator(".runtime-details")).toContainText("87% used");
   await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
@@ -368,6 +373,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(offline.getByText("Last seen Idle",{exact:true})).toBeVisible();
   await expect(offline.locator(".presence")).toContainText("Offline · last online");
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
+  await clearDefaultRecipients(page);
   for(const name of ["Busy worker","Offline worker","Quota worker"]) await page.getByRole("combobox",{name:"Add recipient"}).selectOption({label:name});
   await expect(page.getByLabel("Delivery method",{exact:true})).toHaveCount(0);
   await expect(page.getByLabel("Importance",{exact:true})).toHaveCount(0);
@@ -474,6 +480,7 @@ test("late send receipt stays in its original channel and preserves a newer draf
     })});
   });
   await loadRoom(page);
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
   await page.getByRole("textbox",{name:"Message"}).fill("Original delayed send");
   await page.getByRole("button",{name:"Send message"}).click();

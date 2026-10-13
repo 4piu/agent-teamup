@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -78,6 +79,7 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
 
 test("recipients are chips plus one picker; Priority is a checkbox; the text box is plain", async ({page, request}) => {
   await loadDemo(page);
+  await clearDefaultRecipients(page);
   const picker = page.getByRole("combobox", {name: "Add recipient"});
   await picker.selectOption({label: "Codex 01a0b89d"});
   await picker.selectOption({label: "Reviewer"});
@@ -99,8 +101,9 @@ test("recipients are chips plus one picker; Priority is a checkbox; the text box
 
 test("Everyone adds every other member in one step", async ({page}) => {
   await loadDemo(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Everyone (5)"});
-  await expect(page.locator(".recipient-chips li")).toHaveCount(5);
+  await clearDefaultRecipients(page);
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Everyone in # global (5)"});
+  await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # global"]);
   await expect(page.getByRole("combobox", {name: "Add recipient"})).toHaveCount(0);
 });
 
@@ -206,6 +209,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the reworked views have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
+    await clearDefaultRecipients(page);
     await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
     const message = row(page, "msg_079");
     await message.hover();

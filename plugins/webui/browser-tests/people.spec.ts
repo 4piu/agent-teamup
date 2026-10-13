@@ -20,19 +20,23 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("an agent row shows a labelled activity badge, its title and a short glance", async ({page}) => {
+test("an agent row shows a labelled activity badge and a short glance; its title is in More", async ({page}) => {
   await loadDemo(page);
   const claude = person(page, "Claude 98d7fe32");
   const badge = claude.locator(".activity");
   await expect(badge).toHaveText("Busy");
   await expect(badge).toHaveAttribute("data-status", "busy");
-  await expect(claude.locator(".session-title")).toHaveText("Web UI accessibility review");
+  await expect(claude.locator(".session-title")).toHaveCount(0);
+  await expect(claude.getByText("Web UI accessibility review", {exact: true})).toBeHidden();
   await expect(claude.locator(".presence")).toHaveText("Online");
   const glance = claude.locator(".runtime-glance .runtime-part");
   await expect(glance.filter({hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
   await expect(glance.filter({hasText: "2 subagents"})).toHaveCount(1);
   // A limit at 71% is not close enough to be called out in the row.
   await expect(claude.locator(".runtime-glance")).not.toContainText("Weekly");
+  await claude.getByText("More", {exact: true}).click();
+  await expect(claude.locator("dt", {hasText: /^Conversation$/})).toHaveCount(1);
+  await expect(claude.getByText("Web UI accessibility review", {exact: true})).toBeVisible();
 });
 
 test("More lists the rest in plain words, with meters that also state their numbers", async ({page}) => {

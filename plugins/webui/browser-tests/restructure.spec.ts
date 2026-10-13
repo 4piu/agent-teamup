@@ -33,15 +33,16 @@ test("there is no Room admin or Runtime / Workers drawer; Settings shows plugins
   if (page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "Settings"}).click();
   const settings = page.getByRole("dialog", {name: "Settings"});
+  await settings.getByRole("tab", {name: "Plugins", exact: true}).click();
   const managed = settings.locator(".plugin-row").filter({hasText: "Managed agents"});
   await expect(managed).toContainText("On");
   await expect(settings.locator(".plugin-row").filter({hasText: "Discord bridge"}).getByRole("button", {name: "Turn on"})).toBeVisible();
-  // Internal words stay inside the collapsed Diagnostics section.
+  // Internal words stay in a separate Diagnostics tab.
   for (const word of ["binding", "revision", "controller", "adapter", "Owner service"]) {
-    await expect(settings.locator(":scope > *:not(details.diagnostics)").filter({hasText: new RegExp(word, "i")})).toHaveCount(0);
+    await expect(settings.getByRole("tabpanel")).not.toContainText(new RegExp(word, "i"));
   }
   await expect(settings.locator(".worker-card").first()).toBeHidden();
-  await settings.locator("details.diagnostics > summary").click();
+  await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(settings.locator(".worker-card").first()).toBeVisible();
 });
 

@@ -1,0 +1,134 @@
+import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+type AudioProbe = {starts: number[]; shown: string[]; setHidden: (value: boolean) => void};
+async function recordAudio(page: Page) {
+  await page.addInitScript(() => {
+    const probe: AudioProbe = {starts: [], shown: [], setHidden: () => {}};
+    (window as unknown as {audioProbe: AudioProbe}).audioProbe = probe;
+    // Recording stand-ins prove actual scheduling, not speaker audibility.
+    class RecordingAudioContext {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      async resume() {}
+      createOscillator() {
+        return {frequency: {value: 0}, connect(gain: unknown) { return gain; },
+          start(at: number) { probe.starts.push(at); }, stop() {}};
+      }
+      createGain() {
+        return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return this; }};
+      }
+    }
+    class RecordingNotification {
+      static permission = "default";
+      static async requestPermission() { this.permission = "granted"; return "granted"; }
+      constructor(title: string) { probe.shown.push(title); }
+      close() {}
+    }
+    Object.defineProperty(window, "AudioContext", {value: RecordingAudioContext});
+    Object.defineProperty(window, "Notification", {value: RecordingNotification});
+    let hidden = false;
+    probe.setHidden = (value) => { hidden = value; };
+    Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible"});
+  });
+}
+async function append(request: APIRequestContext, id: string, sender = "mem_codex", recipients = ["human_self"]) {
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snapshot.through_sequence + 1,
+    sender_member_id: sender, channel_id: "chn_global", recipient_member_ids: recipients,
+    priority: "normal", reply_to_message_id: null, content: {format: "text/plain", text: id},
+    created_at: "2026-10-13T16:00:00Z", read_state: recipients.map((member_id) => ({member_id, state: "unread"}))}});
+  return id;
+}
+const starts = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.starts.length);
+const shown = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.shown);
+async function loaded(page: Page, id: string) {
+  await expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(1);
+  // Let message/inbox effects finish before negative audio assertions.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("foreground arrivals chime with notifications off; sound off, own and unaddressed messages do not", async ({page, request}) => {
+  await recordAudio(page);
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const text = page.getByRole("textbox", {name: "Message", exact: true});
+  // A real user gesture arms audio; initial history itself must remain quiet.
+  await text.click();
+  expect(await starts(page)).toBe(0);
+  await loaded(page, await append(request, "msg_sound_foreground"));
+  await expect.poll(() => starts(page)).toBe(2);
+  expect(await shown(page)).toEqual([]);
+  await loaded(page, await append(request, "msg_sound_own", "human_self", ["mem_codex"]));
+  await loaded(page, await append(request, "msg_sound_other", "mem_codex", ["mem_claude"]));
+  expect(await starts(page)).toBe(2);
+  await page.getByRole("button", {name: "Message sound", exact: true}).click();
+  await loaded(page, await append(request, "msg_sound_disabled"));
+  expect(await starts(page)).toBe(2);
+});
+
+test("notifications remain background-only and sound is independently enabled", async ({page, request}) => {
+  await recordAudio(page);
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const bell = page.getByRole("button", {name: "Notifications", exact: true});
+  await bell.click();
+  await expect(bell).toHaveAttribute("aria-pressed", "true");
+  expect(await shown(page)).toEqual(["Teamup notifications are on"]);
+  await loaded(page, await append(request, "msg_sound_visible_enabled"));
+  await expect.poll(() => starts(page)).toBe(2);
+  expect(await shown(page)).toEqual(["Teamup notifications are on"]);
+  await page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.setHidden(true));
+  await loaded(page, await append(request, "msg_sound_background"));
+  await expect.poll(() => starts(page)).toBe(4);
+  await expect.poll(() => shown(page)).toEqual(["Teamup notifications are on", "Codex 01a0b89d"]);
+  await page.getByRole("button", {name: "Message sound", exact: true}).click();
+  await loaded(page, await append(request, "msg_sound_background_muted"));
+  expect(await starts(page)).toBe(4);
+  await expect.poll(() => shown(page)).toHaveLength(3);
+  await bell.click();
+  await loaded(page, await append(request, "msg_sound_both_disabled"));
+  expect(await starts(page)).toBe(4);
+  expect(await shown(page)).toHaveLength(3);
+});
+
+test("the initial unread inbox is quiet; later growth in another channel chimes only once", async ({page, request}) => {
+  const message = (id: string, sequence: number) => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex",
+    channel_id: "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
+    content: {format: "text/plain", text: id}, created_at: "2026-10-13T16:00:00Z", read_state: [{member_id: "human_self", state: "unread"}]});
+  const mail = (messages: unknown[]) => ({history: [], inbox: {messages, notices: [], has_more: false, next_after_sequence: 300,
+    unread_total: messages.length, unread_priority: 0, unread_notices: 0}});
+  await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299)])});
+  await recordAudio(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/members/human_self/inbox*", async (route) => {
+    if (route.request().method() === "GET") await gate;
+    await route.continue();
+  });
+  try {
+    await page.goto("./#test-secret");
+    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await page.getByRole("textbox", {name: "Message", exact: true}).click();
+    const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
+    release(); await initial;
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(await starts(page)).toBe(0);
+    await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299), message("msg_later_unread", 300)])});
+    const room = await (await request.get(`${mock}/test/snapshot`)).json();
+    await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 1}});
+    await expect.poll(() => starts(page)).toBe(2);
+    const reread = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
+    await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 2}});
+    await reread;
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(await starts(page)).toBe(2);
+    expect(await shown(page)).toEqual([]);
+  } finally { release(); }
+});

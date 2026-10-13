@@ -130,7 +130,6 @@ test("only priority messages carry a priority badge", async ({page}) => {
 
 test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, request}) => {
   await loadDemo(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
   const text = page.locator("#composer-text");
   await text.fill("Line one");
   await text.press("Enter");
@@ -146,7 +145,6 @@ test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, r
 for (const key of ["Control+Enter", "Send button"] as const) {
   test(`after sending with the keyboard (${key}) focus is back in the text box`, async ({page, request}) => {
     await loadDemo(page);
-    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
     const text = page.locator("#composer-text");
     await text.fill("Focus stays in the composer");
     if (key === "Control+Enter") await text.press("Control+Enter");

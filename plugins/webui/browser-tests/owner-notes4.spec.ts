@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
@@ -148,7 +149,7 @@ for (const failInstruction of [false, true]) {
     const writes = channelWrites(page);
     if (failInstruction) await page.route("**/api/v1/channels/*/instructions", (route) => route.fulfill({status: 503,
       contentType: "application/json", body: JSON.stringify({error: {code: "unavailable", message: "Instruction store unavailable"}})}));
-    await dialog.getByRole("button", {name: "Create channel", exact: true}).click();
+    await dialog.getByRole("button", {name: "Create", exact: true}).click();
     if (failInstruction) await expect(dialog.getByRole("alert")).toContainText("# design was created, but its instruction was not saved");
     else await expect(dialog.getByRole("textbox", {name: "Name", exact: true})).toHaveValue("");
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
@@ -207,6 +208,7 @@ test("the composer grows to 40% of the viewport and preserves a manual resize", 
 
 test("the missing-recipient balloon sits below the picker without moving the composer", async ({page, request}) => {
   await loadDemo(page);
+  await clearDefaultRecipients(page);
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Choose a recipient first");
   const before = await input.boundingBox();
@@ -496,8 +498,8 @@ test("enabling notifications shows a test notification and remembers the sound t
   });
   await loadDemo(page);
   const bell = page.getByRole("button", {name: "Notifications", exact: true});
-  const sound = page.getByRole("button", {name: "Notification sound", exact: true});
-  await expect(sound).toHaveCount(0);
+  const sound = page.getByRole("button", {name: "Message sound", exact: true});
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
   await bell.click();
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => page.evaluate(() => (window as unknown as {shown: Array<{title: string; tag?: string}>}).shown))
@@ -514,13 +516,14 @@ test("enabling notifications shows a test notification and remembers the sound t
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notification-sound"))).toBe("on");
   await bell.click();
-  await expect(sound).toHaveCount(0);
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`round 4 has no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
+    await clearDefaultRecipients(page);
     await page.getByRole("textbox", {name: "Message", exact: true}).fill("Needs a recipient");
     await page.keyboard.press("Control+Enter");
     await expect(page.locator("#recipient-error.error-balloon")).toBeVisible();

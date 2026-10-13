@@ -1,4 +1,5 @@
 import {expect, test} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";
@@ -127,9 +128,41 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
+test("real launcher shares a persisted project alias and clears it without changing room identity", async ({page, context}) => {
+  await page.goto(launchURL);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const before = await page.request.get(new URL("api/v1/snapshot", page.url()).href);
+  const projectIdentity = (await before.json()).project;
+  await page.locator(".project-name").hover();
+  await page.getByRole("button", {name: "Rename project", exact: true}).click();
+  const dialog = page.getByRole("dialog", {name: "Rename project", exact: true});
+  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  Disposable 协作 🚀  ");
+  await dialog.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");
+  const other = await context.newPage();
+  try {
+    await other.goto(launchURL);
+    await expect(other.getByRole("heading", {level: 1})).toHaveText("Disposable 协作 🚀");
+    await other.reload();
+    await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");
+    const projectURL = new URL("project", other.url()).href;
+    expect(await (await other.request.get(projectURL)).json()).toEqual({revision: 1, alias: "Disposable 协作 🚀"});
+    await other.locator(".project-name").hover();
+    await other.getByRole("button", {name: "Rename project", exact: true}).click();
+    const clear = other.getByRole("dialog", {name: "Rename project", exact: true});
+    await clear.getByRole("textbox", {name: "Project name", exact: true}).fill("");
+    await clear.getByRole("button", {name: "Save", exact: true}).click();
+    await expect(other).toHaveTitle("Teamup");
+    expect(await (await other.request.get(projectURL)).json()).toEqual({revision: 2, alias: null});
+    const after = await other.request.get(new URL("api/v1/snapshot", other.url()).href);
+    expect((await after.json()).project).toEqual(projectIdentity);
+  } finally { await other.close(); }
+});
+
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
   const text = `real-core-retry-${Date.now()}`;
   await page.getByRole("textbox", {name: "Message"}).fill(text);
@@ -195,6 +228,7 @@ test("real core preserves exact browser admission and shows live read state", as
       activity: {status: "busy", reason: null, historical: false}});
     for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
+    await clearDefaultRecipients(page);
     await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Protocol Worker"});
     const readText = "Read state updates live after the agent acknowledges";
     await page.getByRole("textbox", {name: "Message"}).fill(readText);
@@ -223,9 +257,9 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(ended.status).toBe(204);
     closed = true;
     const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
-    await expect(offline.getByText("Offline", {exact: true})).toBeVisible();
+    await expect(offline.locator(".presence")).toContainText(/^Offline · last online /);
     await expect(offline.getByText("Last seen Busy", {exact: true})).toBeVisible();
-    await expect(offline.getByText(/^Last online /)).toBeVisible();
+    await expect(offline.locator(".presence")).toHaveText(/^Offline · last online .+/);
   } finally {
     if (!closed) {
       const closedResponse = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);

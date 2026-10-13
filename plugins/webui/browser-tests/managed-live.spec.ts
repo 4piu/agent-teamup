@@ -1,4 +1,5 @@
 import {expect, test, type Page} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -257,7 +258,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   recordPhase("webui-connected");
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   const panel = page.getByRole("dialog", {name: "Settings"});
   await expect(panel.getByText("Catalog is fresh and ready.")).toBeVisible();
   await panel.getByRole("button", {name: "Load worker launch choices"}).click();
@@ -299,6 +300,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
   }, {timeout: 60_000}).toMatchObject({id: memberID, status: "idle", delivery_paused: false, control_mode: "managed"});
   recordPhase("startup-idle-confirmed", `member=${memberID}`);
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
   await page.getByRole("checkbox", {name: "Priority", exact: true}).uncheck();
   const taskText = `Acknowledge this Teamup message with the acknowledge tool, then reply with READY only. Teamup live gate ${bindingID}.`;
@@ -349,6 +351,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     "```",
     "Do not shorten, replace, or background the command."
   ].join("\n");
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
   await page.getByRole("textbox", {name: "Message"}).fill(longTaskText);
   const longAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
@@ -371,7 +374,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   }, {timeout: 15_000}).toMatchObject({id: memberID, status: "busy", delivery_paused: false, control_mode: "managed"});
   recordPhase("long-task-running", `pid=${nativeCommandPID} start_ticks=${nativeCommandStartTicks}`);
 
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("working", {timeout: 20_000});
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
@@ -384,6 +387,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
 
   await panel.getByRole("button", {name: "Close"}).click();
   const deferredText = `This must remain deferred while Pause releases ${bindingID}.`;
+  await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
   await page.getByRole("textbox", {name: "Message"}).fill(deferredText);
   const deferredAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
@@ -397,7 +401,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   expect(deferredAdmission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
   recordPhase("deferred-admission", `message=${deferredAdmission.message.id} read_state=unread`);
 
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).locator("details.diagnostics > summary").click();
+  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();
