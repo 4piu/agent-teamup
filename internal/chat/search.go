@@ -137,35 +137,29 @@ WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expressi
 	if err != nil {
 		return nil, fmt.Errorf("highlight search match: %w", err)
 	}
-	// highlight() can drop characters (around a NUL, for one), so its output
-	// is aligned against the original text, which it is a subsequence of:
-	// each range starts at the original position of its first matched
-	// character and ends after its last.
+	// Ranges are exact only when highlight()'s output, without the markers,
+	// is the message text itself. It can drop characters (around a NUL), and
+	// then no alignment is certain: the excerpt keeps the original text from
+	// its start, without ranges, rather than mark a wrong span.
 	plain := []rune(text)
+	var stripped []rune
 	var ranges [][2]int
-	position, start, opening := 0, -1, false
+	start := -1
 	for _, r := range marked.String {
 		switch r {
 		case open:
-			opening = true
+			start = len(stripped)
 		case close:
-			if start >= 0 && position > start {
-				ranges = append(ranges, [2]int{start, position})
+			if start >= 0 && len(stripped) > start {
+				ranges = append(ranges, [2]int{start, len(stripped)})
 			}
-			start, opening = -1, false
+			start = -1
 		default:
-			for position < len(plain) && plain[position] != r {
-				position++
-			}
-			if position == len(plain) {
-				// Not a subsequence: report the text without ranges.
-				return cutExcerpt(plain, nil, limit), nil
-			}
-			if opening {
-				start, opening = position, false
-			}
-			position++
+			stripped = append(stripped, r)
 		}
+	}
+	if string(stripped) != text {
+		return cutExcerpt(plain, nil, limit), nil
 	}
 	return cutExcerpt(plain, ranges, limit), nil
 }

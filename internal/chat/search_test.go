@@ -216,21 +216,40 @@ func TestSearchExcerptKeepsCharactersHighlightDrops(t *testing.T) {
 	room, send := searchFixture(t, 512)
 	nul := send("before\x00 target after")
 	excerpt := excerptFor(t, room, "target", nul.ID)
-	if excerpt.Text != "before\x00 target after" || len(excerpt.Ranges) != 1 || excerpt.Ranges[0] != [2]int{8, 14} || spans(excerpt)[0] != "target" {
+	// The text is whole; ranges are given only where they are certain, so a
+	// lossy projection marks nothing rather than the wrong span.
+	if excerpt.Text != "before\x00 target after" || !rangesAreExactOrAbsent(excerpt, "target") {
 		t.Fatalf("excerpt = %q %v", excerpt.Text, excerpt.Ranges)
+	}
+	for _, body := range []string{"before\x00t target after", "before\x00 ta target after"} {
+		message := send(body)
+		got := excerptFor(t, room, "target", message.ID)
+		if got.Text != body || !rangesAreExactOrAbsent(got, "target") {
+			t.Fatalf("%q: excerpt %q ranges %v", body, got.Text, got.Ranges)
+		}
 	}
 	// A NUL in the query is a word break, not an FTS5 syntax error.
 	latest := int64(1 << 40)
 	if _, err := room.repo.ListMessages(room.ctx, MessageFilter{Text: "target\x00after", AtOrBeforeSequence: &latest, Limit: 50}); err != nil {
 		t.Fatalf("NUL query: %v", err)
 	}
-	if ids := searchIDs(t, room, MessageFilter{Text: "target\x00after", AtOrBeforeSequence: &latest, Limit: 50}); len(ids) != 1 || ids[0] != nul.ID {
+	if ids := searchIDs(t, room, MessageFilter{Text: "target\x00after", AtOrBeforeSequence: &latest, Limit: 50}); len(ids) != 3 || ids[0] != nul.ID {
 		t.Fatalf("NUL query results = %v", ids)
 	}
 	// Text after a NUL that the budget keeps is not lost, and cuts are honest.
 	long := send("lead\x00 needle " + strings.Repeat("tail ", 200))
 	excerpt = excerptFor(t, room, "needle", long.ID)
-	if !strings.HasPrefix(excerpt.Text, "lead\x00 needle tail") || !excerpt.CutAfter || spans(excerpt)[0] != "needle" {
+	if !strings.HasPrefix(excerpt.Text, "lead\x00 needle tail") || !excerpt.CutAfter || !rangesAreExactOrAbsent(excerpt, "needle") {
 		t.Fatalf("long NUL excerpt = %q cut_after=%v", excerpt.Text[:40], excerpt.CutAfter)
 	}
+}
+
+// rangesAreExactOrAbsent holds when every range marks exactly word.
+func rangesAreExactOrAbsent(excerpt *SearchExcerpt, word string) bool {
+	for _, marked := range spans(excerpt) {
+		if marked != word {
+			return false
+		}
+	}
+	return true
 }
