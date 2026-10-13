@@ -113,12 +113,19 @@ export function App({controller}: AppProps) {
     if (!snapshot || !selected?.id || !canSubmit) return;
     const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo});
     const submittedVersion = draftVersion.current;
+    // The composer is disabled while sending, which drops focus from the
+    // text box or Send button to the page; a keyboard user gets it back in
+    // the text box once the send settles.
+    const form = event.currentTarget;
+    const focusedInComposer = form.contains(document.activeElement);
     setComposeError(undefined);
     try {
       await controller.submitMessage(request);
       if (draftVersion.current === submittedVersion) { setContent(""); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(error instanceof Error ? error.message : "Message submission failed.");
+    } finally {
+      if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) composerRef.current?.focus(); });
     }
   };
 

@@ -137,6 +137,20 @@ test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, r
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Line one\nLine two");
 });
 
+for (const key of ["Control+Enter", "Send button"] as const) {
+  test(`after sending with the keyboard (${key}) focus is back in the text box`, async ({page, request}) => {
+    await loadDemo(page);
+    await page.getByRole("checkbox", {name: /Codex 01a0b89d/}).check();
+    const text = page.locator("#composer-text");
+    await text.fill("Focus stays in the composer");
+    if (key === "Control+Enter") await text.press("Control+Enter");
+    else { await page.getByRole("button", {name: "Send message"}).focus(); await page.keyboard.press("Enter"); }
+    await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Focus stays in the composer");
+    await expect(text).toHaveValue("");
+    await expect(text).toBeFocused();
+  });
+}
+
 test("on touch screens the actions button is always visible", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await loadDemo(page);
