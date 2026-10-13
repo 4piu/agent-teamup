@@ -779,8 +779,9 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     const seenBefore={...tracked("msg_a",1,[["mem_human","unread"]])};
     seenBefore.read_state=[{member_id:"mem_human",state:"unread",seen_at:"2026-01-01T00:00:01Z"}];
     transport.responses=[snapshot(5),history(seenBefore,tracked("msg_b",2,[["mem_human","unread"]]))];
-    // The core answers with no seen time for msg_a (already recorded earlier)
-    // and with the time it just set for msg_b.
+    // The real core also returns msg_a's earlier seen time; leaving it out of
+    // this answer checks the merge keeps the time the view already had. For
+    // msg_b it returns the time it set with the acknowledgment.
     transport.acknowledgeResponses=[{items:[{id:"msg_a",state:"acknowledged",acknowledged_at:at},{id:"msg_b",state:"acknowledged",seen_at:"2026-01-01T00:00:09Z",acknowledged_at:at}]}];
     const controller=new RoomController(transport);await controller.start();
     await controller.acknowledgePresented(["msg_a","msg_b"]);
