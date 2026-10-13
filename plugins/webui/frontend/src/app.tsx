@@ -470,7 +470,7 @@ export function ReadReceipts({message, memberByID}: {message: Message; memberByI
       const name = memberName(memberByID, entry.member_id);
       return <span key={entry.member_id} className="avatar reader" title={`Read by ${name}${entry.acknowledged_at ? ` · ${formatTime(entry.acknowledged_at)}` : ""}`} aria-label={`Read by ${name}`}>{initialsOf(name)}</span>;
     })}
-    {/* Seen: presented to the recipient, not yet handled (acknowledged). */}
+    {/* Seen: presented to the recipient, not yet acknowledged. */}
     {seen.map((entry) => {
       const name = memberName(memberByID, entry.member_id);
       return <span key={entry.member_id} className="avatar reader seen" title={`Seen by ${name} · ${formatTime(entry.seen_at!)}`} aria-label={`Seen by ${name}`}>{initialsOf(name)}</span>;

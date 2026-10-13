@@ -774,6 +774,21 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     expect(controller.current().inbox).toEqual({unreadTotal:4,unreadPriority:0,unreadNotices:1,byChannel:{chn_global:1,chn_build:2},notices:[notice]});
   });
 
+  it("an acknowledgment keeps an earlier seen time and takes one the core reports",async()=>{
+    const transport=new FakeTransport();
+    const seenBefore={...tracked("msg_a",1,[["mem_human","unread"]])};
+    seenBefore.read_state=[{member_id:"mem_human",state:"unread",seen_at:"2026-01-01T00:00:01Z"}];
+    transport.responses=[snapshot(5),history(seenBefore,tracked("msg_b",2,[["mem_human","unread"]]))];
+    // The core answers with no seen time for msg_a (already recorded earlier)
+    // and with the time it just set for msg_b.
+    transport.acknowledgeResponses=[{items:[{id:"msg_a",state:"acknowledged",acknowledged_at:at},{id:"msg_b",state:"acknowledged",seen_at:"2026-01-01T00:00:09Z",acknowledged_at:at}]}];
+    const controller=new RoomController(transport);await controller.start();
+    await controller.acknowledgePresented(["msg_a","msg_b"]);
+    const entry=(id:string)=>controller.current().messages.find(m=>m.id===id)!.read_state![0];
+    expect(entry("msg_a")).toEqual({member_id:"mem_human",state:"acknowledged",acknowledged_at:at,seen_at:"2026-01-01T00:00:01Z"});
+    expect(entry("msg_b")).toEqual({member_id:"mem_human",state:"acknowledged",acknowledged_at:at,seen_at:"2026-01-01T00:00:09Z"});
+  });
+
   it("acknowledges only presented unread entries of the open channel, in batches of at most 100, without recording a use",async()=>{
     const transport=new FakeTransport();
     const loaded=Array.from({length:150},(_,index)=>tracked(`msg_${index+10}`,index+10,[["mem_human","unread"],["mem_agent","unread"]]));

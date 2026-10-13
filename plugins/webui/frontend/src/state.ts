@@ -700,9 +700,15 @@ export class RoomController {
     const messages = this.state.messages.map((message) => {
       const item = items.get(message.id);
       if (!item || item.state === "not_found" || !Array.isArray(message.read_state)) return message;
-      return {...message, read_state: message.read_state.map((entry) => entry.member_id !== memberID ? entry : item.state === "acknowledged"
-        ? {member_id: memberID, state: "acknowledged" as const, acknowledged_at: item.acknowledged_at}
-        : {...entry, state: "closed" as const, closed_reason: item.closed_reason ?? entry.closed_reason})};
+      return {...message, read_state: message.read_state.map((entry) => {
+        if (entry.member_id !== memberID) return entry;
+        // The first seen time is kept; the core's answer may supply it.
+        const seen = entry.seen_at ?? item.seen_at;
+        const outcome = item.state === "acknowledged"
+          ? {member_id: memberID, state: "acknowledged" as const, acknowledged_at: item.acknowledged_at}
+          : {...entry, state: "closed" as const, closed_reason: item.closed_reason ?? entry.closed_reason};
+        return seen ? {...outcome, seen_at: seen} : outcome;
+      })};
     });
     const inbox = this.state.inbox && {...this.state.inbox, notices: this.state.inbox.notices.filter((notice) => !items.has(notice.id))};
     this.patch({messages, inbox});

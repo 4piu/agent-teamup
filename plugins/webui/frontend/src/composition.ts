@@ -84,7 +84,7 @@ export function memberCondition(member: Member): string {
 // untracked (pre-cutover, null) messages show nothing.
 /**
  * What a message shows of its read state: who read it (acknowledged), who
- * has only seen it (unread with a seen time: presented, not yet handled),
+ * has only seen it (unread with a seen time: presented, not yet acknowledged),
  * and entries that closed unread. Unread recipients not yet seen show
  * nothing.
  */

@@ -291,7 +291,7 @@ export interface InboxPage {
   unread_notices: number;
 }
 export interface AcknowledgeResponse {
-  items: Array<{id: string; state: "acknowledged" | "closed" | "not_found"; acknowledged_at?: string; closed_reason?: ClosedReason}>;
+  items: Array<{id: string; state: "acknowledged" | "closed" | "not_found"; seen_at?: string; acknowledged_at?: string; closed_reason?: ClosedReason}>;
 }
 /** The human's own unread mailbox: totals, per-channel message counts, and unread notices. */
 export interface InboxView {
