@@ -896,7 +896,7 @@ func (router *byocRouter) roomAdmin(ctx context.Context, request *mcp.CallToolRe
 		return nil, nil, err
 	}
 	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
-		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	})
 }
 

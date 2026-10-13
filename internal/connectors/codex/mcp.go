@@ -226,7 +226,7 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if err != nil {
 		return nil, nil, err
 	}
-	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {
 		return nil, nil, err
 	}

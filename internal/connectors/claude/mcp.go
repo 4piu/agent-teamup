@@ -669,15 +669,29 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
 		return nil, nil, err
 	}
+	// Presentation is settled before the write, so nothing after a committed
+	// change can turn it into a reported failure.
+	policy, err := connector.projectSettings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
 	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
-	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {
 		return nil, nil, err
 	}
-	return connector.receiptResult(ctx, request, room, receipt)
+	rendered, err := connectorchat.RenderMailboxReceipt(receipt, presentation)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rendered, err = connector.present(room, rendered, presentation); err != nil {
+		return nil, nil, err
+	}
+	return connectorchat.MailboxMCPText(rendered.Text)
 }
 
 // mailboxEntry runs every rendered tool through the shared renderers. Invalid input is refused before the room is acquired.

@@ -42,7 +42,7 @@ func TestEncodeRoomAdminRefusesBeforeAnyRequest(t *testing.T) {
 		{"delete_channel", `{}`},
 	} {
 		room := &fakeAdminRoom{}
-		if _, err := ExecuteRoomAdmin(context.Background(), room, c.tool, []byte(c.raw), func(error) string { return "" }); err == nil || room.calls != 0 {
+		if _, err := ExecuteRoomAdmin(context.Background(), room, c.tool, []byte(c.raw)); err == nil || room.calls != 0 {
 			t.Fatalf("%s %s: err=%v calls=%d", c.tool, c.raw, err, room.calls)
 		}
 	}
@@ -62,7 +62,7 @@ func TestRoomAdminReceiptsAreCompact(t *testing.T) {
 		{ToolArchiveChannel, `{"channel_id":"chn_a","expected_revision":2}`, map[string]any{"id": "chn_a", "revision": json.Number("3")}, `{"channel_id":"chn_a","channel_revision":3,"result":"archived"}`},
 	}
 	for _, c := range cases {
-		receipt, err := ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{response: c.response}, c.tool, []byte(c.raw), func(error) string { return "" })
+		receipt, err := ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{status: 201, response: c.response}, c.tool, []byte(c.raw))
 		encoded, _ := json.Marshal(receipt)
 		if err != nil || string(encoded) != c.want {
 			t.Fatalf("%s: receipt=%s err=%v", c.tool, encoded, err)
@@ -71,31 +71,57 @@ func TestRoomAdminReceiptsAreCompact(t *testing.T) {
 }
 
 func TestRoomAdminConflictNamesTheNextRead(t *testing.T) {
-	stale := errors.New("Teamup API returned HTTP 409 (revision_conflict): resource revision is stale")
-	codeOf := func(err error) string {
-		if errors.Is(err, stale) {
-			return "revision_conflict"
-		}
-		return ""
-	}
-	_, err := ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: stale}, ToolSetInstruction, []byte(`{"channel_id":"chn_a","expected_revision":1,"text":"x"}`), codeOf)
+	stale := codedError{"revision_conflict"}
+	_, err := ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: stale}, ToolSetInstruction, []byte(`{"channel_id":"chn_a","expected_revision":1,"text":"x"}`))
 	if !errors.Is(err, stale) || !strings.Contains(err.Error(), "read_instructions") {
 		t.Fatalf("instruction conflict = %v", err)
 	}
-	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: stale}, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`), codeOf)
+	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: stale}, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`))
 	if !errors.Is(err, stale) || !strings.Contains(err.Error(), "room_snapshot") {
 		t.Fatalf("channel conflict = %v", err)
 	}
-	forbidden := errors.New("Teamup API returned HTTP 403 (forbidden): operation is not authorized")
-	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: forbidden}, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`), func(error) string { return "forbidden" })
-	if err != forbidden {
+	forbidden := codedError{"forbidden"}
+	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: forbidden}, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`))
+	if err != error(forbidden) {
 		t.Fatalf("a worker's refusal is the core's own: %v", err)
 	}
 }
 
+func TestCreateReceiptTellsAReplayFromANewChannel(t *testing.T) {
+	raw := []byte(`{"idempotency_key":"k","name":"ops"}`)
+	body := map[string]any{"id": "chn_new", "revision": json.Number("1")}
+	for status, want := range map[int]string{201: "created", 200: "replayed"} {
+		receipt, err := ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{status: status, response: body}, ToolCreateChannel, raw)
+		if err != nil || receipt["result"] != want {
+			t.Fatalf("status %d: receipt=%v err=%v", status, receipt, err)
+		}
+	}
+}
+
+func TestOneCallAcceptsRoomAdminTools(t *testing.T) {
+	for _, tool := range RoomAdminTools {
+		if !ValidOneCallMethod(tool) {
+			t.Fatalf("%s is not a one-call method", tool)
+		}
+	}
+	if err := validateOneCallInput(ToolCreateChannel, []byte(`{"idempotency_key":"k","name":"global"}`)); err == nil {
+		t.Fatal("one-call input is validated before attachment")
+	}
+	if err := validateOneCallInput(ToolCreateChannel, []byte(`{"idempotency_key":"k","name":"Global"}`)); err != nil {
+		t.Fatalf("only the exact name global is reserved: %v", err)
+	}
+}
+
+type codedError struct{ code string }
+
+func (failure codedError) Error() string {
+	return "Teamup API returned HTTP 409 (" + failure.code + ")"
+}
+func (failure codedError) APIErrorCode() string { return failure.code }
+
 func TestRoomAdminCallsAreUses(t *testing.T) {
 	room := &fakeAdminRoom{response: map[string]any{"id": "chn_a", "revision": json.Number("2")}}
-	if _, err := ExecuteRoomAdmin(Passive(context.Background()), room, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`), func(error) string { return "" }); err != nil {
+	if _, err := ExecuteRoomAdmin(Passive(context.Background()), room, ToolArchiveChannel, []byte(`{"channel_id":"chn_a","expected_revision":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	if room.intent != IntentUse {
@@ -106,12 +132,17 @@ func TestRoomAdminCallsAreUses(t *testing.T) {
 type fakeAdminRoom struct {
 	calls    int
 	intent   string
+	status   int
 	response map[string]any
 	err      error
 }
 
-func (room *fakeAdminRoom) RoomAdmin(ctx context.Context, _ RoomAdminCall) (map[string]any, error) {
+func (room *fakeAdminRoom) RoomAdmin(ctx context.Context, _ RoomAdminCall) (RoomAdminResponse, error) {
 	room.calls++
 	room.intent = IntentOf(ctx)
-	return room.response, room.err
+	status := room.status
+	if status == 0 {
+		status = 200
+	}
+	return RoomAdminResponse{Status: status, Body: room.response}, room.err
 }

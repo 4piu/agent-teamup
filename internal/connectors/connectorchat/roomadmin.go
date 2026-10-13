@@ -14,9 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Room administration for coordinators (owner, 2026-10-13; contract in
-// dev-notes implementation/2026-10-13-coordinator-room-admin-tools-claude.md).
-// Each tool is one core request that the core already authorizes for a
+// Room administration for coordinators (owner, 2026-10-13). Each tool is one core request that the core already authorizes for a
 // coordinator; the core refuses everyone else. Every adapter shares this
 // encoding, receipt and refusal, so the tools behave alike on each harness.
 
@@ -104,7 +102,7 @@ func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 			return RoomAdminCall{}, errors.New("idempotency_key must be 1-128 ASCII letters, digits, '.', '_', '~', or '-'")
 		}
 		name := strings.TrimSpace(input.Name)
-		if name == "" || strings.EqualFold(name, "global") {
+		if name == "" || name == "global" {
 			return RoomAdminCall{}, errors.New("name is required and cannot be global")
 		}
 		body, err := json.Marshal(struct {
@@ -229,10 +227,21 @@ func channelPath(channelID, suffix string) string {
 	return "/v1/channels/" + url.PathEscape(channelID) + suffix
 }
 
+// RoomAdminResponse is the core's answer: its HTTP status (a create replayed
+// by key answers 200, a new one 201) and its JSON body.
+type RoomAdminResponse struct {
+	Status int
+	Body   map[string]any
+}
+
 // RoomAdminReceipt turns the core's answer into the frozen receipt: the
 // channel ID, the new revision of what changed and a one-word result. It
 // never carries the instruction text or the agent list.
-func RoomAdminReceipt(call RoomAdminCall, response map[string]any) (map[string]any, error) {
+func RoomAdminReceipt(call RoomAdminCall, answer RoomAdminResponse) (map[string]any, error) {
+	response := answer.Body
+	if response == nil {
+		return nil, errors.New("Teamup returned an empty response")
+	}
 	channel := response
 	if call.Tool == ToolSetChannelAgents {
 		nested, ok := response["channel"].(map[string]any)
@@ -258,6 +267,9 @@ func RoomAdminReceipt(call RoomAdminCall, response map[string]any) (map[string]a
 		return nil, errors.New("Teamup returned a channel without its ID or revision")
 	}
 	result := map[string]string{ToolCreateChannel: "created", ToolUpdateChannel: "updated", ToolSetChannelAgents: "updated", ToolArchiveChannel: "archived"}[call.Tool]
+	if call.Tool == ToolCreateChannel && answer.Status == http.StatusOK {
+		result = "replayed"
+	}
 	return map[string]any{"channel_id": id, "channel_revision": revision, "result": result}, nil
 }
 
@@ -277,8 +289,9 @@ func receiptRevision(value any) (int64, bool) {
 // RoomAdminRefusal keeps the core's code and message and, for a stale
 // revision, names the read to make next. The core error is not widened: the
 // current values are a later observation, read deliberately.
-func RoomAdminRefusal(call RoomAdminCall, err error, code string) error {
-	if code != "revision_conflict" {
+func RoomAdminRefusal(call RoomAdminCall, err error) error {
+	var answered interface{ APIErrorCode() string }
+	if !errors.As(err, &answered) || answered.APIErrorCode() != "revision_conflict" {
 		return err
 	}
 	next := "room_snapshot"
@@ -291,19 +304,29 @@ func RoomAdminRefusal(call RoomAdminCall, err error, code string) error {
 // RoomAdminRoom is the one room operation the tools need: a request on the
 // attached agent session, decoded as JSON.
 type RoomAdminRoom interface {
-	RoomAdmin(context.Context, RoomAdminCall) (map[string]any, error)
+	RoomAdmin(context.Context, RoomAdminCall) (RoomAdminResponse, error)
+}
+
+// RoomAdminTool reports whether method is one of the five tools.
+func RoomAdminTool(method string) bool {
+	for _, tool := range RoomAdminTools {
+		if tool == method {
+			return true
+		}
+	}
+	return false
 }
 
 // ExecuteRoomAdmin validates, makes the one core request and returns the
-// receipt. A refusal keeps the core's answer; codeOf reads its code.
-func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw []byte, codeOf func(error) string) (map[string]any, error) {
+// receipt. A refusal keeps the core's answer.
+func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw []byte) (map[string]any, error) {
 	call, err := EncodeRoomAdmin(tool, raw)
 	if err != nil {
 		return nil, err
 	}
 	response, err := room.RoomAdmin(Use(ctx), call)
 	if err != nil {
-		return nil, RoomAdminRefusal(call, err, codeOf(err))
+		return nil, RoomAdminRefusal(call, err)
 	}
 	return RoomAdminReceipt(call, response)
 }

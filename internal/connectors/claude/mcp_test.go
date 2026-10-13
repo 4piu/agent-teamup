@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -40,11 +41,11 @@ type fakeRoom struct {
 	adminErr      error
 }
 
-func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	room.adminCalls = append(room.adminCalls, call)
-	return room.adminResponse, room.adminErr
+	return connectorchat.RoomAdminResponse{Status: 201, Body: room.adminResponse}, room.adminErr
 }
 
 func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -636,5 +637,26 @@ func TestRoomAdminToolsCallTheCoreAndReturnCompactReceipts(t *testing.T) {
 	room.adminErr = errors.New("Teamup API returned HTTP 403 (forbidden): operation is not authorized")
 	if refused := callTool(t, client, "archive_channel", map[string]any{"channel_id": "chn_new", "expected_revision": 1}); !refused.IsError {
 		t.Fatalf("a refusal must be an error result: %+v", refused)
+	}
+}
+
+func TestRoomAdminSettlesPresentationBeforeAnyWrite(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true,
+		adminResponse: map[string]any{"id": "chn_new", "revision": json.Number("1")}}
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID}); attached.IsError {
+		t.Fatalf("attach = %+v", attached)
+	}
+	connector.settings = func(context.Context) (settings.Settings, error) {
+		return settings.Settings{}, errors.New("settings unreadable")
+	}
+	// A settings failure refuses the call before the core sees it, so a
+	// committed change is never reported as failed.
+	if result := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "ops"}); !result.IsError || len(room.adminCalls) != 0 {
+		t.Fatalf("result = %+v, writes = %d", result, len(room.adminCalls))
 	}
 }

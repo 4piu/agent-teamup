@@ -1420,6 +1420,6 @@ func TestRouterCompactNeverReattachesOrDisplaces(t *testing.T) {
 	}
 }
 
-func (room *routerTestRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
-	return map[string]any{"id": call.ChannelID, "revision": json.Number("2")}, nil
+func (room *routerTestRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
+	return connectorchat.RoomAdminResponse{Status: 200, Body: map[string]any{"id": call.ChannelID, "revision": json.Number("2")}}, nil
 }

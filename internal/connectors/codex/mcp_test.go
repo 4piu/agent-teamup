@@ -503,7 +503,7 @@ func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 	return session
 }
 
-func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	room.adminCalls = append(room.adminCalls, call)
-	return map[string]any{"id": "chn_new", "revision": json.Number("1")}, nil
+	return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"id": "chn_new", "revision": json.Number("1")}}, nil
 }

@@ -165,6 +165,13 @@ func ExecuteTool(ctx context.Context, room ToolRoom, method string, raw []byte) 
 		_ = decodeOneCallInput(raw, &request)
 		return ExecuteLeave(ctx, room, request)
 	}
+	if RoomAdminTool(method) {
+		admin, ok := room.(RoomAdminRoom)
+		if !ok {
+			return nil, errors.New("Teamup room does not provide room administration")
+		}
+		return ExecuteRoomAdmin(ctx, admin, method, raw)
+	}
 	return nil, ErrUnsupportedToolMethod
 }
 
@@ -188,6 +195,10 @@ func validateOneCallInput(method string, raw []byte) error {
 	case "leave":
 		return ValidateLeavePayload(raw)
 	}
+	if RoomAdminTool(method) {
+		_, err := EncodeRoomAdmin(method, raw)
+		return err
+	}
 	return ErrUnsupportedToolMethod
 }
 
@@ -205,5 +216,5 @@ func decodeOneCallInput(raw []byte, target any) error {
 }
 
 func ValidOneCallMethod(value string) bool {
-	return RenderedToolMethod(value) || value == "status" || value == "send" || value == "leave"
+	return RenderedToolMethod(value) || value == "status" || value == "send" || value == "leave" || RoomAdminTool(value)
 }

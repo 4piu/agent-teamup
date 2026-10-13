@@ -103,15 +103,16 @@ func interfaceInt64(value any) (int64, bool) {
 
 // RoomAdmin makes one coordinator room-administration request on the
 // attached agent session (connectorchat.ExecuteRoomAdmin builds it).
-func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 	defer cancel()
-	var response map[string]any
-	if err := room.do(ctx, call.Method, call.Path, call.Body, call.Headers(), &response); err != nil {
-		return nil, err
+	// The status tells a create replayed by key (200) from a new one (201).
+	answer := &statusResponse{}
+	if err := room.do(ctx, call.Method, call.Path, call.Body, call.Headers(), answer); err != nil {
+		return connectorchat.RoomAdminResponse{}, err
 	}
-	if response == nil {
-		return nil, errors.New("Teamup API returned an empty response")
+	if answer.Body == nil {
+		return connectorchat.RoomAdminResponse{}, errors.New("Teamup API returned an empty response")
 	}
-	return response, nil
+	return connectorchat.RoomAdminResponse{Status: answer.Status, Body: answer.Body}, nil
 }

@@ -29,6 +29,12 @@ type transportError struct{ cause error }
 func (failure *transportError) Error() string { return "Teamup API transport failed" }
 func (failure *transportError) Unwrap() error { return failure.cause }
 
+// statusResponse is a decode target that also keeps the success status.
+type statusResponse struct {
+	Status int
+	Body   map[string]any
+}
+
 type apiError struct {
 	status  int
 	code    string
@@ -92,6 +98,10 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 	}
 	if target == nil || response.StatusCode == http.StatusNoContent {
 		return nil
+	}
+	if answer, ok := target.(*statusResponse); ok {
+		answer.Status = response.StatusCode
+		target = &answer.Body
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
