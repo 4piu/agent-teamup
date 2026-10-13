@@ -28,12 +28,20 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
   const options = readSpawnOptions(runtime?.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.spawn-options" &&
     command.state === "succeeded").sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result);
 
+  // The launch choices are read once the runtime is idle (no admission, no
+  // worker-list refresh, no uncertain command in flight); a refused request
+  // is tried again when it next becomes idle.
+  const idle = Boolean(runtime && !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand);
   useEffect(() => {
-    if (requested.current || !service || !managerOperation(service, "worker.spawn-options") || runtime?.admissionBusy) return;
+    if (requested.current || !service || !managerOperation(service, "worker.spawn-options") || !idle) return;
     requested.current = true;
-    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load the apps."));
-  }, [controller, service, runtime?.admissionBusy]);
+    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => {
+      requested.current = false;
+      setError(cause instanceof Error ? cause.message : "Could not load the apps.");
+    });
+  }, [controller, service, idle]);
 
+  useEffect(() => { if (options) setError(undefined); }, [options]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
   const apps = operation ? supportedWorkerHarnesses(operation, options) : [];
   const app = apps.find((entry) => entry.harness_id === fields.harness_id);

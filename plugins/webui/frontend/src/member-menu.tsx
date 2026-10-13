@@ -124,7 +124,7 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   const known = binding && service ? workerGates(binding, runtime!.commands, service.service_id).pauseAdapter : undefined;
-  const ready = Boolean(runtime && !runtime.admissionBusy && !runtime.uncertainCommand && service && managerOperation(service, "worker.inspect"));
+  const ready = Boolean(runtime && !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand && service && managerOperation(service, "worker.inspect"));
   useEffect(() => {
     if (!binding || known || !ready) return;
     const key = `${binding.binding_id}:${binding.revision}`;
@@ -190,11 +190,15 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
     command.state === "succeeded" && command.arguments.binding_id === binding.binding_id).sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
   const models = Array.isArray(choices?.models) ? choices.models.filter((value): value is {model: string; display_name?: string; reasoning_efforts?: string[]} =>
     typeof value === "object" && value !== null && typeof (value as {model?: unknown}).model === "string") : [];
+  const idle = !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand;
   useEffect(() => {
-    if (requested.current || !managerOperation(service, "worker.configure-options")) return;
+    if (requested.current || !idle || !managerOperation(service, "worker.configure-options")) return;
     requested.current = true;
-    void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id}).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load the model list."));
-  }, [controller, service, binding.binding_id]);
+    void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id}).catch((cause) => {
+      requested.current = false;
+      setError(cause instanceof Error ? cause.message : "Could not load the model list.");
+    });
+  }, [controller, service, binding.binding_id, idle]);
   const efforts = models.find((entry) => entry.model === model)?.reasoning_efforts ?? [];
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault(); setBusy(true); setError(undefined);

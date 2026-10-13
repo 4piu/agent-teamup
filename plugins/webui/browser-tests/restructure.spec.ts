@@ -58,6 +58,16 @@ test("Add agent starts a managed agent from an app and a model", async ({page, r
   expect(spawn?.arguments).toMatchObject({harness_id: "claude"});
 });
 
+test("Add agent waits for a worker-list refresh still in progress, then loads the apps", async ({page, request}) => {
+  // The first worker list is answered as queued; it completes when observed.
+  await request.post(`${mock}/test/queue-next-list`);
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await expect(dialog.getByRole("combobox", {name: "App"}).locator("option", {hasText: "Claude Code"})).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");

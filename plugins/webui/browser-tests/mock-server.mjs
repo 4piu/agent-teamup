@@ -100,10 +100,11 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);
     history.push(message);
@@ -263,8 +264,15 @@ function serviceCommand(input) {
     destructive: services.services[0].operations.find((item) => item.id === input.operation_id)?.destructive ?? false,
     arguments: args, requester_role: "operator", state: "succeeded", revision: 2, created_at: now, updated_at: now, terminal_at: now, result};
   services.commands.push(command);
+  // A real service may answer a worker list as still queued; the browser
+  // then observes the command until it is terminal.
+  if (queueNextList && input.operation_id === "worker.list") {
+    queueNextList = false;
+    return {...command, state: "dispatched", revision: 1, terminal_at: undefined, result: undefined};
+  }
   return command;
 }
+let queueNextList = false;
 
 let paginate = false;
 function seedDemo() {
