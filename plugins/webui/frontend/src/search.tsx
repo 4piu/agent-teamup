@@ -78,7 +78,9 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
     const timer = window.setTimeout(() => void run(false), typingPause);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, scope, channelID]);
+    // The open channel matters only when searching it; opening a result in
+    // another channel must not restart an all-channels search.
+  }, [query, scope, scope === "channel" ? channelID : undefined]);
 
   const count = results?.messages.length ?? 0;
   return <aside ref={panelRef} className="details-panel search-panel" role="dialog" aria-modal="true" aria-labelledby="search-heading">
