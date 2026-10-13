@@ -36,6 +36,7 @@ type Room interface {
 
 type chatRoom interface {
 	Room
+	connectorchat.RoomAdminRoom
 	ensureConnected(context.Context) error
 	isConnected() bool
 	send(context.Context, sendRequest) (map[string]any, error)
@@ -92,6 +93,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		History: connector.history, Inbox: connector.inbox, Message: connector.message,
 		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
 	})
+	connectorchat.AddRoomAdminTools(server, connector.roomAdmin)
 	return server
 }
 
@@ -208,6 +210,27 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 		return nil, nil, err
 	}
 	return connector.receiptResult(room, value, presentation)
+}
+
+// roomAdmin runs one coordinator room-administration tool. Its arguments
+// are checked before the room is bound; the core decides who may.
+func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error) {
+	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
+		return nil, nil, err
+	}
+	presentation, err := connector.receiptPresentation(ctx, request)
+	if err != nil {
+		return nil, nil, err
+	}
+	room, err := connector.boundChatRoom(request, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+	if err != nil {
+		return nil, nil, err
+	}
+	return connector.receiptResult(room, receipt, presentation)
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {

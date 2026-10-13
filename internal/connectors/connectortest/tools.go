@@ -10,7 +10,9 @@ import (
 // harness's extra identity or lifecycle tools explicitly.
 func AssertToolSurface(t *testing.T, tools []*mcp.Tool, extras ...string) {
 	t.Helper()
-	want := map[string]bool{"status": true, "room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true}
+	want := map[string]bool{"status": true, "room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true,
+		// Coordinator room administration, offered to every agent; the core refuses workers.
+		"create_channel": true, "update_channel": true, "set_instruction": true, "set_channel_agents": true, "archive_channel": true}
 	for _, extra := range extras {
 		want[extra] = true
 	}

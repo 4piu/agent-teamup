@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -406,6 +407,45 @@ type sessionSendInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.SendRequest
 }
+type sessionCreateChannelInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.CreateChannelInput
+}
+type sessionUpdateChannelInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.UpdateChannelInput
+}
+type sessionSetInstructionInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.SetInstructionInput
+}
+type sessionSetChannelAgentsInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.SetChannelAgentsInput
+}
+type sessionArchiveChannelInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.ArchiveChannelInput
+}
+
+// addSessionRoomAdminTool routes one room-administration tool to the
+// conversation named by session_id, without passing session_id on.
+func addSessionRoomAdminTool[Input any](server *mcp.Server, router *Router, name string, session func(Input) (string, any)) {
+	mcp.AddTool(server, &mcp.Tool{Name: name, Description: connectorchat.RoomAdminToolDescription(name)},
+		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+			sessionID, inner := session(input)
+			connector, err := router.resolve(sessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			raw, err := json.Marshal(inner)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.roomAdmin(ctx, request, name, raw)
+		})
+}
+
 type sessionAcknowledgeInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.AcknowledgeEntriesInput
@@ -513,6 +553,17 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.acknowledge(ctx, request, input.AcknowledgeEntriesInput)
 		})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolCreateChannel, func(input sessionCreateChannelInput) (string, any) { return input.SessionID, input.CreateChannelInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolUpdateChannel, func(input sessionUpdateChannelInput) (string, any) { return input.SessionID, input.UpdateChannelInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolSetInstruction, func(input sessionSetInstructionInput) (string, any) {
+		return input.SessionID, input.SetInstructionInput
+	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolSetChannelAgents, func(input sessionSetChannelAgentsInput) (string, any) {
+		return input.SessionID, input.SetChannelAgentsInput
+	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolArchiveChannel, func(input sessionArchiveChannelInput) (string, any) {
+		return input.SessionID, input.ArchiveChannelInput
+	})
 	return server
 }
 

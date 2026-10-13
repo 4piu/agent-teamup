@@ -67,6 +67,7 @@ type Room interface {
 	Snapshot(context.Context) (map[string]any, error)
 	History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, connectorchat.SendRequest) (map[string]any, error)
+	connectorchat.RoomAdminRoom
 	connectorchat.RenderedToolRoom
 	PendingInstructionUpdates() []connectorchat.Instruction
 	ConsumePresentedInstructions([]connectorchat.Instruction) int
@@ -251,6 +252,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		Inbox: connector.inbox, Message: connector.message, Send: connector.send, Acknowledge: connector.acknowledge,
 		Leave: connector.leave,
 	})
+	connectorchat.AddRoomAdminTools(server, connector.roomAdmin)
 	return server
 }
 
@@ -659,6 +661,23 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
 	return connector.mailboxEntry(ctx, request, "acknowledge", input)
+}
+
+// roomAdmin runs one coordinator room-administration tool. Its arguments
+// are checked before the room is acquired; the core decides who may.
+func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error) {
+	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
+		return nil, nil, err
+	}
+	room, err := connector.roomForTool()
+	if err != nil {
+		return nil, nil, err
+	}
+	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+	if err != nil {
+		return nil, nil, err
+	}
+	return connector.receiptResult(ctx, request, room, receipt)
 }
 
 // mailboxEntry runs every rendered tool through the shared renderers. Invalid input is refused before the room is acquired.

@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -33,6 +34,17 @@ type fakeRoom struct {
 	mailbox      connectorchat.MailboxPage
 	acknowledged []string
 	seen         []string
+
+	adminCalls    []connectorchat.RoomAdminCall
+	adminResponse map[string]any
+	adminErr      error
+}
+
+func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.adminCalls = append(room.adminCalls, call)
+	return room.adminResponse, room.adminErr
 }
 
 func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -202,7 +214,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 12 {
+	if listErr != nil || len(listed.Tools) != 17 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
@@ -385,7 +397,7 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 10 {
+	if listErr != nil || len(listed.Tools) != 15 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "read_instructions", "message")
@@ -594,5 +606,35 @@ func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
 	_ = driver.Wake(cancelled, "Submitted at the boundary.")
 	if submitted() != 1 {
 		t.Fatalf("open gate did not submit; submitted=%d", submitted())
+	}
+}
+
+func TestRoomAdminToolsCallTheCoreAndReturnCompactReceipts(t *testing.T) {
+	room := &fakeRoom{
+		attachment:    connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID},
+		connected:     true,
+		adminResponse: map[string]any{"id": "chn_new", "revision": json.Number("1"), "name": "ops", "description": "Live room"},
+	}
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	// Arguments are checked before any room is acquired or request made.
+	if invalid := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "global"}); !invalid.IsError || len(room.adminCalls) != 0 {
+		t.Fatalf("invalid create = %+v, calls = %d", invalid, len(room.adminCalls))
+	}
+	if attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID}); attached.IsError {
+		t.Fatalf("attach = %+v", attached)
+	}
+	created := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "ops", "description": "Live room"})
+	body, _ := textResult(t, created)
+	if body["channel_id"] != "chn_new" || body["result"] != "created" || body["description"] != nil || len(room.adminCalls) != 1 ||
+		room.adminCalls[0].Path != "/v1/channels" || room.adminCalls[0].IdempotencyKey != "k1" {
+		t.Fatalf("create receipt = %#v, calls = %+v", body, room.adminCalls)
+	}
+	room.adminErr = errors.New("Teamup API returned HTTP 403 (forbidden): operation is not authorized")
+	if refused := callTool(t, client, "archive_channel", map[string]any{"channel_id": "chn_new", "expected_revision": 1}); !refused.IsError {
+		t.Fatalf("a refusal must be an error result: %+v", refused)
 	}
 }

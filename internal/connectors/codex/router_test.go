@@ -1243,6 +1243,9 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true}
+	for _, name := range connectorchat.RoomAdminTools {
+		want[name] = true
+	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("tool count %d, want %d", len(list.Tools), len(want))
 	}
@@ -1415,4 +1418,8 @@ func TestRouterCompactNeverReattachesOrDisplaces(t *testing.T) {
 			t.Fatalf("resume did not select A: active=%q", activeThread())
 		}
 	}
+}
+
+func (room *routerTestRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+	return map[string]any{"id": call.ChannelID, "revision": json.Number("2")}, nil
 }

@@ -100,3 +100,18 @@ func interfaceInt64(value any) (int64, bool) {
 	parsed, err := strconv.ParseInt(string(number), 10, 64)
 	return parsed, err == nil && parsed >= 0
 }
+
+// RoomAdmin makes one coordinator room-administration request on the
+// attached agent session (connectorchat.ExecuteRoomAdmin builds it).
+func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	var response map[string]any
+	if err := room.do(ctx, call.Method, call.Path, call.Body, call.Headers(), &response); err != nil {
+		return nil, err
+	}
+	if response == nil {
+		return nil, errors.New("Teamup API returned an empty response")
+	}
+	return response, nil
+}

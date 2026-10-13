@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ type fakeRoom struct {
 	seen            []string
 	seenAfterClose  bool
 	seenError       error
+	adminCalls      []connectorchat.RoomAdminCall
 }
 
 func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -154,14 +156,14 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 10 {
+	if listErr != nil || len(listed.Tools) != 15 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)
 	for _, tool := range listed.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range []string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"} {
+	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"}, connectorchat.RoomAdminTools...) {
 		if !names[name] {
 			t.Fatalf("missing mailbox tool %s", name)
 		}
@@ -184,6 +186,9 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 		"inbox":         {},
 		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
 		"acknowledge":   {"ids": []string{"msg_00000000000000000000000000"}},
+		// Room administration needs the same bound thread as every chat tool.
+		"create_channel":  {"idempotency_key": "test-create", "name": "ops"},
+		"archive_channel": {"channel_id": "chn_ops", "expected_revision": 1},
 	}
 	for tool, values := range arguments {
 		for _, meta := range []mcp.Meta{nil, {"threadId": "223e4567-e89b-12d3-a456-426614174000"}} {
@@ -496,4 +501,9 @@ func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 		_ = connector.Close(context.Background())
 	})
 	return session
+}
+
+func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (map[string]any, error) {
+	room.adminCalls = append(room.adminCalls, call)
+	return map[string]any{"id": "chn_new", "revision": json.Number("1")}, nil
 }

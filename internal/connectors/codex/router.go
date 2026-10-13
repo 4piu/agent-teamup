@@ -707,6 +707,7 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
 		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave})
+	connectorchat.AddRoomAdminTools(server, router.roomAdmin)
 	return server
 }
 
@@ -886,6 +887,17 @@ func (router *byocRouter) send(ctx context.Context, request *mcp.CallToolRequest
 		return nil, nil, err
 	}
 	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.send(ctx, input) })
+}
+
+// roomAdmin runs one coordinator room-administration tool on the verified
+// thread's room, through the same receipt path as send.
+func (router *byocRouter) roomAdmin(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error) {
+	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
+		return nil, nil, err
+	}
+	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw, localroom.APIErrorCode)
+	})
 }
 
 func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {

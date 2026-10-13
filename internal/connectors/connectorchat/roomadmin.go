@@ -1,0 +1,333 @@
+package connectorchat
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Room administration for coordinators (owner, 2026-10-13; contract in
+// dev-notes implementation/2026-10-13-coordinator-room-admin-tools-claude.md).
+// Each tool is one core request that the core already authorizes for a
+// coordinator; the core refuses everyone else. Every adapter shares this
+// encoding, receipt and refusal, so the tools behave alike on each harness.
+
+const (
+	ToolCreateChannel    = "create_channel"
+	ToolUpdateChannel    = "update_channel"
+	ToolSetInstruction   = "set_instruction"
+	ToolSetChannelAgents = "set_channel_agents"
+	ToolArchiveChannel   = "archive_channel"
+)
+
+// RoomAdminTools lists the tools in registration order.
+var RoomAdminTools = []string{ToolCreateChannel, ToolUpdateChannel, ToolSetInstruction, ToolSetChannelAgents, ToolArchiveChannel}
+
+var roomAdminDescriptions = map[string]string{
+	ToolCreateChannel:    "Create a Teamup channel (coordinators only). Reuse the exact idempotency_key and fields after an uncertain response. Set its instruction afterwards with set_instruction at expected_revision 0, and its agents with set_channel_agents.",
+	ToolUpdateChannel:    "Rename a channel or change its description (coordinators only). expected_revision is the channel revision from room_snapshot; a stale one is refused, and room_snapshot shows the current values.",
+	ToolSetInstruction:   "Replace a channel's instruction; empty text clears it (coordinators only). expected_revision is the instruction revision from read_instructions or room_snapshot, 0 when the channel has none; a stale one is refused.",
+	ToolSetChannelAgents: "Set exactly which agents are in a channel (coordinators only). member_ids replaces the whole list; an empty list removes all. expected_revision is the channel revision from room_snapshot; a stale one is refused.",
+	ToolArchiveChannel:   "Archive a channel: it becomes read-only and its history is kept (coordinators only). Deleting a channel is left to the room owner. expected_revision is the channel revision from room_snapshot.",
+}
+
+// RoomAdminToolDescription returns the model-facing description of one
+// room-administration tool, shared by every adapter.
+func RoomAdminToolDescription(name string) string { return roomAdminDescriptions[name] }
+
+type CreateChannelInput struct {
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value and the same fields when retrying an uncertain call"`
+	Name           string `json:"name" jsonschema:"channel name, without #"`
+	Description    string `json:"description,omitempty" jsonschema:"one line saying what the channel is for"`
+}
+
+type UpdateChannelInput struct {
+	ChannelID        string  `json:"channel_id" jsonschema:"full channel ID"`
+	ExpectedRevision int64   `json:"expected_revision" jsonschema:"channel revision from room_snapshot"`
+	Name             *string `json:"name,omitempty" jsonschema:"new name; omit to keep it"`
+	Description      *string `json:"description,omitempty" jsonschema:"new description; omit to keep it, empty to clear it"`
+}
+
+type SetInstructionInput struct {
+	ChannelID        string  `json:"channel_id" jsonschema:"full channel ID"`
+	ExpectedRevision int64   `json:"expected_revision" jsonschema:"instruction revision from read_instructions or room_snapshot; 0 when the channel has none"`
+	Text             *string `json:"text" jsonschema:"the whole new instruction; empty clears it"`
+}
+
+type SetChannelAgentsInput struct {
+	ChannelID        string   `json:"channel_id" jsonschema:"full channel ID"`
+	ExpectedRevision int64    `json:"expected_revision" jsonschema:"channel revision from room_snapshot"`
+	MemberIDs        []string `json:"member_ids" jsonschema:"the complete list of agent member IDs for the channel; replaces the current list"`
+}
+
+type ArchiveChannelInput struct {
+	ChannelID        string `json:"channel_id" jsonschema:"full channel ID"`
+	ExpectedRevision int64  `json:"expected_revision" jsonschema:"channel revision from room_snapshot"`
+}
+
+// RoomAdminCall is one validated core request.
+type RoomAdminCall struct {
+	Tool           string
+	Method         string
+	Path           string
+	Body           []byte
+	IdempotencyKey string
+	ChannelID      string
+}
+
+// Headers are the request headers the call needs beyond the session's.
+func (call RoomAdminCall) Headers() map[string]string {
+	if call.IdempotencyKey == "" {
+		return nil
+	}
+	return map[string]string{"Idempotency-Key": call.IdempotencyKey}
+}
+
+// EncodeRoomAdmin validates one tool's arguments and builds its core
+// request. Every check runs here, before any request is made.
+func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
+	switch tool {
+	case ToolCreateChannel:
+		var input CreateChannelInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if !ValidIdempotencyKey(input.IdempotencyKey) {
+			return RoomAdminCall{}, errors.New("idempotency_key must be 1-128 ASCII letters, digits, '.', '_', '~', or '-'")
+		}
+		name := strings.TrimSpace(input.Name)
+		if name == "" || strings.EqualFold(name, "global") {
+			return RoomAdminCall{}, errors.New("name is required and cannot be global")
+		}
+		body, err := json.Marshal(struct {
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+		}{name, input.Description})
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPost, Path: "/v1/channels", Body: body, IdempotencyKey: input.IdempotencyKey}, nil
+	case ToolUpdateChannel:
+		var input UpdateChannelInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if err := channelTarget(input.ChannelID, input.ExpectedRevision, 1); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if input.Name == nil && input.Description == nil {
+			return RoomAdminCall{}, errors.New("give name, description or both")
+		}
+		if input.Name != nil && strings.TrimSpace(*input.Name) == "" {
+			return RoomAdminCall{}, errors.New("name cannot be empty")
+		}
+		body, err := json.Marshal(struct {
+			ExpectedRevision int64   `json:"expected_revision"`
+			Name             *string `json:"name,omitempty"`
+			Description      *string `json:"description,omitempty"`
+		}{input.ExpectedRevision, input.Name, input.Description})
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPatch, Path: channelPath(input.ChannelID, ""), Body: body, ChannelID: input.ChannelID}, nil
+	case ToolSetInstruction:
+		var input SetInstructionInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if err := channelTarget(input.ChannelID, input.ExpectedRevision, 0); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if input.Text == nil {
+			return RoomAdminCall{}, errors.New("text is required; use an empty string to clear the instruction")
+		}
+		body, err := json.Marshal(struct {
+			ExpectedRevision int64  `json:"expected_revision"`
+			Text             string `json:"text"`
+		}{input.ExpectedRevision, *input.Text})
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: channelPath(input.ChannelID, "/instructions"), Body: body, ChannelID: input.ChannelID}, nil
+	case ToolSetChannelAgents:
+		var input SetChannelAgentsInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if err := channelTarget(input.ChannelID, input.ExpectedRevision, 1); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if input.MemberIDs == nil {
+			return RoomAdminCall{}, errors.New("member_ids is required; use an empty list to remove every agent")
+		}
+		seen := map[string]bool{}
+		for _, id := range input.MemberIDs {
+			if id == "" || seen[id] {
+				return RoomAdminCall{}, errors.New("member_ids must be distinct, non-empty member IDs")
+			}
+			seen[id] = true
+		}
+		body, err := json.Marshal(struct {
+			ExpectedRevision int64    `json:"expected_revision"`
+			MemberIDs        []string `json:"member_ids"`
+		}{input.ExpectedRevision, input.MemberIDs})
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: channelPath(input.ChannelID, "/cohort"), Body: body, ChannelID: input.ChannelID}, nil
+	case ToolArchiveChannel:
+		var input ArchiveChannelInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if err := channelTarget(input.ChannelID, input.ExpectedRevision, 1); err != nil {
+			return RoomAdminCall{}, err
+		}
+		body, err := json.Marshal(struct {
+			ExpectedRevision int64 `json:"expected_revision"`
+		}{input.ExpectedRevision})
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPost, Path: channelPath(input.ChannelID, ":archive"), Body: body, ChannelID: input.ChannelID}, nil
+	default:
+		return RoomAdminCall{}, fmt.Errorf("unknown room administration tool %q", tool)
+	}
+}
+
+func decodeRoomAdmin(raw []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("invalid arguments: %v", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("invalid arguments: trailing data")
+	}
+	return nil
+}
+
+func channelTarget(channelID string, revision, minimum int64) error {
+	if channelID == "" || strings.ContainsAny(channelID, "/?#") {
+		return errors.New("channel_id must be a full channel ID")
+	}
+	if revision < minimum {
+		return fmt.Errorf("expected_revision must be at least %d", minimum)
+	}
+	return nil
+}
+
+func channelPath(channelID, suffix string) string {
+	return "/v1/channels/" + url.PathEscape(channelID) + suffix
+}
+
+// RoomAdminReceipt turns the core's answer into the frozen receipt: the
+// channel ID, the new revision of what changed and a one-word result. It
+// never carries the instruction text or the agent list.
+func RoomAdminReceipt(call RoomAdminCall, response map[string]any) (map[string]any, error) {
+	channel := response
+	if call.Tool == ToolSetChannelAgents {
+		nested, ok := response["channel"].(map[string]any)
+		if !ok {
+			return nil, errors.New("Teamup returned a channel-agents response without its channel")
+		}
+		channel = nested
+	}
+	if call.Tool == ToolSetInstruction {
+		revision, ok := receiptRevision(response["revision"])
+		if !ok {
+			return nil, errors.New("Teamup returned an instruction without its revision")
+		}
+		result := "updated"
+		if text, _ := response["text"].(string); text == "" {
+			result = "cleared"
+		}
+		return map[string]any{"channel_id": call.ChannelID, "instruction_revision": revision, "result": result}, nil
+	}
+	id, _ := channel["id"].(string)
+	revision, ok := receiptRevision(channel["revision"])
+	if id == "" || !ok {
+		return nil, errors.New("Teamup returned a channel without its ID or revision")
+	}
+	result := map[string]string{ToolCreateChannel: "created", ToolUpdateChannel: "updated", ToolSetChannelAgents: "updated", ToolArchiveChannel: "archived"}[call.Tool]
+	return map[string]any{"channel_id": id, "channel_revision": revision, "result": result}, nil
+}
+
+func receiptRevision(value any) (int64, bool) {
+	switch number := value.(type) {
+	case json.Number:
+		parsed, err := number.Int64()
+		return parsed, err == nil && parsed >= 0
+	case float64:
+		return int64(number), number >= 0 && number == float64(int64(number))
+	case int64:
+		return number, number >= 0
+	}
+	return 0, false
+}
+
+// RoomAdminRefusal keeps the core's code and message and, for a stale
+// revision, names the read to make next. The core error is not widened: the
+// current values are a later observation, read deliberately.
+func RoomAdminRefusal(call RoomAdminCall, err error, code string) error {
+	if code != "revision_conflict" {
+		return err
+	}
+	next := "room_snapshot"
+	if call.Tool == ToolSetInstruction {
+		next = "read_instructions"
+	}
+	return fmt.Errorf("%w; read the current values with %s, then decide whether to retry", err, next)
+}
+
+// RoomAdminRoom is the one room operation the tools need: a request on the
+// attached agent session, decoded as JSON.
+type RoomAdminRoom interface {
+	RoomAdmin(context.Context, RoomAdminCall) (map[string]any, error)
+}
+
+// ExecuteRoomAdmin validates, makes the one core request and returns the
+// receipt. A refusal keeps the core's answer; codeOf reads its code.
+func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw []byte, codeOf func(error) string) (map[string]any, error) {
+	call, err := EncodeRoomAdmin(tool, raw)
+	if err != nil {
+		return nil, err
+	}
+	response, err := room.RoomAdmin(Use(ctx), call)
+	if err != nil {
+		return nil, RoomAdminRefusal(call, err, codeOf(err))
+	}
+	return RoomAdminReceipt(call, response)
+}
+
+// RoomAdminHandler runs one tool from its raw arguments; adapters supply it
+// so validation, room acquisition and rendering follow their own paths.
+type RoomAdminHandler func(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error)
+
+// AddRoomAdminTools registers the five tools on an MCP server.
+func AddRoomAdminTools(server *mcp.Server, handler RoomAdminHandler) {
+	addRoomAdminTool[CreateChannelInput](server, ToolCreateChannel, handler)
+	addRoomAdminTool[UpdateChannelInput](server, ToolUpdateChannel, handler)
+	addRoomAdminTool[SetInstructionInput](server, ToolSetInstruction, handler)
+	addRoomAdminTool[SetChannelAgentsInput](server, ToolSetChannelAgents, handler)
+	addRoomAdminTool[ArchiveChannelInput](server, ToolArchiveChannel, handler)
+}
+
+func addRoomAdminTool[Input any](server *mcp.Server, name string, handler RoomAdminHandler) {
+	mcp.AddTool(server, &mcp.Tool{Name: name, Description: roomAdminDescriptions[name]},
+		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+			raw, err := json.Marshal(input)
+			if err != nil {
+				return nil, nil, err
+			}
+			return handler(ctx, request, name, raw)
+		})
+}
