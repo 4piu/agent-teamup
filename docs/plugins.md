@@ -122,7 +122,9 @@ creates the channel, then sets its instruction, and says so if only the first
 step succeeded. Member pictures are generated in the browser, nothing is
 fetched. A member's Edit details offers other pictures; the choice is saved in
 `.teamup/plugin-config/teamup.webui/active/avatars.json`, so every browser
-and launch for the project shows it. Only the Web UI uses it. A member without
+and launch for the project shows it. The Web UI's project alias is shared by
+browsers through `project.json` in the same directory; it does not change the
+project's identity in the CLI or agents. Only the Web UI uses it. A member without
 a choice gets a picture drawn from its member ID. Turning on the bell shows a test
 notification, so a browser or system setting that hides notifications shows
 up right away; the speaker beside it turns the short chime on or off. If a channel-create response is

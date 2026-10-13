@@ -45,6 +45,7 @@ let messagesByKey = new Map();
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
 let avatarChoices = {revision: 0, members: {}};
+let projectName = {revision: 0, alias: null};
 const roomStreams = new Set();
 
 const securityHeaders = {
@@ -89,6 +90,24 @@ function publishSnapshot(value) {
 
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
+  if (url.pathname === "/test-launch/project" && request.method === "GET") return json(response, projectName);
+  if (url.pathname === "/test-launch/project" && request.method === "PUT") {
+    const invalid = () => json(response, {error: {code: "invalid_request", message: "The project name must contain 1–128 characters and no control characters, or null to clear it."}}, 400);
+    let input;
+    try { input = await body(request); } catch { return invalid(); }
+    if (input === null || typeof input !== "object" || Array.isArray(input)) return invalid();
+    const optional = (value) => value === null || typeof value === "string";
+    // Unicode White_Space and Cc match Go's TrimSpace and IsControl.
+    const alias = typeof input.alias === "string" ? input.alias.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") : input.alias;
+    if (!optional(input.expected_alias) || !optional(alias) || Object.keys(input).some((key) => !["expected_alias", "alias"].includes(key)) ||
+      (alias !== null && (Array.from(alias).length < 1 || Array.from(alias).length > 128 || /\p{Cc}/u.test(alias)))) {
+      return invalid();
+    }
+    if (projectName.alias !== input.expected_alias) return json(response, {error: {code: "revision_conflict",
+      message: "The project name was changed elsewhere. Review it and save again."}, current: projectName}, 409);
+    projectName = {revision: projectName.revision + 1, alias};
+    return json(response, projectName);
+  }
   if (url.pathname === "/test-launch/avatars" && request.method === "GET") return json(response, avatarChoices);
   if (url.pathname === "/test-launch/avatars" && request.method === "PUT") {
     const input = await body(request);
@@ -111,6 +130,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
+    projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;

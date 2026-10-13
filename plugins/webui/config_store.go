@@ -1,0 +1,87 @@
+package webui
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+// Decision: share the directory lock and atomic replacement for pictures and
+// aliases. Serves: project preferences without lost edits or partial reads.
+// Evidence: pictures already use this path. Alternative: duplicate helpers;
+// cost: both preferences depend on this small config store.
+
+// An absent file leaves the caller's defaults alone. An existing file must
+// contain exactly one valid object; it is never reset on a read error.
+func readConfigDocument(path, description string, target any, valid func() bool) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' || decoder.Decode(target) != nil || requireJSONEOF(decoder) != nil || !valid() {
+		return fmt.Errorf("%s is not a valid %s; fix or remove it", path, description)
+	}
+	return nil
+}
+
+// Readers see either the old or the new document, never a partial write.
+func writeConfigDocument(path string, document any) error {
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(append(data, '\n')); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), path)
+}
+
+// Serialize read/compare/write in this launcher and between launchers using
+// the same project config directory. The returned unlock owns both locks.
+func (launcher *launcher) lockConfig() (func(), error) {
+	launcher.configMu.Lock()
+	directory := *launcher.bootstrap.ConfigPath
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		launcher.configMu.Unlock()
+		return nil, fmt.Errorf("cannot create %s: %w", directory, err)
+	}
+	unlock, err := lockDirectory(directory)
+	if err != nil {
+		launcher.configMu.Unlock()
+		return nil, fmt.Errorf("cannot lock %s: %w", directory, err)
+	}
+	return func() { unlock(); launcher.configMu.Unlock() }, nil
+}
+
+func writeConfigError(writer http.ResponseWriter, status int, code, message string, current any) {
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.WriteHeader(status)
+	body := map[string]any{"error": map[string]any{"code": code, "message": message}}
+	if current != nil {
+		body["current"] = current
+	}
+	_ = json.NewEncoder(writer).Encode(body)
+}

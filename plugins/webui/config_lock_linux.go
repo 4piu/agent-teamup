@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// lockDirectory holds an exclusive advisory lock on the directory itself, so
-// two Web UI processes for one project save pictures one at a time.
+// lockDirectory holds an exclusive advisory lock on the config directory, so
+// two Web UI processes for one project update config one at a time.
 func lockDirectory(path string) (func(), error) {
 	directory, err := os.Open(path)
 	if err != nil {
