@@ -84,6 +84,34 @@ test("the draft quote fetches an unloaded original and returns to its channel wi
   } finally { release(); }
 });
 
+test("a posted reply opens an unloaded original in another channel without changing the draft", async ({page, request}) => {
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  const original = {id: "msg_cross_channel_original", accepted_sequence: room.through_sequence + 1,
+    sender_member_id: "mem_codex", channel_id: "chn_ops", recipient_member_ids: ["human_self"], priority: "normal",
+    reply_to_message_id: null, content: {format: "text/plain", text: "Original from operations"},
+    created_at: "2026-10-13T16:00:00Z", read_state: [{member_id: "human_self", state: "acknowledged"}]};
+  await request.post(`${mock}/test/append-message`, {data: original});
+  await request.post(`${mock}/test/append-message`, {data: {...original, id: "msg_cross_channel_reply",
+    accepted_sequence: room.through_sequence + 2, channel_id: "chn_global", reply_to_message_id: original.id,
+    content: {format: "text/plain", text: "Reply posted in global"}}});
+  await load(page);
+  await expect(page.locator(`[data-message-id="${original.id}"]`)).toHaveCount(0);
+  await reply(page);
+  const input = page.getByRole("textbox", {name: "Message", exact: true});
+  await input.fill("Keep my separate global reply");
+  const recipients = await page.locator(".recipient-chips").innerText();
+  const link = page.locator('[data-message-id="msg_cross_channel_reply"] .reply-quote').getByRole("button");
+  await expect(link).toContainText("Original from operations");
+  await link.click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await expect(page.locator(`[data-message-id="${original.id}"] article`)).toBeFocused();
+  await expect(page.locator(`[data-message-id="${original.id}"] article`)).toHaveAttribute("data-highlight", "true");
+  await expect(input).toHaveValue("Keep my separate global reply");
+  await expect(quote(page)).toContainText("Status update 77");
+  await expect(page.locator(".recipient-chips")).toHaveText(recipients);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+});
+
 test("a missing original has an honest non-link placeholder and can be cancelled", async ({page}) => {
   await load(page);
   await reply(page);
