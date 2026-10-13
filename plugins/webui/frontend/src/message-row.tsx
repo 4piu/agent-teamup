@@ -1,5 +1,6 @@
 import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useDismissOnOutside} from "./dismiss";
+import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Message} from "./types";
@@ -62,6 +63,10 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     }
   };
   return <article className="message-row" data-continued={continued} aria-label={`Message from ${senderName}`} tabIndex={-1}>
+    {/* The sender's avatar on the left; a continued message from the same
+        sender keeps the column empty, as chat apps do. */}
+    <div className="message-avatar">{!continued && <Avatar memberID={message.sender_member_id} />}</div>
+    <div className="message-main">
     <header>
       <strong className="sender">{senderName}</strong>
       <span className="recipients"><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
@@ -96,6 +101,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       }}>
       {expanded ? "Show less" : "Show more"}</button>}
     {receipts && <footer>{receipts}</footer>}
+    </div>
   </article>;
 }
 

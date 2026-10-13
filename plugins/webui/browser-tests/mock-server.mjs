@@ -206,7 +206,7 @@ createServer(async (request, response) => {
     publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1,
       channels: [...snapshot.channels, {id: `chn_created_${snapshot.through_sequence + 1}`, name: input.name, description: input.description,
         global: false, status: "active", revision: 1, created_at: now, updated_at: now}]});
-    return json(response, {channel: snapshot.channels.at(-1), idempotency_replayed: false}, 201);
+    return json(response, snapshot.channels.at(-1), 201);
   }
   // Member administration from the person menu: details, profile, removal.
   const memberPath = path.match(/^\/api\/v1\/members\/([^/:]+)(:dismiss|\/profile|\/dismissal)?$/);

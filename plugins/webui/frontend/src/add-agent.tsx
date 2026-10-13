@@ -53,13 +53,16 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
   // once and does not flash between states.
   const unavailable = runtime && !runtime.loading ? managerUnavailable(runtime.plugins, service) : undefined;
   return <ActionDialog title="Add agent" onClose={onClose} bare>
-    {!service ? <>
-      <p>{unavailable ?? "Loading…"}</p>
+    {/* The form shows from the first frame (controls wait for the data);
+        only a definite "not available" answer replaces it, so the dialog
+        never jumps from a loading line to the form. */}
+    {!service && unavailable ? <>
+      <p>{unavailable}</p>
       <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
-      <button type="button" aria-pressed={mode === "adopt"} disabled={!managerOperation(service, "worker.enroll")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || !managerOperation(service, "worker.enroll")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);

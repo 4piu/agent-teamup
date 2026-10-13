@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, runtimeTitle} from "./composition";
@@ -13,6 +13,8 @@ import {RuntimePanel} from "./runtime-ui";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
 import {useTheme} from "./theme";
+import {Avatar} from "./avatar";
+import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./styles.css";
 
@@ -26,7 +28,7 @@ export function App({controller}: AppProps) {
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
-  const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string} | {kind: "new"; fromDrawer: boolean} | null>(null);
+  const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
   const [priority, setPriority] = useState<MessageCreateRequest["priority"]>("normal");
   const [content, setContent] = useState("");
@@ -41,6 +43,7 @@ export function App({controller}: AppProps) {
   // empty draft (after a send) starts unmarked.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(composerRef, content);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
   const rosterButtonRef = useRef<HTMLButtonElement>(null);
@@ -83,7 +86,6 @@ export function App({controller}: AppProps) {
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
-  const instruction = snapshot?.instructions.find((value) => value.channel_id === selected?.id);
   const scroll = useConversationScroll(room.messages, room.messageChange, selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller);
@@ -112,8 +114,11 @@ export function App({controller}: AppProps) {
   // the now-closed phone drawer, to the drawer's own button.
   const closeChannelDialog = () => {
     const opener = channelDialog?.kind === "details" ? channelDetailsButtonRef : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
+    // A channel-list pencil returns focus to itself when it is still shown.
+    const own = channelDialog?.kind === "details" && channelDialog.opener?.isConnected && channelDialog.opener.checkVisibility() ? channelDialog.opener : undefined;
     setChannelDialog(null);
-    restoreFocus(opener);
+    if (own) requestAnimationFrame(() => own.focus());
+    else restoreFocus(opener);
   };
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
@@ -166,6 +171,7 @@ export function App({controller}: AppProps) {
   };
 
   return <div className="app-shell" style={panels.style}>
+    <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
       <a href="#composer-text">Skip to composer</a>
@@ -213,6 +219,8 @@ export function App({controller}: AppProps) {
               {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <span className="unread-badge" aria-label={`${room.inbox?.byChannel[channel.id]} unread`}>{room.inbox?.byChannel[channel.id]}</span>}</span>
             {channel.description && <small>{channel.description}</small>}
           </button>
+          <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
+            onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
     </nav>
@@ -220,7 +228,8 @@ export function App({controller}: AppProps) {
     <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
 
     <main className="conversation" id="main-content" aria-labelledby="messages-heading">
-      <div className="conversation-top" role="region" aria-label="Channel information" tabIndex={0}>
+      {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id) || (room.inbox?.notices.length ?? 0) > 0) &&
+      <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
           {pending.state === "uncertain" && <button type="button" onClick={async () => {
@@ -228,16 +237,10 @@ export function App({controller}: AppProps) {
           }}>Retry exact request in original channel</button>}
         </div>)}
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
-      {instruction && <details className="instruction">
-        <summary><span className="eyebrow">Pinned channel instruction</span><span className="instruction-summary">{instruction.text}</span></summary>
-        <p>{instruction.text}</p>
-        <small>Updated {formatTime(instruction.updated_at)} by {instruction.author_member_id ? memberName(memberByID, instruction.author_member_id) : instruction.author_role}</small>
-      </details>}
-      </div>
+      </div>}
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{selected ? `# ${selected.name}` : "Messages"}</h2>
-        <span>{room.messages.length} loaded</span>
-        {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="info" label="Channel details" aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
+        {selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
       <div className="message-pane">
@@ -307,8 +310,9 @@ export function App({controller}: AppProps) {
                 {remaining.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</optgroup>;
             })}
           </select>}
+          {/* A balloon pointing at the picker: it floats, so nothing moves. */}
+          {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">Choose who this message is for.</p>}
         </fieldset>
-        {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="validation-error" role="alert">Choose who this message is for.</p>}
         {/* Priority is on or off, so a checkbox; what it does is its tooltip. */}
         <label className="priority-field" data-tooltip={priorityExplanation}>
           <input type="checkbox" disabled={composeLocked} checked={priority === "priority"} aria-describedby="priority-explanation"
@@ -355,7 +359,7 @@ export function App({controller}: AppProps) {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
         return <li key={member.id} className="person">
-          <span className="avatar" aria-hidden="true">{initials(member)}</span>
+          <Avatar memberID={member.id} size={36} />
           <div className="person-body">
             <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
@@ -547,6 +551,37 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
 function snippetOf(text: string): string {
   const plain = text.replace(/[`*_>#]+/g, "").replace(/\s+/g, " ").trim();
   return plain.length > 120 ? `${plain.slice(0, 120)}…` : plain;
+}
+
+/**
+ * The composer grows with its text up to 40% of the window height (owner,
+ * 2026-10-13) and can be resized by hand; a size the reader set by dragging
+ * is kept until the draft is cleared.
+ */
+function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string): void {
+  const manual = useRef(false);
+  const applied = useRef(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    // A height we did not set came from the reader's resize handle.
+    const observer = new ResizeObserver(() => {
+      const height = Math.round(element.getBoundingClientRect().height);
+      if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    if (text === "") manual.current = false;
+    if (manual.current) return;
+    element.style.height = "auto";
+    const height = Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4));
+    element.style.height = `${height}px`;
+    applied.current = Math.round(element.getBoundingClientRect().height);
+  }, [ref, text]);
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }

@@ -1,0 +1,63 @@
+import {useEffect, useLayoutEffect, useRef, useState} from "react";
+
+interface Tip { text: string; rect: DOMRect }
+
+/**
+ * One tooltip layer for every [data-tooltip] control (owner, 2026-10-13: a
+ * member menu's tooltip was hidden behind the chat). It is drawn fixed above
+ * the page, below the control (above it near the bottom edge) and kept
+ * inside the window, so no panel's scrolling can clip it. It shows on hover
+ * and on keyboard focus; the control's accessible name already carries the
+ * text, so the layer is hidden from assistive technology.
+ */
+export function TooltipLayer() {
+  const [tip, setTip] = useState<Tip>();
+  const box = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{left: number; top: number}>();
+
+  useEffect(() => {
+    const target = (node: EventTarget | null) => (node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null);
+    const show = (element: HTMLElement | null) => {
+      const text = element?.dataset.tooltip;
+      setTip(element && text ? {text, rect: element.getBoundingClientRect()} : undefined);
+    };
+    const over = (event: PointerEvent) => { if (event.pointerType !== "touch") show(target(event.target)); };
+    const out = (event: PointerEvent) => { if (!target(event.relatedTarget)) setTip(undefined); };
+    const focus = (event: FocusEvent) => {
+      const element = target(event.target);
+      show(element && element.matches(":focus-visible") ? element : null);
+    };
+    const hide = () => setTip(undefined);
+    document.addEventListener("pointerover", over);
+    document.addEventListener("pointerout", out);
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", hide);
+    document.addEventListener("pointerdown", hide);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      document.removeEventListener("pointerover", over);
+      document.removeEventListener("pointerout", out);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", hide);
+      document.removeEventListener("pointerdown", hide);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!tip || !box.current) { setPosition(undefined); return; }
+    const width = box.current.offsetWidth;
+    const height = box.current.offsetHeight;
+    const gap = 6;
+    const left = Math.min(Math.max(8, tip.rect.left + tip.rect.width / 2 - width / 2), window.innerWidth - width - 8);
+    const below = tip.rect.bottom + gap;
+    const top = below + height > window.innerHeight - 8 ? tip.rect.top - gap - height : below;
+    setPosition({left, top});
+  }, [tip]);
+
+  if (!tip) return null;
+  return <div ref={box} className="tooltip-layer" aria-hidden="true"
+    style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{tip.text}</div>;
+}

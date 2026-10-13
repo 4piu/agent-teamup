@@ -328,13 +328,9 @@ button.danger:disabled { opacity: .6; }
 .topbar .icon-button:hover { background: rgba(255,255,255,.12); }
 .icon-button:disabled, .icon-button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .icon-text { font-size: .8rem; font-weight: 650; }
-/* The label as a tooltip on hover and keyboard focus; it never takes space. */
-[data-tooltip] { position: relative; }
-[data-tooltip]:hover::after, .icon-button:focus-visible::after {
-  content: attr(data-tooltip); position: absolute; z-index: 50; top: calc(100% + .3rem); right: 0; width: max-content; max-width: 16rem;
-  padding: .25rem .5rem; border-radius: .35rem; background: #1d2421; color: #f3f6f4; font-size: .75rem; font-weight: 500; line-height: 1.3;
-  white-space: normal; text-align: left; pointer-events: none; box-shadow: 0 .2rem .5rem rgba(0,0,0,.25); }
-.new-messages[data-tooltip]:hover::after, .new-messages:focus-visible::after, .send-button:hover::after, .send-button:focus-visible::after { top: auto; bottom: calc(100% + .3rem); }
+/* Tooltips are drawn by one fixed layer (tooltip.tsx), never clipped. */
+.tooltip-layer { position: fixed; z-index: 100; max-width: 18rem; width: max-content; padding: .25rem .5rem; border-radius: .35rem; background: #1d2421;
+  color: #f3f6f4; font-size: .75rem; font-weight: 500; line-height: 1.3; pointer-events: none; box-shadow: 0 .2rem .5rem rgba(0,0,0,.25); }
 .connection { cursor: default; }
 .connection .status-dot { width: .75rem; height: .75rem; }
 
@@ -465,3 +461,27 @@ button.danger:disabled { opacity: .6; }
 .person-head .member-actions { margin-left: 0; }
 /* Seen but not yet read: an outlined avatar beside the filled "read" ones. */
 .reader.seen { background: transparent; border: 1px dashed var(--accent); color: var(--muted); }
+/* Round 4: the channel bar is slimmer; each channel row offers a pencil on
+   hover or keyboard focus, inside the row on the right (like Slack). */
+.conversation-heading { padding-inline: .9rem; }
+.channels li { position: relative; }
+.channel-edit { position: absolute; top: .35rem; right: .3rem; opacity: 0; background: var(--panel); }
+.channels li:hover .channel-edit, .channel-edit:focus-visible, .channel-edit[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .channel-edit { opacity: 1; } }
+.channel-button { padding-right: 2.2rem; }
+.field-note { color: var(--muted); font-size: .78rem; margin: 0; display: block; }
+.compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }
+.danger-zone { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+/* The composer: less vertical padding; its text box grows to 40% of the
+   window and can be resized by hand within the same bound. */
+.composer { padding-block: .35rem; gap: .3rem; max-height: none; }
+.composer textarea { min-height: 2.6rem; max-height: 40dvh; resize: vertical; overflow-y: auto; }
+.recipients-field { position: relative; }
+.error-balloon { position: absolute; z-index: 8; left: 2.2rem; top: calc(100% + .45rem); margin: 0; padding: .35rem .65rem; border-radius: .45rem;
+  background: #b42318; color: #fff; font-size: .82rem; font-weight: 600; white-space: nowrap; box-shadow: 0 .25rem .7rem rgba(0,0,0,.2); }
+.error-balloon::after { content: ""; position: absolute; left: 1.2rem; bottom: 100%; border: .4rem solid transparent; border-bottom-color: #b42318; }
+/* Avatars: messages get a column on the left; members show theirs at 36px. */
+.message-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: .6rem; }
+.message-avatar { padding-top: .1rem; }
+.message-main { min-width: 0; }
+.member-avatar { display: block; border-radius: .5rem; background: var(--accent-soft); flex: none; }

@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
+import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
@@ -25,7 +26,7 @@ function ChannelCreation({room, controller, busy, perform}: {room: RoomView; con
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
       {room.channelCreation.state === "uncertain" && <button disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</button>}
     </div>}
-    <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
+    <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description, instruction) => perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction))} />
   </>;
 }
 
@@ -40,60 +41,65 @@ export function NewChannelPanel({room, controller, close, panelRef}: {room: Room
 }
 
 /**
- * "Channel details" from the conversation header: what the channel is, who
- * is in its cohort and its full pinned instruction for everyone; for a room
- * administrator, the same settings as Room admin (metadata, instruction,
- * cohort, archive, delete).
+ * A channel's details from the pencil in the conversation header or the
+ * channel list (owner, 2026-10-13). A room administrator edits everything in
+ * one form with one Save; anyone else reads the same facts. "Agents in this
+ * channel" is the channel's cohort.
  */
 export function ChannelPanel({room, controller, channelID, close, panelRef}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
-  const {busy, error, perform} = useAdministration();
   const snapshot = room.snapshot;
   const channel = snapshot?.channels.find((value) => value.id === channelID);
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const name = (id: string) => snapshot?.members.find((member) => member.id === id)?.display_name ?? id;
   const instruction = snapshot?.instructions.find((value) => value.channel_id === channelID);
   const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
-  const archived = channel && (channel.status === "archived" || Boolean(channel.archived_at));
+  const archived = Boolean(channel && (channel.status === "archived" || channel.archived_at));
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="channel-panel-heading">
-    <div className="region-heading"><div><p className="eyebrow">Channel details</p><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2></div><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
-    {!channel ? <p role="status">This channel no longer exists.</p> : <>
-      <section aria-labelledby="channel-about-heading"><h3 id="channel-about-heading">About</h3>
-        <dl className="detail-grid">
-          <dt>Description</dt><dd>{channel.description || "none"}</dd>
-          <dt>Status</dt><dd>{archived ? "archived (read-only)" : channel.global ? "active · global" : "active"}</dd>
-          <dt>Agent cohort</dt><dd>{channel.global ? "The global channel has no cohort." : cohort.map(name).join(", ") || "none"}</dd>
-          <dt>Pinned instruction</dt><dd className="instruction-text">{instruction?.text || "none"}</dd>
-          {instruction && <><dt>Instruction updated</dt><dd>{new Date(instruction.updated_at).toLocaleString()} by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}</dd></>}
-        </dl>
-      </section>
-      {permissions?.roomAdministration && <section aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">Settings</h3>
-        <p>These actions change Teamup room organization and access only.</p>
-        {error && <p className="validation-error" role="alert">{error}</p>}
-        <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />
-      </section>}
-    </>}
+    <div className="region-heading"><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+    {!channel ? <p role="status">This channel no longer exists.</p>
+      : permissions?.roomAdministration && !archived
+        ? <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} controller={controller} />
+        : <dl className="detail-grid">
+            <dt>Description</dt><dd>{channel.description || "None"}</dd>
+            {archived && <><dt>Status</dt><dd>Archived: read-only, history kept</dd></>}
+            {!channel.global && <><dt>Agents in this channel</dt><dd>{cohort.map(name).join(", ") || "None"}</dd></>}
+            <dt>Instruction</dt><dd className="instruction-text">{instruction?.text || "None"}
+              {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, {new Date(instruction.updated_at).toLocaleString()}</small>}</dd>
+          </dl>}
   </aside>;
 }
 
-function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string) => Promise<boolean>}) {
-  const [name, setName] = useState(""); const [description, setDescription] = useState("");
-  return <form className="compact-form" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description)) { setName(""); setDescription(""); } }}>
-    <h3>Create channel</h3><label>Name<input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
+function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>}) {
+  const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [instruction, setInstruction] = useState("");
+  return <form className="compact-form" aria-labelledby="new-channel-heading" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description, instruction)) { setName(""); setDescription(""); setInstruction(""); } }}>
+    <label>Name<input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label>Instruction<textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
     <button disabled={disabled || pending || !name.trim()} type="submit">Create channel</button>
   </form>;
 }
 
-interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; disabled: boolean; perform: Perform; controller: RoomController}
+interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; controller: RoomController}
 
-/** A channel's administration controls, shown in Room admin and in Channel details. */
-function ChannelSettings({channel, room, owner, disabled, perform, controller}: ChannelSettingsProps) {
+/**
+ * One form for a channel's name, description, instruction and agents, with
+ * one Save that sends only what changed (an emptied instruction clears it).
+ * Each part keeps its revision from when editing began; a change by someone
+ * else meanwhile keeps the draft and asks to review it before saving.
+ * Name and agents share the channel's revision, so after saving the name the
+ * agents are saved against the next revision only when no one else changed
+ * the channel in between.
+ */
+function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
+  const {busy, error, perform} = useAdministration();
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
   const [instructionText, setInstructionText] = useState(instruction?.text ?? "");
   const cohort = snapshot.cohorts.find((value) => value.channel_id === channel.id)?.member_ids ?? [];
   const [cohortIDs, setCohortIDs] = useState(cohort);
+  const [saved, setSaved] = useState(false);
+  const [confirm, setConfirm] = useState<"archive" | "delete">();
   const metadataBase = useRef({revision: channel.revision, name: channel.name, description: channel.description ?? ""});
   const instructionBase = useRef({revision: instruction?.revision ?? 0, text: instruction?.text ?? ""});
   const cohortBase = useRef({revision: channel.revision, ids: cohort});
@@ -118,26 +124,61 @@ function ChannelSettings({channel, room, owner, disabled, perform, controller}: 
       setCohortIDs(current.ids); cohortBase.current = current;
     }
   }, [channel.revision]);
-  const metadataStale = channel.revision !== metadataBase.current.revision;
-  const instructionStale = (instruction?.revision ?? 0) !== instructionBase.current.revision;
-  const cohortStale = channel.revision !== cohortBase.current.revision;
-  const archived = channel.status === "archived" || Boolean(channel.archived_at);
-  return <div className="channel-settings">
-    {archived ? <p>This channel is read-only. Channel restoration is not in the v1 public API; history remains available.</p> : <>
-      <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: metadataBase.current.revision}, channel.global ? channel.name : name, description))); }}>
-        <label>Name<input disabled={disabled || channel.global} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
-        <label>Description<input disabled={disabled} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>{metadataStale && <div className="notice warning"><p>Channel metadata changed while you were editing. Current name: {channel.name}; current description: {channel.description ?? "none"}. Your draft remains.</p><button type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Review current metadata and keep draft</button></div>}<button disabled={disabled || metadataStale} type="submit">Update channel metadata</button>
-      </form>
-      <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText))); }}>
-        <label>Current pinned instruction<textarea disabled={disabled} value={instructionText} onChange={(event) => setInstructionText(event.target.value)} /></label>{instructionStale && <div className="notice warning"><p>The pinned instruction changed while you were editing. Current instruction: {instruction?.text ?? "none"}. Your draft remains.</p><button type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Review current instruction and keep draft</button></div>}<button disabled={disabled || instructionStale} type="submit">{instructionText === "" ? "Clear current instruction" : "Replace current instruction"}</button>
-      </form>
-      {!channel.global && <fieldset disabled={disabled}><legend>Agent cohort</legend>{snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label"><input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id))} /> {member.display_name}</label>)}
-        {cohortStale && <div className="notice warning"><p>This channel changed while you were editing its cohort. Current members: {cohort.map((id) => snapshot.members.find((member) => member.id === id)?.display_name ?? id).join(", ") || "none"}. Your selection remains.</p><button type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Review current cohort and keep draft</button></div>}
-        <button disabled={disabled || cohortStale} type="button" onClick={() => void perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortBase.current.revision}, cohortIDs)))}>Replace agent cohort</button></fieldset>}
-      {channel.global ? <p>The global channel cannot be archived.</p> : <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Archive #${channel.name}? It becomes read-only and has no v1 restore action.`)) void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>Archive channel</button>}
-    </>}
-    {owner && !channel.global && <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Delete #${channel.name} and its Teamup-local messages, deliveries, instructions, and cohort? This cannot be undone. Messages already delivered outside Teamup cannot be recalled. If an external send is still running, deletion may report busy.`)) void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>Delete channel and local history</button>}
-  </div>;
+  const metadataChanged = (!channel.global && name !== metadataBase.current.name) || description !== metadataBase.current.description;
+  const instructionChanged = instructionText !== instructionBase.current.text;
+  const cohortChanged = !channel.global && !sameIDs(cohortIDs, cohortBase.current.ids);
+  const metadataStale = metadataChanged && channel.revision !== metadataBase.current.revision;
+  const instructionStale = instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision;
+  const cohortStale = cohortChanged && channel.revision !== cohortBase.current.revision;
+  const changed = metadataChanged || instructionChanged || cohortChanged;
+  const save = async () => {
+    setSaved(false);
+    let cohortRevision = cohortBase.current.revision;
+    if (metadataChanged) {
+      const base = metadataBase.current.revision;
+      if (!await perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: base}, channel.global ? channel.name : name, description)))) return;
+      const after = controller.current().snapshot?.channels.find((value) => value.id === channel.id);
+      metadataBase.current = {revision: after?.revision ?? base + 1, name: channel.global ? channel.name : name, description};
+      // Our own update moved the revision by one; more means someone else changed it too.
+      if (cohortRevision === base && after?.revision === base + 1) {
+        cohortRevision = after.revision;
+        cohortBase.current = {...cohortBase.current, revision: after.revision};
+      }
+    }
+    if (instructionChanged && !await perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText)))) return;
+    if (cohortChanged && !await perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortRevision}, cohortIDs)))) return;
+    setSaved(true);
+  };
+  const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
+  return <form className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <label>Name<input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
+    <label>Description<input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
+    {metadataStale && <div className="notice warning"><p>Someone changed this channel while you were editing. Current name: {channel.name}; description: {channel.description || "none"}. Your draft is kept.</p>
+      <button type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Keep my name and description</button></div>}
+    <label>Instruction<textarea disabled={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
+    {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, {new Date(instruction.updated_at).toLocaleString()}</p>}
+    {instructionStale && <div className="notice warning"><p>Someone changed the instruction while you were editing. Current instruction: {instruction?.text || "none"}. Your draft is kept.</p>
+      <button type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Keep my instruction</button></div>}
+    {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
+      {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
+        <input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> {member.display_name}</label>)}
+      {cohortStale && <div className="notice warning"><p>Someone changed this channel while you were editing its agents. Current: {cohort.map(authorName).join(", ") || "none"}. Your selection is kept.</p>
+        <button type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Keep my selection</button></div>}
+    </fieldset>}
+    {error && <p className="validation-error" role="alert">{error}</p>}
+    {saved && !changed && <p role="status" className="field-note">Saved.</p>}
+    <div className="dialog-actions"><button className="primary" type="submit" disabled={busy || !changed || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</button></div>
+    {!channel.global && <div className="danger-zone">
+      <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</button>
+      {owner && <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</button>}
+    </div>}
+    {confirm === "archive" && <ActionDialog title={`Archive # ${channel.name}?`} confirmLabel="Archive" onClose={() => setConfirm(undefined)}
+      onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>
+      <p>It becomes read-only and can't be restored. Its history stays readable.</p></ActionDialog>}
+    {confirm === "delete" && <ActionDialog title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" onClose={() => setConfirm(undefined)}
+      onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>
+      <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></ActionDialog>}
+  </form>;
 }
 
 /**

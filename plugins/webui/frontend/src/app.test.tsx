@@ -16,8 +16,12 @@ describe("room shell", () => {
     // Channel settings live in Channel details; creation in New channel.
     const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} />)
       + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
-    expect(markup).toContain('type="submit">Clear current instruction</button>');
+    // One Save for the whole form; an emptied instruction is an ordinary save.
+    expect(markup).toMatch(/<button class="primary" type="submit" disabled="">Save<\/button>/);
     expect(markup.match(/<textarea[^>]*>/)?.[0]).not.toContain("required");
+    // Creation sets the instruction too, under the panel's own title.
+    expect(markup).not.toContain("<h3>Create channel</h3>");
+    expect(markup).toContain("Instruction<textarea");
     expect(markup).toContain("Original channel: Original channel.");
     expect(markup).toContain("Original description: Original description");
     expect(markup).toContain("Retry exact channel creation");
@@ -46,7 +50,6 @@ describe("room shell", () => {
     expect(markup).toContain("&lt;script&gt;");
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
-    expect(markup).toContain("Pinned channel instruction");
     expect(markup).toContain('aria-label="Read by &lt;img');
     expect(markup).toContain("was not read: channel deleted.");
   });

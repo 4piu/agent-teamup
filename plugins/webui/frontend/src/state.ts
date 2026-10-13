@@ -107,7 +107,7 @@ export class RoomController {
   private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; idempotencyKey: string; state: "sending" | "uncertain"}>();
   private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
   private readonly preparingMembers = new Set<string>();
-  private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}};
+  private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
 
   readonly runtime: RuntimeController;
 
@@ -263,9 +263,15 @@ export class RoomController {
     }
   }
 
-  async createChannel(body: {name: string; description?: string}): Promise<void> {
+  /**
+   * Creates a channel and then, when given, sets its first instruction
+   * (owner, 2026-10-13: set the instruction while creating). The core creates
+   * channels without instructions, so this is two requests; a failed second
+   * one leaves the channel without an instruction and says so.
+   */
+  async createChannel(body: {name: string; description?: string}, instruction = ""): Promise<void> {
     if (this.pendingChannelCreation) throw new Error("Resolve the previous exact channel creation before creating another channel.");
-    const pending = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body)};
+    const pending = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
     await this.performChannelCreation(pending);
   }
@@ -274,10 +280,11 @@ export class RoomController {
     if (!pending || this.state.channelCreation?.state !== "uncertain") throw new Error("There is no uncertain channel creation to retry.");
     await this.performChannelCreation(pending);
   }
-  private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}}): Promise<void> {
+  private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string}): Promise<void> {
     this.patch({channelCreation: {...pending.request, state: "sending", message: "Creating the original channel…"}});
+    let channel: Channel;
     try {
-      await this.transport.fetchJSON("/api/v1/channels", {method: "POST",
+      channel = await this.transport.fetchJSON<Channel>("/api/v1/channels", {method: "POST",
         headers: {"Content-Type": "application/json", "Idempotency-Key": pending.key}, body: pending.body});
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
@@ -291,6 +298,13 @@ export class RoomController {
     }
     this.pendingChannelCreation = undefined;
     this.patch({channelCreation: undefined});
+    if (pending.instruction.trim()) {
+      try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
+      catch (error) {
+        throw new Error(`# ${channel.name} was created, but its instruction was not saved (${error instanceof Error ? error.message : "unknown error"}). Set it in the channel's details.`);
+      }
+      return;
+    }
     await this.resynchronize("refresh");
   }
   async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }

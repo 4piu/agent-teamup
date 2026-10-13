@@ -33,15 +33,27 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   const seen = useRef(new Set<string>());
   const unreadByChannel = useRef<Record<string, number>>({});
   const selfID = room.snapshot?.caller.member_id;
+  useEffect(() => {
+    if (!enabled) return;
+    const arm = () => prepareChime();
+    document.addEventListener("pointerdown", arm, {once: true});
+    return () => document.removeEventListener("pointerdown", arm);
+  }, [enabled]);
 
   const toggle = useCallback(() => {
     if (enabled) { setEnabled(false); writePreference(false); return; }
     if (notificationSupport() !== "available") { setSupport(notificationSupport()); return; }
+    // Browsers allow sound only after a user gesture: prepare it on this click.
+    prepareChime();
     void Notification.requestPermission().then((permission) => {
       setSupport(notificationSupport());
       const on = permission === "granted";
       setEnabled(on);
       writePreference(on);
+      // A test notification right away shows whether the browser and the
+      // system actually let them through (owner, 2026-10-13: Safari showed
+      // nothing).
+      if (on) show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", "teamup-test");
     });
   }, [enabled]);
 
@@ -77,5 +89,29 @@ function show(title: string, body: string, tag: string): void {
   try {
     const notification = new Notification(title, {body, tag});
     notification.onclick = () => { window.focus(); notification.close(); };
+    chime();
   } catch { /* a browser that refuses page notifications shows nothing */ }
+}
+
+let audio: AudioContext | undefined;
+function prepareChime(): void {
+  try { audio ??= new AudioContext(); void audio.resume(); } catch { audio = undefined; }
+}
+/** A short, quiet two-tone chime with each notification (system notifications may be silent). */
+function chime(): void {
+  if (!audio) return;
+  try {
+    const start = audio.currentTime;
+    for (const [offset, frequency] of [[0, 880], [0.12, 1320]] as const) {
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, start + offset);
+      gain.gain.exponentialRampToValueAtTime(0.08, start + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.18);
+      tone.connect(gain).connect(audio.destination);
+      tone.start(start + offset);
+      tone.stop(start + offset + 0.2);
+    }
+  } catch { /* sound is optional */ }
 }
