@@ -10,7 +10,7 @@ const typingPause = 250;
 const maxQueryBytes = 8192;
 
 type Scope = "channel" | "all";
-interface Results { query: string; scope: Scope; messages: Message[]; next?: number; hasMore: boolean }
+interface Results { query: string; scope: Scope; channelID?: string; messages: Message[]; next?: number; hasMore: boolean }
 
 /**
  * Message search (owner, 2026-10-13): live results from the core's full-text
@@ -30,24 +30,35 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  // Shown results belong to an earlier query or scope until the new answer
+  // arrives: they stay visible (no flashing while typing) but dimmed, and
+  // cannot be paged.
+  const [stale, setStale] = useState(false);
   const latest = useRef(0);
   const statusID = useId();
   const channelID = room.selectedChannelID;
   const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
   const tooLong = new TextEncoder().encode(query).length > maxQueryBytes;
 
+  // "Load older" continues the shown results with their own query, scope
+  // and cursor; a new search starts from the current input.
   const run = async (more: boolean) => {
-    const q = query;
-    if (!q.trim() || tooLong) { latest.current++; setResults(undefined); setError(undefined); return; }
+    const base = more ? results : undefined;
+    if (more && !base) return;
+    const q = base?.query ?? query;
+    const searchScope = base?.scope ?? scope;
+    const searchChannel = base ? base.channelID : (scope === "channel" ? channelID : undefined);
+    if (!q.trim() || (!base && tooLong)) { latest.current++; setResults(undefined); setStale(false); setError(undefined); setBusy(false); return; }
     const request = ++latest.current;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      const page = await controller.searchMessages({q, channelID: scope === "channel" ? channelID : undefined, before: more ? results?.next : undefined});
+      const page = await controller.searchMessages({q, channelID: searchChannel, before: base?.next});
       if (request !== latest.current) return;
       // A page arrives oldest first; results read newest first.
       const found = [...page.messages].reverse();
-      setResults({query: q, scope, messages: more && results ? [...results.messages, ...found] : found,
+      setResults({query: q, scope: searchScope, channelID: searchChannel, messages: base ? [...base.messages, ...found] : found,
         next: page.next_at_or_before_sequence ?? undefined, hasMore: page.has_more});
+      setStale(false);
     } catch (cause) {
       if (request !== latest.current) return;
       const document = (cause as {document?: {error?: {message?: string}}}).document;
@@ -57,8 +68,13 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
     }
   };
 
-  // Live results: a new query or scope starts over after a short pause.
+  // Live results: a new query or scope starts over after a short pause. The
+  // change at once invalidates any request in flight and the shown results,
+  // so an older answer or a stale "Load older" can never land.
   useEffect(() => {
+    latest.current++;
+    setStale(true);
+    setBusy(false);
     const timer = window.setTimeout(() => void run(false), typingPause);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,7 +98,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
     </p>
     {error && <p className="validation-error" role="alert">{error}</p>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
-    {results && count > 0 && <ol className="search-results">
+    {results && count > 0 && <ol className="search-results" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => <li key={message.id}>
         <button type="button" className="search-result" onClick={async () => {
           setNotice(undefined);
@@ -97,7 +113,7 @@ export function SearchPanel({room, controller, memberByID, close, panelRef, open
         </button>
       </li>)}
     </ol>}
-    {results?.hasMore && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{busy ? "Loading…" : "Load older results"}</button>}
+    {results?.hasMore && !stale && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{busy ? "Loading…" : "Load older results"}</button>}
   </aside>;
 }
 

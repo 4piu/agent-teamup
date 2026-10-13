@@ -543,3 +543,4 @@ button.danger:disabled { opacity: .6; }
 .search-result-head strong { color: var(--ink); }
 .search-excerpt { overflow-wrap: anywhere; white-space: pre-wrap; }
 .search-excerpt mark { background: var(--accent-soft); color: var(--ink); font-weight: 700; border-radius: .2rem; padding: 0 .1rem; outline: 1px solid var(--accent); }
+.search-results[data-stale="true"] { opacity: .55; }
