@@ -197,3 +197,9 @@ export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
   }
   return rows;
 }
+
+/** Whether two messages went to the same people, in any order. */
+export function sameRecipients(left: Pick<Message, "recipient_member_ids">, right: Pick<Message, "recipient_member_ids">): boolean {
+  const ids = new Set(left.recipient_member_ids);
+  return ids.size === new Set(right.recipient_member_ids).size && right.recipient_member_ids.every((id) => ids.has(id));
+}

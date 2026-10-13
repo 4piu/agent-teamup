@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle, sameRecipients} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
@@ -161,5 +161,13 @@ describe("subagents, compaction and title", () => {
     expect(runtimeTitle({...empty, title: {...item, historical: true, text: "Review", kind: "generated"}})).toEqual({text: "last Review", historical: true});
     expect(runtimeTitle({...empty, title: {...item, text: null, kind: null}})).toBeNull();
     expect(runtimeTitle(null)).toBeNull();
+  });
+});
+
+describe("sameRecipients", () => {
+  it("matches the same people in any order and nothing else", () => {
+    expect(sameRecipients({recipient_member_ids: ["a", "b"]}, {recipient_member_ids: ["b", "a"]})).toBe(true);
+    expect(sameRecipients({recipient_member_ids: ["a"]}, {recipient_member_ids: ["a", "b"]})).toBe(false);
+    expect(sameRecipients({recipient_member_ids: ["a", "b"]}, {recipient_member_ids: ["a", "c"]})).toBe(false);
   });
 });

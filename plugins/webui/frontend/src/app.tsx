@@ -1,7 +1,7 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow, type ReplyPreview} from "./message-row";
-import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients} from "./composition";
+import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
@@ -306,8 +306,10 @@ export function App({controller}: AppProps) {
               const previous = room.messages[index - 1];
               const day = dayLabel(message.created_at);
               const newDay = !previous || dayLabel(previous.created_at) !== day;
+              // A continuation hides the header, so only when it would repeat
+              // it: the same sender and the same recipients (owner, 2026-10-13).
               const continued = !newDay && previous?.sender_member_id === message.sender_member_id &&
-                Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60_000;
+                sameRecipients(previous, message) && Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60_000;
               return <li key={message.id} data-message-id={message.id}>
                 {newDay && <h3 className="day-separator">{day}</h3>}
                 <MessageRow message={message} senderName={memberName(memberByID, message.sender_member_id)}
