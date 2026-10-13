@@ -24,8 +24,9 @@ renderer.renderer.rules.link_open = (tokens, index, options, env, self) => {
 };
 renderer.renderer.rules.link_close = () => '<span class="visually-hidden"> (opens in a new tab)</span></a>';
 
-// A wide table scrolls inside the message instead of widening the page.
-renderer.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n';
+// A wide table scrolls inside the message instead of widening the page. The
+// scroll box takes keyboard focus so it can be scrolled without a pointer.
+renderer.renderer.rules.table_open = () => '<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>\n';
 renderer.renderer.rules.table_close = () => '</table></div>\n';
 
 /** Renders markdown message text to safe HTML. Throws only on renderer failure. */
