@@ -1,0 +1,183 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+// The owner's third round of notes (2026-10-13): thinner bars, aligned
+// heading actions, no unread total, a theme override, resizable panels,
+// menus that close on outside clicks, one-line names, a visible missing-
+// recipient error, plain hints and a single Add agent dialog.
+const mock = "http://127.0.0.1:4179";
+
+async function loadDemo(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
+}
+const desktopOnly = (testInfo: import("@playwright/test").TestInfo) => test.skip(testInfo.project.name !== "desktop", "desktop layout");
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("the top bar is thin and has no unread total; heading actions sit at the right", async ({page}, testInfo) => {
+  desktopOnly(testInfo);
+  await loadDemo(page);
+  expect((await page.locator(".topbar").boundingBox())!.height).toBeLessThanOrEqual(48);
+  await expect(page.locator(".topbar")).not.toContainText("unread");
+  for (const [panel, label] of [["#channel-panel", "New channel"], ["#roster-panel", "Add agent"]] as const) {
+    const panelBox = (await page.locator(panel).boundingBox())!;
+    const add = (await page.getByRole("button", {name: label}).boundingBox())!;
+    expect(panelBox.x + panelBox.width - (add.x + add.width)).toBeLessThan(32);
+    // There is no Close on desktop, where the panels are not drawers.
+    await expect(page.locator(panel).getByRole("button", {name: "Close"})).toBeHidden();
+  }
+  await expect(page.getByRole("heading", {name: "Members"})).toBeVisible();
+});
+
+test("the theme follows the system, or light or dark, and is remembered", async ({page}) => {
+  await page.emulateMedia({colorScheme: "light"});
+  await loadDemo(page);
+  const toggle = page.getByRole("button", {name: /^Theme/});
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const light = await background();
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await background()).not.toBe(light);
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", {name: /^Theme/}).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+});
+
+test("sending without a recipient marks the To field instead of doing nothing", async ({page, request}) => {
+  await loadDemo(page);
+  await page.getByRole("textbox", {name: "Message"}).fill("Who is this for?");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("alert").filter({hasText: "Choose who this message is for."})).toBeVisible();
+  await expect(page.locator(".recipients-field")).toHaveAttribute("data-invalid", "true");
+  await expect(page.getByRole("combobox", {name: "Add recipient"})).toBeFocused();
+  expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
+  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+  await expect(page.getByText("Choose who this message is for.")).toHaveCount(0);
+});
+
+test("side panels resize by keyboard and pointer, and keep their width", async ({page}, testInfo) => {
+  desktopOnly(testInfo);
+  await loadDemo(page);
+  const handle = page.getByRole("separator", {name: "Resize channels"});
+  const width = async () => (await page.locator("#channel-panel").boundingBox())!.width;
+  const before = await width();
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  expect(await width()).toBeGreaterThan(before + 20);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before) + 32));
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 200, {steps: 4});
+  await page.mouse.up();
+  const dragged = await width();
+  expect(dragged).toBeGreaterThan(before + 60);
+  await page.reload();
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  expect(Math.abs(await width() - dragged)).toBeLessThan(2);
+  const roster = page.getByRole("separator", {name: "Resize members"});
+  await roster.focus();
+  await page.keyboard.press("End");
+  await expect(roster).toHaveAttribute("aria-valuenow", "560");
+});
+
+test("menus close on a click elsewhere and on Escape", async ({page}) => {
+  await loadDemo(page);
+  const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
+  await message.hover();
+  const toggle = message.getByRole("button", {name: "Message actions"});
+  await toggle.click();
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
+  await page.locator("#messages-heading").click();
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
+  await message.hover();
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
+  await expect(toggle).toBeFocused();
+});
+
+test("Reply is one click beside the menu; Send shows a spinner, not a notice, while sending", async ({page}) => {
+  await loadDemo(page);
+  const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
+  await message.hover();
+  await message.getByRole("button", {name: "Reply", exact: true}).click();
+  await expect(page.getByRole("textbox", {name: "Message"})).toBeFocused();
+  await expect(page.locator(".recipient-chips li")).not.toHaveCount(0);
+  // Hold the send so its in-flight state is visible.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/messages", async (route) => { if (route.request().method() === "POST") await held; return route.continue(); });
+  await page.getByRole("textbox", {name: "Message"}).fill("Spinner check");
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect(page.getByRole("button", {name: "Sending…"})).toBeDisabled();
+  await expect(page.locator(".composer .notice")).toHaveCount(0);
+  release();
+  await expect(page.getByRole("button", {name: "Send message"})).toBeVisible();
+});
+
+test("names stay on one line and the row's badge and menu stay inside the panel", async ({page}, testInfo) => {
+  desktopOnly(testInfo);
+  await loadDemo(page);
+  const panel = (await page.locator("#roster-panel").boundingBox())!;
+  for (const name of ["opencode-worker a1b2c3", "claude-live 6b4ffc41"]) {
+    const row = page.locator("#roster-panel .person").filter({hasText: name});
+    const strong = row.locator(".person-head > strong");
+    expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
+    await expect(strong).toHaveAttribute("title", name);
+    for (const part of [row.locator(".activity"), row.getByRole("button", {name: /^Actions for/})]) {
+      const box = (await part.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
+    }
+  }
+});
+
+test("Message from the menu names the channel it goes to", async ({page}) => {
+  await loadDemo(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  const row = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
+  await row.getByRole("button", {name: "Actions for Codex 01a0b89d"}).click();
+  await expect(row.getByRole("button", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
+});
+
+test("without the session manager, Add agent says it is not installed, in one steady dialog", async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await page.goto("./#test-secret");
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  const opened = await page.evaluate(() => {
+    (window as unknown as {dialogOpens: number}).dialogOpens = 0;
+    const show = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () { (window as unknown as {dialogOpens: number}).dialogOpens++; return show.call(this); };
+    return true;
+  });
+  expect(opened).toBe(true);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await expect(dialog).toContainText("not installed in this project");
+  await expect(dialog).not.toContainText("Turn them on in Settings.");
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as unknown as {dialogOpens: number}).dialogOpens)).toBe(1);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`this round's views have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await loadDemo(page);
+    await page.getByRole("textbox", {name: "Message"}).fill("no recipient");
+    await page.keyboard.press("Control+Enter");
+    await expect(page.getByText("Choose who this message is for.")).toBeVisible();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

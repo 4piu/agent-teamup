@@ -3,6 +3,7 @@ import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import {ActionDialog} from "./member-menu";
+import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -30,7 +31,7 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
   const correlation = correlateBindings(runtime.bindings, agents.map((member) => member.id));
   const disabled = runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand);
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
-    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><button autoFocus type="button" onClick={close}>Close</button></div>
+    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <PluginList runtime={runtime} controller={controller} />
     {/* Everything an operator needs to troubleshoot, out of everyday view

@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
+import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 
@@ -32,7 +33,7 @@ function ChannelCreation({room, controller, busy, perform}: {room: RoomView; con
 export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const {busy, error, perform} = useAdministration();
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="new-channel-heading">
-    <div className="region-heading"><div><p className="eyebrow">Room administration</p><h2 id="new-channel-heading">New channel</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
+    <div className="region-heading"><div><p className="eyebrow">Room administration</p><h2 id="new-channel-heading">New channel</h2></div><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
     {error && <p className="validation-error" role="alert">{error}</p>}
     <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
   </aside>;
@@ -54,7 +55,7 @@ export function ChannelPanel({room, controller, channelID, close, panelRef}: {ro
   const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
   const archived = channel && (channel.status === "archived" || Boolean(channel.archived_at));
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="channel-panel-heading">
-    <div className="region-heading"><div><p className="eyebrow">Channel details</p><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
+    <div className="region-heading"><div><p className="eyebrow">Channel details</p><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2></div><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
     {!channel ? <p role="status">This channel no longer exists.</p> : <>
       <section aria-labelledby="channel-about-heading"><h3 id="channel-about-heading">About</h3>
         <dl className="detail-grid">

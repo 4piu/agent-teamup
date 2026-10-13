@@ -14,7 +14,7 @@ async function loadDemo(page: Page) {
 }
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
 async function openPeople(page: Page) {
-  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "People", exact: true}).click();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
 
 test.beforeEach(async ({request}) => {
@@ -111,7 +111,7 @@ test("message actions open beside their button as icons", async ({page}) => {
   const toggle = message.getByRole("button", {name: "Message actions"});
   await toggle.click();
   const menu = message.locator(".message-actions");
-  await expect(menu.getByRole("button", {name: "Reply", exact: true})).toBeVisible();
+  await expect(menu.getByRole("button", {name: "Reply all"})).toBeVisible();
   const toggleBox = (await toggle.boundingBox())!;
   const menuBox = (await menu.boundingBox())!;
   // Beside the button, inside the row: not dropped below the message.

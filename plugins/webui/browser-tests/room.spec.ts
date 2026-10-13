@@ -315,7 +315,7 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await loadRoom(page);
   await expectAccessible(page);
   const channels = page.getByRole("button", {name: "Channels"});
-	const people = page.getByRole("button", {name: "People"});
+	const people = page.getByRole("button", {name: "Members"});
   await channels.focus(); await page.keyboard.press("Enter");
   const channelDialog = page.getByRole("dialog", {name: "Channels"});
   await expect(channelDialog.getByRole("button", {name: "Close"})).toBeFocused();
@@ -326,7 +326,7 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await page.keyboard.press("Escape"); await expect(channels).toBeFocused();
 
   await people.focus(); await page.keyboard.press("Enter");
-  const peopleDialog = page.getByRole("dialog", {name: "People"});
+  const peopleDialog = page.getByRole("dialog", {name: "Members"});
   await expect(peopleDialog.getByRole("button", {name: "Close"})).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(peopleDialog.locator(":focus")).toHaveCount(1);
@@ -345,7 +345,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const members=[...original.members,...agents];
   await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
   await loadRoom(page);
-  if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"People",exact:true}).click();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"Members",exact:true}).click();
   const roster=page.locator("#roster-panel");
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
   await expect(busy.getByText("Online · delivery paused",{exact:true})).toBeVisible();
@@ -399,7 +399,8 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
     inbox:{messages:[unread],notices:[notice],has_more:false,next_after_sequence:3,unread_total:2,unread_priority:0,unread_notices:1}}});
   await loadRoom(page);
   await expect(page.getByLabel("Read by Remote Boss")).toHaveCount(1);
-  await expect(page.getByText("2 unread",{exact:true})).toBeVisible();
+  // No room-wide unread total in the top bar; channels carry their own counts.
+  await expect(page.locator(".unread-total")).toHaveCount(0);
   await expect.poll(async()=>(await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json()))
     .toEqual([{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["msg_unread"]}]);
   await expect(page.getByLabel("Read by Local Boss")).toHaveCount(1);

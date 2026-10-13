@@ -28,6 +28,19 @@ export function managerService(plugins: PluginStatus[], services: ServiceView[])
     service.operations.some((operation) => operation.id === "worker.list" && operation.version === 1 && operation.allowed_callers.includes("operator")));
 }
 
+/**
+ * Why managed agents are not available, in plain words: the session manager
+ * plugin is not installed, is turned off, or is not running yet.
+ * Undefined when it is ready.
+ */
+export function managerUnavailable(plugins: PluginStatus[], service: ServiceView | undefined): string | undefined {
+  if (service) return undefined;
+  const plugin = plugins.find((value) => value.plugin_id === managerPluginID);
+  if (!plugin) return "Managed agents are not installed in this project. Install the session-manager plugin from a terminal, then turn it on in Settings.";
+  if (!plugin.enabled) return "Managed agents are turned off. Turn them on in Settings.";
+  return "Managed agents are starting or not running. Check them in Settings.";
+}
+
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
   const version = id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1;
   return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));

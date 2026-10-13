@@ -88,10 +88,7 @@ for (const size of sizes) {
     await expect(page.getByRole("link", {name: /Skip to messages/i})).toBeFocused();
     await page.keyboard.press("Enter");
     const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
-    await tabTo(page, message.getByRole("button", {name: "Message actions"}));
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Tab");
-    await expect(message.getByRole("button", {name: "Reply", exact: true})).toBeFocused();
+    await tabTo(page, message.getByRole("button", {name: "Reply", exact: true}));
     await page.keyboard.press("Enter");
     await expect(page.locator("#composer-text")).toBeFocused();
     await page.keyboard.type("Keyboard-only reply");
@@ -128,7 +125,7 @@ test("landmarks and headings give screen-reader users a map of the page", async 
   // On a phone the channel and people drawers join the tree when opened.
   const drawers = page.viewportSize()!.width >= 600 ? 1 : 0;
   await expect(page.getByRole("navigation", {name: "Channels"})).toHaveCount(drawers);
-  await expect(page.getByRole("complementary", {name: "People"})).toHaveCount(drawers);
+  await expect(page.getByRole("complementary", {name: "Members"})).toHaveCount(drawers);
   await expect(page.getByRole("region", {name: "Messages in # global"})).toHaveCount(1);
   await expect(page.getByRole("form", {name: "Compose in # global"})).toHaveCount(1);
   const levels = await page.evaluate(() => [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) => Number(heading.tagName[1])));

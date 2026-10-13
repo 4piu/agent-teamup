@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
-import {managerOperation, managerService, type ManagerOperationID} from "./runtime";
+import {managerOperation, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import type {ServiceCommand} from "./types";
@@ -49,11 +49,14 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
   const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model && !fields.profile_id;
   const command: ServiceCommand | undefined = submitted ? runtime?.commands.find((item) => item.command_id === submitted) : undefined;
 
-  if (!runtime || runtime.loading && !service) return <ActionDialog title="Add agent" onClose={onClose}><p>Loading…</p></ActionDialog>;
-  if (!service) return <ActionDialog title="Add agent" onClose={onClose}>
-    <p>Agents are started by the session manager, which is not running in this room. Turn it on in Settings, then try again.</p></ActionDialog>;
-
+  // One dialog throughout (loading, unavailable, the form), so it is opened
+  // once and does not flash between states.
+  const unavailable = runtime && !runtime.loading ? managerUnavailable(runtime.plugins, service) : undefined;
   return <ActionDialog title="Add agent" onClose={onClose} bare>
+    {!service ? <>
+      <p>{unavailable ?? "Loading…"}</p>
+      <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
+    </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
       <button type="button" aria-pressed={mode === "adopt"} disabled={!managerOperation(service, "worker.enroll")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
@@ -95,5 +98,6 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
           {mode === "start" ? "Start" : "Adopt"}</button>
       </div>
     </form>
+    </>}
   </ActionDialog>;
 }

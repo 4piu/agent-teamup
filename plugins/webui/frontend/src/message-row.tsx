@@ -1,4 +1,5 @@
-import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {useDismissOnOutside} from "./dismiss";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Message} from "./types";
@@ -47,6 +48,10 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const actionsID = useId();
+  const anchor = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const closeActions = useCallback(() => setActionsOpen(false), []);
+  useDismissOnOutside(actionsOpen, anchor, closeActions, toggle);
   const bodyID = useId();
   const copy = async () => {
     try {
@@ -62,11 +67,13 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       <span className="recipients"><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
       {message.priority === "priority" && <span className="priority priority-priority">Priority</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
-      <div className="actions-anchor">
-        <IconButton className="actions-toggle" icon="more" label="Message actions" aria-expanded={actionsOpen} aria-controls={actionsID}
+      <div className="actions-anchor" ref={anchor}>
+        {/* Reply is common enough to sit beside the menu, not inside it;
+            the menu opens to the left of both. */}
+        <IconButton className="actions-toggle quick-reply" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
+        <IconButton buttonRef={toggle} className="actions-toggle" icon="more" label="Message actions" aria-expanded={actionsOpen} aria-controls={actionsID}
           onClick={() => { setActionsOpen(!actionsOpen); setCopied(undefined); }} />
         <div id={actionsID} className="message-actions" hidden={!actionsOpen}>
-          <IconButton icon="reply" label="Reply" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, false); }} />
           <IconButton icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, true); }} />
           <IconButton icon="copy" label="Copy message" onClick={() => void copy()} />
           {copied && <span role="status">{copied}</span>}

@@ -80,8 +80,8 @@ describe("room shell", () => {
     expect(markup).not.toContain("Last observed");
     expect(markup).not.toContain(">Evidence ");
     expect(markup).toContain("⚠ Cyd: recipient dismissed");
-    expect(markup).toContain("3 unread");
-    expect(markup).toContain('aria-label="3 unread"');
+    // The channel list carries unread counts; the top bar has no total.
+    expect(markup).not.toContain('class="unread-total"');
     expect(markup).toContain("Busy");
     expect(markup).toContain("delivery paused");
     expect(markup).toContain("Resume room delivery");

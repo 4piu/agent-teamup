@@ -95,7 +95,8 @@ test("message actions sit behind one disclosure and Copy message copies the full
   await loadDemo(page);
   const message = row(page, "msg_055");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
-  await expect(message.getByRole("button", {name: "Reply", exact: true})).toBeHidden();
+  // Reply sits beside the menu; Reply all and Copy are inside it.
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
   const toggle = message.getByRole("button", {name: "Message actions"});
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -108,7 +109,7 @@ test("message actions sit behind one disclosure and Copy message copies the full
   await expect(page.locator("#composer-text")).toBeFocused();
 });
 
-test("the message list costs one control stop per message plus fold toggles (links aside)", async ({page}) => {
+test("the message list costs two control stops per message (Reply, actions) plus fold toggles (links aside)", async ({page}) => {
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
     // Message links are expected stops of their own; this counts controls.
@@ -118,7 +119,7 @@ test("the message list costs one control stop per message plus fold toggles (lin
     return {focusable: focusable.length, messages: scroller.querySelectorAll("li[data-message-id]").length,
       folds: scroller.querySelectorAll(".fold-toggle").length, loadOlder: scroller.querySelectorAll(".load-older").length};
   });
-  expect(counts.focusable).toBeLessThanOrEqual(counts.messages + counts.folds + counts.loadOlder);
+  expect(counts.focusable).toBeLessThanOrEqual(2 * counts.messages + counts.folds + counts.loadOlder);
 });
 
 test("only priority messages carry a priority badge", async ({page}) => {

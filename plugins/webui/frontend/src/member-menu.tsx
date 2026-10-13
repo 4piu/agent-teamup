@@ -1,8 +1,9 @@
-import {useEffect, useId, useRef, useState} from "react";
+import {useCallback, useEffect, useId, useRef, useState} from "react";
+import {useDismissOnOutside} from "./dismiss";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {correlateBindings, managerOperation, managerService, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerOperation, managerService, managerUnavailable, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, WorkerBindingSummary} from "./types";
 
@@ -28,12 +29,17 @@ interface MenuAction {
  * not apply right now stays visible, greyed out, and explains why when
  * chosen; a consequential one is confirmed in a dialog first.
  */
-export function MemberMenu({member, room, controller, onMessage}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void}) {
+export function MemberMenu({member, room, controller, onMessage, channelName}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
+  /** The open channel: a message goes there, readable by the whole room. */
+  channelName?: string}) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
   const [error, setError] = useState<string>();
   const menuID = useId();
   const opener = useRef<HTMLButtonElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+  useDismissOnOutside(open, container, closeMenu, opener);
   const snapshot = room.snapshot;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
@@ -54,7 +60,7 @@ export function MemberMenu({member, room, controller, onMessage}: {member: Membe
   };
 
   const actions: MenuAction[] = [];
-  if (!self) actions.push({icon: "message", label: `Message ${member.display_name}`, run: () => onMessage(member)});
+  if (!self) actions.push({icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member)});
   if (member.kind === "agent" && snapshot?.caller.role === "operator") {
     if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform));
     else actions.push(member.delivery_paused
@@ -80,7 +86,7 @@ export function MemberMenu({member, room, controller, onMessage}: {member: Membe
   }
   if (actions.length === 0) return null;
 
-  return <div className="member-actions">
+  return <div className="member-actions" ref={container}>
     <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />
     <div id={menuID} className="member-action-row" hidden={!open}>
       {actions.map((action) => <IconButton key={action.label} icon={action.icon} label={action.label} aria-disabled={Boolean(action.unavailable)}
@@ -149,7 +155,7 @@ function managedActions(member: Member, runtime: RuntimeView | undefined, contro
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   const loading = !runtime || runtime.loading || (service && !runtime.provenanceKnown) ? "Its manager details are still loading; try again in a moment." : undefined;
-  const absent = runtime && !runtime.loading && !service ? "The session manager is not running, so managed workers cannot be controlled. Turn it on in Settings." : undefined;
+  const absent = runtime && !runtime.loading ? managerUnavailable(runtime.plugins, service) : undefined;
   const unknown = runtime?.provenanceKnown && service && !binding ? "Teamup has no managed record for this agent." : undefined;
   const busyRuntime = runtime && (runtime.admissionBusy || runtime.listRefreshing || runtime.uncertainCommand) ? "Another worker command is still being applied." : undefined;
   const blocked = absent ?? loading ?? unknown ?? busyRuntime;

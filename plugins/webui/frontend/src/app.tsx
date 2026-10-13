@@ -12,6 +12,8 @@ import {MemberMenu} from "./member-menu";
 import {RuntimePanel} from "./runtime-ui";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
+import {useTheme} from "./theme";
+import {PanelResizer, usePanelWidths} from "./resizer";
 import "./styles.css";
 
 interface AppProps { controller: RoomController }
@@ -32,6 +34,9 @@ export function App({controller}: AppProps) {
   const [replyTo, setReplyTo] = useState<string>();
   const [draftChannelID, setDraftChannelID] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
+  // Counts send attempts without a recipient; each restarts the shake.
+  const [recipientError, setRecipientError] = useState(0);
+  const recipientPickerRef = useRef<HTMLSelectElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
@@ -80,6 +85,8 @@ export function App({controller}: AppProps) {
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller);
   const notifications = useNotifications(room, memberByID);
+  const theme = useTheme();
+  const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.
   const showMessage = async (messageID: string) => {
@@ -112,7 +119,7 @@ export function App({controller}: AppProps) {
   const draftTargetChanged = Boolean(draftChannelID && draftChannelID !== selected?.id);
   const composeLocked = room.submission !== undefined;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
-  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && recipients.length > 0 && content.trim().length > 0 &&
+  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && content.trim().length > 0 &&
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
@@ -129,6 +136,14 @@ export function App({controller}: AppProps) {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!snapshot || !selected?.id || !canSubmit) return;
+    // No recipient: say so on the field itself and shake it, instead of
+    // silently not sending (owner, 2026-10-13).
+    if (recipients.length === 0) {
+      setRecipientError((count) => count + 1);
+      // The field is re-created to restart its shake; focus the new picker.
+      requestAnimationFrame(() => recipientPickerRef.current?.focus());
+      return;
+    }
     const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo});
     const submittedVersion = draftVersion.current;
     // The composer is disabled while sending, which drops focus from the
@@ -147,20 +162,21 @@ export function App({controller}: AppProps) {
     }
   };
 
-  return <div className="app-shell">
+  return <div className="app-shell" style={panels.style}>
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
       <a href="#composer-text">Skip to composer</a>
     </nav>
     <header className="topbar">
       <h1>Teamup</h1>
-      {room.inbox && <span className="unread-total" role="status">{unreadLabel(room.inbox.unreadTotal)}</span>}
       {/* The state is a coloured dot; its words are the tooltip and what a
           screen reader announces. */}
       <div className="connection" data-state={room.connection} role="status" aria-live="polite" data-tooltip={connectionLabel(room.connection)}>
         <span aria-hidden="true" className="status-dot" />
         <span className="visually-hidden">{connectionLabel(room.connection)}</span>
       </div>
+      <IconButton icon={theme.theme === "dark" ? "moon" : theme.theme === "light" ? "sun" : "contrast"} onClick={theme.next}
+        label={`Theme: ${theme.theme === "system" ? "system" : theme.theme}`} data-tooltip={`Theme: ${theme.theme === "system" ? "follows the system" : theme.theme}. Click to change.`} />
       <IconButton icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
         aria-disabled={notifications.support !== "available" && !notifications.enabled}
         label="Notifications" aria-describedby="notifications-state"
@@ -171,7 +187,7 @@ export function App({controller}: AppProps) {
       <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support === "available" ? "Off." : "Unavailable here."}</span>
       <div className="mobile-actions">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
-		<IconButton buttonRef={rosterButtonRef} icon="people" label="People" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
+		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       {permissions?.pluginAdministration && <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />}
     </header>
@@ -180,7 +196,7 @@ export function App({controller}: AppProps) {
 
 	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
-	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
+	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
@@ -197,6 +213,8 @@ export function App({controller}: AppProps) {
         </li>)}
       </ul>}
     </nav>
+
+    <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
 
     <main className="conversation" id="main-content" aria-labelledby="messages-heading">
       <div className="conversation-top" role="region" aria-label="Channel information" tabIndex={0}>
@@ -265,11 +283,13 @@ export function App({controller}: AppProps) {
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
-        <fieldset className="recipients-field" disabled={composeLocked}><legend>To</legend>
+        <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
+          aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend>To</legend>
           {recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
             <li key={id}><span>{memberName(memberByID, id)}</span>
               <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
-          {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select className="add-recipient" aria-label="Add recipient" value=""
+          {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select ref={recipientPickerRef} className="add-recipient" aria-label="Add recipient" value=""
+            aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
             onChange={(event) => {
               const value = event.target.value;
               if (!value) return;
@@ -285,6 +305,7 @@ export function App({controller}: AppProps) {
             })}
           </select>}
         </fieldset>
+        {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="validation-error" role="alert">Choose who this message is for.</p>}
         {/* Priority is on or off, so a checkbox; what it does is its tooltip. */}
         <label className="priority-field" data-tooltip={priorityExplanation}>
           <input type="checkbox" disabled={composeLocked} checked={priority === "priority"} aria-describedby="priority-explanation"
@@ -308,31 +329,36 @@ export function App({controller}: AppProps) {
           }}
           aria-describedby="composer-keys" required maxLength={65536} />
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
-        {room.submission && <div className="notice warning" role="status"><p>{room.submission.message}</p>
+        {/* While a send is in flight the Send button shows a spinner; the
+            notice is only for an uncertain send that needs a decision. */}
+        {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
             <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setContent(""); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
         <div className="composer-actions"><p id="composer-keys" className="hint">Enter adds a line · Ctrl+Enter (⌘+Enter) sends</p>
-          <IconButton className="send-button" type="submit" icon="send" label="Send message" disabled={!canSubmit} /></div>
+          {room.submission?.state === "sending"
+            ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
+            : <IconButton className="send-button" type="submit" icon="send" label="Send message" disabled={!canSubmit} />}</div>
       </form>}
     </main>
 
+	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
-	  <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div>
-	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
+	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
+	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <ul>{members.map((member) => {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
         return <li key={member.id} className="person">
           <span className="avatar" aria-hidden="true">{initials(member)}</span>
           <div className="person-body">
-            <div className="person-head"><strong>{member.display_name}</strong>
+            <div className="person-head"><strong title={member.display_name}>{member.display_name}</strong>
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
                 {activityLabel(condition.activity)}</span>}
-              <MemberMenu member={condition} room={room} controller={controller}
+              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             {(() => {
               const title = runtimeTitle(condition.runtime);
@@ -482,7 +508,7 @@ function connectionLabel(state: RoomView["connection"]): string {
   }
 }
 
-const priorityExplanation = "Priority requests a separate wake-up and steering first where supported; it may still queue and does not guarantee cancellation.";
+const priorityExplanation = "Steers the agent if it can; otherwise queues.";
 
 /**
  * What each reply shows of the message it answers: taken from the loaded

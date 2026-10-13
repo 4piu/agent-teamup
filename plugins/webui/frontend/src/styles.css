@@ -27,7 +27,11 @@ body { margin: 0; min-width: 20rem; background: var(--bg); overflow: hidden; ove
 button { font: inherit; }
 button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; outline-offset: .15rem; }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(11rem, 16rem) minmax(20rem, 1fr) minmax(14rem, 19rem); height: 100dvh; min-height: 0; }
+.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 19rem)); height: 100dvh; min-height: 0; }
+.panel-resizer { cursor: col-resize; background: transparent; touch-action: none; position: relative; z-index: 2; }
+.panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--line); }
+.panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--accent); }
+.panel-resizer:focus-visible { outline: .2rem solid #2b78d0; outline-offset: -.1rem; }
 .skip-links { position: absolute; }
 .skip-links a { position: absolute; z-index: 100; left: -999rem; top: .5rem; padding: .5rem .8rem; border-radius: .4rem; background: var(--panel); color: var(--ink); }
 .skip-links a:focus { left: .5rem; }
@@ -44,8 +48,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .mobile-actions { display: none; gap: .5rem; }
 .mobile-actions button, .drawer-close { border: 1px solid currentColor; color: inherit; background: transparent; border-radius: .4rem; padding: .4rem .65rem; }
 .channels, .roster { background: var(--panel); padding: 1.25rem; overflow: auto; min-height: 0; }
-.channels { border-right: 1px solid var(--line); }
-.roster { border-left: 1px solid var(--line); }
+.channels { border-right: 0; }
+.roster { border-left: 0; }
 .region-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .region-heading h2 { margin: 0; font-size: 1rem; }
 .channels ul, .roster ul, .message-list { list-style: none; padding: 0; margin: 1rem 0; }
@@ -250,6 +254,7 @@ button.danger:disabled { opacity: .6; }
 
 @media (max-width: 52rem) {
   .app-shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .panel-resizer { display: none; }
   .topbar { flex-wrap: wrap; gap: .4rem .6rem; min-height: 0; padding: .5rem .75rem; }
   .topbar .eyebrow, .topbar .project-id { display: none; }
   .connection { margin-left: 0; }
@@ -280,18 +285,30 @@ button.danger:disabled { opacity: .6; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .001ms !important; animation-duration: .001ms !important; }
 }
+/* Dark theme: the system's choice unless the viewer picked one
+   (data-theme on <html>, owner, 2026-10-13). */
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df; --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff; --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3; --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca; --row-hover: #222a26; --code-bg: #2a332f; --accent-ink: #8fe0bd; --bg: #151a18; --panel: #1d2421; --ink: #edf2ef; --muted: #a9b2ad; --line: #36403b; --accent-soft: #183d31; --accent: #76d5ae; }
-  .channel-button:hover { background: #252d29; }
-  .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
-  .instruction { background: #342f1b; border-color: #655c2e; }
-  .priority { background: #303834; }
-  .priority-priority { background: #4b3321; color: #ffbf82; }
-  :root { --warn: #ffbf82; --error: #ff9b9b; }
-  .channel-button[data-current="true"] { color: var(--accent); }
-  .unread-badge { color: #0c2d24; }
-  .notice.warning { background: #3a2c14; border-color: #7a5a24; color: #ffd59e; }
+  :root:not([data-theme="light"]) { color-scheme: dark; --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df; --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff; --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3; --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca; --row-hover: #222a26; --code-bg: #2a332f; --accent-ink: #8fe0bd; --bg: #151a18; --panel: #1d2421; --ink: #edf2ef; --muted: #a9b2ad; --line: #36403b; --accent-soft: #183d31; --accent: #76d5ae; }
+  :root:not([data-theme="light"]) .channel-button:hover { background: #252d29; }
+  :root:not([data-theme="light"]) .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
+  :root:not([data-theme="light"]) .instruction { background: #342f1b; border-color: #655c2e; }
+  :root:not([data-theme="light"]) .priority { background: #303834; }
+  :root:not([data-theme="light"]) .priority-priority { background: #4b3321; color: #ffbf82; }
+  :root:not([data-theme="light"]) { --warn: #ffbf82; --error: #ff9b9b; }
+  :root:not([data-theme="light"]) .channel-button[data-current="true"] { color: var(--accent); }
+  :root:not([data-theme="light"]) .unread-badge { color: #0c2d24; }
+  :root:not([data-theme="light"]) .notice.warning { background: #3a2c14; border-color: #7a5a24; color: #ffd59e; }
 }
+:root[data-theme="dark"] { color-scheme: dark; --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df; --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff; --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3; --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca; --row-hover: #222a26; --code-bg: #2a332f; --accent-ink: #8fe0bd; --bg: #151a18; --panel: #1d2421; --ink: #edf2ef; --muted: #a9b2ad; --line: #36403b; --accent-soft: #183d31; --accent: #76d5ae; }
+:root[data-theme="dark"] .channel-button:hover { background: #252d29; }
+:root[data-theme="dark"] .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
+:root[data-theme="dark"] .instruction { background: #342f1b; border-color: #655c2e; }
+:root[data-theme="dark"] .priority { background: #303834; }
+:root[data-theme="dark"] .priority-priority { background: #4b3321; color: #ffbf82; }
+:root[data-theme="dark"] { --warn: #ffbf82; --error: #ff9b9b; }
+:root[data-theme="dark"] .channel-button[data-current="true"] { color: var(--accent); }
+:root[data-theme="dark"] .unread-badge { color: #0c2d24; }
+:root[data-theme="dark"] .notice.warning { background: #3a2c14; border-color: #7a5a24; color: #ffd59e; }
 .person .session-title { font-style: italic; }
 .person .session-title[data-historical="true"] { color: var(--muted); }
 .room-status { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0; font-size: .85rem; }
@@ -410,3 +427,33 @@ button.danger:disabled { opacity: .6; }
 .person-head .activity { flex: none; }
 .runtime-part[data-historical="true"] { font-style: italic; }
 .last-known { font-style: normal; }
+
+/* Owner notes, 2026-10-13 (third round). */
+/* Thinner top bar and channel header. */
+.topbar { min-height: 0; padding: .35rem 1rem; gap: .75rem; }
+.topbar h1 { margin: 0; font-size: 1.05rem; }
+.topbar .icon-button { min-width: 1.9rem; min-height: 1.9rem; }
+.conversation-top { padding-top: .45rem; }
+.instruction { padding: .25rem .65rem; }
+.conversation-heading { padding-block: .3rem; }
+/* The composer uses the width it has, with a small edge. */
+.composer { padding: .5rem .75rem; }
+.composer > * { max-width: none; }
+/* Names stay on one line; a long one ends in an ellipsis (its full text is
+   still the name read out and shown in the tooltip). */
+.person-head > strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+/* Panel headings: title on the left, actions together on the right. */
+.region-heading .heading-add { margin-left: auto; }
+/* Close only exists for the phone drawers. */
+.icon-button.drawer-close { display: none; }
+@media (max-width: 52rem) { .icon-button.drawer-close { display: inline-flex; } }
+/* A send without a recipient marks the field and shakes it once; reduced
+   motion keeps the mark without the movement. */
+.recipients-field[data-invalid="true"] { animation: shake .4s ease; }
+.recipients-field[data-invalid="true"] .add-recipient { border-color: var(--error) !important; box-shadow: 0 0 0 1px var(--error); }
+@keyframes shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-.35rem); } 40%, 80% { transform: translateX(.35rem); } }
+.person-head { min-width: 0; }
+/* The send spinner turns; with reduced motion it stays as a partial ring. */
+.icon .spin { transform-origin: 12px 12px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.actions-anchor { display: inline-flex; gap: .15rem; }
