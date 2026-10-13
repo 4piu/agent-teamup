@@ -514,3 +514,7 @@ button.danger:disabled { opacity: .6; }
 .project-edit { opacity: 0; color: inherit; }
 .project-name:hover .project-edit, .project-edit:focus-visible { opacity: 1; }
 @media (hover: none) { .project-edit { opacity: 1; } }
+
+/* The draft's reply target, quoted like a posted reply. */
+.composer-reply { display: flex; align-items: center; gap: .25rem; margin-bottom: .35rem; }
+.composer-reply .reply-quote { margin: 0; flex: 1 1 auto; min-width: 0; }

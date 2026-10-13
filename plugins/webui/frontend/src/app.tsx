@@ -1,6 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
-import {MessageRow, type ReplyPreview} from "./message-row";
+import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
@@ -103,7 +103,7 @@ export function App({controller}: AppProps) {
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const scroll = useConversationScroll(room.messages, room.messageChange, selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
-  const replyPreviews = useReplyPreviews(room.messages, memberByID, controller);
+  const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
   const theme = useTheme();
   const panels = usePanelWidths();
@@ -332,9 +332,12 @@ export function App({controller}: AppProps) {
 
       {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}>
         <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
-          {replyTo && <button type="button" disabled={composeLocked} onClick={() => setReplyTo(undefined)}>Cancel reply</button>}
         </div>
-        {replyTo && <p className="reply">Replying to {replyTo}</p>}
+        {/* The draft's reply target as the same quote a posted reply shows:
+            sender and start of the text, linking to the original (owner,
+            2026-10-13). */}
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showMessage(replyTo)} />
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => setReplyTo(undefined)} /></div>}
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
@@ -592,11 +595,11 @@ const priorityExplanation = "Steers the agent if it can; otherwise queues.";
  * What each reply shows of the message it answers: taken from the loaded
  * messages when it is there, otherwise read once from the room.
  */
-function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, controller: RoomController): Map<string, ReplyPreview> {
+function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, controller: RoomController, draftReplyTo?: string): Map<string, ReplyPreview> {
   const [fetched, setFetched] = useState<Map<string, Message | null>>(() => new Map());
   const requested = useRef(new Set<string>());
   const loaded = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
-  const wanted = useMemo(() => [...new Set(messages.flatMap((message) => message.reply_to_message_id ? [message.reply_to_message_id] : []))], [messages]);
+  const wanted = useMemo(() => [...new Set([...messages.flatMap((message) => message.reply_to_message_id ? [message.reply_to_message_id] : []), ...(draftReplyTo ? [draftReplyTo] : [])])], [messages, draftReplyTo]);
   useEffect(() => {
     for (const id of wanted) {
       if (loaded.has(id) || requested.current.has(id)) continue;

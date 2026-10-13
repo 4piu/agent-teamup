@@ -106,14 +106,14 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 }
 
 /** The quoted start of the message a reply answers, linked to it. */
-function ReplyQuote({reply, onShowOriginal}: {reply: ReplyPreview; onShowOriginal?: () => void}) {
+export function ReplyQuote({reply, onShowOriginal, label = "Reply to"}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string}) {
   const text = reply.state === "loading" ? "Loading the original message…"
     : reply.state === "missing" ? "The original message no longer exists."
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal
-      ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">Reply to </span><Icon name="reply" />{text}</button>
-      : <p><span className="visually-hidden">Reply to: </span><Icon name="reply" />{text}</p>}
+      ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</button>
+      : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
   </blockquote>;
 }
 
