@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -73,4 +74,29 @@ func writeHumanRemovedAttachments(writer io.Writer, object map[string]any) error
 		}
 	}
 	return nil
+}
+
+// humanStatus shows the person's status, or sets it (always as their own
+// choice, never automatic).
+func (client *chatAPIClient) humanStatus(ctx context.Context, args []string, session chatSession) (map[string]any, error) {
+	if len(args) == 0 {
+		member, err := client.getObject(ctx, "/v1/members/"+url.PathEscape(session.MemberID), session.Handle)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"human_status": member["human_status"]}, nil
+	}
+	body, err := json.Marshal(map[string]any{"state": args[0], "automatic": false})
+	if err != nil {
+		return nil, err
+	}
+	data, _, err := client.request(ctx, http.MethodPut, "/v1/session/human-status", body, session.Handle, nil)
+	if err != nil {
+		return nil, err
+	}
+	value := make(map[string]any)
+	if err := decodeJSONObject(data, &value); err != nil {
+		return nil, errors.New("local API returned invalid JSON")
+	}
+	return value, nil
 }

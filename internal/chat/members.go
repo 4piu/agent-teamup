@@ -327,6 +327,7 @@ func validateAgentInput(subject AgentSubject, displayName string) error {
 const memberSelect = `SELECT
 m.member_id, m.kind, m.display_name, m.description, m.status, m.revision, m.authority_epoch,
 m.created_at_us, m.updated_at_us, m.dismissed_at_us, m.last_online_at_us,
+m.human_status, m.human_status_automatic, m.human_status_updated_at_us,
 a.profile, a.connector_namespace, a.connector_subject_value, a.current_session_id,
 CASE
   WHEN m.kind = 'agent' THEN CASE WHEN a.current_session_id IS NULL THEN 0 ELSE 1 END
@@ -344,12 +345,14 @@ type rowScanner interface {
 func scanMember(row rowScanner) (Member, error) {
 	var member Member
 	var description, profile, namespace, subject, currentSession sql.NullString
-	var dismissedAt, lastOnline sql.NullInt64
+	var dismissedAt, lastOnline, statusUpdated sql.NullInt64
 	var createdAt, updatedAt int64
 	var online int
+	var status HumanStatus
 	if err := row.Scan(
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
+		&status.State, &status.Automatic, &statusUpdated,
 		&profile, &namespace, &subject, &currentSession, &online,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)
@@ -364,6 +367,14 @@ func scanMember(row rowScanner) (Member, error) {
 	member.UpdatedAt = fromUnixMicro(updatedAt)
 	member.DismissedAt = nullableTime(dismissedAt)
 	member.LastOnlineAt = nullableTime(lastOnline)
+	if member.Kind == MemberHuman {
+		// Never set: available since the member was created.
+		status.UpdatedAt = member.CreatedAt
+		if statusUpdated.Valid {
+			status.UpdatedAt = fromUnixMicro(statusUpdated.Int64)
+		}
+		member.HumanStatus = &status
+	}
 	return member, nil
 }
 

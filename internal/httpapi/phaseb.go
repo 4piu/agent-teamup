@@ -454,3 +454,23 @@ func (server *Server) writeSSE(writer http.ResponseWriter, data []byte) bool {
 	}
 	return true
 }
+
+// putHumanStatus applies one transition to the attached human's status. The
+// result is the status afterwards, whether the transition applied or, for an
+// automatic one that no longer applies, did nothing.
+func (server *Server) putHumanStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	var body struct {
+		State     string `json:"state"`
+		Automatic bool   `json:"automatic"`
+	}
+	if err := decodeStrictRequired(request, &body, maxRequestBodyBytes, "state", "automatic"); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	status, err := server.repository.SetHumanStatus(request.Context(), actor, body.State, body.Automatic)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"human_status": humanStatusToDocument(&status)})
+}

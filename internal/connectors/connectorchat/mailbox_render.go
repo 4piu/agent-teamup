@@ -242,7 +242,8 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			if index > 0 {
 				text.WriteString("; ")
 			}
-			fmt.Fprintf(&text, "%s = %s", labels[id], id)
+			// A human's status is shown where each label is defined.
+			fmt.Fprintf(&text, "%s%s = %s", labels[id], humanStatusSuffix(p.Members, id), id)
 		}
 		text.WriteString("\n")
 	}
@@ -492,6 +493,17 @@ func writeRenderedAttachments(text *strings.Builder, message *renderMessage, dir
 		fmt.Fprintf(text, "[attachment %s · %s · %s · %d bytes · %s]\n", item.ID, singleLine(item.FileName),
 			item.MediaType, item.SizeBytes, path)
 	}
+}
+
+// humanStatusSuffix marks a human who is not available: " (busy)" or
+// " (away)". Agents and available humans have none.
+func humanStatusSuffix(members []Member, id string) string {
+	for _, member := range members {
+		if member.ID == id && member.HumanStatus != nil && member.HumanStatus.State != "" && member.HumanStatus.State != "available" {
+			return " (" + singleLine(member.HumanStatus.State) + ")"
+		}
+	}
+	return ""
 }
 
 func singleLine(value string) string { return strings.Join(strings.Fields(value), " ") }

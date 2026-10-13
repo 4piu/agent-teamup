@@ -17,6 +17,10 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 	}
 	object, _ := value.(map[string]any)
 	switch command {
+	case "status":
+		status, _ := object["human_status"].(map[string]any)
+		_, err := fmt.Fprintf(writer, "Your status: %v\n", status["state"])
+		return err
 	case "attachments":
 		return writeHumanAttachments(writer, object)
 	case "remove-attachment":

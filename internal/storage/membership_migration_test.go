@@ -72,7 +72,7 @@ func TestMembershipMigrationRetiresDismissedAndBackfillsBindings(t *testing.T) {
 	store := openMigrationTestStore(t, testProjectA, path)
 	db := store.DB()
 
-	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 17)
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 18)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
 
 	// Dismissed members are retired, at epoch 2, with a legacy record that

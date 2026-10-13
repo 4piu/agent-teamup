@@ -162,6 +162,16 @@ type Member struct {
 	ConnectorNamespace    string
 	ConnectorSubjectValue string
 	CurrentSessionID      string
+	// HumanStatus is the human's own status; nil for an agent.
+	HumanStatus *HumanStatus
+}
+
+// HumanStatus is what the person says about themselves. It informs the room
+// only and is independent of presence.
+type HumanStatus struct {
+	State     string    `json:"state"`
+	Automatic bool      `json:"automatic"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Channel struct {

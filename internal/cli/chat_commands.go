@@ -26,6 +26,8 @@ func readOnlyChat(options chatOptions) bool {
 	switch options.command {
 	case "members", "channels", "snapshot", "history", "inbox", "show", "attachments":
 		return true
+	case "status":
+		return len(options.args) == 0
 	case "settings":
 		return one(options, "allow-dismissed-rejoin") == ""
 	}
@@ -36,7 +38,7 @@ func readOnlyChat(options chatOptions) bool {
 // mailbox (inbox, acknowledge, a notice) or a message it sends.
 func attachedChat(options chatOptions) bool {
 	switch options.command {
-	case "inbox", "acknowledge", "send":
+	case "inbox", "acknowledge", "send", "status":
 		return true
 	case "show":
 		return strings.HasPrefix(options.args[0], "ntc_")
@@ -109,6 +111,8 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.send(ctx, options, session, stdin)
 	case "settings":
 		output, err = client.roomSettings(ctx, options, session)
+	case "status":
+		output, err = client.humanStatus(ctx, options.args, session)
 	case "attachments":
 		output, err = client.attachments(ctx, options, session)
 	case "remove-attachment":

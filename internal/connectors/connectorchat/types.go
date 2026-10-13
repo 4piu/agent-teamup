@@ -19,6 +19,11 @@ type Member struct {
 	DeliveryPaused bool            `json:"delivery_paused"`
 	LastOnlineAt   *time.Time      `json:"last_online_at"`
 	ControlMode    *string         `json:"control_mode"`
+	// HumanStatus is a human's own status (available, busy or away); null
+	// for an agent. It informs; nothing about delivery depends on it.
+	HumanStatus *struct {
+		State string `json:"state"`
+	} `json:"human_status"`
 }
 
 // MemberActivity is an agent's last observed state. Historical marks the last

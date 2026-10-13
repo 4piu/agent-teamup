@@ -25,6 +25,13 @@ type memberDocument struct {
 	DismissedAt    string               `json:"dismissed_at,omitempty"`
 	LastOnlineAt   *string              `json:"last_online_at"`
 	Profile        string               `json:"profile,omitempty"`
+	HumanStatus    *humanStatusDocument `json:"human_status"`
+}
+
+type humanStatusDocument struct {
+	State     string `json:"state"`
+	Automatic bool   `json:"automatic"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 type instructionDocument struct {
@@ -44,8 +51,15 @@ func memberToDocument(value chat.Member) memberDocument {
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
 		Profile: string(value.Profile),
-		Runtime: value.Runtime,
+		Runtime: value.Runtime, HumanStatus: humanStatusToDocument(value.HumanStatus),
 	}
+}
+
+func humanStatusToDocument(value *chat.HumanStatus) *humanStatusDocument {
+	if value == nil {
+		return nil
+	}
+	return &humanStatusDocument{State: value.State, Automatic: value.Automatic, UpdatedAt: formatTime(value.UpdatedAt)}
 }
 
 func optionalString(value string) *string {

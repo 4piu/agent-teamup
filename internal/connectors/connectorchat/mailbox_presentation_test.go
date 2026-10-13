@@ -40,3 +40,24 @@ func TestAttachmentLineWithoutDirectory(t *testing.T) {
 		t.Fatalf("line = %q", got)
 	}
 }
+
+func TestMembersLineMarksAHumanWhoIsNotAvailable(t *testing.T) {
+	busy := Member{ID: "mem_h", DisplayName: "Owner", Kind: "human"}
+	busy.HumanStatus = &struct {
+		State string `json:"state"`
+	}{State: "busy"}
+	available := busy
+	available.HumanStatus = &struct {
+		State string `json:"state"`
+	}{State: "available"}
+	agent := Member{ID: "mem_a", DisplayName: "Agent", Kind: "agent"}
+	for _, tc := range []struct {
+		members []Member
+		id      string
+		want    string
+	}{{[]Member{busy, agent}, "mem_h", " (busy)"}, {[]Member{available}, "mem_h", ""}, {[]Member{busy, agent}, "mem_a", ""}} {
+		if got := humanStatusSuffix(tc.members, tc.id); got != tc.want {
+			t.Fatalf("suffix for %s = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}

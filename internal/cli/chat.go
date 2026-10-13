@@ -247,6 +247,14 @@ func validateChatOptions(options chatOptions) error {
 		if value := one(options, "allow-dismissed-rejoin"); value != "" && value != "on" && value != "off" {
 			return errors.New("--allow-dismissed-rejoin must be on or off")
 		}
+	case "status":
+		if len(options.args) > 1 {
+			return errors.New("usage: teamup chat status [available|busy|away] [--json]")
+		}
+		if len(options.args) == 1 && options.args[0] != "available" && options.args[0] != "busy" && options.args[0] != "away" {
+			return errors.New("status must be available, busy or away")
+		}
+		return allowed()
 	case "attachments":
 		if len(options.args) != 0 {
 			return errors.New("usage: teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]")
