@@ -328,6 +328,35 @@ test("the owner's composed Markdown is admitted as Markdown and rendered with li
   await expect(content.locator("br")).toHaveCount(2);
 });
 
+test("same-sender messages to different people show a fresh header; reordered identical recipients continue", async ({page, request}) => {
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  const audience = room.members.filter((member: {id: string}) => member.id !== "human_self");
+  const everyone = audience.map((member: {id: string}) => member.id);
+  for (const [index, recipient_member_ids] of [["mem_codex"], everyone, [...everyone].reverse()].entries()) {
+    await request.post(`${mock}/test/append-message`, {data: {id: `msg_address_group_${index}`, accepted_sequence: 201 + index,
+      sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids, priority: "normal", reply_to_message_id: null,
+      content: {format: "text/markdown", text: `Header grouping ${index}`}, created_at: `2026-10-13T16:00:0${index}Z`,
+      read_state: recipient_member_ids.map((member_id: string) => ({member_id, state: "unread"}))}});
+  }
+  await load(page);
+  const first = page.locator('[data-message-id="msg_address_group_0"]');
+  const second = page.locator('[data-message-id="msg_address_group_1"]');
+  const third = page.locator('[data-message-id="msg_address_group_2"]');
+  await expect(first.locator("article")).toHaveAttribute("data-continued", "false");
+  await expect(first.locator(".recipients")).toBeVisible();
+  await expect(first.locator(".recipients")).toContainText("Codex 01a0b89d");
+  await expect(second.locator("article")).toHaveAttribute("data-continued", "false");
+  await expect(second.locator(".sender")).toBeVisible();
+  await expect(second.locator(".message-avatar img")).toHaveCount(1);
+  await expect(second.locator(".recipients")).toBeVisible();
+  for (const member of audience) await expect(second.locator(".recipients")).toContainText(member.display_name);
+  await expect(third.locator("article")).toHaveAttribute("data-continued", "true");
+  // The sender remains accessible but is visually clipped on continuations.
+  expect(await third.locator(".sender").evaluate((element) => getComputedStyle(element).clip)).toBe("rect(0px, 0px, 0px, 0px)");
+  await expect(third.locator(".recipients")).toBeHidden();
+  await expect(third.locator(".message-avatar img")).toHaveCount(0);
+});
+
 test("an unreadable project file is visible instead of being presented as an absent alias", async ({page}) => {
   await page.route("**/test-launch/project", (route) => route.fulfill({status: 500, contentType: "application/json",
     body: JSON.stringify({error: {code: "project_unreadable", message: "project.json is not a valid project settings document; fix or remove it"}})}));
