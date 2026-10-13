@@ -90,9 +90,11 @@ The Web UI is a foreground client, not an enabled service:
 ./scripts/dev.sh teamup webui
 ```
 
-At startup it prints its address and a one-use sign-in link, and tries to
-open your browser. It keeps running until you press `Ctrl-C`, even if no
-browser opens or you close the tab; reloading a signed-in tab keeps working.
+At startup it prints its address and a sign-in link, and tries to open your
+browser. The link works for as long as this Web UI runs, so you can open it
+again in another tab or browser. It keeps running until you press `Ctrl-C`,
+even if no browser opens or you close the tab; reloading a signed-in tab keeps
+working.
 While a tab is connected, you are using the project, so the Web UI keeps an
 on-demand server awake (for any idle timeout setting) and starts it again if
 it has stopped; with no tab connected, the server can stop as usual.

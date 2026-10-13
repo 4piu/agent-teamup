@@ -87,7 +87,9 @@ type launcher struct {
 	browserCookieName string
 	browserCookie     string
 	csrfToken         string
-	bootstrapUsed     bool
+	// signedIn is set by the first sign-in, which opens the room session;
+	// the sign-in link stays valid until the launcher stops.
+	signedIn          bool
 	liveTabs          int
 	activityCancel    context.CancelFunc
 	tabConnected      chan struct{}
@@ -316,22 +318,25 @@ func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *
 
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
-	if launcher.stopping || launcher.bootstrapUsed || !sameToken(document.Secret, launcher.launchSecret) {
+	if launcher.stopping || !sameToken(document.Secret, launcher.launchSecret) {
 		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
 		return
 	}
-	bootstrapContext, cancel := context.WithTimeout(request.Context(), 5*time.Second)
-	err := launcher.core.bootstrapOperator(bootstrapContext)
-	cancel()
-	if err != nil {
-		http.Error(writer, "project room unavailable", http.StatusBadGateway)
-		return
+	// The link can be opened again (another tab, another browser); only the
+	// first sign-in opens the room session that all tabs share.
+	if !launcher.signedIn {
+		bootstrapContext, cancel := context.WithTimeout(request.Context(), 5*time.Second)
+		err := launcher.core.bootstrapOperator(bootstrapContext)
+		cancel()
+		if err != nil {
+			http.Error(writer, "project room unavailable", http.StatusBadGateway)
+			return
+		}
+		launcher.signedIn = true
+		heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
+		launcher.heartbeatCancel = heartbeatCancel
+		go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
 	}
-	launcher.bootstrapUsed = true
-	launcher.launchSecret = ""
-	heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
-	launcher.heartbeatCancel = heartbeatCancel
-	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
 
 	http.SetCookie(writer, &http.Cookie{
 		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: launcher.browserPath + "/",
@@ -404,7 +409,7 @@ func (launcher *launcher) authenticatedBrowser(request *http.Request) bool {
 		}
 	}
 	launcher.mu.Lock()
-	ready := launcher.bootstrapUsed && !launcher.stopping
+	ready := launcher.signedIn && !launcher.stopping
 	launcher.mu.Unlock()
 	return ready && count == 1 && sameToken(value, launcher.browserCookie)
 }

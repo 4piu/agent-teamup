@@ -23,7 +23,7 @@ export async function establishBrowserSession(): Promise<BrowserSession> {
     : await fetch(browserURL("/browser-session"), {credentials: "same-origin"});
   if (!response.ok) {
     throw new Error(secret
-      ? "The launch link is invalid or already used."
+      ? "The sign-in link is not valid for this Web UI. Use the link it printed when it started."
       : "This tab is not connected to an active Teamup launch.");
   }
   const document = await response.json() as {csrf_token?: unknown};

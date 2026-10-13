@@ -70,10 +70,10 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 }
 
 // writeStartup tells the user where the Web UI is and how to reach it. The
-// sign-in link carries a one-time secret; after it is used, reloading the
-// same tab keeps working through its session cookie.
+// sign-in link carries the launcher's secret and works until it stops; a
+// signed-in tab reloads through its session cookie.
 func writeStartup(output io.Writer, instance *launcher, launchURL string) {
-	_, _ = fmt.Fprintf(output, "Teamup Web UI is listening on %s.\nSign-in link (one use): %s\n", instance.listen, launchURL)
+	_, _ = fmt.Fprintf(output, "Teamup Web UI is listening on %s.\nSign-in link: %s\n", instance.listen, launchURL)
 	switch {
 	case !instance.loopback:
 		_, _ = fmt.Fprintf(output, "Warning: %s is not a loopback address. Anyone who can reach port %s can open this Web UI over plain HTTP; the sign-in link is its only protection.\n", instance.listen, instance.port)

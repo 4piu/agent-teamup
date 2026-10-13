@@ -133,10 +133,19 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 
 	plainClient := &http.Client{Timeout: 3 * time.Second}
+	// The sign-in link is reusable until the launcher stops (owner,
+	// 2026-10-13): a second sign-in joins the same browser session; a wrong
+	// secret is still refused.
 	reuseResponse := webUIRequest(t, plainClient, http.MethodPost, baseURL+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
 	reuseBody := readWebUIBody(t, reuseResponse)
-	if reuseResponse.StatusCode != http.StatusForbidden {
+	if reuseResponse.StatusCode != http.StatusOK || !bytes.Contains(reuseBody, []byte(bootstrapDocument.CSRFToken)) {
 		t.Fatalf("reused launch secret status=%d body=%q", reuseResponse.StatusCode, reuseBody)
+	}
+	wrongPayload := []byte(`{"secret":` + strconv.Quote(strings.Repeat("A", len(parsed.Fragment))) + `}`)
+	wrongResponse := webUIRequest(t, plainClient, http.MethodPost, baseURL+"/bootstrap", "", wrongPayload, bootstrapHeaders)
+	wrongBody := readWebUIBody(t, wrongResponse)
+	if wrongResponse.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong launch secret status=%d body=%q", wrongResponse.StatusCode, wrongBody)
 	}
 	sessionResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/browser-session", "", nil, nil)
 	sessionBody := readWebUIBody(t, sessionResponse)

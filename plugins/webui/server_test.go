@@ -346,7 +346,8 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusForbidden || fixture.bootstraps.Load() != 1 {
+	// The link signs in again without opening a second room session.
+	if response.StatusCode != http.StatusOK || fixture.bootstraps.Load() != 1 {
 		t.Fatalf("reuse status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
 	}
 	_ = response.Body.Close()
@@ -470,7 +471,8 @@ func TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure(t *testing.T)
 	}
 }
 
-func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
+// Concurrent sign-ins with the link all succeed and share one room session.
+func TestBootstrapSecretIsReusableUnderRace(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 
@@ -502,13 +504,12 @@ func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
 	close(statuses)
 	successes := 0
 	for status := range statuses {
-		if status == http.StatusOK {
-			successes++
-		} else if status != http.StatusForbidden {
+		if status != http.StatusOK {
 			t.Fatalf("race status = %d", status)
 		}
+		successes++
 	}
-	if successes != 1 || fixture.bootstraps.Load() != 1 {
+	if successes != contenders || fixture.bootstraps.Load() != 1 {
 		t.Fatalf("successes = %d, operator bootstraps = %d", successes, fixture.bootstraps.Load())
 	}
 }
@@ -820,7 +821,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	})
 	const testOrigin = "http://127.0.0.1:12345"
-	instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
+	instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", signedIn: true}
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/snapshot", ""},
 		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
@@ -981,7 +982,7 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 	text := output.String()
-	link := regexp.MustCompile(`Sign-in link \(one use\): (http://127\.0\.0\.1:(\d+)/\S+#\S{43})`).FindStringSubmatch(text)
+	link := regexp.MustCompile(`Sign-in link: (http://127\.0\.0\.1:(\d+)/\S+#\S{43})`).FindStringSubmatch(text)
 	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil ||
 		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") {
 		t.Fatalf("startup output = %q", text)
