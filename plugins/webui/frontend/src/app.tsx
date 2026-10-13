@@ -168,15 +168,22 @@ export function App({controller}: AppProps) {
   };
   // A new draft in a channel starts addressed by the default (owner,
   // 2026-10-13); a draft in progress keeps its recipients.
+  const hasDraftText = content.trim().length > 0;
   const addressedChannel = useRef<string>(undefined);
   useEffect(() => {
     if (!selected || !snapshot || addressedChannel.current === selected.id) return;
     addressedChannel.current = selected.id;
-    if (content === "" && !replyTo && !draftChannelID) setRecipients(defaultRecipients(selected.id));
+    if (!hasDraftText && !replyTo && !room.submission) {
+      setDraftChannelID(undefined);
+      setRecipients(defaultRecipients(selected.id));
+    }
   });
   const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
   const draftChannel = snapshot?.channels.find((channel) => channel.id === draftChannelID);
-  const draftTargetChanged = Boolean(draftChannelID && draftChannelID !== selected?.id);
+  // Decision: only text needs a retarget warning. Serves: empty composers
+  // stay quiet (owner report). Alternative: warn on addressing changes alone
+  // (the reported false alarm). Cost: retain the target gate for real drafts.
+  const draftTargetChanged = Boolean(hasDraftText && draftChannelID && draftChannelID !== selected?.id);
   const composeLocked = room.submission !== undefined;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && content.trim().length > 0 &&
@@ -345,7 +352,7 @@ export function App({controller}: AppProps) {
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showDraftReplyTarget(replyTo)} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => setReplyTo(undefined)} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftText) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
@@ -388,11 +395,10 @@ export function App({controller}: AppProps) {
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => setRecipients((current) => current.filter((id) => id !== memberID))} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
-        {draftTargetChanged && <div className="notice warning" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. The selected channel is now # {selected.name}. No message will be sent until you review its target and recipients.</p>
-          <p>Recipients: {recipients.map((id) => memberName(memberByID, id)).join(", ") || "none selected"}.</p>
+        {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }}
+        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); if (!event.target.value.trim() && !replyTo) setDraftChannelID(undefined); }}
           onKeyDown={(event) => {
             // Enter adds a line; Ctrl/Cmd+Enter sends, but never while an IME is composing (plan D2).
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {

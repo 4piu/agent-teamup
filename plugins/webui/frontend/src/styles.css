@@ -518,6 +518,10 @@ button.danger:disabled { opacity: .6; }
 /* The draft's reply target, quoted like a posted reply. */
 .composer-reply { display: flex; align-items: center; gap: .25rem; margin-bottom: .35rem; }
 .composer-reply .reply-quote { margin: 0; flex: 1 1 auto; min-width: 0; }
+/* A target change needs a compact warning, not a second recipient list. */
+.composer .draft-retarget { flex-direction: row; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; margin-block: 0; padding: .3rem .5rem; border-radius: .4rem; font-size: .85rem; }
+.draft-retarget p { flex: 1 1 16rem; margin: 0; }
+.draft-retarget button { flex: 0 1 auto; margin: 0; padding: .3rem .5rem; }
 
 /* Message tables: compact, ruled, scrolling sideways when wide. */
 .table-scroll { overflow-x: auto; max-width: 100%; margin: .4rem 0; }
