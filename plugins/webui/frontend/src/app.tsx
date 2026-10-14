@@ -98,6 +98,7 @@ export function App({controller}: AppProps) {
 	useFocusTrap(channelDialog !== null, channelDialogRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const visible = useDocumentVisible();
+  const membersVisible = useMembersPaneVisible(rosterOpen) && visible;
   // Acknowledge on presentation: what this view rendered while visible.
   useEffect(() => { if (visible && !forYou) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, forYou]);
   useEffect(() => {
@@ -544,7 +545,7 @@ export function App({controller}: AppProps) {
                 {activityLabel(condition.activity)}</span>}
               {condition.kind === "human" && condition.human_status && <span className="human-status"><i className="declared-status-dot" data-status={condition.human_status.state} aria-hidden="true" />{humanize(condition.human_status.state)}</span>}
               </span>
-              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
+              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}
               {condition.presence !== "online" && condition.last_online_at ? ` · last online ${formatTime(condition.last_online_at)}` : ""}
@@ -648,6 +649,19 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			for (const [index, sibling] of siblings.entries()) sibling.inert = priorInert[index];
 		};
 	}, [active, panel]);
+}
+
+/** The same breakpoint as the CSS side drawers; desktop Members is always open. */
+function useMembersPaneVisible(drawerOpen: boolean): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window === "undefined" || window.matchMedia("(max-width: 52rem)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 52rem)");
+    const changed = () => setNarrow(query.matches);
+    changed();
+    query.addEventListener("change", changed);
+    return () => query.removeEventListener("change", changed);
+  }, []);
+  return !narrow || drawerOpen;
 }
 
 function useDocumentVisible(): boolean {

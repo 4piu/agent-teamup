@@ -30,9 +30,11 @@ interface MenuAction {
  * not apply right now stays visible, greyed out, and explains why when
  * chosen; a consequential one is confirmed in a dialog first.
  */
-export function MemberMenu({member, room, controller, onMessage, channelName}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
+export function MemberMenu({member, room, controller, onMessage, channelName, preload = false}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
   /** The open channel: a message goes there, readable by the whole room. */
-  channelName?: string}) {
+  channelName?: string;
+  /** Prepare this listed worker while the Members pane is visible. */
+  preload?: boolean}) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
   const [error, setError] = useState<string>();
@@ -46,9 +48,13 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   const snapshot = room.snapshot;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
-  // Held while an agent's menu or one of its dialogs is open: a confirmation
-  // or Change model acts on the runtime after the menu itself has closed.
-  const runtime = useHeldRuntime(controller, (open || dialog !== undefined) && member.kind === "agent" && Boolean(permissions?.managerOperations));
+  // Decision: share the existing runtime hold with visible Members rows.
+  // Serves: a worker's first menu is ready without waiting for a new read.
+  // Evidence: menu-open loading delayed controls by about two seconds.
+  // Alternative: guess ownership/app support, which can offer a wrong action.
+  // Cost: polling while Members is visible and one read-only inspection per
+  // binding revision. Menu/dialog holds still outlive a closed phone drawer.
+  const runtime = useHeldRuntime(controller, (preload || open || dialog !== undefined) && member.kind === "agent" && Boolean(permissions?.managerOperations));
   // A released managed worker is handed back and reads "byoc" in the room,
   // yet the manager keeps its binding and can resume it (owner, 2026-10-14:
   // after a restart the reviewers had no Resume). Managed means either; a
