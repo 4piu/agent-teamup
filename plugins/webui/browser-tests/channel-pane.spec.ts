@@ -24,10 +24,17 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("channel rows are compact with description tooltips and smaller reachable edit controls", async ({page}, testInfo) => {
   await drawer(page);
   const channel = page.locator(".channel-button").filter({hasText: "# global"});
+  const row = channel.locator("..");
+  const badge = row.getByRole("button", {name: /^Jump to first unread in # global: \d+ unread messages$/});
   await expect(channel.locator("small")).toHaveCount(0);
   await expect(channel).toHaveAttribute("data-tooltip", "Room-wide coordination");
   await expect(channel).toHaveAccessibleDescription("Room-wide coordination");
-  await expect(channel.locator(".unread-badge")).toBeVisible();
+  await expect(badge).toBeVisible();
+  await expect(row.locator("button button")).toHaveCount(0);
+  expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
+  const badgeSize = (await badge.boundingBox())!;
+  expect(badgeSize.width).toBeGreaterThanOrEqual(24);
+  expect(badgeSize.height).toBeGreaterThanOrEqual(24);
   await channel.hover();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
   const edit = page.getByRole("button", {name: "Edit # global", exact: true});
@@ -35,8 +42,12 @@ test("channel rows are compact with description tooltips and smaller reachable e
   await expect(edit).toBeFocused();
   expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
   await page.keyboard.press("Shift+Tab");
+  await expect(badge).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(channel).toBeFocused();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
+  await page.keyboard.press("Tab");
+  await expect(badge).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
   const size = (await edit.boundingBox())!;
@@ -81,8 +92,11 @@ test("a long channel label and unread badge stay left of the pencil on touch", a
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await drawer(page);
   const channel = page.locator(".channel-button").filter({hasText: name});
-  const badge = channel.locator(".unread-badge");
+  const row = channel.locator("..");
+  const badge = row.getByRole("button", {name: `Jump to first unread in # ${name}: 1 unread messages`, exact: true});
   await expect(badge).toHaveText("1");
+  await expect(row.locator("button button")).toHaveCount(0);
+  expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
   const edit = page.getByRole("button", {name: `Edit # ${name}`, exact: true});
   if (testInfo.project.name === "phone") {
     expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
