@@ -27,8 +27,8 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
   const [open, setOpen] = useState(false); const trigger = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState(() => store.current());
   useEffect(() => store.subscribe(() => setSettings(store.current())), [store]);
-  return <div className="settings-project"><strong title={settings.alias ?? "Teamup"}>{settings.alias ?? "Teamup"}</strong><IconButton icon="edit" label="Rename project" buttonRef={trigger} onClick={() => setOpen(true)} />
-    {open && <RenameProject store={store} settings={settings} loadError={store.loadError()} onDone={() => setOpen(false)} returnTo={trigger} />}</div>;
+  return <fieldset><legend>Project name</legend><div className="settings-project"><span title={settings.alias ?? "Teamup"}>{settings.alias ?? "Teamup"}</span><IconButton icon="edit" label="Rename project" buttonRef={trigger} onClick={() => setOpen(true)} /></div>
+    {open && <RenameProject store={store} settings={settings} loadError={store.loadError()} onDone={() => setOpen(false)} returnTo={trigger} />}</fieldset>;
 }
 
 function RenameProject({store, settings, loadError, onDone, returnTo}: {store: ProjectStore; settings: ProjectSettings; loadError?: string; onDone: () => void; returnTo: React.RefObject<HTMLButtonElement | null>}) {
@@ -57,7 +57,7 @@ function RenameProject({store, settings, loadError, onDone, returnTo}: {store: P
         <button type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</button></div>}
       {loadError && !error && <p className="validation-error" role="alert">{loadError}</p>}
       {error && <p className="validation-error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button>
+      <div className="dialog-actions"><button className="secondary" type="button" onClick={onDone}>Cancel</button>
         <button className="primary" type="submit" disabled={busy || stale || tooLong}>Save</button></div>
     </form>
   </ActionDialog>;

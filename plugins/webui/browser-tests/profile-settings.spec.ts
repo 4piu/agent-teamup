@@ -24,6 +24,7 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(settings.locator(".settings-project")).toHaveText("Teamup");
+  await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(settings.getByRole("button", {name: "Rename project", exact: true})).toHaveCount(1);
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
@@ -82,6 +83,16 @@ test("connection loss greys the profile dot without changing declared status", a
   await expect(dot).toHaveAttribute("data-status", "offline");
   await expect(picker).toHaveAttribute("data-status", "available"); await expect(picker).toHaveAttribute("title", /Offline/);
   await page.screenshot({path: info.outputPath("profile-offline.png")});
+  if (test.info().project.name === "phone") {
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => { const box = (await page.locator("#channel-panel").boundingBox())!; return box.x + box.width; }).toBeLessThanOrEqual(0);
+  }
+  const notice = page.locator(".floating-notice");
+  await expect(notice).toHaveText("Disconnected. Run teamup server up.");
+  await expect(notice.locator("code")).toHaveText("teamup server up");
+  await expect(notice).not.toContainText(/502|`/);
+  await page.screenshot({path: info.outputPath("disconnected-notice.png")});
   await request.post(`${mock}/test/core-up`);
+  await ownProfile(page);
   await expect(dot).toHaveAttribute("data-status", "available", {timeout: 15000});
 });

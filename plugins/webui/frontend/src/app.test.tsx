@@ -92,15 +92,14 @@ describe("room shell", () => {
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
   });
 
-  it("says the room may be stopped, and stopped only after an explicit stop", () => {
+  it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {
     const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
     expect(disconnectedNotice(base)).toBeUndefined();
     expect(disconnectedNotice({...base, connection: "reconnecting"})).toBeUndefined();
     const lost = disconnectedNotice({...base, connection: "disconnected"});
-    expect(lost).toContain("Disconnected; the room may be stopped.");
-    expect(lost).toContain("teamup server up");
+    expect(lost).toBe("Disconnected.");
     const ready = {members: [], runtime: {state: "ready", idle_grace_active: true}};
-    expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toContain("may be stopped");
+    expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toBe("Disconnected.");
     const stopping = {members: [], runtime: {state: "stopping", idle_grace_active: true}};
     expect(disconnectedNotice({...base, connection: "disconnected", live: stopping})).toMatch(/^The room stopped\./);
   });

@@ -501,7 +501,7 @@ test("a stopped room shows the disconnected banner and reconnects when it return
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await request.post("http://127.0.0.1:4179/test/core-down");
-  const banner = page.getByRole("status").filter({hasText: "Disconnected; the room may be stopped."});
+  const banner = page.getByRole("status").filter({hasText: "Disconnected."});
   await expect(banner).toBeVisible();
   await expect(banner).toContainText("teamup server up");
   await expect(page.getByText("The room stopped.")).toHaveCount(0);

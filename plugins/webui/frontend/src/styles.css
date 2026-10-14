@@ -428,6 +428,7 @@ button.danger:disabled { opacity: .6; }
 .action-dialog h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 .dialog-actions .primary { background: var(--accent); color: var(--panel); border: 1px solid var(--accent); border-radius: .4rem; padding: .35rem .8rem; }
+.secondary { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .8rem; cursor: pointer; }
 .composer .priority-field { font-weight: 500; }
 .add-recipient { max-width: 10rem; }
 .person-head .member-actions { margin-left: auto; position: relative; }
@@ -627,7 +628,7 @@ button.danger:disabled { opacity: .6; }
 .settings-tab-cue[data-side="right"] { right: 0; box-shadow: -.4rem 0 .4rem var(--panel); }
 .settings-tab-cue[data-side="left"] { left: 0; box-shadow: .4rem 0 .4rem var(--panel); }
 .settings-project { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 650; }
-.settings-project > strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.settings-project > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; }
 .attachment-chips li[data-error="true"] { border-color: var(--error); }
 @media (max-width: 900px) {
   .topbar { display: flex; flex-wrap: wrap; }

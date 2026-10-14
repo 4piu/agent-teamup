@@ -390,8 +390,8 @@ export function App({controller}: AppProps) {
       <div className="message-pane">
       {/* A lost connection floats over the top of the messages instead of
           pushing them down (owner, 2026-10-13). */}
-      {disconnectedNotice(room) && <div className="floating-notice" role="status">
-        <p>{disconnectedNotice(room)}</p>{room.error && <p className="floating-detail">{room.error}</p>}</div>}
+      {disconnectedNotice(room) && <div className="floating-notice" role="status" title={room.error}>
+        <p>{disconnectedNotice(room)} Run <code>teamup server up</code>.</p></div>}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
         ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={scroll.onScroll} tabIndex={0}>
         {room.hasMore && <button className="load-older" type="button" disabled={room.loadingOlder} onClick={() => void controller.loadOlder()}>
@@ -697,16 +697,12 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
   </section>;
 }
 
-const reopenHint = "Start it with `teamup server up`, or open the Web UI again.";
-
-// disconnectedNotice explains a lost connection. An unused room stops itself,
-// and an open tab cannot start it again. A closed stream or a failed proxy does
-// not prove the room stopped, so "stopped" is said only after an explicit stop
-// was observed on the live runtime.
+// A lost connection never proves the room stopped. Say "stopped" only after
+// that event was observed on the live runtime; diagnostics stay in a tooltip.
 export function disconnectedNotice(room: RoomView): string | undefined {
   if (room.connection !== "disconnected") return undefined;
-  if (room.live?.runtime.state === "stopping") return `The room stopped. ${reopenHint}`;
-  return `Disconnected; the room may be stopped. ${reopenHint}`;
+  if (room.live?.runtime.state === "stopping") return "The room stopped.";
+  return "Disconnected.";
 }
 
 function connectionLabel(state: RoomView["connection"]): string {
