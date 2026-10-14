@@ -63,6 +63,9 @@ func TestHostLeaseExpiryRecoversPinnedGenerationAfterExit(t *testing.T) {
 	old = host.processes[projectRepositoryPluginID]
 	host.mu.Unlock()
 	document := readHostBootstrap(t, paths.bootstrap)
+	// The child writes its start marker after the bootstrap capture. Expiry
+	// below kills it, so wait for the marker or the count of two never comes.
+	waitHostStartCount(t, host, paths, 1)
 	credential := parseServiceCredential(t, document.SessionHandle)
 	settingsPath := filepath.Join(document.ConfigPath, "settings.json")
 	if err := os.WriteFile(settingsPath, []byte(`{"retained":true}`), 0o600); err != nil {
