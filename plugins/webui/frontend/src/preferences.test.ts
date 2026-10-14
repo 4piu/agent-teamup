@@ -1,5 +1,23 @@
 import {describe, expect, it} from "vitest";
-import {sendKeyAction} from "./preferences";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {sendKeyAction, useHistoryOnScroll} from "./preferences";
+
+it("defaults history scrolling on, remembers off, and tolerates unavailable storage", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const read = () => renderToStaticMarkup(createElement(() => createElement("span", null, String(useHistoryOnScroll().enabled))));
+  try {
+    Object.defineProperty(globalThis, "window", {configurable: true, value: {localStorage: {getItem: () => null}}});
+    expect(read()).toContain("true");
+    Object.defineProperty(globalThis, "window", {configurable: true, value: {localStorage: {getItem: () => "false"}}});
+    expect(read()).toContain("false");
+    Object.defineProperty(globalThis, "window", {configurable: true, value: {get localStorage() { throw new Error("unavailable"); }}});
+    expect(read()).toContain("true");
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
 
 describe("send key", () => {
   const enter = {key: "Enter", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false};

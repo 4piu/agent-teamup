@@ -233,6 +233,42 @@ describe("RoomController synchronization", () => {
     expect(controller.current().hasMore).toBe(false);
   });
 
+  it("blocks automatic paging after failure until an explicit retry succeeds", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(12), page(10, true, 6), new Error("page unavailable"), page(4, true, 2), page(1)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.loadOlder(true);
+    expect(controller.olderError).toBe("page unavailable");
+    const count = transport.requests.length;
+    await controller.loadOlder(true);
+    await controller.loadOlder(true);
+    expect(transport.requests).toHaveLength(count);
+    expect(controller.current().olderCursor).toBe(6);
+    await controller.loadOlder();
+    expect(controller.olderError).toBeUndefined();
+    await controller.loadOlder(true);
+    expect(controller.current().hasMore).toBe(false);
+  });
+
+  it("serializes automatic and manual older requests and retires old-channel results", async () => {
+    const older = deferred<MessagePage>();
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(12), page(10, true, 6), older.promise, page(11)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const loading = controller.loadOlder(true);
+    const count = transport.requests.length;
+    await controller.loadOlder(true);
+    await controller.loadOlder();
+    expect(transport.requests).toHaveLength(count);
+    await controller.selectChannel("chn_build");
+    older.resolve(page(4));
+    await loading;
+    expect(controller.current().messages.map(message => message.id)).toEqual(["msg_11"]);
+    expect(controller.olderError).toBeUndefined();
+  });
+
   it("keeps showing connected while a durable event refreshes the room", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(3), page(2), snapshot(4), page(3)];

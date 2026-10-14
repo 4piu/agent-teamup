@@ -6,11 +6,12 @@ interface Props {
   recipients: {choice: RecipientDefault; set: (choice: RecipientDefault) => void};
   receipts: {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void};
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
+  historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, recipients, receipts, sendKey, projectAction}: Props) {
+export function WebUISettings({theme, recipients, receipts, sendKey, historyScroll, projectAction}: Props) {
   return <div className="webui-settings">
     {projectAction}
     <fieldset><legend>Theme</legend>
@@ -23,6 +24,7 @@ export function WebUISettings({theme, recipients, receipts, sendKey, projectActi
       <label><input type="radio" name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} />The people I last wrote to in that channel</label>
     </fieldset>
     <fieldset title="Display only; messages are still marked read and failure warnings remain visible."><legend>Message display</legend>
+      <label><input type="checkbox" checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} />Load older messages on scroll</label>
       <label><input type="checkbox" checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} />Show read and seen receipts</label>
       <label><input type="checkbox" checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} />Hide my own read and seen receipts</label>
     </fieldset>

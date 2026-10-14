@@ -1,5 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
+import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
@@ -20,7 +21,7 @@ import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, At
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications} from "./notifications";
-import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey} from "./preferences";
+import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
@@ -142,6 +143,8 @@ export function App({controller}: AppProps) {
   const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  const historyScroll = useHistoryOnScroll();
+  const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, forYou ? undefined : selected?.id);
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
@@ -395,10 +398,17 @@ export function App({controller}: AppProps) {
       {disconnectedNotice(room) && <div className="floating-notice" role="status" title={room.error}>
         <p>{disconnectedNotice(room)} Run <code>teamup server up</code>.</p></div>}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
-        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={scroll.onScroll} tabIndex={0}>
-        {room.hasMore && <button className="load-older" type="button" disabled={room.loadingOlder} onClick={() => void controller.loadOlder()}>
-          {room.loadingOlder ? "Loading…" : "Load older messages"}
-        </button>}
+        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); }} tabIndex={0}>
+        {room.hasMore && <div className="history-paging"><button className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
+          const button = event.currentTarget;
+          const focused = document.activeElement === button;
+          await controller.loadOlder();
+          requestAnimationFrame(() => {
+            if (focused && !button.isConnected && document.activeElement === document.body) scroll.scrollerRef.current?.focus();
+          });
+        }}>
+          {room.loadingOlder ? "Loading…" : controller.olderError ? "Retry" : "Load older messages"}
+        </button>{controller.olderError && <span className="error" role="alert" title={controller.olderError}>Couldn't load older messages.</span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
           : <ol className="message-list">{room.messages.map((message, index) => {
@@ -567,7 +577,7 @@ export function App({controller}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
+          webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
   </div></AvatarContext.Provider>;
 }
 

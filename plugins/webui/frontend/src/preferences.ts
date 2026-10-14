@@ -7,7 +7,14 @@ const lastKey = "teamup.webui.last-recipients";
 const receiptsKey = "teamup.webui.show-read-receipts";
 const ownReceiptsKey = "teamup.webui.hide-own-receipts";
 const sendKey = "teamup.webui.send-key";
+const historyScrollKey = "teamup.webui.history-on-scroll";
 export type SendKey = "modifier-enter" | "enter";
+
+export function useHistoryOnScroll(): {enabled: boolean; set: (enabled: boolean) => void} {
+  const [enabled, setEnabled] = useState(() => typeof window === "undefined" || read(historyScrollKey) !== "false");
+  const set = useCallback((value: boolean) => { setEnabled(value); write(historyScrollKey, String(value)); }, []);
+  return {enabled, set};
+}
 
 // Decision: a browser-local two-choice shortcut, retaining the existing
 // default. Serves: the owner's send-key preference. Evidence: Ctrl/⌘+Enter

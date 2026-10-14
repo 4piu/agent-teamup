@@ -1,0 +1,238 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Page} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+const rows = (page: Page) => page.locator("#message-scroller li[data-message-id]");
+const scroller = (page: Page) => page.locator("#message-scroller");
+const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+async function up(page: Page) { await scroller(page).hover(); await page.mouse.wheel(0, -10000); }
+async function channel(page: Page, name: string) {
+  const toggle = page.getByRole("button", {name: "Channels", exact: true});
+  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
+}
+async function settings(page: Page) {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  return page.getByRole("checkbox", {name: "Load older messages on scroll", exact: true});
+}
+const older = (url: string) => {
+  const query = new URL(url).searchParams;
+  return query.get("channel_id") === "chn_global" && query.has("at_or_before_sequence") && Number(query.get("at_or_before_sequence")) <= 40;
+};
+test.beforeEach(async ({request, page}) => {
+  await page.addInitScript(() => {
+    const events: Array<{type: string; top: number}> = [];
+    (window as unknown as {historyEvents: typeof events}).historyEvents = events;
+    for (const type of ["wheel", "keydown", "touchmove", "scroll", "scrollend"]) {
+      document.addEventListener(type, event => {
+        const element = document.querySelector("#message-scroller");
+        if (element && (event.target === element || element.contains(event.target as Node))) events.push({type, top: element.scrollTop});
+      }, true);
+    }
+  });
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await page.goto("./#test-secret");
+  await expect(rows(page)).toHaveCount(40);
+});
+
+test.afterEach(async ({page}, info) => {
+  await info.attach("history-input-scroll-order", {body: JSON.stringify(await page.evaluate(() =>
+    (window as unknown as {historyEvents: unknown[]}).historyEvents), null, 2), contentType: "application/json"});
+});
+
+test("default on loads one bounded page from actual scrolling and preserves anchor, focus and draft", async ({page}) => {
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", async route => {
+    if (older(route.request().url())) { calls++; await held; }
+    await route.continue();
+  });
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.fill("Keep my draft");
+  await paint(page);
+  expect(calls).toBe(0);
+  await up(page);
+  await expect.poll(() => calls).toBe(1);
+  const first = rows(page).first();
+  const id = await first.getAttribute("data-message-id");
+  const before = (await first.locator("article").boundingBox())!.y;
+  await page.mouse.wheel(0, -1000);
+  expect(calls).toBe(1);
+  release();
+  await expect(rows(page)).toHaveCount(80);
+  await expect.poll(async () => Math.abs((await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - before)).toBeLessThan(4);
+  await expect(draft).toHaveValue("Keep my draft");
+  await expect(draft).toBeFocused();
+  await expect(page.getByRole("button", {name: "Load older messages", exact: true})).toHaveCount(0);
+  await up(page); await paint(page);
+  expect(calls).toBe(1);
+});
+
+test("persisted off keeps keyboard/manual paging and can be changed back on", async ({page}) => {
+  const choice = await settings(page);
+  await expect(choice).toBeChecked();
+  await choice.uncheck();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(40);
+  await up(page); await paint(page);
+  await expect(rows(page)).toHaveCount(40);
+  const button = page.getByRole("button", {name: "Load older messages", exact: true});
+  await button.focus(); await page.keyboard.press("Enter");
+  await expect(rows(page)).toHaveCount(80);
+  await expect(scroller(page)).toBeFocused();
+  await expect(await settings(page)).not.toBeChecked();
+  await page.getByRole("checkbox", {name: "Load older messages on scroll", exact: true}).check();
+  await page.reload();
+  await expect(await settings(page)).toBeChecked();
+});
+
+test("a native keyboard Home pages while programmatic reposition after scrollend does not", async ({page}) => {
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await paint(page);
+  await page.evaluate(() => { (window as unknown as {historyEvents: unknown[]}).historyEvents.length = 0; });
+  await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents.at(-1)?.type)).toBe("scrollend");
+  await scroller(page).evaluate(element => { element.scrollTop = 0; }); await paint(page);
+  expect(calls).toBe(0);
+  await scroller(page).evaluate(element => { element.scrollTop = 200; }); await paint(page);
+  await scroller(page).focus(); await page.keyboard.press("Home");
+  await expect(rows(page)).toHaveCount(80);
+  await expect(scroller(page)).toBeFocused();
+  expect(calls).toBe(1);
+});
+
+test("native touch scrolling reaches the history boundary", async ({page}, info) => {
+  test.skip(info.project.name !== "phone", "native touch project");
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await scroller(page).evaluate(element => { element.scrollTop = 200; }); await paint(page);
+  expect(calls).toBe(0);
+  const box = (await scroller(page).boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: box.x + box.width / 2, y: box.y + 50}]});
+  for (let step = 1; step <= 12; step++) {
+    await session.send("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{x: box.x + box.width / 2, y: box.y + 50 + step * 20}]});
+    await paint(page);
+  }
+  await session.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+  await expect(rows(page)).toHaveCount(80);
+  expect(calls).toBe(1);
+  const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
+  expect(events.some(event => event.type === "touchmove")).toBe(true);
+});
+
+test("multiple real wheel inputs toward the boundary issue only one page", async ({page}) => {
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await scroller(page).evaluate(element => { element.scrollTop = 450; }); await paint(page);
+  await scroller(page).hover();
+  for (let step = 0; step < 4; step++) { await page.mouse.wheel(0, -200); await paint(page); }
+  await expect(rows(page)).toHaveCount(80);
+  expect(calls).toBe(1);
+  const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
+  expect(events.filter(event => event.type === "wheel").length).toBeGreaterThan(1);
+});
+
+test("storage unavailable keeps the choice working within this tab", async ({page}) => {
+  await page.addInitScript(() => {
+    Storage.prototype.getItem = () => { throw new Error("unavailable"); };
+    Storage.prototype.setItem = () => { throw new Error("unavailable"); };
+  });
+  await page.reload();
+  const choice = await settings(page);
+  await expect(choice).toBeChecked(); await choice.uncheck(); await expect(choice).not.toBeChecked();
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await up(page); await paint(page);
+  await expect(rows(page)).toHaveCount(40);
+});
+
+test("a failed page stops scroll/layout attempts until explicit Retry succeeds", async ({page}, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
+  let failed = true, calls = 0;
+  await page.route("**/api/v1/messages?*", async route => {
+    if (!older(route.request().url())) return route.continue();
+    calls++;
+    if (failed) return route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Page unavailable"}}});
+    await route.continue();
+  });
+  await up(page);
+  await expect(page.getByRole("alert").filter({hasText: "Couldn't load older messages."})).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.screenshot({path: info.outputPath(`error-${theme}.png`), animations: "disabled"});
+  }
+  await page.mouse.wheel(0, 250); await paint(page); await up(page); await paint(page);
+  await page.setViewportSize({...page.viewportSize()!, height: 700}); await paint(page);
+  expect(calls).toBe(1);
+  failed = false;
+  await page.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect(rows(page)).toHaveCount(80);
+  await expect(page.getByRole("alert").filter({hasText: "Couldn't load older messages."})).toHaveCount(0);
+  expect(calls).toBe(2);
+});
+
+test("a short fresh page does not crawl and an old-channel response cannot replace a new channel", async ({page}) => {
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", async route => {
+    if (older(route.request().url())) calls++;
+    const response = await route.fetch();
+    const body = await response.json();
+    if (!older(route.request().url())) body.messages = body.messages.slice(-1);
+    await route.fulfill({response, json: body});
+  });
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1); await paint(page);
+  await up(page); await paint(page);
+  expect(calls).toBe(0);
+  await page.unroute("**/api/v1/messages?*"); await page.reload(); await expect(rows(page)).toHaveCount(40);
+  let release!: () => void; const held = new Promise<void>(done => { release = done; });
+  await page.route("**/api/v1/messages?*", async route => {
+    if (older(route.request().url())) { calls++; await held; }
+    await route.continue();
+  });
+  await up(page); await expect.poll(() => calls).toBe(1);
+  await channel(page, "ops");
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  release(); await paint(page);
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("For you remount, resize and reconnect preserve browsing position without paging", async ({page, request}) => {
+  let calls = 0;
+  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
+  const anchor = await scroller(page).evaluate(element => {
+    const top = element.getBoundingClientRect().top;
+    const item = [...element.querySelectorAll<HTMLElement>("[data-message-id] article")].find(item => item.getBoundingClientRect().bottom > top)!;
+    return {id: item.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!, offset: item.getBoundingClientRect().top - top};
+  });
+  const offset = async () => (await page.locator(`[data-message-id="${anchor.id}"] article`).boundingBox())!.y - (await scroller(page).boundingBox())!.y;
+  const toggle = page.getByRole("button", {name: "Channels", exact: true});
+  if (await toggle.isVisible()) await toggle.click();
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await channel(page, "global");
+  await expect.poll(async () => Math.abs(await offset() - anchor.offset)).toBeLessThan(4);
+  await page.setViewportSize({...page.viewportSize()!, height: 650});
+  await expect.poll(async () => Math.abs(await offset() - anchor.offset)).toBeLessThan(4);
+  await request.post(`${mock}/test/core-down`); await request.post(`${mock}/test/core-up`);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await expect.poll(async () => Math.abs(await offset() - anchor.offset)).toBeLessThan(4);
+  expect(calls).toBe(0);
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`default-on and persisted-off settings are compact and accessible in ${theme}`, async ({page}, info) => {
+    if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.screenshot({path: info.outputPath(`default-${theme}.png`), animations: "disabled"});
+    const choice = await settings(page); await expect(choice).toBeChecked();
+    await choice.focus(); await page.keyboard.press("Space"); await expect(choice).not.toBeChecked();
+    await page.screenshot({path: info.outputPath(`off-settings-${theme}.png`), animations: "disabled"});
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
