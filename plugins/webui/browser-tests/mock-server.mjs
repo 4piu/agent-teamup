@@ -465,6 +465,9 @@ const defaultCandidatePages = {
     {native_conversation_id: "019a3f12-0000-7000-8000-000000000003", title: "Owner notes round four", updated_at: now, state: "in_room", member_id: "mem_codex"},
     {native_conversation_id: "019a3f12-0000-7000-8000-000000000004", title: "Old migration spike", updated_at: now, state: "removed", member_id: null}],
     next_cursor: null}},
+  copilot: {"": {conversations: [
+    {native_conversation_id: "1ab90560-6fa2-4d64-a7d8-ef307056ad7a", title: "Call the status tool from the teamup MCP", updated_at: now, state: "adoptable", member_id: null}],
+    next_cursor: null}},
   opencode: {"": {conversations: [], next_cursor: null}}
 };
 

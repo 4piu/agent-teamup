@@ -61,7 +61,7 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 			// Candidates only for apps whose conversations can be listed
 			// (design D5); clients offer Adopt only for these.
 			if operation.ID == "worker.enroll-candidates" {
-				wantHarnesses = []string{"codex", "opencode"}
+				wantHarnesses = []string{"codex", "copilot", "opencode"}
 			}
 			if len(harnesses) != len(wantHarnesses) {
 				t.Fatalf("%s harnesses = %v", operation.ID, harnesses)

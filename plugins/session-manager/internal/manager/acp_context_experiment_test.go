@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -206,6 +207,9 @@ func (r *acpExperimentRuntime) OpenBridge(ctx context.Context, p config.Profile)
 		r.bridge.doneVisible = make(chan struct{})
 	}
 	return r.bridge, nil
+}
+func (r *acpExperimentRuntime) LaunchProbe(context.Context, config.Profile) (CopilotCatalogProbe, error) {
+	return nil, errors.New("the ACP context experiment does not list sessions")
 }
 func (r *acpExperimentRuntime) Launch(ctx context.Context, authority RegisteredBinding, p config.Profile) (CopilotController, error) {
 	// Use the production default grace. A race-instrumented Go subprocess

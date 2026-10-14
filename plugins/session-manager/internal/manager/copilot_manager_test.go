@@ -34,10 +34,17 @@ type fakeCopilotController struct {
 	waitIdleFn      func(context.Context) error
 	promptDeadlines []bool
 	promptTexts     []string
+	sessionList     func(cwd string, cursor *string) (acp.SessionPage, error)
 }
 
 func (controller *fakeCopilotController) Initialize(context.Context) (acp.Capabilities, error) {
 	return acp.Capabilities{ProtocolVersion: 1, AgentVersion: config.CopilotPinnedVersion, LoadSession: true, HTTPMCP: true, ListSessions: true}, nil
+}
+func (controller *fakeCopilotController) ListSessionPage(_ context.Context, cwd string, cursor *string) (acp.SessionPage, error) {
+	if controller.sessionList == nil {
+		return acp.SessionPage{}, nil
+	}
+	return controller.sessionList(cwd, cursor)
 }
 func (controller *fakeCopilotController) NewSession(_ context.Context, _ string, servers []acp.MCPServer) (acp.Session, error) {
 	controller.newCalls++
@@ -140,6 +147,8 @@ type fakeCopilotRuntime struct {
 	nextMember  string
 	resolveErr  error
 	loadErr     error
+	probes      int
+	sessionList func(cwd string, cursor *string) (acp.SessionPage, error)
 }
 
 func (runtime *fakeCopilotRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -167,6 +176,17 @@ func (runtime *fakeCopilotRuntime) Launch(context.Context, RegisteredBinding, co
 		runtime.onLaunch(controller)
 	}
 	return controller, nil
+}
+
+// LaunchProbe serves sessionList through a fake controller that is not
+// recorded as a worker controller.
+func (runtime *fakeCopilotRuntime) LaunchProbe(context.Context, config.Profile) (CopilotCatalogProbe, error) {
+	runtime.probes++
+	controller := &fakeCopilotController{done: make(chan struct{}), sessionList: runtime.sessionList}
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
+	return &copilotCatalogProbe{controller}, nil
 }
 
 func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {

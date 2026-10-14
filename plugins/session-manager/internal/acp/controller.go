@@ -317,18 +317,55 @@ func (controller *Controller) ListSessions(ctx context.Context, cwd string) ([]S
 	if err := controller.call(ctx, "session/list", map[string]string{"cwd": cwd}, &result, false); err != nil {
 		return nil, err
 	}
-	if len(result.Sessions) > maximumListedSessions {
-		return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog exceeds adapter bound", DefiniteNoEffect: true}
+	if err := validSessionCatalog(result.Sessions, cwd); err != nil {
+		return nil, err
 	}
-	seen := make(map[string]bool, len(result.Sessions))
-	for _, session := range result.Sessions {
+	return result.Sessions, nil
+}
+
+// SessionPage is one session/list page and the cursor for the next, when
+// the agent paginates.
+type SessionPage struct {
+	Sessions   []SessionInfo
+	NextCursor *string
+}
+
+// ListSessionPage reads one session/list page for cwd, sending cursor only
+// when a previous page returned it. It applies ListSessions' row checks.
+func (controller *Controller) ListSessionPage(ctx context.Context, cwd string, cursor *string) (SessionPage, error) {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return SessionPage{}, errors.New("session list cwd must be canonical and absolute")
+	}
+	params := map[string]string{"cwd": cwd}
+	if cursor != nil {
+		params["cursor"] = *cursor
+	}
+	var result struct {
+		Sessions   []SessionInfo `json:"sessions"`
+		NextCursor *string       `json:"nextCursor"`
+	}
+	if err := controller.call(ctx, "session/list", params, &result, false); err != nil {
+		return SessionPage{}, err
+	}
+	if err := validSessionCatalog(result.Sessions, cwd); err != nil {
+		return SessionPage{}, err
+	}
+	return SessionPage{Sessions: result.Sessions, NextCursor: result.NextCursor}, nil
+}
+
+func validSessionCatalog(sessions []SessionInfo, cwd string) error {
+	if len(sessions) > maximumListedSessions {
+		return &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog exceeds adapter bound", DefiniteNoEffect: true}
+	}
+	seen := make(map[string]bool, len(sessions))
+	for _, session := range sessions {
 		if !canonicalSessionID.MatchString(session.ID) || session.CWD != cwd || !filepath.IsAbs(session.CWD) ||
 			filepath.Clean(session.CWD) != session.CWD || seen[session.ID] || len(session.Title) > 1024 || len(session.UpdatedAt) > 128 {
-			return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog is invalid", DefiniteNoEffect: true}
+			return &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog is invalid", DefiniteNoEffect: true}
 		}
 		seen[session.ID] = true
 	}
-	return result.Sessions, nil
+	return nil
 }
 
 func (controller *Controller) SetMode(ctx context.Context, sessionID, modeID string) error {

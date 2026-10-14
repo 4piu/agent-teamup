@@ -267,7 +267,7 @@
     {
       "id": "worker.enroll-candidates",
       "version": 1,
-      "description": "List one page of this project's existing native conversations that worker.enroll could adopt, with each one's state in the room. Starts no turn and changes nothing; Codex and OpenCode only.",
+      "description": "List one page of this project's existing native conversations that worker.enroll could adopt, with each one's state in the room. Starts no turn and changes nothing; Codex, Copilot and OpenCode only.",
       "destructive": false,
       "allowed_callers": ["operator"],
       "input_schema": {
@@ -276,7 +276,7 @@
         "additionalProperties": false,
         "required": ["harness_id"],
         "properties": {
-          "harness_id": {"enum": ["codex", "opencode"]},
+          "harness_id": {"enum": ["codex", "copilot", "opencode"]},
           "cursor": {"type": "string", "minLength": 1}
         }
       },
@@ -286,7 +286,7 @@
         "additionalProperties": false,
         "required": ["harness_id", "observed_at", "conversations", "next_cursor"],
         "properties": {
-          "harness_id": {"enum": ["codex", "opencode"]},
+          "harness_id": {"enum": ["codex", "copilot", "opencode"]},
           "observed_at": {"type": "string", "format": "date-time"},
           "conversations": {"type": "array", "items": {
             "type": "object",

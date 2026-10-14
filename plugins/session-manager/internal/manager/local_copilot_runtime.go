@@ -78,6 +78,24 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, authority Regist
 	return controller, nil
 }
 
+// LaunchProbe starts Copilot ACP to read its session list: no binding,
+// model or bridge, and no session is created or loaded.
+func (runtime *LocalCopilotRuntime) LaunchProbe(ctx context.Context, profile config.Profile) (CopilotCatalogProbe, error) {
+	profile.Model, profile.ReasoningEffort = "", ""
+	arguments, err := copilotArguments(profile)
+	if err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	controller, err := acp.Launch(ctx, acp.LaunchOptions{
+		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
+		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
+	})
+	if controller == nil {
+		return nil, err
+	}
+	return &copilotCatalogProbe{controller}, err
+}
+
 func copilotArguments(profile config.Profile) ([]string, error) {
 	if err := profile.ValidateCopilotLaunch(); err != nil {
 		return nil, err

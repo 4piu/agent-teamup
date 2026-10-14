@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -24,6 +25,12 @@ type OpenCodeCatalogProbe interface {
 	catalogProbeLifecycle
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
 	ListSessions(context.Context, *string) (managedopencode.SessionListPage, error)
+}
+
+type CopilotCatalogProbe interface {
+	catalogProbeLifecycle
+	Initialize(context.Context) (acp.Capabilities, error)
+	ListSessionPage(context.Context, string, *string) (acp.SessionPage, error)
 }
 
 // Named fields (not embedding) keep session-creating methods unreachable,
@@ -57,6 +64,28 @@ func (p *openCodeCatalogProbe) ListModels(ctx context.Context) ([]managedopencod
 }
 func (p *openCodeCatalogProbe) ListSessions(ctx context.Context, cursor *string) (managedopencode.SessionListPage, error) {
 	return p.controller.ListSessions(ctx, cursor)
+}
+
+// copilotProbeController is what a Copilot probe may call: no session is
+// created, loaded or prompted through it.
+type copilotProbeController interface {
+	nativeControllerLifecycle
+	Initialize(context.Context) (acp.Capabilities, error)
+	ListSessionPage(context.Context, string, *string) (acp.SessionPage, error)
+}
+
+type copilotCatalogProbe struct{ controller copilotProbeController }
+
+func (p *copilotCatalogProbe) Close(ctx context.Context) error { return p.controller.Close(ctx) }
+func (p *copilotCatalogProbe) Done() <-chan struct{}           { return p.controller.Done() }
+func (p *copilotCatalogProbe) ProcessID() int {
+	return p.controller.(interface{ ProcessID() int }).ProcessID()
+}
+func (p *copilotCatalogProbe) Initialize(ctx context.Context) (acp.Capabilities, error) {
+	return p.controller.Initialize(ctx)
+}
+func (p *copilotCatalogProbe) ListSessionPage(ctx context.Context, cwd string, cursor *string) (acp.SessionPage, error) {
+	return p.controller.ListSessionPage(ctx, cwd, cursor)
 }
 
 func launchCatalogProbe[T catalogProbeLifecycle](ctx context.Context, m *NativeManager, profile config.Profile, launch func(context.Context, config.Profile) (T, error)) (controller T, finish func(), err error) {

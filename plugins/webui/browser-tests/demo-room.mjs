@@ -89,7 +89,7 @@ export function demoRuntime() {
       operation("worker.enroll", "Adopt and attach one exact existing native conversation by its native ID.", true, 4,
         {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}}}),
       operation("worker.enroll-candidates", "List one page of this project's existing conversations in one app, with whether each can be adopted.", false, 1,
-        {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "opencode"]}, cursor: {type: "string"}}}),
+        {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}, cursor: {type: "string"}}}),
       operation("worker.list", "List a bounded page of stored managed-worker bindings.", false),
       operation("worker.inspect", "Inspect one stored binding by binding or originating command ID.", false),
       operation("worker.configure-options", "Read the bounded live model and reasoning-effort/native-variant choices for one acquired worker.", false),

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
@@ -266,13 +267,54 @@ func TestEnrollCandidatesRefuseAppsWithoutAListing(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	manager.config.Workspace = t.TempDir()
 	codexOnPath(t)
-	outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "copilot"}})
+	outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "claude"}})
 	if outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" || !strings.Contains(outcome.Summary, "not supported") || runtime.launched != 0 {
-		t.Fatalf("copilot=%+v launches=%d", outcome, runtime.launched)
+		t.Fatalf("claude=%+v launches=%d", outcome, runtime.launched)
 	}
 	manager.config.Workspace = ""
 	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "setup_required" || runtime.launched != 0 {
 		t.Fatalf("no workspace=%+v", outcome)
+	}
+}
+
+func TestCopilotCandidatesPageStateAndTimes(t *testing.T) {
+	manager, _, runtime := copilotManagerFixture(t)
+	workspace := manager.config.Profiles["copilot"].Workspace
+	manager.config.Workspace = workspace
+	successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("candidate-copilot-enroll"),
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: copilotFixtureSession},
+	}))
+	workers := len(runtime.controllers)
+	next := func(value string) *string { return &value }
+	var cwds []string
+	runtime.sessionList = func(cwd string, cursor *string) (acp.SessionPage, error) {
+		cwds = append(cwds, cwd)
+		if cursor == nil {
+			return acp.SessionPage{Sessions: []acp.SessionInfo{{ID: copilotFixtureSessionTwo, CWD: cwd, Title: "Review\nthe  wire draft", UpdatedAt: "2026-10-05T01:11:14.786Z"}}, NextCursor: next("c1")}, nil
+		}
+		return acp.SessionPage{Sessions: []acp.SessionInfo{{ID: copilotFixtureSession, CWD: cwd, UpdatedAt: "2026-10-05T00:33:19Z"}}}, nil
+	}
+	rows, calls := listAll(t, manager, "copilot")
+	if calls != 2 || len(rows) != 2 || runtime.probes != 2 || len(runtime.controllers) != workers {
+		t.Fatalf("calls=%d rows=%+v probes=%d workers=%d->%d", calls, rows, runtime.probes, workers, len(runtime.controllers))
+	}
+	for _, cwd := range cwds {
+		if cwd != workspace {
+			t.Fatalf("listed cwd=%q", cwd)
+		}
+	}
+	if rows[0].NativeConversationID != copilotFixtureSessionTwo || rows[0].Title != "Review the wire draft" || rows[0].State != "adoptable" || rows[0].UpdatedAt != "2026-10-05T01:11:14Z" {
+		t.Fatalf("adoptable row=%+v", rows[0])
+	}
+	if rows[1].NativeConversationID != copilotFixtureSession || rows[1].State != "in_room" || rows[1].MemberID == nil || *rows[1].MemberID != nativeMember {
+		t.Fatalf("enrolled row=%+v", rows[1])
+	}
+	runtime.sessionList = func(cwd string, _ *string) (acp.SessionPage, error) {
+		return acp.SessionPage{Sessions: []acp.SessionInfo{{ID: copilotFixtureSessionTwo, CWD: cwd}}}, nil
+	}
+	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "copilot"}}); outcome.Code != "provider_unavailable" {
+		t.Fatalf("timeless row=%+v", outcome)
 	}
 }
 

@@ -151,6 +151,7 @@ type CopilotRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
 	Launch(context.Context, RegisteredBinding, config.Profile) (CopilotController, error)
+	LaunchProbe(context.Context, config.Profile) (CopilotCatalogProbe, error)
 }
 
 // CursorController is kept separate from CopilotController even though both

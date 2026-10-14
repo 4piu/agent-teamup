@@ -477,7 +477,14 @@ test("a discarded request's late page never reaches a replacement list (review o
 
 test("Adopt offers only apps whose conversations can be listed", async ({page}) => {
   // Design D5: an app without a listing is not offered for Adopt; there is
-  // no fallback to typing a conversation ID.
+  // no fallback to typing a conversation ID. Here the manager lists Codex
+  // and OpenCode but not Copilot.
+  await page.route("**/api/v1/services", async (route) => {
+    const body = await (await route.fetch()).json() as {services: Array<{plugin_id: string; operations: Array<{id: string; input_schema: {properties: {harness_id: {enum: string[]}}}}>}>};
+    for (const service of body.services) for (const operation of service.operations)
+      if (operation.id === "worker.enroll-candidates") operation.input_schema.properties.harness_id.enum = ["codex", "opencode"];
+    await route.fulfill({contentType: "application/json", body: JSON.stringify(body)});
+  });
   await loadDemo(page);
   await page.getByRole("button", {name: "Add agent"}).click();
   const dialog = page.getByRole("dialog", {name: "Add agent"});
@@ -487,6 +494,20 @@ test("Adopt offers only apps whose conversations can be listed", async ({page}) 
   await expect(apps.locator("option", {hasText: "OpenCode"})).toHaveCount(1);
   await expect(apps.locator("option", {hasText: "Copilot"})).toHaveCount(0);
   await expect(dialog.getByRole("textbox", {name: /Conversation ID/})).toHaveCount(0);
+});
+
+test("Adopt lists Copilot's conversations and adopts one", async ({page, request}) => {
+  // Owner, 2026-10-14: "you can work on copilot adoption".
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Copilot"});
+  const list = dialog.getByRole("listbox", {name: "Copilot conversations"});
+  await list.getByRole("option", {name: /Call the status tool from the teamup MCP/}).click();
+  await dialog.getByRole("button", {name: "Adopt", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.enroll")?.arguments)
+    .toEqual({harness_id: "copilot", native_conversation_id: "1ab90560-6fa2-4d64-a7d8-ef307056ad7a"});
 });
 
 test("a refused app list is read once and offers Try again", async ({page}) => {

@@ -8,7 +8,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -58,6 +60,8 @@ func (manager *NativeManager) EnrollCandidates(ctx context.Context, request Enro
 		page, refused = manager.codexCandidates(ctx, input.Cursor)
 	case "opencode":
 		page, refused = manager.openCodeCandidates(ctx, input.Cursor)
+	case "copilot":
+		page, refused = manager.copilotCandidates(ctx, input.Cursor)
 	default:
 		return failure("unsupported_operation", "listing existing conversations is not supported for this app yet; adopt one by its exact conversation ID")
 	}
@@ -159,6 +163,48 @@ func (manager *NativeManager) openCodeCandidates(ctx context.Context, cursor *st
 			continue
 		}
 		page.rows = append(page.rows, candidateRow{id: session.ID, title: candidateTitle(session.Title), updatedAt: session.UpdatedAt})
+	}
+	return page, service.Outcome{}
+}
+
+// copilotCandidates reads one Copilot ACP session/list page for the
+// project folder. Copilot CLI 1.0.95 (ACP agent 1.0.86) returned every session on one page with no
+// cursor (2026-10-14); a cursor it returns goes back to the caller.
+func (manager *NativeManager) copilotCandidates(ctx context.Context, cursor *string) (candidatePage, service.Outcome) {
+	page := candidatePage{app: "Copilot", adapterID: acp.AdapterID, subjectNamespace: acp.SubjectNamespace}
+	if manager.copilotRuntime == nil || manager.config.Workspace == "" {
+		return page, failure("setup_required", "Copilot runtime or project workspace is unavailable")
+	}
+	profile, err := manager.copilotRuntime.Prepare(config.Profile{Adapter: config.CopilotAdapterID, Workspace: manager.config.Workspace,
+		Sandbox: "danger-full-access", ApprovalPolicy: "never"})
+	if err != nil {
+		return page, failure("setup_required", copilotFailureSummary("prepare Copilot", err))
+	}
+	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
+	defer cancel()
+	controller, finish, err := launchCatalogProbe(probeCtx, manager, profile, manager.copilotRuntime.LaunchProbe)
+	defer finish()
+	if err != nil {
+		return page, failure("provider_unavailable", "Copilot ACP could not be started")
+	}
+	capabilities, err := controller.Initialize(probeCtx)
+	if err != nil {
+		return page, failure("provider_unavailable", "Copilot ACP could not be initialized")
+	}
+	if !capabilities.ListSessions || !capabilities.LoadSession {
+		return page, failure("unsupported_configuration", "this Copilot version cannot list or load its conversations")
+	}
+	native, err := controller.ListSessionPage(probeCtx, profile.Workspace, cursor)
+	if err != nil {
+		return page, failure("provider_unavailable", "Copilot did not return a readable conversation list")
+	}
+	page.next = native.NextCursor
+	for _, session := range native.Sessions {
+		updated, err := time.Parse(time.RFC3339Nano, session.UpdatedAt)
+		if err != nil {
+			return page, failure("provider_unavailable", "Copilot listed a conversation without a readable time")
+		}
+		page.rows = append(page.rows, candidateRow{id: session.ID, title: candidateTitle(session.Title), updatedAt: updated})
 	}
 	return page, service.Outcome{}
 }

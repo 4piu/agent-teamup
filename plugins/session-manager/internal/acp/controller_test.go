@@ -44,6 +44,14 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].ID != fixtureSessionID || listed[0].CWD != workspace {
 		t.Fatalf("list = %#v, %v", listed, err)
 	}
+	first, err := controller.ListSessionPage(testContext(t), workspace, nil)
+	if err != nil || len(first.Sessions) != 1 || first.NextCursor == nil || *first.NextCursor != "p2" {
+		t.Fatalf("first page = %#v, %v", first, err)
+	}
+	second, err := controller.ListSessionPage(testContext(t), workspace, first.NextCursor)
+	if err != nil || len(second.Sessions) != 0 || second.NextCursor != nil {
+		t.Fatalf("second page = %#v, %v", second, err)
+	}
 	result, err := controller.Prompt(testContext(t), fixtureSessionID, "call the Teamup attach tool")
 	if err != nil || result.SessionID != fixtureSessionID || result.StopReason != "end_turn" {
 		t.Fatalf("prompt = %#v, %v", result, err)
@@ -176,12 +184,20 @@ func TestACPHelperProcess(t *testing.T) {
 			writeFixtureResult(writer, id, map[string]any{})
 		case "session/list":
 			var params struct {
-				CWD string `json:"cwd"`
+				CWD    string  `json:"cwd"`
+				Cursor *string `json:"cursor"`
 			}
 			if json.Unmarshal(request.Params, &params) != nil || params.CWD == "" {
 				os.Exit(5)
 			}
-			writeFixtureResult(writer, id, map[string]any{"sessions": []any{map[string]any{"sessionId": fixtureSessionID, "cwd": params.CWD}}})
+			if params.Cursor != nil {
+				if *params.Cursor != "p2" {
+					os.Exit(5)
+				}
+				writeFixtureResult(writer, id, map[string]any{"sessions": []any{}})
+				break
+			}
+			writeFixtureResult(writer, id, map[string]any{"sessions": []any{map[string]any{"sessionId": fixtureSessionID, "cwd": params.CWD}}, "nextCursor": "p2"})
 		case "session/prompt":
 			if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "drop-prompt" {
 				os.Exit(0)

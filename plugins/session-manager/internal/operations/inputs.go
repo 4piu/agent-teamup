@@ -190,7 +190,7 @@ func DecodeEnrollCandidates(raw json.RawMessage) (EnrollCandidatesInput, string,
 	}
 	// Only apps whose conversations can be listed (design D5): the manifest
 	// advertises exactly these, so a client offers Adopt only for them.
-	if input.HarnessID != "codex" && input.HarnessID != "opencode" {
+	if input.HarnessID != "codex" && input.HarnessID != "copilot" && input.HarnessID != "opencode" {
 		return input, "", errors.New("harness_id is invalid")
 	}
 	if input.Cursor != nil && *input.Cursor == "" {
