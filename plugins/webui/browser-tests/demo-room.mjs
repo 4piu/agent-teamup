@@ -85,8 +85,8 @@ export function demoRuntime() {
       {plugin_id: "teamup.webui", component_kind: "client", state: "registered", enabled: false, restart_needed: false, managed_adapters: []}],
     services: [{service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: [
       operation("worker.spawn-options", "Inspect supported managed harnesses, observed availability, and selectable model/effort choices without creating a native conversation.", false),
-      operation("worker.spawn", "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.", true, 2),
-      operation("worker.enroll", "Adopt and attach one exact existing native conversation by its native ID.", true, 3,
+      operation("worker.spawn", "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.", true, 3),
+      operation("worker.enroll", "Adopt and attach one exact existing native conversation by its native ID.", true, 4,
         {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}}}),
       operation("worker.list", "List a bounded page of stored managed-worker bindings.", false),
       operation("worker.inspect", "Inspect one stored binding by binding or originating command ID.", false),

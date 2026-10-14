@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -167,6 +168,12 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 		}
 		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.SubjectNamespace, binding.NativeLocator),
 			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision}
+		if details, ok := manager.memberDetails.Load(commandID); ok {
+			if name := details.(operations.MemberDetails).DisplayName; name != nil {
+				prepared.DisplayName = *name
+			}
+			prepared.Description = details.(operations.MemberDetails).Description
+		}
 		binding, err = manager.store.PrepareControlClaim(ctx, prepared)
 		if err != nil {
 			return teamup.ManagedContext{}, nil, err
@@ -445,6 +452,18 @@ func (manager *NativeManager) closeCapturedNative(ctx context.Context, controlle
 		manager.ownershipAfterVerifiedExit(captured.Owner.BindingID, "", captured)
 	}
 	return nil
+}
+
+// holdMemberDetails makes a spawn or enroll command's requested member
+// details available to its claim while the command runs. A manager restart
+// before the claim is prepared loses them, and the member keeps the default
+// name; once prepared, the claim persists them.
+func (manager *NativeManager) holdMemberDetails(commandID string, details operations.MemberDetails) func() {
+	if details.DisplayName == nil && details.Description == nil {
+		return func() {}
+	}
+	manager.memberDetails.Store(commandID, details)
+	return func() { manager.memberDetails.Delete(commandID) }
 }
 
 // harnessNames are the apps' own names, for the default member name of a

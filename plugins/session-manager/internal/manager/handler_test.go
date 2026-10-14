@@ -131,6 +131,20 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 	}
 }
 
+// The predecessors of the member-details versions are refused, not served
+// through a compatibility path (2026-10-14).
+func TestHandlerRefusesPredecessorSpawnAndEnrollVersions(t *testing.T) {
+	recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: struct{}{}}}
+	handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder}
+	for operation, old := range map[string]int{"worker.spawn": 2, "worker.enroll": 3} {
+		value := command(operation, true, `{"harness_id":"codex"}`)
+		value.OperationVersion = old
+		if outcome := handler.Handle(context.Background(), value); outcome.Code != "unsupported_operation" {
+			t.Fatalf("%s version %d = %+v", operation, old, outcome)
+		}
+	}
+}
+
 func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 	for name, mutate := range map[string]func(*teamup.Command){
 		"caller":      func(command *teamup.Command) { command.RequesterRole = "agent" },
@@ -192,10 +206,10 @@ func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 func command(operation string, destructive bool, arguments string) teamup.Command {
 	version := 1
 	if operation == "worker.spawn" {
-		version = 2
+		version = 3
 	}
 	if operation == "worker.enroll" {
-		version = 3
+		version = 4
 	}
 	return teamup.Command{
 		ID: testCommand, OperationID: operation, OperationVersion: version,

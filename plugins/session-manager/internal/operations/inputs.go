@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -35,6 +36,32 @@ type SpawnInput struct {
 	Model           *string `json:"model,omitempty"`
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 	ProfileID       string  `json:"profile_id,omitempty"`
+	MemberDetails
+}
+
+// MemberDetails seed the room member a new worker creates: what people see,
+// not launch settings. They are optional; without them the member gets the
+// default name and no description.
+type MemberDetails struct {
+	DisplayName *string `json:"display_name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
+// The core's member limits (internal/httpapi validateDisplayMetadata),
+// checked at admission so invalid details never start a worker.
+const (
+	maximumDisplayNameBytes = 128
+	maximumDescriptionBytes = 4096
+)
+
+func (details MemberDetails) validate() error {
+	if name := details.DisplayName; name != nil && (strings.TrimSpace(*name) == "" || len(*name) > maximumDisplayNameBytes || !utf8.ValidString(*name)) {
+		return fmt.Errorf("display_name must be 1 to %d bytes of text", maximumDisplayNameBytes)
+	}
+	if description := details.Description; description != nil && (len(*description) > maximumDescriptionBytes || !utf8.ValidString(*description)) {
+		return fmt.Errorf("description must be at most %d bytes of text", maximumDescriptionBytes)
+	}
+	return nil
 }
 
 type EnrollInput struct {
@@ -43,6 +70,7 @@ type EnrollInput struct {
 	ReasoningEffort      *string `json:"reasoning_effort,omitempty"`
 	ProfileID            string  `json:"profile_id,omitempty"`
 	NativeConversationID string  `json:"native_conversation_id"`
+	MemberDetails
 }
 
 type SpawnOptionsInput struct {
@@ -79,7 +107,7 @@ func ValidCommandID(value string) bool { return commandIDPattern.MatchString(val
 
 func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 	var input SpawnInput
-	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id"); err != nil {
+	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id", "display_name", "description"); err != nil {
 		return input, "", err
 	}
 	digest, err := decode(raw, &input)
@@ -87,6 +115,9 @@ func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 		return input, "", err
 	}
 	if err := validateLaunch(input.HarnessID, input.Model, input.ReasoningEffort, input.ProfileID); err != nil {
+		return input, "", err
+	}
+	if err := input.MemberDetails.validate(); err != nil {
 		return input, "", err
 	}
 	return input, digest, nil
@@ -94,7 +125,7 @@ func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 
 func DecodeEnroll(raw json.RawMessage) (EnrollInput, string, error) {
 	var input EnrollInput
-	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id"); err != nil {
+	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id", "display_name", "description"); err != nil {
 		return input, "", err
 	}
 	digest, err := decode(raw, &input)
@@ -102,6 +133,9 @@ func DecodeEnroll(raw json.RawMessage) (EnrollInput, string, error) {
 		return input, "", err
 	}
 	if err := validateLaunch(input.HarnessID, input.Model, input.ReasoningEffort, input.ProfileID); err != nil {
+		return input, "", err
+	}
+	if err := input.MemberDetails.validate(); err != nil {
 		return input, "", err
 	}
 	if !validNativeConversationID(input.NativeConversationID) {

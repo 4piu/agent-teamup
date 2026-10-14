@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -434,5 +435,49 @@ func TestManagedDisplayNameUsesTheAppWithoutAPreset(t *testing.T) {
 		if got := managedDisplayName(directProfileID, item.namespace, "019a3f12-77aa"); got != item.want {
 			t.Fatalf("%s: display name = %q, want %q", item.namespace, got, item.want)
 		}
+	}
+}
+
+// A name and description given with a spawn create the member with them, in
+// the claim itself (owner, 2026-10-14; review: closing the dialog must not
+// lose them). The prepared claim persists them, so a replay after a lost
+// reply carries the same details.
+func TestSpawnMemberDetailsSeedTheClaimAndSurviveItsReplay(t *testing.T) {
+	manager, state, _ := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	owners.setClaimFailure(errors.New("claim receipt lost"), false)
+	name, description := "Reviewer — UI", "Reviews landed Web UI batches"
+	outcome := manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("member-details"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default", MemberDetails: operations.MemberDetails{DisplayName: &name, Description: &description}}})
+	if outcome.Terminal != "outcome_unknown" || len(owners.claimRequests) == 0 {
+		t.Fatalf("outcome=%+v claims=%d", outcome, len(owners.claimRequests))
+	}
+	during := len(owners.claimRequests)
+	if _, held := manager.memberDetails.Load(testCommand); held {
+		t.Fatal("member details outlived their command")
+	}
+	owners.setClaimFailure(nil, false)
+	manager.reconcileControlCleanup(context.Background())
+	if len(owners.claimRequests) <= during {
+		t.Fatalf("claim was not replayed after the command: %d", len(owners.claimRequests))
+	}
+	// Every claim, in the command and in the later reconciliation replay
+	// from the persisted claim, carries the requested details.
+	for _, claim := range owners.claimRequests {
+		if claim.DisplayName != name || claim.Description == nil || *claim.Description != description {
+			t.Fatalf("a claim lost the member details: %+v", claim)
+		}
+	}
+	if binding, err := state.GetByOrigin(context.Background(), testCommand); err != nil || binding.PendingControlClaim != nil {
+		t.Fatalf("claim did not settle: %+v err=%v", binding, err)
+	}
+}
+
+func TestSpawnWithoutMemberDetailsKeepsTheDefaultName(t *testing.T) {
+	manager, _, _ := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	_ = manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("no-member-details"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+	if len(owners.claimRequests) == 0 || owners.claimRequests[0].Description != nil || !strings.HasPrefix(owners.claimRequests[0].DisplayName, "default ") {
+		t.Fatalf("default claim = %+v", owners.claimRequests)
 	}
 }

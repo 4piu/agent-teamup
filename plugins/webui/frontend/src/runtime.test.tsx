@@ -35,7 +35,7 @@ class RuntimeTransport implements RoomTransport {
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
 const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, restart_needed: false, managed_adapters: []});
-const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id)), version: id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1})), ...overrides});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id)), version: id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
@@ -49,7 +49,7 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerService([plugin()], [service({availability: "stale"})])).toBeUndefined();
     expect(managerService([plugin()], [service({enablement_revision: 2})])).toBeUndefined();
     expect(managerOperation(service({operations: [{...operation("worker.spawn"), version: 1}]}), "worker.spawn")).toBeUndefined();
-    expect(managerOperation(service(), "worker.enroll")?.version).toBe(3);
+    expect(managerOperation(service(), "worker.enroll")?.version).toBe(4);
     expect(managerOperation(service({operations: [{...operation("worker.enroll"), version: 2}]}), "worker.enroll")).toBeUndefined();
   });
 

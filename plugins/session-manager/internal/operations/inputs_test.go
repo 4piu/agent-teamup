@@ -175,3 +175,26 @@ func base64Cursor(t *testing.T, value any) string {
 	}
 	return base64.RawURLEncoding.EncodeToString(data)
 }
+
+func TestMemberDetailsAreCheckedBeforeLaunch(t *testing.T) {
+	long := strings.Repeat("é", 65) // 130 bytes, 65 characters
+	for _, raw := range []string{
+		`{"harness_id":"codex","display_name":""}`,
+		`{"harness_id":"codex","display_name":"   "}`,
+		`{"harness_id":"codex","display_name":"` + long + `"}`,
+		`{"harness_id":"codex","display_name":null}`,
+		`{"harness_id":"codex","description":"` + strings.Repeat("x", 4097) + `"}`,
+	} {
+		if _, _, err := DecodeSpawn(json.RawMessage(raw)); err == nil {
+			t.Fatalf("spawn accepted %.80s", raw)
+		}
+		enroll := strings.Replace(raw, `{"harness_id":"codex"`, `{"harness_id":"codex","native_conversation_id":"019a3f12-0000-7000-8000-000000000001"`, 1)
+		if _, _, err := DecodeEnroll(json.RawMessage(enroll)); err == nil {
+			t.Fatalf("enroll accepted %.80s", enroll)
+		}
+	}
+	input, _, err := DecodeSpawn(json.RawMessage(`{"harness_id":"codex","display_name":"` + strings.Repeat("é", 64) + `","description":"` + strings.Repeat("x", 4096) + `"}`))
+	if err != nil || input.DisplayName == nil || len(*input.DisplayName) != 128 || input.Description == nil {
+		t.Fatalf("limits are inclusive: %+v err=%v", input, err)
+	}
+}

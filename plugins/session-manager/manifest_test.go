@@ -38,11 +38,12 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 	for _, operation := range document.Operations {
 		got = append(got, operation.ID)
 		wantVersion := 1
+		// spawn 3 and enroll 4 carry optional member details (2026-10-14).
 		if operation.ID == "worker.spawn" {
-			wantVersion = 2
+			wantVersion = 3
 		}
 		if operation.ID == "worker.enroll" {
-			wantVersion = 3
+			wantVersion = 4
 		}
 		if operation.Version != wantVersion || len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != "operator" {
 			t.Fatalf("operation authority = %#v", operation)

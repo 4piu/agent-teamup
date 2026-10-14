@@ -48,7 +48,7 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 			t.Fatalf("operation authority = %#v", operation)
 		}
 		if operation.ID == "worker.enroll" {
-			foundEnroll = operation.Version == 3
+			foundEnroll = operation.Version == 4
 		}
 		if operation.ID == "worker.spawn-options" {
 			foundSpawnOptions = operation.Version == 1

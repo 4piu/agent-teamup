@@ -75,12 +75,14 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	if !operations.ValidCommandID(command.ID) {
 		return failure("invalid_command", "the command identity is invalid")
 	}
+	// Exactly the published versions (service catalog and manifest): spawn 3
+	// and enroll 4 carry optional member details (2026-10-14).
 	wantVersion := 1
 	if command.OperationID == "worker.spawn" {
-		wantVersion = 2
+		wantVersion = 3
 	}
 	if command.OperationID == "worker.enroll" {
-		wantVersion = 3
+		wantVersion = 4
 	}
 	if command.OperationVersion != wantVersion {
 		return failure("unsupported_operation", "the requested operation version is not supported")

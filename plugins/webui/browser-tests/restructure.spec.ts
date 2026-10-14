@@ -101,43 +101,6 @@ test("Add agent lists app names only, with no preset field", async ({page, reque
   }
 });
 
-test("Add agent saves an optional name and description once the agent is in the room", async ({page, request}) => {
-  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
-  await loadDemo(page);
-  await page.getByRole("button", {name: "Add agent"}).click();
-  const dialog = page.getByRole("dialog", {name: "Add agent"});
-  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
-  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("UI checker");
-  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("Reviews landed UI commits");
-  await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())).toEqual({
-    path: "/api/v1/members/mem_worker1", method: "PATCH", body: {expected_revision: 1, display_name: "UI checker", description: "Reviews landed UI commits"}});
-  await expect(page.locator("#roster-panel .person").filter({hasText: "UI checker"})).toHaveCount(1);
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
-});
-
-test("a name that could not be saved says so inside the dialog and can be dismissed", async ({page, request}) => {
-  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
-  await page.route("**/api/v1/members/mem_worker1", (route) => route.request().method() === "PATCH"
-    ? route.fulfill({status: 409, contentType: "application/json", body: JSON.stringify({error: {code: "stale_revision", message: "the member changed"}})})
-    : route.continue());
-  await loadDemo(page);
-  await page.getByRole("button", {name: "Add agent"}).click();
-  const dialog = page.getByRole("dialog", {name: "Add agent"});
-  const empty = (await dialog.boundingBox())!.width;
-  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
-  expect(Math.abs((await dialog.boundingBox())!.width - empty)).toBeLessThanOrEqual(1);
-  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("UI checker");
-  await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("Couldn't save its name");
-  const box = (await dialog.boundingBox())!, inner = (await alert.boundingBox())!;
-  expect(inner.y).toBeGreaterThanOrEqual(box.y);
-  expect(inner.y + inner.height).toBeLessThanOrEqual(box.y + box.height);
-  await alert.getByRole("button", {name: "Dismiss name error"}).click();
-  await expect(alert).toHaveCount(0);
-});
-
 test("Adopt keeps the conversation's own model: no model or effort choice", async ({page}) => {
   await loadDemo(page);
   await page.getByRole("button", {name: "Add agent"}).click();
@@ -149,16 +112,68 @@ test("Adopt keeps the conversation's own model: no model or effort choice", asyn
   await expect(dialog.getByRole("combobox", {name: "Effort"})).toHaveCount(0);
 });
 
-test("Add agent without a name or description leaves the member as the app named it", async ({page, request}) => {
-  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
+test("Add agent sends the name and description with the start, so closing loses nothing", async ({page, request}) => {
+  // Review of f272f70: the details belong to the command that creates the
+  // member, not to a later edit from the dialog.
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  const empty = (await dialog.boundingBox())!.width;
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  expect(Math.abs((await dialog.boundingBox())!.width - empty)).toBeLessThanOrEqual(1);
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("UI checker");
+  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("Reviews landed UI commits");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await dialog.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.spawn")?.arguments)
+    .toEqual({harness_id: "claude", display_name: "UI checker", description: "Reviews landed UI commits"});
+  expect(await (await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
+});
+
+test("blank details are left out, and the default name stays", async ({page, request}) => {
   await loadDemo(page);
   await page.getByRole("button", {name: "Add agent"}).click();
   const dialog = page.getByRole("dialog", {name: "Add agent"});
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("   ");
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect(dialog.getByRole("status")).toContainText("Added");
-  await page.waitForTimeout(500);
-  expect(await (await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.spawn")?.arguments)
+    .toEqual({harness_id: "claude"});
+});
+
+test("details over the room's byte limits are refused before anything starts and stay editable", async ({page, request}) => {
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  await name.fill("é".repeat(65)); // 130 bytes
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The name is over 128 bytes.");
+  expect((await commands(request)).some((command) => command.operation_id === "worker.spawn")).toBe(false);
+  await expect(name).toBeEditable();
+  await name.fill("é".repeat(64)); // exactly 128 bytes
+  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("x".repeat(4097));
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The description is over 4,096 bytes.");
+  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("x".repeat(4096));
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.spawn")?.arguments)
+    .toEqual({harness_id: "claude", display_name: "é".repeat(64), description: "x".repeat(4096)});
+});
+
+test("Adopt sends the details with the enrollment too", async ({page, request}) => {
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("Old review thread");
+  await dialog.getByRole("textbox", {name: "Conversation ID (from the app)"}).fill("019a3f12-0000-7000-8000-000000000001");
+  await dialog.getByRole("button", {name: "Adopt", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.enroll")?.arguments)
+    .toEqual({harness_id: "codex", native_conversation_id: "019a3f12-0000-7000-8000-000000000001", display_name: "Old review thread"});
 });
 
 test("a refused app list is read once and offers Try again", async ({page}) => {

@@ -456,8 +456,6 @@ button.danger:disabled { opacity: .6; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .add-agent.action-dialog { width: min(28rem, calc(100vw - 2rem)); }
-.validation-error.dismissible { display: flex; align-items: center; gap: .3rem; }
-.validation-error.dismissible > span { flex: 1; min-width: 0; }
 .action-dialog .compact-form, .action-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
 .action-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .action-dialog details { margin-top: .2rem; }

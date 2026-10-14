@@ -15,6 +15,7 @@ import (
 // normal exact-resume/onboarding evidence boundary applies.
 func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
 	defer manager.singleCommand(request.CommandID)()
+	defer manager.holdMemberDetails(request.CommandID, request.Input.MemberDetails)()
 	if manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}

@@ -38,8 +38,8 @@ func (client *fakeClient) InspectCommand(_ context.Context, commandID string) (t
 func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	want := map[string]int{
 		"worker.spawn-options":     1,
-		"worker.spawn":             2,
-		"worker.enroll":            3,
+		"worker.spawn":             3,
+		"worker.enroll":            4,
 		"worker.list":              1,
 		"worker.inspect":           1,
 		"worker.configure-options": 1,

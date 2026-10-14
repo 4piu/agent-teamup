@@ -44,7 +44,7 @@ export function managerUnavailable(plugins: PluginStatus[], service: ServiceView
 }
 
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
-  const version = id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1;
+  const version = id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1;
   return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));
 }
 
@@ -58,6 +58,9 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
       if (fields.reasoning_effort) result.reasoning_effort = String(fields.reasoning_effort);
       if (fields.profile_id) result.profile_id = String(fields.profile_id);
       if (id === "worker.enroll") result.native_conversation_id = requiredString(fields.native_conversation_id, "conversation ID");
+      // The new member's own details; a blank one is left out (default name).
+      if (typeof fields.display_name === "string" && fields.display_name.trim()) result.display_name = fields.display_name;
+      if (typeof fields.description === "string" && fields.description) result.description = fields.description;
       return result;
     }
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};

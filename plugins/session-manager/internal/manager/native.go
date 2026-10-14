@@ -222,7 +222,11 @@ type ServiceContextClient interface {
 
 type NativeManager struct {
 	// holds is the work-hold coordinator; nil without a core client.
-	holds              *workHolds
+	holds *workHolds
+	// memberDetails holds a running spawn or enroll command's requested
+	// member name and description until its claim is prepared, which then
+	// persists them (store.ControlClaim). Keyed by command ID.
+	memberDetails      sync.Map
 	registrationClient BindingRegistrationClient
 	// controlCore is the core's service-control surface; nil disables the
 	// dismissal control path (unit tests without a core).
@@ -379,6 +383,7 @@ func validCandidateACPDescriptor(value CandidateACPDescriptor) bool {
 
 func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) (outcome service.Outcome) {
 	defer manager.singleCommand(request.CommandID)()
+	defer manager.holdMemberDetails(request.CommandID, request.Input.MemberDetails)()
 	if manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}

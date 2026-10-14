@@ -2,10 +2,8 @@ import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
-import {adminBodies} from "./admin";
-import {IconButton} from "./icons";
 import type {RoomController} from "./state";
-import type {Member, ServiceCommand} from "./types";
+import type {ServiceCommand} from "./types";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -17,7 +15,17 @@ export const appName = (id: string) => appNames[id] ?? id;
  * the session manager's launch choices, read when the dialog opens; the
  * launch rules are the same as in Settings › Diagnostics.
  */
-export function AddAgentDialog({controller, members, onClose}: {controller: RoomController; members: Map<string, Member>; onClose: () => void}) {
+const memberNameBytes = 128, memberDescriptionBytes = 4096;
+const byteLength = (value: string) => new TextEncoder().encode(value).length;
+
+/** The room's member limits (UTF-8 bytes), as one line naming the limit. */
+export function memberDetailsProblem(name: string, description: string): string | undefined {
+  if (name.trim() && byteLength(name) > memberNameBytes) return `The name is over ${memberNameBytes} bytes.`;
+  if (byteLength(description) > memberDescriptionBytes) return `The description is over ${memberDescriptionBytes.toLocaleString("en")} bytes.`;
+  return undefined;
+}
+
+export function AddAgentDialog({controller, onClose}: {controller: RoomController; onClose: () => void}) {
   const runtime = useHeldRuntime(controller, true);
   const [mode, setMode] = useState<"start" | "adopt">("start");
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -51,21 +59,12 @@ export function AddAgentDialog({controller, members, onClose}: {controller: Room
   const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model;
   const command: ServiceCommand | undefined = submitted ? runtime?.commands.find((item) => item.command_id === submitted) : undefined;
 
-  // Name and description (owner, 2026-10-14) are the member's own fields,
-  // not launch settings: once the started agent is in the room, they are
-  // saved once with the member's ordinary edit, as Edit would.
+  // Name and description (owner, 2026-10-14) belong to the command that
+  // creates the member, so closing the dialog cannot lose them (review of
+  // f272f70). They are checked here against the room's limits before
+  // anything starts; the manager checks them again at admission.
   const [details, setDetails] = useState({name: "", description: ""});
-  const [detailsError, setDetailsError] = useState<string>();
-  const detailsSaved = useRef(false);
-  const addedID = command?.state === "succeeded" ? (command.result as {member_id?: string} | null | undefined)?.member_id : undefined;
-  const added = addedID ? members.get(addedID) : undefined;
-  useEffect(() => {
-    const name = details.name.trim(), description = details.description.trim();
-    if (!added || detailsSaved.current || (!name && !description)) return;
-    detailsSaved.current = true;
-    void controller.updateMember(added.id, adminBodies.member(added, name || added.display_name, description || (added.description ?? "")))
-      .catch((cause) => setDetailsError(`Couldn't save its name: ${cause instanceof Error ? cause.message : "the room refused"}`));
-  }, [controller, added, details]);
+  const detailsProblem = memberDetailsProblem(details.name, details.description);
 
   // One dialog throughout (loading, unavailable, the form), so it is opened
   // once and does not flash between states.
@@ -87,7 +86,8 @@ export function AddAgentDialog({controller, members, onClose}: {controller: Room
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);
-      try { setSubmitted((await controller.runtime.submitManager(id, fields)).command_id); }
+      if (detailsProblem) { setError(detailsProblem); return; }
+      try { setSubmitted((await controller.runtime.submitManager(id, {...fields, display_name: details.name, description: details.description})).command_id); }
       catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the agent."); }
     }}>
       <label>App<select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
@@ -115,7 +115,6 @@ export function AddAgentDialog({controller, members, onClose}: {controller: Room
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
-      {detailsError && <p className="validation-error dismissible" role="alert"><span>{detailsError}</span><IconButton icon="close" label="Dismiss name error" onClick={() => setDetailsError(undefined)} /></p>}
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
         <button className="primary" type="submit" disabled={!app || !canAttemptWorkerLaunch(app) || Boolean(needsModel) || Boolean(submitted && command?.state !== "failed")}>
