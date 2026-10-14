@@ -427,6 +427,54 @@ for (const size of [{width: 390, height: 844}, {width: 320, height: 568}]) {
   });
 }
 
+test("a discarded request's late page never reaches a replacement list (review of 08b492fa, R2c)", async ({page, request}, info) => {
+  // Codex-Reviewer's repro: A is lost, its Retry held; A's token is
+  // discarded in Diagnostics; a new list's B is lost and retried before A
+  // replies. The new list shows nothing of A, and B's own page after.
+  const posts: string[] = [];
+  let release!: () => void, held!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; }), arrived = new Promise<void>((resolve) => { held = resolve; });
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const body = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (body?.operation_id !== "worker.enroll-candidates") return route.continue();
+    posts.push(route.request().headers()["idempotency-key"]);
+    if (posts.length === 1 || posts.length === 3) { await route.fetch(); return route.abort("failed"); }
+    if (posts.length === 2) { const response = await route.fetch(); held(); await gate; return route.fulfill({response}); }
+    return route.continue();
+  });
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  let dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await dialog.getByRole("alert").getByRole("button", {name: "Retry"}).click();
+  await arrived;
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  if (info.project.name === "phone") await page.keyboard.press("Escape");
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const settings = page.getByRole("dialog", {name: "Settings"});
+  await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  await settings.getByRole("button", {name: "Discard retry token"}).click();
+  await request.post(`${mock}/test/candidate-pages`, {data: {codex: {"": {conversations: [{native_conversation_id: "019a3f12-0000-7000-8000-000000000201", title: "Replacement page from request B", updated_at: "2026-10-14T06:00:00Z", state: "adoptable", member_id: null}], next_cursor: null}}}});
+  await page.keyboard.press("Escape");
+  if (info.project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+  await page.getByRole("button", {name: "Add agent"}).click();
+  dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", {name: "Retry"}).click();
+  release();
+  await expect(dialog.getByRole("option", {name: /Replacement page from request B/})).toBeVisible();
+  await expect(dialog.getByRole("listbox").getByRole("option")).toHaveCount(1);
+  await expect(alert).toHaveCount(0);
+  expect(posts).toHaveLength(4);
+  expect(posts[1]).toBe(posts[0]);
+  expect(posts[3]).toBe(posts[2]);
+  expect(posts[2]).not.toBe(posts[0]);
+});
+
 test("Adopt offers only apps whose conversations can be listed", async ({page}) => {
   // Design D5: an app without a listing is not offered for Adopt; there is
   // no fallback to typing a conversation ID.

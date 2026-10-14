@@ -251,6 +251,55 @@ describe("runtime command observation", () => {
     controller.close();
   });
 
+  it("a shared recovery belongs to its request: after a discard, the next retry is the new request's own (review of 08b492fa)", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    let releaseA!: (value: unknown) => void;
+    transport.postResults = [new TransportResponseLostError(), new Promise((resolve) => { releaseA = resolve; }), new TransportResponseLostError(),
+      {command: {...command("cmd_4", "succeeded", {harnesses: []}), operation_id: "worker.spawn-options"}}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const lateA = controller.retryUncertainCommand();
+    controller.discardUncertainCommand();
+    await expect(controller.submitManager("worker.spawn-options", {})).rejects.toBeInstanceOf(TransportResponseLostError);
+    // B is retried while A's retry is still in flight.
+    const retryB = controller.retryUncertainCommand();
+    expect(retryB).not.toBe(lateA);
+    expect((await retryB).command_id).toBe("cmd_4");
+    releaseA({command: command("cmd_3", "succeeded", {bindings: [], next_cursor: null})});
+    await lateA; await settle();
+    expect(controller.current().uncertainCommand).toBeUndefined();
+    const posts = transport.calls.filter((call) => call.init?.method === "POST");
+    expect(posts).toHaveLength(4);
+    expect(new Headers(posts[3].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[2].init?.headers).get("Idempotency-Key"));
+    controller.close();
+  });
+
+  // Codex-Reviewer's probes (review of 08b492fa): an older exchange's error
+  // never touches a newer request's uncertainty or exact token.
+  for (const oldError of [new TransportResponseLostError(), new Error("older refusal")]) {
+    it(`an older ${oldError.constructor.name} leaves the newer uncertainty and exact token intact`, async () => {
+      const transport = new RuntimeTransport([plugin()], [service()]);
+      let rejectA!: (error: Error) => void;
+      transport.postResults = [new TransportResponseLostError(), new Promise((_, reject) => { rejectA = reject; }), new TransportResponseLostError()];
+      const controller = new RuntimeController(transport); await controller.open(); await settle();
+      const a = controller.retryUncertainCommand();
+      const caught = expect(a).rejects.toBe(oldError);
+      controller.discardUncertainCommand();
+      await expect(controller.submitManager("worker.spawn-options", {})).rejects.toBeInstanceOf(TransportResponseLostError);
+      const before = controller.current().uncertainCommand;
+      const posts = () => transport.calls.filter((call) => call.init?.method === "POST");
+      const b = posts().at(-1)!;
+      rejectA(oldError); await caught; await settle();
+      expect(controller.current().uncertainCommand).toBe(before);
+      expect(controller.current().admissionBusy).toBe(false);
+      transport.postResults = [{command: {...command("cmd_99", "succeeded", {harnesses: []}), operation_id: "worker.spawn-options"}}];
+      await controller.retryUncertainCommand();
+      expect(posts().at(-1)!.init?.body).toBe(b.init?.body);
+      expect(posts().at(-1)!.init?.headers).toEqual(b.init?.headers);
+      expect(controller.current().uncertainCommand).toBeUndefined();
+      controller.close();
+    });
+  }
+
   it("observes dispatched work through terminal success without resubmitting", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     transport.postResults = [{command: command("cmd_4", "accepted")}];

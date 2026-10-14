@@ -299,19 +299,22 @@ export class RuntimeController {
     this.patch({admissionBusy: true});
     return await this.performCommand(pending);
   }
-  private recovery?: Promise<ServiceCommand>;
+  private recovery?: {pending: PendingCommand; promise: Promise<ServiceCommand>};
   /**
    * Retries the uncertain request exactly (same key and arguments). Callers
-   * that ask while a retry is in flight share it, so no second exact retry
-   * can overlap and settle a newer request (review of 376d0462).
+   * that ask while a retry of that same pending request is in flight share
+   * it, so no second exact retry of it can overlap (review of 376d0462). A
+   * recovery belongs to its pending request: once that request is discarded
+   * or replaced, a retry is for the new one (review of 08b492fa).
    */
   retryUncertainCommand(): Promise<ServiceCommand> {
-    if (this.recovery) return this.recovery;
-    const recovery = this.retryUncertainCommandOnce();
+    if (this.recovery && this.recovery.pending === this.pendingCommand) return this.recovery.promise;
+    if (!this.pendingCommand) return Promise.reject(new Error("There is no uncertain command to retry."));
+    const recovery = {pending: this.pendingCommand, promise: this.retryUncertainCommandOnce()};
     this.recovery = recovery;
     const clear = () => { if (this.recovery === recovery) this.recovery = undefined; };
-    recovery.then(clear, clear);
-    return recovery;
+    recovery.promise.then(clear, clear);
+    return recovery.promise;
   }
   private async retryUncertainCommandOnce(): Promise<ServiceCommand> {
     if (!this.pendingCommand || !this.state.uncertainCommand) throw new Error("There is no uncertain command to retry.");
