@@ -621,7 +621,7 @@ func (connector *Connector) startDeliveries(room Room) error {
 				connector.followManagedStatus(statusCtx, room, status)
 			}()
 		}
-		runWakes(deliveryCtx, source, target)
+		runWakes(deliveryCtx, source, target, connector.diagnostics)
 		stopStatus()
 		statusDone.Wait()
 	}()

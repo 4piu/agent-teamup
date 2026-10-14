@@ -283,6 +283,39 @@ func TestProxyForwardsNonAttachWithoutEvidence(t *testing.T) {
 	}
 }
 
+// The connector's diagnostics reach the proxy's stderr instead of vanishing;
+// a failed wake-up is reported there.
+func TestProxyForwardsConnectorDiagnostics(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenEvidence(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	options := fixtureOptions(t, listener.Path(), "success", 0)
+	options.ConnectorArgs = append([]string{"-c", `echo "teamup: connector diagnostic" >&2; exec "$0" "$@"`, options.ConnectorExecutable}, options.ConnectorArgs...)
+	options.ConnectorExecutable = "/bin/sh"
+	var diagnostics lockedBuffer
+	options.Diagnostics = &diagnostics
+	var output bytes.Buffer
+	reader, writer := io.Pipe()
+	runResult := make(chan error, 1)
+	go func() { runResult <- Run(testContext(t), reader, &output, options) }()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	if err := <-runResult; err != nil {
+		t.Fatal(err)
+	}
+	if got := diagnostics.String(); got != "teamup: connector diagnostic\n" {
+		t.Fatalf("connector diagnostics = %q", got)
+	}
+}
+
 func TestProxyCancellationStopsOwnedConnector(t *testing.T) {
 	runtimeDirectory := privateDirectory(t)
 	listener, err := ListenEvidence(runtimeDirectory, testBindingID)

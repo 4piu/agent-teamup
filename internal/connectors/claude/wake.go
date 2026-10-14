@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -12,7 +13,8 @@ import (
 
 // WakeTarget hands Claude one content-free wake-up line. The agent then reads
 // its mailbox with its own tools; nothing here waits for a receipt, and a
-// lost wake-up is repaired by the server's next reset or reminder.
+// lost wake-up is repaired by the server's next reset or reminder. A wake-up
+// the target did not queue is reported once, never retried here.
 type WakeTarget interface {
 	Wake(context.Context, string) error
 }
@@ -24,8 +26,8 @@ type wakeSource interface {
 
 // runWakes submits each wake-up of the room's current session until the room
 // or ctx ends. A wake-up from a replaced session is dropped before it reaches
-// Claude.
-func runWakes(ctx context.Context, source wakeSource, target WakeTarget) {
+// Claude. Each wake-up Claude did not queue is written once to diagnostics.
+func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnostics io.Writer) {
 	// Waking is background work: it never starts the server.
 	ctx = connectorchat.Passive(ctx)
 	for {
@@ -50,7 +52,11 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget) {
 			continue
 		}
 		if err := target.Wake(ctx, text); err != nil {
-			traceWake(wake, "wake_failed", wakeFailure(err))
+			failure := wakeFailure(err)
+			traceWake(wake, "wake_failed", failure)
+			if diagnostics != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintf(diagnostics, "teamup: a Claude wake-up was not queued (%s); the mail stays unread\n", failure)
+			}
 			continue
 		}
 		traceWake(wake, "wake_queued", "")

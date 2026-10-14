@@ -44,6 +44,8 @@ type Options struct {
 	EvidenceSocket      string
 	MaximumLineBytes    int
 	DrainTimeout        time.Duration
+	// Diagnostics receives the connector's stderr; nil means os.Stderr.
+	Diagnostics io.Writer
 }
 
 // Run launches the public connector directly, forwards bounded newline-
@@ -85,7 +87,18 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 	if err != nil {
 		return errors.New("open connector stdout")
 	}
-	command.Stderr = io.Discard
+	// Decision: the connector's stderr goes to this proxy's own stderr, which
+	// the harness collects as MCP server stderr. Serves: a failed wake-up's
+	// diagnostic and opt-in TEAMUP_WAKE_TRACE records reach a log instead of
+	// vanishing. Evidence: Claude Code 2.1.x and Codex 0.162.1 both kept
+	// draining 256 KiB of MCP server stderr at startup and after tools/list
+	// (2026-10-14, fake API, no model). Alternative: discard it, which kept
+	// wake failures silent. Cost: diagnostics land in the harness's MCP log;
+	// a harness that stopped draining would stall the connector's writes.
+	command.Stderr = options.Diagnostics
+	if command.Stderr == nil {
+		command.Stderr = os.Stderr
+	}
 	if err := command.Start(); err != nil {
 		return errors.New("start connector")
 	}

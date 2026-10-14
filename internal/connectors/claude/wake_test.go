@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestWakeLoopSubmitsTheCurrentSummaryAndDropsReadMail(t *testing.T) {
 	driver := &fakeNativeDriver{woke: make(chan string, 4)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); runWakes(ctx, room, driver) }()
+	go func() { defer close(done); runWakes(ctx, room, driver, nil) }()
 	room.wakes <- testWake(1, 1)
 	expectNoWake(t, driver.woke)
 	room.setUnread(3)
@@ -123,7 +124,7 @@ func TestWakeLoopSubmitsTheSummaryLineAndDropsStaleSessions(t *testing.T) {
 	driver := &fakeNativeDriver{woke: make(chan string, 4)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); runWakes(ctx, room, driver) }()
+	go func() { defer close(done); runWakes(ctx, room, driver, nil) }()
 	room.wakes <- testWake(0, 5) // from a replaced session
 	room.wakes <- testWake(1, 2)
 	if text := expectWake(t, driver.woke); text != connectorchat.FormatMailboxSummary(testWake(1, 2).MailboxSummary) {
@@ -243,7 +244,7 @@ func (source *retiringWakeSource) MailboxSummary(context.Context) (connectorchat
 
 func TestWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
 	driver := &fakeNativeDriver{}
-	runWakes(context.Background(), &retiringWakeSource{current: true}, driver)
+	runWakes(context.Background(), &retiringWakeSource{current: true}, driver, nil)
 	if len(driver.texts) != 0 {
 		t.Fatalf("retired session submitted a wake-up: %q", driver.texts)
 	}
@@ -270,4 +271,65 @@ func TestDriverWakeReportsARefusedWakeUp(t *testing.T) {
 	if !errors.As(err, &refused) || wakeFailure(err) != "failed:native_not_executed" {
 		t.Fatalf("refused wake-up error = %v", err)
 	}
+}
+
+// refusingWakeTarget refuses every wake-up, as a failed native controller does.
+type refusingWakeTarget struct {
+	mu    sync.Mutex
+	calls int
+	tried chan struct{}
+}
+
+func (target *refusingWakeTarget) Wake(context.Context, string) error {
+	target.mu.Lock()
+	target.calls++
+	target.mu.Unlock()
+	target.tried <- struct{}{}
+	return &wakeRefusedError{outcome: "failed", code: "native_not_executed"}
+}
+
+// Each refused wake-up is tried once and reported once; nothing retries it.
+func TestRefusedWakeUpIsReportedOnceAndNotRetried(t *testing.T) {
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	target := &refusingWakeTarget{tried: make(chan struct{}, 4)}
+	var diagnostics lockedBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); runWakes(ctx, room, target, &diagnostics) }()
+	for range 2 {
+		room.wakes <- testWake(1, 1)
+		select {
+		case <-target.tried:
+		case <-time.After(5 * time.Second):
+			t.Fatal("wake-up was not tried")
+		}
+	}
+	select {
+	case <-target.tried:
+		t.Fatal("a refused wake-up was retried")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	<-done
+	want := "teamup: a Claude wake-up was not queued (failed:native_not_executed); the mail stays unread\n"
+	if got := diagnostics.String(); got != want+want || target.calls != 2 {
+		t.Fatalf("diagnostics = %q after %d attempts", got, target.calls)
+	}
+}
+
+type lockedBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (buffer *lockedBuffer) Write(data []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.text.Write(data)
+}
+
+func (buffer *lockedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.text.String()
 }
