@@ -91,8 +91,8 @@ func TestDecodeEnrollCandidatesStrict(t *testing.T) {
 	if err != nil || next.Cursor == nil || *next.Cursor != "opaque native cursor" {
 		t.Fatalf("next page=%+v err=%v", next, err)
 	}
-	if _, _, err := DecodeEnrollCandidates(json.RawMessage(`{"harness_id":"copilot"}`)); err != nil {
-		t.Fatalf("copilot is an enroll harness and must reach the manager: %v", err)
+	if _, _, err := DecodeEnrollCandidates(json.RawMessage(`{"harness_id":"copilot"}`)); err == nil {
+		t.Fatal("copilot has no listing and must not be accepted")
 	}
 	for _, raw := range []string{
 		`{}`, `{"harness_id":"claude"}`, `{"harness_id":"codex","cursor":null}`, `{"harness_id":"codex","cursor":""}`,

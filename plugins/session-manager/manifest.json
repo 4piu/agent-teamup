@@ -276,7 +276,7 @@
         "additionalProperties": false,
         "required": ["harness_id"],
         "properties": {
-          "harness_id": {"enum": ["codex", "copilot", "opencode"]},
+          "harness_id": {"enum": ["codex", "opencode"]},
           "cursor": {"type": "string", "minLength": 1}
         }
       },

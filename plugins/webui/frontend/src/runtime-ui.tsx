@@ -219,7 +219,7 @@ export function canAttemptWorkerLaunch(entry: SpawnHarnessOption): boolean {
 }
 export function supportedWorkerHarnesses(operation: ServiceOperation, options: SpawnOptions | undefined): SpawnHarnessOption[] {
   if (!options) return [];
-  if (operation.id !== "worker.enroll") return options.harnesses;
+  if (operation.id !== "worker.enroll" && operation.id !== "worker.enroll-candidates") return options.harnesses;
   const harnessField = record(record(operation.input_schema.properties)?.harness_id);
   const advertised = Array.isArray(harnessField?.enum) ? new Set(harnessField.enum.filter((value): value is string => typeof value === "string")) : new Set<string>();
   return options.harnesses.filter((entry) => advertised.has(entry.harness_id));

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
@@ -54,7 +54,11 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   }, [controller, service, idle, attempt]);
 
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
-  const apps = operation ? supportedWorkerHarnesses(operation, options) : [];
+  // Adopt offers only apps whose conversations the manager can list (design
+  // D5): the ones both worker.enroll and worker.enroll-candidates advertise.
+  const candidates = service ? managerOperation(service, "worker.enroll-candidates") : undefined;
+  const apps = !operation ? [] : mode === "start" ? supportedWorkerHarnesses(operation, options)
+    : candidates ? supportedWorkerHarnesses(operation, options).filter((entry) => supportedWorkerHarnesses(candidates, options).some((listed) => listed.harness_id === entry.harness_id)) : [];
   const app = apps.find((entry) => entry.harness_id === fields.harness_id);
   const model = app?.models.find((entry) => entry.model === (fields.model || app.default_model));
   const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model;
@@ -65,10 +69,7 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   // f272f70). They are checked here against the room's limits before
   // anything starts; the manager checks them again at admission.
   const [details, setDetails] = useState({name: "", description: ""});
-  // Apps whose conversations the manager cannot list are adopted by ID.
-  const [byID, setByID] = useState<Record<string, boolean>>({});
-  const markUnsupported = useCallback(() => { if (fields.harness_id) setByID((current) => ({...current, [fields.harness_id]: true})); }, [fields.harness_id]);
-  const listing = mode === "adopt" && app && !byID[app.harness_id] && service && managerOperation(service, "worker.enroll-candidates");
+  const listing = mode === "adopt" && app && candidates;
   const detailsProblem = memberDetailsProblem(details.name, details.description);
 
   // One dialog throughout (loading, unavailable, the form), so it is opened
@@ -87,7 +88,7 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
-      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || !managerOperation(service, "worker.enroll")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || !managerOperation(service, "worker.enroll") || !managerOperation(service, "worker.enroll-candidates")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);
@@ -112,9 +113,10 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
         {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
       {/* The conversation is chosen right after its app, before naming it. */}
       {listing && app && <div className="adopt-field"><span className="adopt-label" aria-hidden="true">Conversation</span>
-        <AdoptList controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
-          selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} onUnsupported={markUnsupported} /></div>}
-      {mode === "adopt" && app && !listing && <label>Conversation ID (from the app)<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
+        {/* Keyed by app: a new app mounts a new list, so a late reply for
+            the previous app's page can only reach the list it belonged to. */}
+        <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
+          selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
       <label>Name (optional)<input value={details.name} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
       <label>Description (optional)<input value={details.description} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       {command && <p role="status">{command.state === "succeeded" ? "Added. It appears in People when it joins the room."

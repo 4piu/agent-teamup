@@ -55,9 +55,13 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		if operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.enroll-candidates" {
 			harnesses := operation.InputSchema.Properties["harness_id"].Enum
 			wantHarnesses := []string{"codex", "claude", "copilot", "opencode"}
-			// Candidates are listed for exactly the harnesses enroll accepts.
-			if operation.ID != "worker.spawn" {
+			if operation.ID == "worker.enroll" {
 				wantHarnesses = []string{"codex", "copilot", "opencode"}
+			}
+			// Candidates only for apps whose conversations can be listed
+			// (design D5); clients offer Adopt only for these.
+			if operation.ID == "worker.enroll-candidates" {
+				wantHarnesses = []string{"codex", "opencode"}
 			}
 			if len(harnesses) != len(wantHarnesses) {
 				t.Fatalf("%s harnesses = %v", operation.ID, harnesses)
