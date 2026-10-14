@@ -173,6 +173,7 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
   await expect(item.locator("time")).toHaveCount(1);
   expect(await item.locator(".attachment-details").evaluate((element) => getComputedStyle(element).display)).toBe("flex");
   await page.screenshot({path: info.outputPath("walkthrough-files.png")});
+  await item.scrollIntoViewIfNeeded(); await page.screenshot({path: info.outputPath("walkthrough-files-long.png")});
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 4, max_message_attachments: 10}}});
   await page.reload(); await expect(page.getByRole("button", {name: "Attach files", exact: true})).toBeVisible();
@@ -209,7 +210,8 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await expect(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true})).toBeDisabled();
   await expect(panel.getByRole("button", {name: "Rename project", exact: true})).toBeVisible();
   await page.screenshot({path: info.outputPath("walkthrough-general-settings.png")});
-  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).focus();
-  const tab = (await panel.getByRole("tab", {name: "Diagnostics", exact: true}).boundingBox())!;
-  expect(tab.x + tab.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await panel.getByRole("tab", {name: "General", exact: true}).focus(); await page.keyboard.press("ArrowLeft");
+  const diagnostics = panel.getByRole("tab", {name: "Diagnostics", exact: true});
+  await expect(diagnostics).toBeFocused();
+  await expect.poll(async () => { const box = (await diagnostics.boundingBox())!; return box.x + box.width; }).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
