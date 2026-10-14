@@ -265,6 +265,46 @@
       }
     },
     {
+      "id": "worker.enroll-candidates",
+      "version": 1,
+      "description": "List one page of this project's existing native conversations that worker.enroll could adopt, with each one's state in the room. Starts no turn and changes nothing; Codex and OpenCode only.",
+      "destructive": false,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["harness_id"],
+        "properties": {
+          "harness_id": {"enum": ["codex", "copilot", "opencode"]},
+          "cursor": {"type": "string", "minLength": 1}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["harness_id", "observed_at", "conversations", "next_cursor"],
+        "properties": {
+          "harness_id": {"enum": ["codex", "opencode"]},
+          "observed_at": {"type": "string", "format": "date-time"},
+          "conversations": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["native_conversation_id", "title", "updated_at", "state", "member_id"],
+            "properties": {
+              "native_conversation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+              "title": {"type": "string", "maxLength": 200},
+              "updated_at": {"type": "string", "format": "date-time"},
+              "state": {"enum": ["adoptable", "in_room", "adding", "removed"]},
+              "member_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 128}
+            }
+          }},
+          "next_cursor": {"type": ["string", "null"], "minLength": 1}
+        }
+      }
+    },
+    {
       "id": "worker.list",
       "version": 1,
       "description": "List a bounded page of stored managed-worker bindings.",

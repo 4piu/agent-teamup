@@ -405,6 +405,24 @@ func TestThreadListPaginatesDurableCatalogAndRejectsBadFilters(t *testing.T) {
 	if response := responseForID(t, output, "85"); response.Error == nil || response.Error.Code != -32602 {
 		t.Fatalf("invalid thread filters accepted: %+v", response)
 	}
+
+	// The adoption list's parameters: newest update first, no state-DB flag.
+	updated := validThreadListParams(workspace, nil)
+	updated["sortKey"] = "updated_at"
+	updated["limit"] = 50
+	delete(updated, "useStateDbOnly")
+	handle(t, server, 86, "thread/list", updated)
+	updatedPage := responseMap(t, responseForID(t, output, "86"))
+	updatedData, _ := updatedPage["data"].([]any)
+	if len(updatedData) != 50 || updatedPage["nextCursor"] != "fixture-thread-offset:50" {
+		t.Fatalf("updated_at thread page count/cursor=%d/%v", len(updatedData), updatedPage["nextCursor"])
+	}
+	unknown := validThreadListParams(workspace, nil)
+	unknown["sortKey"] = "title"
+	handle(t, server, 87, "thread/list", unknown)
+	if response := responseForID(t, output, "87"); response.Error == nil || response.Error.Code != -32602 {
+		t.Fatalf("unknown sort key accepted: %+v", response)
+	}
 }
 
 func TestProtocolRunProducesPinnedAppServerResponsesAndNotifications(t *testing.T) {

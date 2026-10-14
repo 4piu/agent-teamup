@@ -241,7 +241,8 @@ func (s *server) threadList(request request, action string) error {
 	if err := decodeParams(request.Params, &params); err != nil || params.Archived == nil || *params.Archived ||
 		params.CWD == nil || !filepath.IsAbs(*params.CWD) || filepath.Clean(*params.CWD) != *params.CWD ||
 		params.Limit == nil || *params.Limit == 0 || *params.Limit > 128 || params.SortDirection == nil || *params.SortDirection != "desc" ||
-		params.SortKey == nil || *params.SortKey != "created_at" || params.UseStateDBOnly == nil || *params.UseStateDBOnly ||
+		params.SortKey == nil || (*params.SortKey != "created_at" && *params.SortKey != "updated_at") ||
+		params.UseStateDBOnly != nil && *params.UseStateDBOnly ||
 		!equalStrings(params.SourceKinds, []string{"cli", "vscode", "exec", "appServer"}) {
 		return s.writeError(request.ID, -32602, "invalid thread/list params")
 	}
@@ -275,6 +276,8 @@ func (s *server) threadList(request request, action string) error {
 			matching = append(matching, thread)
 		}
 	}
+	// A fixture thread's updatedAt is its createdAt, so one order serves both
+	// sort keys.
 	sort.Slice(matching, func(left, right int) bool {
 		if matching[left].CreatedAt != matching[right].CreatedAt {
 			return matching[left].CreatedAt > matching[right].CreatedAt

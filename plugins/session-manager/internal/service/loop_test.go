@@ -40,6 +40,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 		"worker.spawn-options":     1,
 		"worker.spawn":             3,
 		"worker.enroll":            4,
+		"worker.enroll-candidates": 1,
 		"worker.list":              1,
 		"worker.inspect":           1,
 		"worker.configure-options": 1,
@@ -70,7 +71,7 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 12 {
+	if !ready || len(operations) != 13 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

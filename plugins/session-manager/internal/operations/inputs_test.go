@@ -82,6 +82,31 @@ func TestDecodeSpawnOptionsStrict(t *testing.T) {
 	}
 }
 
+func TestDecodeEnrollCandidatesStrict(t *testing.T) {
+	first, _, err := DecodeEnrollCandidates(json.RawMessage(`{"harness_id":"codex"}`))
+	if err != nil || first.HarnessID != "codex" || first.Cursor != nil {
+		t.Fatalf("first page=%+v err=%v", first, err)
+	}
+	next, _, err := DecodeEnrollCandidates(json.RawMessage(`{"harness_id":"opencode","cursor":"opaque native cursor"}`))
+	if err != nil || next.Cursor == nil || *next.Cursor != "opaque native cursor" {
+		t.Fatalf("next page=%+v err=%v", next, err)
+	}
+	if _, _, err := DecodeEnrollCandidates(json.RawMessage(`{"harness_id":"copilot"}`)); err != nil {
+		t.Fatalf("copilot is an enroll harness and must reach the manager: %v", err)
+	}
+	for _, raw := range []string{
+		`{}`, `{"harness_id":"claude"}`, `{"harness_id":"codex","cursor":null}`, `{"harness_id":"codex","cursor":""}`,
+		`{"harness_id":"codex","extra":true}`, `{"harness_id":"codex","cursor":"` + strings.Repeat("c", MaximumArgumentsBytes) + `"}`,
+	} {
+		if _, _, err := DecodeEnrollCandidates(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted invalid enroll-candidates input %.80s", raw)
+		}
+	}
+	if !EnrollCandidatesInputFits("codex", strings.Repeat("c", MaximumArgumentsBytes-64)) || EnrollCandidatesInputFits("codex", strings.Repeat("c", MaximumArgumentsBytes)) {
+		t.Fatal("cursor fit does not follow the arguments limit")
+	}
+}
+
 func TestInspectAndMutationBounds(t *testing.T) {
 	if _, _, err := DecodeInspect(json.RawMessage(`{"binding_id":"` + testBinding + `"}`)); err != nil {
 		t.Fatal(err)

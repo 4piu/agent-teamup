@@ -90,6 +90,14 @@ type fakeNativeController struct {
 	notificationWaits int
 	notifications     []codex.Notification
 	exitOnce          sync.Once
+	threadList        func(string, *string) (codex.ThreadListPage, error)
+}
+
+func (controller *fakeNativeController) ListThreads(_ context.Context, cwd string, cursor *string) (codex.ThreadListPage, error) {
+	if controller.threadList == nil {
+		return codex.ThreadListPage{Threads: []codex.ThreadSummary{}}, nil
+	}
+	return controller.threadList(cwd, cursor)
 }
 
 func (controller *fakeNativeController) Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error) {
@@ -491,6 +499,7 @@ type fakeRuntime struct {
 	publishCalls     int
 	publishedBinding string
 	publishErr       error
+	threadList       func(string, *string) (codex.ThreadListPage, error)
 }
 
 type fakeControlPlane struct {
@@ -529,6 +538,9 @@ func (runtime *fakeRuntime) Launch(context.Context, RegisteredBinding, config.Pr
 		runtime.controllers = append(runtime.controllers, controller)
 	}
 	runtime.launched++
+	if controller.threadList == nil {
+		controller.threadList = runtime.threadList
+	}
 	if runtime.onLaunch != nil {
 		runtime.onLaunch(controller)
 	}

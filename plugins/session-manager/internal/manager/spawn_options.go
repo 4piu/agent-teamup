@@ -60,20 +60,46 @@ func (manager *NativeManager) SpawnOptions(ctx context.Context, request SpawnOpt
 	return service.Outcome{Terminal: "succeeded", Result: result}
 }
 
-func (manager *NativeManager) observeCodexSpawnOptions(ctx context.Context, entry *spawnHarness) {
+// codexProbeProfile prepares a read-only catalog probe of the project
+// workspace, or says why setup is required.
+func (manager *NativeManager) codexProbeProfile() (config.Profile, string) {
 	if manager.config.Workspace == "" {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("the project workspace is unavailable")
-		return
+		return config.Profile{}, "the project workspace is unavailable"
 	}
 	resolved, err := resolveExecutable("", "codex")
 	if err != nil {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("Codex is not installed")
-		return
+		return config.Profile{}, "Codex is not installed"
 	}
 	version, _ := exactCodexVersion(resolved)
-	prepared := config.Profile{Adapter: config.CodexAdapterID, SupportedVersion: version, Workspace: manager.config.Workspace, CodexBinary: resolved}
+	return config.Profile{Adapter: config.CodexAdapterID, SupportedVersion: version, Workspace: manager.config.Workspace, CodexBinary: resolved}, ""
+}
+
+// openCodeProbeProfile is codexProbeProfile for OpenCode.
+func (manager *NativeManager) openCodeProbeProfile() (config.Profile, string) {
+	if manager.openCodeRuntime == nil || manager.config.Workspace == "" {
+		return config.Profile{}, "OpenCode runtime or project workspace is unavailable"
+	}
+	executable, err := exec.LookPath("opencode")
+	if err != nil {
+		return config.Profile{}, "OpenCode is not installed"
+	}
+	teamupExecutable, err := resolveTeamupExecutable("", manager.config.Workspace)
+	if err != nil {
+		return config.Profile{}, "Teamup project executable is unavailable"
+	}
+	if _, err := teamupopencode.PlanManagedBootstrap(manager.config.Workspace, teamupExecutable); err != nil {
+		return config.Profile{}, "the owned OpenCode project connector cannot be prepared safely"
+	}
+	return config.Profile{Adapter: config.OpenCodeAdapterID, Workspace: manager.config.Workspace, OpenCodeBinary: executable}, ""
+}
+
+func (manager *NativeManager) observeCodexSpawnOptions(ctx context.Context, entry *spawnHarness) {
+	prepared, setup := manager.codexProbeProfile()
+	if setup != "" {
+		entry.AvailabilityCode = "setup_required"
+		entry.Reason = textPointer(setup)
+		return
+	}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
 	controller, finish, err := launchCatalogProbe(probeCtx, manager, prepared, manager.runtime.LaunchProbe)
@@ -124,29 +150,12 @@ func (manager *NativeManager) observeCodexSpawnOptions(ctx context.Context, entr
 }
 
 func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, entry *spawnHarness) {
-	if manager.openCodeRuntime == nil || manager.config.Workspace == "" {
+	profile, setup := manager.openCodeProbeProfile()
+	if setup != "" {
 		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("OpenCode runtime or project workspace is unavailable")
+		entry.Reason = textPointer(setup)
 		return
 	}
-	executable, err := exec.LookPath("opencode")
-	if err != nil {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("OpenCode is not installed")
-		return
-	}
-	teamupExecutable, err := resolveTeamupExecutable("", manager.config.Workspace)
-	if err != nil {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("Teamup project executable is unavailable")
-		return
-	}
-	if _, err := teamupopencode.PlanManagedBootstrap(manager.config.Workspace, teamupExecutable); err != nil {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("the owned OpenCode project connector cannot be prepared safely")
-		return
-	}
-	profile := config.Profile{Adapter: config.OpenCodeAdapterID, Workspace: manager.config.Workspace, OpenCodeBinary: executable}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
 	controller, finish, err := launchCatalogProbe(probeCtx, manager, profile, manager.openCodeRuntime.LaunchProbe)

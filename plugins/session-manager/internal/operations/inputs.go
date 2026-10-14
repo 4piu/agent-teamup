@@ -77,6 +77,14 @@ type SpawnOptionsInput struct {
 	HarnessID string `json:"harness_id,omitempty"`
 }
 
+// EnrollCandidatesInput asks for one page of existing native conversations
+// that worker.enroll could adopt. Cursor is the previous page's next_cursor,
+// sent back unchanged; its only bound is the arguments limit.
+type EnrollCandidatesInput struct {
+	HarnessID string  `json:"harness_id"`
+	Cursor    *string `json:"cursor,omitempty"`
+}
+
 type ListInput struct {
 	Limit  int     `json:"limit,omitempty"`
 	Cursor *string `json:"cursor,omitempty"`
@@ -169,6 +177,33 @@ func DecodeSpawnOptions(raw json.RawMessage) (SpawnOptionsInput, string, error) 
 		return input, "", errors.New("harness_id is invalid")
 	}
 	return input, digest, nil
+}
+
+func DecodeEnrollCandidates(raw json.RawMessage) (EnrollCandidatesInput, string, error) {
+	var input EnrollCandidatesInput
+	if err := rejectNullFields(raw, "cursor"); err != nil {
+		return input, "", err
+	}
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	// The worker.enroll harnesses. One without a listing is answered by the
+	// manager as unsupported, not refused here as malformed.
+	if input.HarnessID != "codex" && input.HarnessID != "copilot" && input.HarnessID != "opencode" {
+		return input, "", errors.New("harness_id is invalid")
+	}
+	if input.Cursor != nil && *input.Cursor == "" {
+		return input, "", errors.New("cursor is invalid")
+	}
+	return input, digest, nil
+}
+
+// EnrollCandidatesInputFits reports whether a next_cursor can be sent back
+// as the next call's input within the arguments limit.
+func EnrollCandidatesInputFits(harnessID, cursor string) bool {
+	encoded, err := json.Marshal(EnrollCandidatesInput{HarnessID: harnessID, Cursor: &cursor})
+	return err == nil && len(encoded) <= MaximumArgumentsBytes
 }
 
 func validateLaunch(harness string, model, effort *string, profile string) error {

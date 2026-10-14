@@ -42,6 +42,10 @@ type SpawnOptionsRequest struct {
 	Input operations.SpawnOptionsInput
 }
 
+type EnrollCandidatesRequest struct {
+	Input operations.EnrollCandidatesInput
+}
+
 type ConfigureRequest struct {
 	CommandID   string
 	InputDigest string
@@ -55,6 +59,7 @@ type Mutator interface {
 	SpawnOptions(context.Context, SpawnOptionsRequest) service.Outcome
 	Spawn(context.Context, SpawnRequest) service.Outcome
 	Enroll(context.Context, EnrollRequest) service.Outcome
+	EnrollCandidates(context.Context, EnrollCandidatesRequest) service.Outcome
 	Mutate(context.Context, MutationRequest) service.Outcome
 	ConfigureOptions(context.Context, ConfigureOptionsRequest) service.Outcome
 	Configure(context.Context, ConfigureRequest) service.Outcome
@@ -134,6 +139,12 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.Enroll(ctx, EnrollRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "worker.enroll-candidates":
+		input, _, err := operations.DecodeEnrollCandidates(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.EnrollCandidates(ctx, EnrollCandidatesRequest{Input: input}))
 	case "worker.configure":
 		input, digest, err := operations.DecodeConfigure(command.Arguments)
 		if err != nil {
@@ -155,7 +166,7 @@ func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
 	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove":
 		return true, true
-	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options":
+	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates":
 		return false, true
 	default:
 		return false, false

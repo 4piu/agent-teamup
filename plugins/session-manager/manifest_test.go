@@ -33,7 +33,7 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 	if document.ManifestVersion != 2 || document.PluginID != "teamup.session-manager" {
 		t.Fatalf("manifest identity = %#v", document)
 	}
-	want := []string{"controller.acquire", "controller.pause", "controller.release", "controller.stop-task", "worker.configure", "worker.configure-options", "worker.enroll", "worker.inspect", "worker.list", "worker.remove", "worker.spawn", "worker.spawn-options"}
+	want := []string{"controller.acquire", "controller.pause", "controller.release", "controller.stop-task", "worker.configure", "worker.configure-options", "worker.enroll", "worker.enroll-candidates", "worker.inspect", "worker.list", "worker.remove", "worker.spawn", "worker.spawn-options"}
 	got := make([]string, 0, len(document.Operations))
 	for _, operation := range document.Operations {
 		got = append(got, operation.ID)
@@ -52,10 +52,11 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		if operation.Destructive != wantDestructive {
 			t.Fatalf("operation destructive flag = %#v", operation)
 		}
-		if operation.ID == "worker.spawn" || operation.ID == "worker.enroll" {
+		if operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.enroll-candidates" {
 			harnesses := operation.InputSchema.Properties["harness_id"].Enum
 			wantHarnesses := []string{"codex", "claude", "copilot", "opencode"}
-			if operation.ID == "worker.enroll" {
+			// Candidates are listed for exactly the harnesses enroll accepts.
+			if operation.ID != "worker.spawn" {
 				wantHarnesses = []string{"codex", "copilot", "opencode"}
 			}
 			if len(harnesses) != len(wantHarnesses) {

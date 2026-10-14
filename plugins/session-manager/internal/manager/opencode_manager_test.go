@@ -45,6 +45,14 @@ type fakeOpenCodeController struct {
 	moveStaysOld      bool
 	drainFn           func(context.Context, string) error
 	releaseEvents     []string
+	sessionList       func(*string) (managedopencode.SessionListPage, error)
+}
+
+func (controller *fakeOpenCodeController) ListSessions(_ context.Context, cursor *string) (managedopencode.SessionListPage, error) {
+	if controller.sessionList == nil {
+		return managedopencode.SessionListPage{Sessions: []managedopencode.SessionSummary{}}, nil
+	}
+	return controller.sessionList(cursor)
 }
 
 func (controller *fakeOpenCodeController) CreateSession(_ context.Context, options managedopencode.CreateOptions) (managedopencode.Session, error) {
@@ -151,6 +159,7 @@ type fakeOpenCodeRuntime struct {
 	moveErr              error
 	moveEffectOnError    bool
 	moveStaysOld         bool
+	sessionList          func(*string) (managedopencode.SessionListPage, error)
 }
 
 func (runtime *fakeOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -169,6 +178,7 @@ func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, authority Register
 		models: append([]managedopencode.ModelOption(nil), runtime.models...), active: runtime.active, switchErr: runtime.switchErr,
 		sessionDirectory: runtime.nextSessionDirectory, moveErr: runtime.moveErr,
 		moveEffectOnError: runtime.moveEffectOnError, moveStaysOld: runtime.moveStaysOld,
+		sessionList: runtime.sessionList,
 	}
 	runtime.nextObservedModel = nil
 	runtime.nextSessionDirectory = ""

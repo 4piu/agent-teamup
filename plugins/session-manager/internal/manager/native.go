@@ -39,6 +39,7 @@ type CodexController interface {
 	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
 	AccountContext(context.Context) (string, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
+	ListThreads(context.Context, string, *string) (codex.ThreadListPage, error)
 	UpdateSettings(context.Context, string, string, string) (codex.SettingsObservation, error)
 	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
 	Resume(context.Context, codex.ResumeOptions) (codex.ControllerObservation, error)
@@ -204,6 +205,7 @@ type OpenCodeController interface {
 	GetSession(context.Context, string) (managedopencode.Session, error)
 	MoveSession(context.Context, string, string) error
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
+	ListSessions(context.Context, *string) (managedopencode.SessionListPage, error)
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
 	WaitIdle(context.Context, string) error

@@ -18,10 +18,12 @@ type CodexCatalogProbe interface {
 	catalogProbeLifecycle
 	ListModels(context.Context) ([]codex.ModelOption, error)
 	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
+	ListThreads(context.Context, string, *string) (codex.ThreadListPage, error)
 }
 type OpenCodeCatalogProbe interface {
 	catalogProbeLifecycle
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
+	ListSessions(context.Context, *string) (managedopencode.SessionListPage, error)
 }
 
 // Named fields (not embedding) keep session-creating methods unreachable,
@@ -39,6 +41,9 @@ func (p *codexCatalogProbe) ListModels(ctx context.Context) ([]codex.ModelOption
 func (p *codexCatalogProbe) Preflight(ctx context.Context, o codex.PreflightOptions) (codex.PreflightObservation, error) {
 	return p.controller.Preflight(ctx, o)
 }
+func (p *codexCatalogProbe) ListThreads(ctx context.Context, cwd string, cursor *string) (codex.ThreadListPage, error) {
+	return p.controller.ListThreads(ctx, cwd, cursor)
+}
 
 type openCodeCatalogProbe struct{ controller OpenCodeController }
 
@@ -49,6 +54,9 @@ func (p *openCodeCatalogProbe) ProcessID() int {
 }
 func (p *openCodeCatalogProbe) ListModels(ctx context.Context) ([]managedopencode.ModelOption, error) {
 	return p.controller.ListModels(ctx)
+}
+func (p *openCodeCatalogProbe) ListSessions(ctx context.Context, cursor *string) (managedopencode.SessionListPage, error) {
+	return p.controller.ListSessions(ctx, cursor)
 }
 
 func launchCatalogProbe[T catalogProbeLifecycle](ctx context.Context, m *NativeManager, profile config.Profile, launch func(context.Context, config.Profile) (T, error)) (controller T, finish func(), err error) {

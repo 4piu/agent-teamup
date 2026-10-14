@@ -39,6 +39,7 @@ type mutationRecorder struct {
 	spawnOptions     []SpawnOptionsRequest
 	spawn            []SpawnRequest
 	enroll           []EnrollRequest
+	candidates       []EnrollCandidatesRequest
 	mutate           []MutationRequest
 	configureOptions []ConfigureOptionsRequest
 	configure        []ConfigureRequest
@@ -56,6 +57,10 @@ func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest)
 }
 func (recorder *mutationRecorder) Enroll(_ context.Context, request EnrollRequest) service.Outcome {
 	recorder.enroll = append(recorder.enroll, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) EnrollCandidates(_ context.Context, request EnrollCandidatesRequest) service.Outcome {
+	recorder.candidates = append(recorder.candidates, request)
 	return recorder.outcome
 }
 func (recorder *mutationRecorder) Mutate(_ context.Context, request MutationRequest) service.Outcome {
@@ -83,6 +88,7 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 		{"worker.spawn-options", false, `{}`},
 		{"worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`},
 		{"worker.enroll", true, `{"harness_id":"codex","profile_id":"default","native_conversation_id":"00000000-0000-7000-8000-000000000002"}`},
+		{"worker.enroll-candidates", false, `{"harness_id":"opencode","cursor":"page-2"}`},
 		{"worker.configure-options", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.configure", true, `{"binding_id":"` + testBinding + `","expected_revision":7,"model":"terra"}`},
 		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
@@ -107,6 +113,11 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 			case "controller.acquire", "controller.release":
 				if len(recorder.mutate) != 1 || recorder.mutate[0].Operation != test.operation || recorder.mutate[0].Input.BindingID != testBinding || recorder.mutate[0].Input.ExpectedRevision != 7 {
 					t.Fatalf("mutation request=%+v", recorder.mutate)
+				}
+			case "worker.enroll-candidates":
+				if len(recorder.candidates) != 1 || recorder.candidates[0].Input.HarnessID != "opencode" || recorder.candidates[0].Input.Cursor == nil || *recorder.candidates[0].Input.Cursor != "page-2" ||
+					len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 {
+					t.Fatalf("enroll candidates request=%+v", recorder.candidates)
 				}
 			case "worker.configure-options":
 				if len(recorder.configureOptions) != 1 || recorder.configureOptions[0].Input.BindingID != testBinding {
@@ -142,6 +153,29 @@ func TestHandlerRefusesPredecessorSpawnAndEnrollVersions(t *testing.T) {
 		if outcome := handler.Handle(context.Background(), value); outcome.Code != "unsupported_operation" {
 			t.Fatalf("%s version %d = %+v", operation, old, outcome)
 		}
+	}
+}
+
+// worker.enroll-candidates is published as version 1 and read-only; any
+// other version or a destructive classification is refused before dispatch.
+func TestHandlerGatesEnrollCandidatesVersionAndSafety(t *testing.T) {
+	recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: struct{}{}}}
+	handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder}
+	for _, version := range []int{0, 2} {
+		value := command("worker.enroll-candidates", false, `{"harness_id":"codex"}`)
+		value.OperationVersion = version
+		if outcome := handler.Handle(context.Background(), value); outcome.Code != "unsupported_operation" {
+			t.Fatalf("version %d = %+v", version, outcome)
+		}
+	}
+	if outcome := handler.Handle(context.Background(), command("worker.enroll-candidates", true, `{"harness_id":"codex"}`)); outcome.Code != "invalid_command" {
+		t.Fatalf("destructive classification = %+v", outcome)
+	}
+	if outcome := handler.Handle(context.Background(), command("worker.enroll-candidates", false, `{"harness_id":"claude"}`)); outcome.Code != "invalid_arguments" {
+		t.Fatalf("non-enroll harness = %+v", outcome)
+	}
+	if len(recorder.candidates) != 0 {
+		t.Fatalf("refused commands reached the manager: %+v", recorder.candidates)
 	}
 }
 

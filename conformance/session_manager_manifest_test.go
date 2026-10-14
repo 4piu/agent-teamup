@@ -39,16 +39,19 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 12 {
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 13 {
 		t.Fatalf("session-manager manifest = %#v", manifest)
 	}
-	foundEnroll, foundSpawnOptions, foundPause, foundStop := false, false, false, false
+	foundEnroll, foundCandidates, foundSpawnOptions, foundPause, foundStop := false, false, false, false, false
 	for _, operation := range manifest.Operations {
 		if len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != plugins.CallerOperator {
 			t.Fatalf("operation authority = %#v", operation)
 		}
 		if operation.ID == "worker.enroll" {
 			foundEnroll = operation.Version == 4
+		}
+		if operation.ID == "worker.enroll-candidates" {
+			foundCandidates = operation.Version == 1 && !operation.Destructive
 		}
 		if operation.ID == "worker.spawn-options" {
 			foundSpawnOptions = operation.Version == 1
@@ -60,7 +63,7 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 			foundStop = operation.Version == 1 && operation.Destructive
 		}
 	}
-	if !foundEnroll || !foundSpawnOptions || !foundPause || !foundStop {
+	if !foundEnroll || !foundCandidates || !foundSpawnOptions || !foundPause || !foundStop {
 		t.Fatal("session-manager manifest lacks the current worker enrollment/options/Pause contract")
 	}
 }
