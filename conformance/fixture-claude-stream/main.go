@@ -42,6 +42,7 @@ func main() {
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	active := ""
+	selfStarted := false
 	for scanner.Scan() {
 		var header struct {
 			Type string `json:"type"`
@@ -142,6 +143,16 @@ func main() {
 			return
 		}
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": terminal})
+		if *scenario == "self-started-turn" && !selfStarted {
+			// Claude Code 2.1.x starts a turn of its own when a background
+			// task finishes: no input, no lifecycle frames, and a result that
+			// carries no user_message_uuid (observed against a fake API).
+			selfStarted = true
+			emit(encoder, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bfixture1", "status": "completed", "session_id": eventSession})
+			emit(encoder, map[string]any{"type": "system", "subtype": "init", "session_id": eventSession, "claude_code_version": fixtureVersion, "capabilities": []string{"interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"}})
+			emit(encoder, map[string]any{"type": "assistant", "session_id": eventSession, "message": map[string]any{"role": "assistant", "content": "fixture background notice"}})
+			emit(encoder, map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed", "is_error": false, "session_id": eventSession, "result": "fixture background notice"})
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		os.Exit(1)

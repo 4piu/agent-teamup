@@ -130,6 +130,11 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 
 	receipt, err := driver.control.Submit(ctx, request.CommandUUID, request.Text)
 	response := classify(request, receipt, err)
+	stage := "driver_admitted"
+	if response.Outcome != "succeeded" {
+		stage = "driver_refused"
+	}
+	claude.EmitWakeTrace(claude.WakeTrace{Component: "claude-driver", Stage: stage, NativeThread: driver.sessionID, Outcome: response.Outcome + ":" + response.Code})
 
 	driver.mu.Lock()
 	entry.response = response

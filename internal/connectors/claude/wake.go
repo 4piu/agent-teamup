@@ -3,9 +3,11 @@ package claude
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/waketrace"
 )
 
 // WakeTarget hands Claude one content-free wake-up line. The agent then reads
@@ -31,15 +33,49 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget) {
 		if err != nil {
 			return
 		}
+		traceWake(wake, "received", "")
 		if !source.IsCurrentSession(wake.Generation) {
+			traceWake(wake, "dropped_not_current", "")
 			continue
 		}
 		// The session can retire during the summary read, so currency is
 		// checked again right before the wake-up enters Claude.
-		if text, current := currentMailboxLine(ctx, source, wake); current && ctx.Err() == nil && source.IsCurrentSession(wake.Generation) {
-			_ = target.Wake(ctx, text)
+		text, unread := currentMailboxLine(ctx, source, wake)
+		if !unread {
+			traceWake(wake, "dropped_no_unread", "")
+			continue
 		}
+		if ctx.Err() != nil || !source.IsCurrentSession(wake.Generation) {
+			traceWake(wake, "dropped_not_current", "")
+			continue
+		}
+		if err := target.Wake(ctx, text); err != nil {
+			traceWake(wake, "wake_failed", wakeFailure(err))
+			continue
+		}
+		traceWake(wake, "wake_queued", "")
 	}
+}
+
+// traceWake records one Claude wake-up stage when TEAMUP_WAKE_TRACE=1. It
+// carries IDs and counts only, never the mailbox line.
+func traceWake(wake connectorchat.MailboxWake, stage, outcome string) {
+	waketrace.Emit(waketrace.Record{Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+		Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
+		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
+}
+
+// wakeFailure names a failed wake-up by its driver code or failed operation.
+func wakeFailure(err error) string {
+	var refused *wakeRefusedError
+	if errors.As(err, &refused) {
+		return refused.outcome + ":" + refused.code
+	}
+	var driver *DriverError
+	if errors.As(err, &driver) {
+		return "driver_error:" + driver.Operation
+	}
+	return "error"
 }
 
 // currentMailboxLine renders the mailbox as it is at submission and reports
@@ -74,8 +110,21 @@ func (client *DriverClient) Wake(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	_, err = client.Execute(ctx, inputID, text)
-	return err
+	response, err := client.Execute(ctx, inputID, text)
+	if err != nil {
+		return err
+	}
+	if response.Outcome != "succeeded" {
+		return &wakeRefusedError{outcome: response.Outcome, code: response.Code}
+	}
+	return nil
+}
+
+// wakeRefusedError is a driver answer that did not queue the wake-up.
+type wakeRefusedError struct{ outcome, code string }
+
+func (err *wakeRefusedError) Error() string {
+	return fmt.Sprintf("Claude driver did not queue the wake-up: %s (%s)", err.outcome, err.code)
 }
 
 var errNoWakeSource = errors.New("Claude room cannot receive mailbox wake-ups")
