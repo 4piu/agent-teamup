@@ -363,6 +363,36 @@ func (c *Controller) Idle() bool {
 	return c.idleLocked()
 }
 
+// Activity values are this controller's own observation for room status.
+const (
+	ActivityUnknown = "unknown"
+	ActivityIdle    = "idle"
+	ActivityBusy    = "busy"
+)
+
+// Activity reports the controller's current view of its native session:
+// unknown before system/init, without a session, or once the stream failed or
+// ended; busy while any caller-identified message has not reached a terminal
+// lifecycle state (queued or started); otherwise idle. It describes controller
+// state at the moment of the call, not a native event time. The checks precede
+// idleLocked, which is true for no deliveries even before init.
+func (c *Controller) Activity() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.initialized || c.sessionID == "" || c.terminalErr != nil {
+		return ActivityUnknown
+	}
+	select {
+	case <-c.done:
+		return ActivityUnknown
+	default:
+	}
+	if c.idleLocked() {
+		return ActivityIdle
+	}
+	return ActivityBusy
+}
+
 func (c *Controller) WaitIdle(ctx context.Context) error {
 	for {
 		c.mu.Lock()

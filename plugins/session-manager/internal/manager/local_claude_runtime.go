@@ -227,6 +227,18 @@ func (deferred *deferredClaudeController) Submit(ctx context.Context, commandID,
 	return controller.Submit(ctx, commandID, text)
 }
 
+// Activity is unknown until the exact controller is bound and after the
+// control plane closes; it never waits for binding.
+func (deferred *deferredClaudeController) Activity() string {
+	deferred.mu.Lock()
+	controller, closed := deferred.control, deferred.closed
+	deferred.mu.Unlock()
+	if closed || controller == nil {
+		return claude.ActivityUnknown
+	}
+	return controller.Activity()
+}
+
 var _ ClaudeRuntime = (*LocalClaudeRuntime)(nil)
 var _ ClaudeControlPlane = (*localClaudeControl)(nil)
 var _ claudedriver.Controller = (*deferredClaudeController)(nil)

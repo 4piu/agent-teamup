@@ -19,6 +19,8 @@ import (
 const (
 	ProtocolVersion = 1
 	MethodID        = "claude/queue-message"
+	// MethodStatus reads the controller's current activity for room status.
+	MethodStatus = "status"
 	commandDomain   = "https://agent-teamup.local/claude-delivery-command/v1"
 )
 
@@ -31,6 +33,7 @@ var (
 
 type Controller interface {
 	Submit(context.Context, string, string) (claude.Receipt, error)
+	Activity() string
 }
 
 type Request struct {
@@ -53,6 +56,8 @@ type Response struct {
 	Summary         string                 `json:"summary,omitempty"`
 	ReceiptState    string                 `json:"receipt_state,omitempty"`
 	ManagedContext  *teamup.ManagedContext `json:"managed_context,omitempty"`
+	Status          string                 `json:"status,omitempty"`
+	ObservedAt      string                 `json:"observed_at,omitempty"`
 }
 
 type execution struct {

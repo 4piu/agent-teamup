@@ -48,6 +48,12 @@ func (controller *fakeManagedClaudeController) WaitResult(_ context.Context, com
 	return claude.Result{MessageID: commandID, SessionID: controller.sessionID, LifecycleState: "completed"}, nil
 }
 func (controller *fakeManagedClaudeController) Idle() bool { return !controller.active }
+func (controller *fakeManagedClaudeController) Activity() string {
+	if controller.active {
+		return claude.ActivityBusy
+	}
+	return claude.ActivityIdle
+}
 func (controller *fakeManagedClaudeController) WaitIdle(context.Context) error {
 	if controller.waitIdleErr != nil {
 		return controller.waitIdleErr

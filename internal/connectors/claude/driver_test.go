@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
 const (
@@ -232,4 +233,42 @@ func newUnixListener(t *testing.T) (string, *net.UnixListener) {
 		t.Fatal(err)
 	}
 	return directory, listener
+}
+
+// The managed status read sends no input and accepts only a well-formed
+// status answer for its own session.
+func TestDriverStatusQueryIsSeparateFromNativeInput(t *testing.T) {
+	observed := time.Now().UTC().Format(time.RFC3339Nano)
+	ask := func(answer DriverResponse) (localroom.AgentStatus, map[string]any, error) {
+		t.Helper()
+		path, requests, closeServer := startDriverServer(t, func(map[string]any) DriverResponse { return answer })
+		defer closeServer()
+		client, err := NewDriverClient(path, testBindingID, testSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, err := client.Status(context.Background())
+		return status, <-requests, err
+	}
+	status, request, err := ask(DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "busy", ObservedAt: observed})
+	if err != nil || status.Status != "busy" || status.ObservedAt == nil || status.ObservedAt.UTC().Format(time.RFC3339Nano) != observed {
+		t.Fatalf("status: %+v %v", status, err)
+	}
+	if request["method"] != "status" || request["binding_id"] != testBindingID || request["input_id"] != "" || request["command_uuid"] != "" || request["text"] != "" {
+		t.Fatalf("status query carried input: %#v", request)
+	}
+	for _, wrong := range []DriverResponse{
+		{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "failed", Code: "invalid_request", Summary: "rejected"},
+		{Version: driverProtocolVersion, NativeSessionID: "223e4567-e89b-12d3-a456-426614174000", Outcome: "succeeded", Status: "idle", ObservedAt: observed},
+		{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "sleeping", ObservedAt: observed},
+		{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "idle"},
+		{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "idle", ObservedAt: observed, ReceiptState: "queued"},
+	} {
+		if status, _, err := ask(wrong); err == nil {
+			t.Fatalf("accepted %+v as %+v", wrong, status)
+		}
+	}
+	if err := validateDriverResponse(DriverResponse{Version: driverProtocolVersion, InputID: "inp_x", CommandUUID: "c", NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "queued", Status: "idle"}, "inp_x", "c", testSessionID); err == nil {
+		t.Fatal("a native receipt carrying a status was accepted")
+	}
 }

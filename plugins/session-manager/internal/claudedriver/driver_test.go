@@ -17,12 +17,13 @@ const (
 )
 
 type fakeController struct {
-	mu      sync.Mutex
-	calls   int
-	receipt claude.Receipt
-	err     error
-	entered chan struct{}
-	release chan struct{}
+	mu       sync.Mutex
+	activity string
+	calls    int
+	receipt  claude.Receipt
+	err      error
+	entered  chan struct{}
+	release  chan struct{}
 }
 
 func (control *fakeController) Submit(ctx context.Context, _, _ string) (claude.Receipt, error) {
@@ -193,6 +194,15 @@ func TestDuplicateWaitCancellationDoesNotStartASecondEffect(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("native calls = %d", calls)
 	}
+}
+
+func (control *fakeController) Activity() string {
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if control.activity == "" {
+		return claude.ActivityUnknown
+	}
+	return control.activity
 }
 
 func newTestDriver(t *testing.T, control Controller) *Driver {

@@ -140,6 +140,14 @@ func (server *Server) serve(connection *net.UnixConn) {
 		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" && value != nil {
 			response = Response{Version: ProtocolVersion, NativeSessionID: request.NativeSessionID, Outcome: "succeeded", ManagedContext: value}
 		}
+	} else if request.Method == MethodStatus {
+		// Exact binding and session, and nothing else, before reading this
+		// driver's own controller; the answer is the controller's view now.
+		response = failure(request, "invalid_request", "the private Claude status request was rejected")
+		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" {
+			response = Response{Version: ProtocolVersion, NativeSessionID: request.NativeSessionID, Outcome: "succeeded",
+				Status: server.driver.control.Activity(), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		}
 	} else {
 		response = server.driver.Execute(server.ctx, request)
 	}

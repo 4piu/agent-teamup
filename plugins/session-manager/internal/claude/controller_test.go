@@ -383,3 +383,66 @@ func testContext(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+// Activity reports controller state for room status (owner, 2026-10-14:
+// managed Claude showed no activity). It is unknown before init and after the
+// stream ends, busy while any delivery is not terminal, idle otherwise.
+func TestActivityFollowsInitAndEveryDelivery(t *testing.T) {
+	const first, second = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	controller := &Controller{deliveries: map[string]*delivery{}, capabilities: map[string]bool{}, notify: make(chan struct{}), done: make(chan struct{})}
+	if got := controller.Activity(); got != ActivityUnknown {
+		t.Fatalf("before init activity=%q (Idle is %v for no deliveries)", got, controller.Idle())
+	}
+	step := func(event streamEnvelope, want string) {
+		t.Helper()
+		if err := controller.accept(event); err != nil {
+			t.Fatal(err)
+		}
+		if got := controller.Activity(); got != want {
+			t.Fatalf("after %s/%s %s activity=%q, want %q", event.Type, event.State, event.CommandUUID, got, want)
+		}
+	}
+	step(streamEnvelope{Type: "system", Subtype: "init", SessionID: defaultFixtureSession}, ActivityIdle)
+	controller.mu.Lock()
+	controller.deliveries[first], controller.deliveries[second] = &delivery{}, &delivery{}
+	controller.mu.Unlock()
+	if got := controller.Activity(); got != ActivityBusy {
+		t.Fatalf("submitted deliveries activity=%q", got)
+	}
+	step(streamEnvelope{Type: "command_lifecycle", State: "queued", CommandUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
+	step(streamEnvelope{Type: "command_lifecycle", State: "queued", CommandUUID: second, SessionID: defaultFixtureSession}, ActivityBusy)
+	step(streamEnvelope{Type: "command_lifecycle", State: "started", CommandUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
+	// A result before its terminal lifecycle is not completion.
+	step(streamEnvelope{Type: "result", Subtype: "success", TerminalReason: "completed", UserMessageUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
+	step(streamEnvelope{Type: "command_lifecycle", State: "completed", CommandUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
+	step(streamEnvelope{Type: "command_lifecycle", State: "interrupted", CommandUUID: second, SessionID: defaultFixtureSession}, ActivityIdle)
+	controller.fail(errors.New("stream ended"))
+	if got := controller.Activity(); got != ActivityUnknown {
+		t.Fatalf("after stream failure activity=%q", got)
+	}
+}
+
+func TestActivityOfALaunchedController(t *testing.T) {
+	controller := launchFixture(t, "happy", "")
+	// Claude's stream sends system/init with the first message, so a launched
+	// controller has no observation before its first (onboarding) turn.
+	if got := controller.Activity(); got != ActivityUnknown {
+		t.Fatalf("before the first turn activity=%q", got)
+	}
+	message := "33333333-3333-4333-8333-333333333333"
+	if _, err := controller.Submit(testContext(t), message, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.WaitResult(testContext(t), message); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Activity(); got != ActivityIdle {
+		t.Fatalf("after the turn activity=%q", got)
+	}
+	if err := controller.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Activity(); got != ActivityUnknown {
+		t.Fatalf("after close activity=%q", got)
+	}
+}

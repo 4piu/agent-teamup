@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"io"
 	"net"
 	"os"
@@ -42,6 +43,8 @@ type DriverResponse struct {
 	Summary         string                        `json:"summary,omitempty"`
 	ReceiptState    string                        `json:"receipt_state,omitempty"`
 	ManagedContext  *connectorchat.ManagedContext `json:"managed_context,omitempty"`
+	Status          string                        `json:"status,omitempty"`
+	ObservedAt      string                        `json:"observed_at,omitempty"`
 }
 
 type DriverError struct {
@@ -162,6 +165,27 @@ func (client *DriverClient) ManagedBootstrapContext(ctx context.Context) (connec
 	return *response.ManagedContext, nil
 }
 
+// Status reads the managed controller's current activity through the
+// binding-scoped driver: idle or busy while it observes the session, unknown
+// before system/init and after the stream ends. The time is the plugin's
+// observation of its controller, not a native event time.
+func (client *DriverClient) Status(ctx context.Context) (localroom.AgentStatus, error) {
+	response, err := client.roundTrip(ctx, map[string]any{"version": driverProtocolVersion, "method": "status", "binding_id": client.bindingID, "native_session_id": client.sessionID, "input_id": "", "command_uuid": "", "text": ""})
+	if err != nil {
+		return localroom.AgentStatus{}, err
+	}
+	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext != nil ||
+		response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" ||
+		(response.Status != "idle" && response.Status != "busy" && response.Status != "unknown") {
+		return localroom.AgentStatus{}, fmt.Errorf("Claude driver status was refused or malformed (outcome %q, code %q)", response.Outcome, response.Code)
+	}
+	observed, err := time.Parse(time.RFC3339Nano, response.ObservedAt)
+	if err != nil {
+		return localroom.AgentStatus{}, errors.New("Claude driver status has no valid observation time")
+	}
+	return localroom.AgentStatus{Status: response.Status, ObservedAt: &observed}, nil
+}
+
 func driverCommandUUID(sessionID, inputID string) (string, error) {
 	canonical, err := canonicalSubject(sessionID)
 	if err != nil || canonical != sessionID || !validDriverInputID(inputID) {
@@ -171,8 +195,8 @@ func driverCommandUUID(sessionID, inputID string) (string, error) {
 }
 
 func validateDriverResponse(response DriverResponse, inputID, command, sessionID string) error {
-	if response.ManagedContext != nil {
-		return errors.New("unexpected private managed context")
+	if response.ManagedContext != nil || response.Status != "" || response.ObservedAt != "" {
+		return errors.New("unexpected private managed context or status")
 	}
 	if response.Version != driverProtocolVersion || response.InputID != inputID || response.CommandUUID != command || response.NativeSessionID != sessionID {
 		return errors.New("driver response identity mismatch")

@@ -529,6 +529,9 @@ func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 	}
 	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
+	// The managed connector publishes its controller's activity to the real
+	// core (owner, 2026-10-14: managed Claude only showed "unknown").
+	expectBlackboxActivity(t, harness, projectPath, memberID, "idle")
 
 	sendArgs := []string{"chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "Perform the managed Claude fixture task.", "--priority", "normal",
@@ -794,6 +797,36 @@ func blackboxUnreadSummary(t *testing.T, harness *runtimeHarness, projectPath, s
 	return ""
 }
 
+func expectBlackboxActivity(t *testing.T, harness *runtimeHarness, projectPath, memberID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	last := ""
+	for time.Now().Before(deadline) {
+		var page struct {
+			Members []struct {
+				ID       string `json:"id"`
+				Activity *struct {
+					Status     string  `json:"status"`
+					ObservedAt *string `json:"observed_at"`
+				} `json:"activity"`
+			} `json:"members"`
+		}
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range page.Members {
+			if member.ID == memberID && member.Activity != nil {
+				last = member.Activity.Status
+				if last == want && member.Activity.ObservedAt != nil {
+					return
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("member %s activity = %q, want %q with an observation time", memberID, last, want)
+}
+
 func blackboxMemberID(t *testing.T, harness *runtimeHarness, projectPath, displayName string) string {
 	t.Helper()
 	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
@@ -908,6 +941,18 @@ func (fixture *claudeDriverFixture) serve() {
 				response := map[string]any{"version": request.Version, "native_session_id": request.NativeSessionID, "outcome": "failed", "code": "managed_context_unavailable"}
 				if managed != nil && request.BindingID == managed.Owner.BindingID && request.NativeSessionID == managed.SubjectValue && request.InputID == "" {
 					response = map[string]any{"version": request.Version, "native_session_id": request.NativeSessionID, "outcome": "succeeded", "managed_context": managed}
+				}
+				_ = json.NewEncoder(connection).Encode(response)
+				_ = connection.Close()
+				continue
+			}
+			// The connector's activity read is answered here, apart from the
+			// delivery requests the tests inspect.
+			if request.Method == "status" {
+				response := map[string]any{"version": request.Version, "native_session_id": request.NativeSessionID, "outcome": "failed", "code": "invalid_request", "summary": "rejected"}
+				if request.InputID == "" && request.CommandUUID == "" && request.Text == "" {
+					response = map[string]any{"version": request.Version, "native_session_id": request.NativeSessionID, "outcome": "succeeded",
+						"status": "idle", "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
 				}
 				_ = json.NewEncoder(connection).Encode(response)
 				_ = connection.Close()

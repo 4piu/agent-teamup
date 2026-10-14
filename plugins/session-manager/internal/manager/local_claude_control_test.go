@@ -30,6 +30,7 @@ func (controller *fakeClaudeStreamController) WaitResult(context.Context, string
 	return claude.Result{}, nil
 }
 func (controller *fakeClaudeStreamController) Idle() bool                     { return true }
+func (controller *fakeClaudeStreamController) Activity() string               { return claude.ActivityIdle }
 func (controller *fakeClaudeStreamController) WaitIdle(context.Context) error { return nil }
 func (controller *fakeClaudeStreamController) SessionID() string              { return controller.sessionID }
 func (controller *fakeClaudeStreamController) Done() <-chan struct{}          { return controller.done }

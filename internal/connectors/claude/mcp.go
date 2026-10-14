@@ -128,6 +128,11 @@ type Connector struct {
 	statusAt   time.Time
 	// recordError is the last reported unusable-record error, if any.
 	recordError string
+	// statusError is the last managed status read failure written to
+	// diagnostics, so each distinct failure is reported once.
+	statusError string
+	// statusEvery overrides managedStatusInterval in tests.
+	statusEvery time.Duration
 	// runtimeRecordError is the same for the runtime record.
 	runtimeRecordError string
 	// followStop ends the event-record follower; teardown closes it before
@@ -601,12 +606,103 @@ func (connector *Connector) startDeliveries(room Room) error {
 	connector.deliver = cancel
 	connector.pumpDone = pumpDone
 	connector.deliverWG.Add(1)
+	status, reportsStatus := target.(statusSource)
 	go func() {
 		defer connector.deliverWG.Done()
 		defer close(pumpDone)
+		// The status read lives exactly as long as this pump: it ends on
+		// detach or fence, and when the wake pump itself returns.
+		statusCtx, stopStatus := context.WithCancel(deliveryCtx)
+		var statusDone sync.WaitGroup
+		if reportsStatus {
+			statusDone.Add(1)
+			go func() {
+				defer statusDone.Done()
+				connector.followManagedStatus(statusCtx, room, status)
+			}()
+		}
 		runWakes(deliveryCtx, source, target)
+		stopStatus()
+		statusDone.Wait()
 	}()
 	return nil
+}
+
+// statusSource reads the managed controller's activity (DriverClient.Status).
+type statusSource interface {
+	Status(context.Context) (localroom.AgentStatus, error)
+}
+
+// managedStatusInterval paces the managed Claude activity read.
+//
+// Decision: ask the manager's controller for its activity every 5 s while
+// the room is attached. Serves: room status for managed Claude workers,
+// which run without hooks and showed only "unknown" (owner, 2026-10-14).
+// Evidence: the controller already tracks every delivery's lifecycle, and
+// its driver socket answers one request per connection, so a push on change
+// would need a new long-lived channel. Alternatives: a push channel (new
+// protocol surface); hooks (disabled for managed workers by design). Cost:
+// one local socket request per 5 s per managed Claude worker, and busy/idle
+// shown up to 5 s late.
+const managedStatusInterval = 5 * time.Second
+
+// followManagedStatus publishes the controller's activity until ctx ends.
+// The controller's own "unknown" (before init, after its stream ended) is a
+// dated observation and is published. A failed read is lost evidence: per
+// spec 05 the last observation stays displayed with its age, so nothing is
+// published and the failure is reported once. An answer that arrives after
+// detach or fence is dropped, so it never reaches a replacement room.
+func (connector *Connector) followManagedStatus(ctx context.Context, room Room, source statusSource) {
+	every := managedStatusInterval
+	if connector.statusEvery > 0 {
+		every = connector.statusEvery
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		readCtx, cancel := context.WithTimeout(ctx, every)
+		status, err := source.Status(readCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		connector.reportStatusError(err)
+		if err != nil {
+			timer.Reset(every)
+			continue
+		}
+		connector.mu.Lock()
+		current := connector.room == room && !connector.stale && !connector.closed
+		connector.mu.Unlock()
+		if !current {
+			return
+		}
+		publishCtx, cancelPublish := context.WithTimeout(connectorchat.Passive(ctx), every)
+		_ = connector.publishNewerStatus(publishCtx, room, status)
+		cancelPublish()
+		timer.Reset(every)
+	}
+}
+
+// reportStatusError writes a failed managed status read to diagnostics once,
+// until a read succeeds again.
+func (connector *Connector) reportStatusError(err error) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	connector.statusMu.Lock()
+	changed := message != connector.statusError
+	connector.statusError = message
+	connector.statusMu.Unlock()
+	if changed && message != "" && connector.diagnostics != nil {
+		fmt.Fprintf(connector.diagnostics, "teamup: managed Claude status unavailable: %s\n", message)
+	}
 }
 
 // retireFenced retires a room that fenced itself after a terminal attachment
@@ -1181,6 +1277,7 @@ func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessi
 	if err != nil {
 		return err
 	}
+	connector.diagnostics = os.Stderr
 	return connector.Run(ctx, input, output)
 }
 

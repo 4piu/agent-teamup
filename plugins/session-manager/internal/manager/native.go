@@ -100,6 +100,7 @@ type ClaudeController interface {
 	Submit(context.Context, string, string) (claude.Receipt, error)
 	WaitResult(context.Context, string) (claude.Result, error)
 	Idle() bool
+	Activity() string
 	WaitIdle(context.Context) error
 	SessionID() string
 }
