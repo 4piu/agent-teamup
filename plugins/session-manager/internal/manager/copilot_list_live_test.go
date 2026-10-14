@@ -4,9 +4,11 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,7 +35,24 @@ func TestLiveCopilotProbeListsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = probe.Close(context.Background()) }()
+	pid := probe.ProcessID()
+	// Cleanup is part of the gate: Close must succeed and the owned Copilot
+	// process must be gone (Codex review of d07c670c).
+	defer func() {
+		closeCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if err := probe.Close(closeCtx); err != nil {
+			t.Errorf("close Copilot probe: %v", err)
+		}
+		select {
+		case <-probe.Done():
+		case <-closeCtx.Done():
+			t.Errorf("Copilot probe %d did not report exit", pid)
+		}
+		if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Copilot probe process %d still exists: %v", pid, err)
+		}
+	}()
 	capabilities, err := probe.Initialize(ctx)
 	if err != nil || !capabilities.ListSessions || !capabilities.LoadSession {
 		t.Fatalf("capabilities=%+v err=%v", capabilities, err)
