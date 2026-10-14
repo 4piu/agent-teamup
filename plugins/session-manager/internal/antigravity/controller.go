@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const (
@@ -154,11 +156,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 			}
 		}
 		controller.mu.Unlock()
-		// Close returns once it receives from wait, and callers then treat
-		// Done as proof of exit, so done is closed before the buffered send.
-		close(controller.done)
-		controller.wait <- err
-		close(controller.wait)
+		nativeprocess.PublishExit(controller.done, controller.wait, err)
 	}()
 
 	select {

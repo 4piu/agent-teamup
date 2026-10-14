@@ -151,11 +151,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	go func() {
 		<-readDone
 		waitErr := command.Wait()
-		// Close returns once it receives from wait, and callers then treat
-		// Done as proof of exit, so done is closed before the buffered send.
-		close(controller.done)
-		controller.wait <- waitErr
-		close(controller.wait)
+		nativeprocess.PublishExit(controller.done, controller.wait, waitErr)
 	}()
 	return controller, nil
 }

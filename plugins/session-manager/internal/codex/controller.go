@@ -156,11 +156,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		} else {
 			controller.fail(err)
 		}
-		// Close returns once it receives from wait, and callers then treat
-		// Done as proof of exit, so done is closed before the buffered send.
-		close(controller.done)
-		controller.wait <- err
-		close(controller.wait)
+		nativeprocess.PublishExit(controller.done, controller.wait, err)
 	}()
 	if err = controller.initialize(ctx); err != nil {
 		controller.Close(context.Background())
@@ -615,9 +611,7 @@ func (c *Controller) readLoop() {
 			c.mu.Lock()
 			terminal := c.terminalErr
 			c.mu.Unlock()
-			close(c.done)
-			c.wait <- terminal
-			close(c.wait)
+			nativeprocess.PublishExit(c.done, c.wait, terminal)
 		}()
 	}
 	for {
