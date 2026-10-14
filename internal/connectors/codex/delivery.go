@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/waketrace"
 )
 
 const (
@@ -33,7 +34,8 @@ type pendingCodexWake struct {
 	steerTried bool
 	// atIdle is set when the hint was submitted as idle-time work (a BYOC
 	// queue or a managed start), which renders the whole current mailbox.
-	atIdle bool
+	atIdle   bool
+	deferred bool // diagnostic is emitted once, never on each activity poll
 }
 
 func (room *localRoom) wakes(ctx context.Context) {
@@ -109,6 +111,7 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			// attempt. It can represent newly admitted priority mail or a
 			// reminder, not a replay of the previously refused native call.
 			pending := &pendingCodexWake{wake: wake}
+			room.traceWake(pending, "received", "")
 			if wake.Kind == "priority" {
 				priority = pending
 			} else {
@@ -124,6 +127,7 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCodexWake) bool {
 	wake := pending.wake
 	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		room.traceWake(pending, "dropped_retired", "")
 		return true
 	}
 	activity := room.nativeActivity.Status
@@ -131,12 +135,15 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		// A queued submission runs only after the active turn, so a hint
 		// queued now would announce mail the agent may have read by then.
 		if activity == "busy" {
+			room.traceWakeDeferred(pending)
 			return false
 		}
 		text, current := room.currentMailboxLine(ctx, wake)
 		if current {
 			pending.atIdle = true
-			_ = runNativeQueue(ctx, room.codexBinary, room.subject, text)
+			room.traceWake(pending, "queue_attempt", "")
+			outcome := runNativeQueue(ctx, room.codexBinary, room.subject, text)
+			room.traceWake(pending, "queue_result", outcome.state)
 		}
 		return true
 	}
@@ -150,10 +157,13 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		if err != nil {
 			return true
 		}
+		room.traceWake(pending, "steer_attempt", "")
 		outcome := runNativeManaged(ctx, room.managedDriver, SteerMethodID, inputID, text)
+		room.traceWake(pending, "steer_result", outcome.state)
 		return outcome.state != "failed"
 	}
 	if activity != "idle" {
+		room.traceWakeDeferred(pending)
 		return false
 	}
 	text, current := room.currentMailboxLine(ctx, wake)
@@ -165,8 +175,24 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		return true
 	}
 	pending.atIdle = true
-	_ = runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
+	room.traceWake(pending, "start_attempt", "")
+	outcome := runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
+	room.traceWake(pending, "start_result", outcome.state)
 	return true
+}
+
+func (room *localRoom) traceWake(pending *pendingCodexWake, stage, outcome string) {
+	wake := pending.wake
+	waketrace.Emit(waketrace.Record{Component: "codex", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+		NativeThread: room.subject, Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
+		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
+}
+
+func (room *localRoom) traceWakeDeferred(pending *pendingCodexWake) {
+	if !pending.deferred {
+		pending.deferred = true
+		room.traceWake(pending, "deferred", "")
+	}
 }
 
 // currentMailboxLine renders the mailbox as it is now, not as it was when the
@@ -185,7 +211,12 @@ func (room *localRoom) currentMailboxLine(ctx context.Context, wake connectorcha
 		summary = fresh
 	}
 	// The session can retire during the read; only a current one wakes.
-	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) || summary.UnreadTotal == 0 {
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		room.traceWake(&pendingCodexWake{wake: wake}, "dropped_retired", "")
+		return "", false
+	}
+	if summary.UnreadTotal == 0 {
+		room.traceWake(&pendingCodexWake{wake: wake}, "dropped_empty", "")
 		return "", false
 	}
 	return connectorchat.FormatMailboxSummary(summary), true

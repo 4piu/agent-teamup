@@ -193,6 +193,33 @@ overwriting unrelated harness configuration.
 A version different from a tested profile is not rejected just for its number.
 Compare versions in diagnostics only when investigating encountered problems.
 
+### Optional wake traces
+
+For a missing Codex BYOC notification investigation, set `TEAMUP_WAKE_TRACE=1`
+in the environments that launch both the server and the Codex connector.
+It is off by default and requires those processes to be started with the
+setting; it does not enable tracing in an already running process. For
+example, during an explicitly planned server restart:
+
+```sh
+TEAMUP_WAKE_TRACE=1 teamup server up -d
+```
+
+The server writes JSON lines to `.teamup/logs/server.stderr.log`; the
+connector writes them to its harness-managed stderr. Records distinguish
+server emission/coalescing/empty settlement from connector deferral, an
+empty-hint drop, and a native queue/start/steer attempt and result. Counts
+are from the hint, not a later mailbox read. They include routing IDs, not
+message bodies or sender labels. An attempt/result is not proof that an
+agent read or acted on a message.
+
+Deferral is recorded once per pending hint, not every activity poll. Output
+grows with wake decisions; this switch adds no retention or rotation policy.
+The server log is replaced on the next server start, and the harness controls
+connector log retention. Save relevant logs before restarting. Tracing cannot
+reconstruct an incident that happened while it was disabled. Unset the
+variable in both launch environments when the investigation is complete.
+
 ## Project-local state and unsupported formats
 
 | State | Location |

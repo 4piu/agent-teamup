@@ -61,8 +61,8 @@ func writeStartupDiagnostic(logDir string, record startupDiagnostic) error {
 }
 
 // serverStderrLog receives the server child's standard error. It is replaced
-// at each start, so it holds what the latest start printed: in practice its
-// startup failure, since a running server writes nothing there.
+// at each start, so it holds what the latest start printed, including optional
+// runtime diagnostics when explicitly enabled.
 const serverStderrLog = "server.stderr.log"
 
 // openServerStderr makes a new private file and renames it into place, so a
@@ -86,8 +86,7 @@ func openServerStderr(logDir string) (*os.File, error) {
 
 // serverStartupFailure is the last line the child printed, whole, for a
 // starter whose wait for readiness failed; empty when it printed nothing. The
-// file holds only the latest start's output (a running server writes nothing
-// there), so it is read whole rather than cut to a budget.
+// latest start's diagnostic is read whole rather than cut to a budget.
 func serverStartupFailure(logDir string) string {
 	data, err := os.ReadFile(filepath.Join(logDir, serverStderrLog))
 	if err != nil {

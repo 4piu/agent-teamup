@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/waketrace"
 )
 
 // Wake-up frame values.
@@ -80,6 +82,7 @@ func (r *Repository) wakeStateLocked(memberID string) *wakeState {
 func (r *Repository) wakeLocked(ctx context.Context, memberID, kind, reason string) {
 	state := r.wakeStateLocked(memberID)
 	if (kind == WakePriority && state.priority) || (kind == WakeNormal && state.normal) {
+		waketrace.Emit(waketrace.Record{Component: "server", Stage: "suppressed", MemberID: memberID, Kind: kind, Reason: reason})
 		return
 	}
 	if r.sendWakeLocked(ctx, memberID, kind, reason) {
@@ -154,6 +157,7 @@ func (r *Repository) settleWakeIfReadLocked(ctx context.Context, memberID string
 	}
 	state.normal, state.priority = false, false
 	r.stopReminderLocked(state)
+	waketrace.Emit(waketrace.Record{Component: "server", Stage: "settled_empty", MemberID: memberID})
 }
 
 func (r *Repository) wakeSummaryLocked(ctx context.Context, memberID string) (InboxSummary, bool) {
@@ -196,7 +200,12 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 	if frame.PriorityIDs == nil {
 		frame.PriorityIDs = []string{}
 	}
-	return r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
+	emitted := r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
+	if emitted {
+		waketrace.Emit(waketrace.Record{Component: "server", Stage: "emitted", MemberID: memberID, SessionID: sessionID,
+			Kind: kind, Reason: reason, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority})
+	}
+	return emitted
 }
 
 // armReminderLocked starts the member's reminder if the setting enables one
