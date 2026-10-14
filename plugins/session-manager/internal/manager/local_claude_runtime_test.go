@@ -64,6 +64,18 @@ func TestManagedOnboardingTellsWorkersToAskTheUserByMessage(t *testing.T) {
 	}
 }
 
+// Spec 20 requires the onboarding turn to finish; directed tasks arrive in
+// later turns.
+func TestClaudeOnboardingFinishesTheTurn(t *testing.T) {
+	want := "Call the Teamup attach tool exactly once with native_subject set to 11111111-1111-4111-8111-111111111111. " +
+		"After attachment succeeds, review the room's current context and finish this onboarding turn with a brief READY response. " +
+		"Do not wait for future messages or begin project work in this turn; directed tasks will be delivered separately. " +
+		askUserInstruction
+	if got := claudeOnboardingText("11111111-1111-4111-8111-111111111111"); got != want {
+		t.Fatalf("Claude onboarding text = %q", got)
+	}
+}
+
 func TestClaudeArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	valid := config.Profile{
 		Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
