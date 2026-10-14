@@ -408,7 +408,14 @@ export function App({controller}: AppProps) {
           });
         }}>
           {room.loadingOlder ? "Loading…" : controller.olderError ? "Retry" : "Load older messages"}
-        </button>{controller.olderError && <span className="error" role="alert" title={controller.olderError}>Couldn't load older messages.</span>}</div>}
+        </button>{controller.olderError && !controller.olderErrorHidden && <span className="error" role="alert" title={controller.olderError}>
+          Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
+            const focused = document.activeElement === event.currentTarget;
+            controller.dismissOlderError();
+            requestAnimationFrame(() => {
+              if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.querySelector<HTMLButtonElement>(".load-older")?.focus();
+            });
+          }} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
           : <ol className="message-list">{room.messages.map((message, index) => {

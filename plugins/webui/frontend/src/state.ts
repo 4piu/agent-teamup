@@ -108,7 +108,14 @@ export class RoomController {
   private inboxStale = false;
   private channelRequest = 0;
   private pagingError?: string;
+  private pagingErrorDismissed = false;
   get olderError(): string | undefined { return this.pagingError; }
+  get olderErrorHidden(): boolean { return this.pagingErrorDismissed; }
+  dismissOlderError(): void {
+    if (!this.pagingError) return;
+    this.pagingErrorDismissed = true;
+    this.patch({});
+  }
   private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; files: File[]; idempotencyKey: string; state: "sending" | "uncertain"; progress?: {loaded: number; total?: number}}>();
   private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
   private readonly preparingMembers = new Set<string>();
@@ -163,6 +170,7 @@ export class RoomController {
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
     this.pagingError = undefined;
+    this.pagingErrorDismissed = false;
     this.patch({selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined, messageChange: this.messageChange("channel")});
     try {
       const page = await this.fetchHistory(channelID, this.state.snapshot.through_sequence);
@@ -219,10 +227,12 @@ export class RoomController {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       this.pagingError = undefined;
+      this.pagingErrorDismissed = false;
       this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")});
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       this.pagingError = describeError(error);
+      this.pagingErrorDismissed = false;
       this.patch({loadingOlder: false});
     }
   }
@@ -412,7 +422,7 @@ export class RoomController {
         return;
       }
       this.presentedAcknowledgments.clear();
-      if (selectedChannelID !== this.state.selectedChannelID) this.pagingError = undefined;
+      if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.

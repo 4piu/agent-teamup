@@ -225,6 +225,56 @@ test("For you remount, resize and reconnect preserve browsing position without p
 });
 
 for (const theme of ["light", "dark"]) {
+  test(`history error dismissal retains Retry and blocks automatic paging in ${theme}`, async ({page, request}, info) => {
+    if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    let failed = true, calls = 0;
+    await page.route("**/api/v1/messages?*", async route => {
+      if (!older(route.request().url())) return route.continue();
+      calls++;
+      if (failed) return route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Page unavailable"}}});
+      await route.continue();
+    });
+    await up(page);
+    const error = page.getByRole("alert").filter({hasText: "Couldn't load older messages."});
+    await expect(error).toBeVisible();
+    const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
+    await expect(close).toBeVisible();
+    const row = rows(page).first(), id = await row.getAttribute("data-message-id");
+    const offset = async () => (await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - (await scroller(page).boundingBox())!.y;
+    const before = await offset();
+    await page.screenshot({path: info.outputPath(`dismissible-error-${theme}.png`), animations: "disabled"});
+    expect(await page.locator(".history-paging").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await close.focus(); await page.keyboard.press("Enter");
+    await expect(error).toHaveCount(0);
+    await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeFocused();
+    await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(4);
+    expect(calls).toBe(1);
+    await page.screenshot({path: info.outputPath(`dismissed-error-${theme}.png`), animations: "disabled"});
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await scroller(page).hover(); await page.mouse.wheel(0, 200); await paint(page); await up(page); await paint(page);
+    }
+    await page.setViewportSize({...page.viewportSize()!, height: 650}); await paint(page);
+    await request.post(`${mock}/test/core-down`);
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+    await request.post(`${mock}/test/core-up`);
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 15000});
+    await up(page); await paint(page);
+    expect(calls).toBe(1);
+    await expect(error).toHaveCount(0); await expect(close).toHaveCount(0);
+    await page.getByRole("button", {name: "Retry", exact: true}).click();
+    await expect(error).toBeVisible();
+    await expect(close).toBeVisible();
+    expect(calls).toBe(2);
+    const result = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(result.violations).toEqual([]);
+    failed = false;
+    await page.getByRole("button", {name: "Retry", exact: true}).click();
+    await expect(rows(page)).toHaveCount(80);
+    await expect(error).toHaveCount(0); await expect(close).toHaveCount(0);
+    expect(calls).toBe(3);
+  });
+
   test(`default-on and persisted-off settings are compact and accessible in ${theme}`, async ({page}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);

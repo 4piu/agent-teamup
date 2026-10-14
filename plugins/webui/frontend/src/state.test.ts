@@ -269,6 +269,39 @@ describe("RoomController synchronization", () => {
     expect(controller.olderError).toBeUndefined();
   });
 
+  it("dismisses only paging error presentation and restores it on a failed explicit retry", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(12), page(10, true, 6), new Error("first failure"), new Error("fresh failure"), page(4)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.loadOlder(true);
+    const before = transport.requests.length;
+    controller.dismissOlderError();
+    expect(controller.olderErrorHidden).toBe(true);
+    expect(controller.olderError).toBe("first failure");
+    await controller.loadOlder(true);
+    expect(transport.requests).toHaveLength(before);
+    await controller.loadOlder();
+    expect(controller.olderErrorHidden).toBe(false);
+    expect(controller.olderError).toBe("fresh failure");
+    controller.dismissOlderError();
+    await controller.loadOlder();
+    expect(controller.olderError).toBeUndefined();
+    expect(controller.olderErrorHidden).toBe(false);
+  });
+
+  it("resets the old channel's dismissed paging failure on channel change", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(12), page(10, true, 6), new Error("page failed"), page(11)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.loadOlder(true);
+    controller.dismissOlderError();
+    await controller.selectChannel("chn_build");
+    expect(controller.olderError).toBeUndefined();
+    expect(controller.olderErrorHidden).toBe(false);
+  });
+
   it("keeps showing connected while a durable event refreshes the room", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(3), page(2), snapshot(4), page(3)];
