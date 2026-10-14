@@ -17,6 +17,9 @@ export interface RuntimeView {
   bindings: WorkerBindingSummary[];
   provenanceKnown: boolean;
   admissionBusy: boolean;
+  /** An ordinary worker-list admission, not a mutating or uncertain request. */
+  listAdmissionBusy?: boolean;
+  waitingForList?: {bindingID: string};
   listRefreshing: boolean;
   uncertainCommand?: {operationID: string; message: string};
   pluginPending: Record<string, string>;
@@ -310,6 +313,7 @@ export class RuntimeController {
   }
 
   async submitManager(operationID: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand> {
+    if (this.state.waitingForList) throw new Error("A worker action is already waiting for the current refresh.");
     if (this.state.admissionBusy || this.pendingCommand) throw new Error("Another command admission or exact-request retry is still in progress.");
     if (this.state.listRefreshing && operationID !== "worker.list") throw new Error("Worker provenance refresh must finish before another manager command is admitted.");
     const service = managerService(this.state.plugins, this.state.services);
@@ -320,8 +324,49 @@ export class RuntimeController {
     if (validation.errors.length > 0) throw new Error(validation.errors.join(" "));
     const pending = {serviceID: service.service_id, operation, arguments: argumentsValue, idempotencyKey: crypto.randomUUID(), generation: this.generation};
     this.pendingCommand = pending;
-    this.patch({admissionBusy: true});
+    this.patch({admissionBusy: true, listAdmissionBusy: operationID === "worker.list"});
     return await this.performCommand(pending);
+  }
+  /**
+   * Decision: serialize one explicit warm-menu action after the routine list.
+   * Serves: ready controls remain usable during refresh (UI rule 13).
+   * Evidence: a delayed list reply disabled Resume on every warm opening.
+   * Alternative: a second admission lane needs two uncertain-request slots;
+   * merely enabling the button still refuses the click. Cost: one waiting
+   * intent, cancelled on retirement/failure, with its original revision kept.
+   */
+  async submitWorkerAction(operationID: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand> {
+    if (this.state.waitingForList) throw new Error("A worker action is already waiting for the current refresh.");
+    if (this.state.listRefreshing && this.state.provenanceKnown && !this.state.uncertainCommand &&
+      (!this.state.admissionBusy || this.state.listAdmissionBusy)) {
+      const generation = this.generation;
+      const service = managerService(this.state.plugins, this.state.services);
+      this.patch({waitingForList: {bindingID: String(fields.binding_id ?? "")}});
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const check = (state: RuntimeView) => {
+            let error: string | undefined;
+            if (!this.isCurrent(generation)) error = "The worker view closed before the action could be sent.";
+            else if (state.uncertainCommand) error = "The refresh response was lost. Resolve that exact request before applying the worker action.";
+            else if (!state.listRefreshing && !state.provenanceKnown) error = "The worker refresh failed. Check its details before applying the action.";
+            else {
+              const current = managerService(state.plugins, state.services);
+              if (current?.service_id !== service?.service_id || current?.enablement_revision !== service?.enablement_revision)
+                error = "The worker manager changed before the action could be sent.";
+            }
+            if (error || !state.listRefreshing) {
+              this.listeners.delete(check);
+              if (error) reject(new Error(error)); else resolve();
+            }
+          };
+          this.listeners.add(check); check(this.state);
+        });
+        const binding = this.state.bindings.find((binding) => binding.binding_id === fields.binding_id);
+        if (!binding || binding.revision !== Number(fields.expected_revision)) throw new Error("This agent changed; choose again from its menu.");
+      } finally { this.patch({waitingForList: undefined}); }
+    }
+    // Never silently advance a clicked operation to a new binding revision.
+    return await this.submitManager(operationID, fields);
   }
   private recovery?: {pending: PendingCommand; promise: Promise<ServiceCommand>};
   /**
@@ -351,7 +396,7 @@ export class RuntimeController {
       this.listAccumulator = [];
       this.patch({listRefreshing: true, provenanceKnown: false});
     }
-    this.patch({admissionBusy: true});
+    this.patch({admissionBusy: true, listAdmissionBusy: operationID === "worker.list"});
     const command = await this.performCommand(this.pendingCommand);
     if (operationID === "worker.list") {
       const context = this.listContext;
@@ -375,7 +420,7 @@ export class RuntimeController {
     if (!service) return;
     if (!cursor) {
       if (this.state.listRefreshing) return;
-      if (this.state.admissionBusy || this.pendingCommand) { this.workerRefreshRequested = true; return; }
+      if (this.state.admissionBusy || this.pendingCommand || this.state.waitingForList) { this.workerRefreshRequested = true; return; }
       this.workerRefreshRequested = false;
       this.listContext = {generation, serviceID: service.service_id, enablementRevision: service.enablement_revision};
       // Keep the last complete answer for warm menus while this read runs.
@@ -410,19 +455,19 @@ export class RuntimeController {
       // for an older request never clears a newer one.
       const current = this.pendingCommand === pending;
       if (current) this.pendingCommand = undefined;
-      this.patch({commands: mergeCommands(this.state.commands, [response.command]), ...(current ? {uncertainCommand: undefined, admissionBusy: false} : {})});
+      this.patch({commands: mergeCommands(this.state.commands, [response.command]), ...(current ? {uncertainCommand: undefined, admissionBusy: false, listAdmissionBusy: false} : {})});
       if (!terminalStates.has(response.command.state)) this.observe(response.command.command_id, pending.generation);
       else if (response.command.operation_id !== "worker.list") this.refreshAfterTerminal(response.command);
       this.flushWorkerRefresh();
       return response.command;
     } catch (error) {
       if (this.pendingCommand !== pending) throw error;
-      if (error instanceof TransportResponseLostError) this.patch({uncertainCommand: {operationID: pending.operation.id, message: "The command may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and submitting again may duplicate the effect."}, admissionBusy: false});
+      if (error instanceof TransportResponseLostError) this.patch({uncertainCommand: {operationID: pending.operation.id, message: "The command may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and submitting again may duplicate the effect."}, admissionBusy: false, listAdmissionBusy: false});
       else {
         this.pendingCommand = undefined;
         const failedList = pending.operation.id === "worker.list";
         if (failedList) { this.listAccumulator = undefined; this.listContext = undefined; }
-        this.patch({uncertainCommand: undefined, admissionBusy: false, ...(failedList ? {listRefreshing: false, provenanceKnown: false} : {})});
+        this.patch({uncertainCommand: undefined, admissionBusy: false, listAdmissionBusy: false, ...(failedList ? {listRefreshing: false, provenanceKnown: false} : {})});
       }
       throw error;
     }
@@ -482,7 +527,7 @@ export class RuntimeController {
     if (flush) this.flushWorkerRefresh();
   }
   private flushWorkerRefresh(): void {
-    if (this.workerRefreshRequested && !this.state.listRefreshing && !this.state.admissionBusy && !this.pendingCommand) void this.refreshWorkers();
+    if (this.workerRefreshRequested && !this.state.listRefreshing && !this.state.admissionBusy && !this.pendingCommand && !this.state.waitingForList) void this.refreshWorkers();
   }
   private async fetchAllVisibleCommands(): Promise<ServiceCommand[]> {
     const commands: ServiceCommand[] = [];

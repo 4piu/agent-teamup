@@ -125,6 +125,8 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
         data-tooltip={action.unavailable ? `${action.label}: not available now` : action.label} onClick={() => choose(action)} />)}
     </div>
     {pending && <p role="status">{pending.message}</p>}
+    {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&
+      <p role="status">Checking the latest worker details before applying your change…</p>}
     {pending?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</button>}
     {/* Dismissible (rule 23); the next action clears it too. */}
     {error && <p role="alert" className="member-action-error"><span>{error}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
@@ -230,10 +232,11 @@ function managedActions(member: Member, runtime: RuntimeView | undefined, contro
   // Judged on the last answer (owner, 2026-10-14: the controls flickered on
   // every 2 s refresh). A routine list refresh does not disable them; each
   // write carries its expected revision, so a stale click is refused.
-  const busyRuntime = runtime && (runtime.admissionBusy || runtime.uncertainCommand) ? "Another worker command is still being applied." : undefined;
+  const busyRuntime = runtime && ((runtime.admissionBusy && !(runtime.listAdmissionBusy && runtime.provenanceKnown)) || runtime.uncertainCommand || runtime.waitingForList)
+    ? "Another worker command is still being applied." : undefined;
   const blocked = absent ?? loading ?? unknown ?? busyRuntime;
   const gates = binding && service ? workerGates(binding, runtime!.commands, service.service_id) : undefined;
-  const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => perform(() => controller.runtime.submitManager(id, {binding_id: target.binding_id, expected_revision: String(target.revision)}));
+  const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => perform(() => controller.runtime.submitWorkerAction(id, {binding_id: target.binding_id, expected_revision: String(target.revision)}));
   const has = (id: ManagerOperationID) => Boolean(service && managerOperation(service, id));
   const actions: MenuAction[] = [];
   const paused = binding?.pause_state === "paused" || binding?.pause_state === "resuming";
@@ -263,15 +266,15 @@ function managedActions(member: Member, runtime: RuntimeView | undefined, contro
 
 /** The model and effort for future turns, chosen from the worker's own list. */
 function ChangeModelForm({member, runtime, controller, onDone}: {member: Member; runtime: RuntimeView; controller: RoomController; onDone: () => void}) {
-  const service = managerService(runtime.plugins, runtime.services)!;
-  const binding = correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id)!;
+  const service = managerService(runtime.plugins, runtime.services);
+  const binding = correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id);
   const [model, setModel] = useState(member.runtime?.model?.id ?? "");
   const [effort, setEffort] = useState(member.runtime?.model?.effort ?? "");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const requested = useRef(false);
-  const choices = runtime.commands.filter((command) => command.service_id === service.service_id && command.operation_id === "worker.configure-options" &&
-    command.state === "succeeded" && command.arguments.binding_id === binding.binding_id).sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
+  const choices = runtime.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.configure-options" &&
+    command.state === "succeeded" && command.arguments.binding_id === binding?.binding_id).sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
   const models = Array.isArray(choices?.models) ? choices.models.filter((value): value is {model: string; display_name?: string; reasoning_efforts?: string[]} =>
     typeof value === "object" && value !== null && typeof (value as {model?: unknown}).model === "string") : [];
   // Read once when idle (checked again just before sending); a refusal
@@ -280,22 +283,27 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
   const [attempt, setAttempt] = useState(0);
   const idle = !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand;
   useEffect(() => {
-    if (requested.current || !idle || !managerOperation(service, "worker.configure-options")) return;
+    if (!binding || !service || requested.current || !idle || !managerOperation(service, "worker.configure-options")) return;
     const now = controller.runtime.current();
     if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
     void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id})
       .catch((cause) => setListError(cause instanceof Error ? cause.message : "Could not load the model list."));
-  }, [controller, service, binding.binding_id, idle, attempt]);
+  }, [controller, service, binding?.binding_id, idle, attempt]);
   const efforts = models.find((entry) => entry.model === model)?.reasoning_efforts ?? [];
+  // The per-open refresh can remove this binding while its dialog is open.
+  // Keep a visible explanation, not a missing-binding render failure.
+  if (!binding || !service) return <><p role="alert">This agent's managed details are no longer available. Close this dialog and check its menu.</p>
+    <div className="dialog-actions"><button type="button" onClick={onDone}>Close</button></div></>;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault(); setBusy(true); setError(undefined);
     try {
-      await controller.runtime.submitManager("worker.configure", {binding_id: binding.binding_id, expected_revision: String(binding.revision), model, reasoning_effort: effort});
+      await controller.runtime.submitWorkerAction("worker.configure", {binding_id: binding.binding_id, expected_revision: String(binding.revision), model, reasoning_effort: effort});
       onDone();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The change failed."); } finally { setBusy(false); }
   }}>
     <p>Applies to its next turns; the conversation and its history stay the same.</p>
+    {runtime.waitingForList?.bindingID === binding.binding_id && <p role="status">Checking the latest worker details before applying your change…</p>}
     {models.length > 0
       ? <label>Model<select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
           {!models.some((entry) => entry.model === model) && <option value={model}>{model || "Choose a model"}</option>}

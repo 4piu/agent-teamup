@@ -134,3 +134,97 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     }
   });
 }
+
+for (const theme of ["light", "dark"]) for (const outcome of ["unchanged", "changed", "uncertain"]) {
+  test(`warm Resume works through a slow ${outcome} refresh in ${theme}`, async ({page, request}) => {
+    await page.emulateMedia({colorScheme: theme as "light" | "dark"});
+    await page.goto("./#test-secret");
+    if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+    await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let admitted = false;
+    await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+      if (admitted || route.request().postDataJSON().operation_id !== "worker.list") { await route.continue(); return; }
+      const response = await route.fetch();
+      const value = await response.json();
+      admitted = true;
+      await held;
+      if (outcome === "uncertain") { await route.abort(); return; }
+      if (outcome === "changed") value.command.result.bindings = value.command.result.bindings.map((binding: Record<string, unknown>) =>
+        binding.member_id === "mem_worker2" ? {...binding, revision: Number(binding.revision) + 1} : binding);
+      await route.fulfill({response, json: value});
+    });
+    try {
+      await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+      await expect.poll(() => admitted).toBe(true);
+      await page.waitForTimeout(300);
+      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+      await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+      await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
+      expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
+      release();
+      if (outcome === "unchanged") {
+        await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "controller.acquire").length).toBe(1);
+        const action = (await commands(request)).find((command) => command.operation_id === "controller.acquire")!;
+        expect(action.arguments).toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
+        await expect(row(page).getByRole("alert")).toHaveCount(0);
+      } else {
+        await expect(row(page).getByRole("alert")).toContainText(outcome === "changed" ? "This agent changed; choose again" : "Resolve that exact request");
+        expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
+      }
+    } finally { release(); }
+  });
+}
+
+test("Resume waits for the terminal result of an already admitted list", async ({page, request}) => {
+  await page.goto("./#test-secret");
+  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
+  await request.post(`${mock}/test/queue-next-list`);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let observed = false;
+  await page.route("**/api/v1/service-commands/*", async (route) => {
+    const response = await route.fetch();
+    const value = await response.json();
+    if (value.command.operation_id === "worker.list") { observed = true; await held; }
+    await route.fulfill({response, json: value});
+  });
+  try {
+    await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+    await expect.poll(() => observed).toBe(true);
+    await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+    await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+    await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
+    expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
+    release();
+    await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "controller.acquire").length).toBe(1);
+    await expect(row(page).getByRole("alert")).toHaveCount(0);
+  } finally { release(); }
+});
+
+test("a dialog stays explanatory if its refresh removes the worker", async ({page, request}) => {
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("./#test-secret");
+  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+  await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
+  const firstList = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/services/svc_manager/commands") &&
+    response.request().postDataJSON().operation_id === "worker.list");
+  await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+  await firstList;
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await expect(row(page).getByRole("button", {name: "Change model", exact: true})).toHaveAttribute("aria-disabled", "false");
+  let remove = false;
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const response = await route.fetch();
+    const value = await response.json();
+    if (remove && value.command.operation_id === "worker.list") value.command.result.bindings = value.command.result.bindings.filter((binding: Record<string, unknown>) => binding.member_id !== "mem_worker2");
+    await route.fulfill({response, json: value});
+  });
+  remove = true;
+  await row(page).getByRole("button", {name: "Change model", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: `Change ${worker}'s model`, exact: true})).toContainText("managed details are no longer available");
+  expect(errors).toEqual([]);
+  expect((await commands(request)).filter((command) => command.operation_id === "worker.configure")).toHaveLength(0);
+});

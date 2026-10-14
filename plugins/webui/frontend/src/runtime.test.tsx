@@ -171,6 +171,68 @@ describe("managed Pause controls", () => {
 });
 
 describe("runtime command observation", () => {
+  it("also waits when the warm list was admitted but its terminal result is still pending", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    transport.postResults = [{command: command("cmd_2", "accepted")}, {command: {...command("cmd_3", "succeeded"), operation_id: "controller.acquire"}},
+      {command: command("cmd_4", "succeeded", {bindings: [worker], next_cursor: null})}];
+    await controller.refreshWorkers();
+    const action = controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision});
+    await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [worker], next_cursor: null})]);
+    transport.run(1000); await action; await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST" && JSON.parse(String(call.init.body)).operation_id === "controller.acquire")).toHaveLength(1);
+    controller.close();
+  });
+
+  it("waits behind a warm list, then sends exactly one action with its clicked revision", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const read = deferred<unknown>();
+    transport.postResults = [read.promise, {command: {...command("cmd_3", "succeeded"), operation_id: "controller.acquire"}},
+      {command: command("cmd_4", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const list = controller.refreshWorkers(); await settle();
+    expect(controller.current().listAdmissionBusy).toBe(true);
+    const action = controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision});
+    await settle();
+    expect(controller.current().waitingForList?.bindingID).toBe(worker.binding_id);
+    await expect(controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision})).rejects.toThrow("already waiting");
+    await expect(controller.submitManager("worker.inspect", {binding_id: worker.binding_id})).rejects.toThrow("already waiting");
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    read.resolve({command: command("cmd_2", "succeeded", {bindings: [worker], next_cursor: null})});
+    await list; await action; await settle();
+    const writes = transport.calls.filter((call) => call.init?.method === "POST" && JSON.parse(String(call.init.body)).operation_id === "controller.acquire");
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0].init?.body)).arguments).toEqual({binding_id: worker.binding_id, expected_revision: worker.revision});
+    expect(controller.current().waitingForList).toBeUndefined();
+    controller.close();
+  });
+
+  it.each(["changed", "removed", "uncertain", "closed", "failed"])("sends no waiting action after a %s list/view", async (outcome) => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const read = deferred<unknown>(); transport.postResults = [read.promise];
+    const list = controller.refreshWorkers(); await settle();
+    const action = controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision});
+    const rejection = expect(action).rejects.toThrow(outcome === "changed" || outcome === "removed" ? "This agent changed" : outcome === "uncertain" ? "Resolve that exact request" : outcome === "closed" ? "view closed" : "refresh failed");
+    if (outcome === "closed") controller.close();
+    if (outcome === "uncertain") read.resolve(Promise.reject(new TransportResponseLostError()));
+    else read.resolve({command: command("cmd_2", outcome === "failed" ? "failed" : "succeeded", {bindings: outcome === "removed" ? [] :
+      [{...worker, revision: outcome === "changed" ? worker.revision + 1 : worker.revision}], next_cursor: null})});
+    await list; await rejection; await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    expect(controller.current().waitingForList).toBeUndefined();
+    if (outcome === "uncertain") expect(controller.current().uncertainCommand?.operationID).toBe("worker.list");
+    controller.close();
+  });
+
   it.each(["controller.acquire", "worker.remove"])("refreshes once for an externally finished %s between polls", async (operationID) => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [binding("bnd_1", "mem_a")], next_cursor: null})}];
