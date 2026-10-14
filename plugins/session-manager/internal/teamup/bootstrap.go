@@ -39,9 +39,19 @@ type Bootstrap struct {
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor selected
-// by the environment. The descriptor number itself is not authority.
+// by the environment, and removes that variable from the process. The
+// descriptor number itself is not authority.
 func ReadBootstrap() (Bootstrap, error) {
-	fd, err := strconv.Atoi(os.Getenv(BootstrapFDEnv))
+	value := os.Getenv(BootstrapFDEnv)
+	// Decision: consume the variable here, before parsing, so every path
+	// clears it. Serves: harness runtimes copy os.Environ() into managed
+	// agents, where a leftover value points Teamup binaries at an unrelated
+	// fd 3; the descriptor itself is closed below and never inherited.
+	// Alternative: filter each child environment, which every new runtime
+	// would have to repeat. Cost: a reader changes process-wide state, so the
+	// service calls it once, before building any runtime.
+	_ = os.Unsetenv(BootstrapFDEnv)
+	fd, err := strconv.Atoi(value)
 	if err != nil || fd < 3 {
 		return Bootstrap{}, fmt.Errorf("%s is missing or invalid", BootstrapFDEnv)
 	}

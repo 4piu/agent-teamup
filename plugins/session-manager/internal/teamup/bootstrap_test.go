@@ -3,7 +3,9 @@ package teamup
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -40,4 +42,46 @@ func TestDecodeBootstrapRejectsUnknownFields(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadBootstrapConsumesDescriptorVariable(t *testing.T) {
+	for name, document := range map[string]string{
+		"valid":   validBootstrap,
+		"invalid": `{"protocol_version":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			if _, err = writer.WriteString(document); err != nil {
+				t.Fatal(err)
+			}
+			_ = writer.Close()
+			// ReadBootstrap closes the descriptor it reads, so give it a
+			// duplicate rather than one the reader's finalizer also owns.
+			fd, err := syscall.Dup(int(reader.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(BootstrapFDEnv, strconv.Itoa(fd))
+			_, err = ReadBootstrap()
+			if (err == nil) != (name == "valid") {
+				t.Fatalf("ReadBootstrap error = %v", err)
+			}
+			if value, present := os.LookupEnv(BootstrapFDEnv); present {
+				t.Fatalf("%s remains set to %q", BootstrapFDEnv, value)
+			}
+		})
+	}
+	t.Run("malformed", func(t *testing.T) {
+		t.Setenv(BootstrapFDEnv, "not-a-descriptor")
+		if _, err := ReadBootstrap(); err == nil {
+			t.Fatal("ReadBootstrap accepted a malformed descriptor number")
+		}
+		if value, present := os.LookupEnv(BootstrapFDEnv); present {
+			t.Fatalf("%s remains set to %q", BootstrapFDEnv, value)
+		}
+	})
 }
