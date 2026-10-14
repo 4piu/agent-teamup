@@ -772,11 +772,12 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
   const previousText = useRef(text);
   const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; dispose: () => void}>(undefined);
   useEffect(() => () => binding.current?.dispose(), []);
-  // Decision: only a resize-handle gesture establishes a manual target.
+  // Decision: require a resize-corner gesture and an inline-height change.
   // Serves: preserve deliberate sizing while allowing layout-driven growth.
-  // Evidence: cap changes were mistaken for drags; width changes and retained
-  // draft mounts were not measured. Alternative: unexplained height deltas
-  // also include CSS/layout changes. Cost: pointer and reflow listeners.
+  // Evidence: native dragging updates inline height; a held corner press
+  // plus a CSS cap change does not. Width changes and retained draft mounts
+  // also need measurement. Alternative: box deltas include layout changes.
+  // Cost: pointer/style tracking and reflow listeners.
   useLayoutEffect(() => {
     if (text === "" && previousText.current !== "") manualHeight.current = undefined;
     const changedText = text !== previousText.current;
@@ -787,7 +788,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       binding.current = undefined;
       if (!element) return;
       let dragging = false;
-      let startHeight = 0;
+      let startInlineHeight = "";
       let width = element.getBoundingClientRect().width;
       const measure = () => {
         if (dragging) return;
@@ -800,14 +801,14 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       };
       const rememberDrag = () => {
         if (!dragging) return;
-        const height = element.getBoundingClientRect().height;
-        if (Math.abs(height - startHeight) > 2) manualHeight.current = parseFloat(element.style.height) || height;
+        const height = parseFloat(element.style.height);
+        if (element.style.height !== startInlineHeight && Number.isFinite(height) && height > 0) manualHeight.current = height;
       };
       const start = (event: PointerEvent) => {
         const box = element.getBoundingClientRect();
         if (event.button === 0 && event.clientX >= box.right - 20 && event.clientY >= box.bottom - 20) {
           dragging = true;
-          startHeight = box.height;
+          startInlineHeight = element.style.height;
         }
       };
       const finish = () => { rememberDrag(); dragging = false; };

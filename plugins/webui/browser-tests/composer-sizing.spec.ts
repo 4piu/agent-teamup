@@ -62,6 +62,24 @@ test("width reflow resizes a draft without another keystroke", async ({page}) =>
   await expect.poll(() => height(page)).toBeLessThanOrEqual(wide + 2);
 });
 
+test("a stationary corner press with a CSS cap change is not manual resizing", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "confirmed desktop pointer interleaving");
+  await input(page).fill(Array(80).fill("A draft line").join("\n"));
+  const box = (await input(page).boundingBox())!;
+  const inline = await input(page).evaluate(element => element.style.height);
+  await page.mouse.move(box.x + box.width - 18, box.y + box.height - 18);
+  await page.mouse.down();
+  await page.setViewportSize({width: 1280, height: 600});
+  await paint(page);
+  expect(await height(page)).toBeLessThanOrEqual(242);
+  expect(await input(page).evaluate(element => element.style.height)).toBe(inline);
+  await page.mouse.up();
+  await page.setViewportSize({width: 1280, height: 900});
+  await paint(page);
+  await input(page).fill("short");
+  await expect.poll(() => height(page)).toBeLessThan(100);
+});
+
 test("remount sizes the retained draft immediately", async ({page}) => {
   await page.setViewportSize({width: 1280, height: 900});
   const draft = Array(12).fill("Retained draft line").join("\n");
@@ -78,6 +96,7 @@ test("manual target survives viewport, width and retained-draft remount until cl
   test.skip(testInfo.project.name !== "desktop", "native resize handle is unavailable on touch");
   await input(page).fill("Manual draft");
   const box = (await input(page).boundingBox())!;
+  const initialInline = await input(page).evaluate(element => element.style.height);
   await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 3, box.y + box.height + 100, {steps: 8});
@@ -85,6 +104,8 @@ test("manual target survives viewport, width and retained-draft remount until cl
   await paint(page);
   const target = await height(page);
   expect(target).toBeGreaterThan(box.height + 40);
+  expect(await input(page).evaluate(element => element.style.height)).not.toBe(initialInline);
+  expect(Math.abs(await input(page).evaluate(element => parseFloat(element.style.height)) - target)).toBeLessThanOrEqual(2);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await page.screenshot({path: testInfo.outputPath(`manual-before-reflow-${theme}.png`)});
