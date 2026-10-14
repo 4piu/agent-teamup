@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
-import {chooseStatus} from "./preference-controls";
+import {chooseStatus, openProjectRename} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
@@ -130,6 +130,18 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
+test("real core manual status remains usable with native browser timers", async ({page}) => {
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(launchURL);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const picker = page.getByRole("button", {name: "Your status", exact: true});
+  await chooseStatus(page, picker, "busy");
+  await chooseStatus(page, picker, "available");
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill("Native timer activity");
+  await expect(picker).toHaveAttribute("data-status", "available");
+  expect(errors).toEqual([]);
+});
+
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
   await page.clock.install(); await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
@@ -137,10 +149,10 @@ test("real core publishes manual status and browser automatic away independently
   await chooseStatus(page, picker, "busy");
   await expect(picker).toHaveAttribute("title", /Online/);
   await chooseStatus(page, picker, "available");
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
-  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  await picker.click();
+  const panel = page.getByRole("dialog", {name: "Choose your status", exact: true});
   await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
-  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.keyboard.press("Escape");
   await page.clock.fastForward(5 * 60000);
   await expect(picker).toHaveAttribute("data-status", "away");
   await expect(picker).toContainText("Away (automatic)");
@@ -238,9 +250,7 @@ test("real launcher shares a persisted project alias and clears it without chang
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const before = await page.request.get(new URL("api/v1/snapshot", page.url()).href);
   const projectIdentity = (await before.json()).project;
-  await page.locator(".project-name").hover();
-  await page.getByRole("button", {name: "Rename project", exact: true}).click();
-  const dialog = page.getByRole("dialog", {name: "Rename project", exact: true});
+  const dialog = await openProjectRename(page);
   await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  Disposable 协作 🚀  ");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");
@@ -252,9 +262,7 @@ test("real launcher shares a persisted project alias and clears it without chang
     await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");
     const projectURL = new URL("project", other.url()).href;
     expect(await (await other.request.get(projectURL)).json()).toEqual({revision: 1, alias: "Disposable 协作 🚀"});
-    await other.locator(".project-name").hover();
-    await other.getByRole("button", {name: "Rename project", exact: true}).click();
-    const clear = other.getByRole("dialog", {name: "Rename project", exact: true});
+    const clear = await openProjectRename(other);
     await clear.getByRole("textbox", {name: "Project name", exact: true}).fill("");
     await clear.getByRole("button", {name: "Save", exact: true}).click();
     await expect(other).toHaveTitle("Teamup");

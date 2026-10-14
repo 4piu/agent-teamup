@@ -3,12 +3,12 @@ import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
 const mock = "http://127.0.0.1:4179";
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
-  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  const picker = await profile(page); await picker.click();
+  const panel = page.getByRole("dialog", {name: "Choose your status", exact: true});
   return panel;
 }
 async function profile(page: Page) {
-  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
+  if (test.info().project.name === "phone" && await page.getByRole("button", {name: "Channels", exact: true}).getAttribute("aria-expanded") !== "true") await page.getByRole("button", {name: "Channels", exact: true}).click();
   return page.getByRole("button", {name: "Your status", exact: true});
 }
 test.beforeEach(async ({page, request}) => {
@@ -32,7 +32,7 @@ test("manual status records one use, persists, and is separate from presence", a
 test("auto-away uses no activity call, restores on input, and honors Off", async ({page, request}) => {
   const panel = await settings(page);
   await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
-  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.keyboard.press("Escape");
   await page.clock.fastForward(5 * 60000);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
@@ -42,7 +42,7 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "available");
   const reopened = await settings(page); await reopened.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("0");
-  await reopened.getByRole("button", {name: "Close", exact: true}).click();
+  await page.keyboard.press("Escape");
   await page.clock.fastForward(60 * 60000);
   calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(2);
@@ -59,7 +59,7 @@ test("a failed manual activity request never sends status", async ({page, reques
 
 test("another tab's input postpones this tab's idle timer", async ({page, context, request}) => {
   const panel = await settings(page); await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
-  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.keyboard.press("Escape");
   // Playwright's clock is context-wide, so each advance affects both tabs.
   const other = await context.newPage();
   await other.goto("#browser-secret"); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");

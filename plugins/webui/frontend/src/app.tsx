@@ -310,14 +310,11 @@ export function App({controller}: AppProps) {
       <SearchPanel panelRef={searchPanelRef} inputRef={searchInputRef} expanded={searchOpen} expand={() => setSearchOpen(true)}
         room={room} controller={controller} memberByID={memberByID} open={openSearchResult} close={() => setSearchOpen(false)} />
       <div className="banner-actions">
-      {/* The state is a coloured dot; its words are the tooltip and what a
-          screen reader announces. */}
-      <div className="connection" data-state={room.connection} role="status" aria-live="polite" data-tooltip={connectionLabel(room.connection)}>
-        <span aria-hidden="true" className="status-dot" />
-        <span className="visually-hidden">{connectionLabel(room.connection)}</span>
+      {/* Connection changes remain announced; the only visible indicator is
+          the profile dot, which greys on a confirmed disconnect. */}
+      <div className="connection visually-hidden" data-state={room.connection} role="status" aria-live="polite">
+        {connectionLabel(room.connection)}
       </div>
-      <IconButton className="quick-preference" icon={theme.theme === "dark" ? "moon" : theme.theme === "light" ? "sun" : "contrast"} onClick={theme.next}
-        label={`Theme: ${theme.theme === "system" ? "system" : theme.theme}`} data-tooltip={`Theme: ${theme.theme === "system" ? "follows the system" : theme.theme}. Click to change.`} />
       <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
         aria-disabled={notifications.support !== "available" && !notifications.enabled}
         label="Notifications" aria-describedby="notifications-state"
@@ -364,8 +361,8 @@ export function App({controller}: AppProps) {
       </ul>}
       </div>
       {self && <div className="self-profile" aria-label="Your profile">
-        {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
-        {humanStatus.error && <p className="status-error" role="alert">{humanStatus.error}</p>}
+        {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
+        {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label="Dismiss status error" onClick={humanStatus.dismissError} /></p>}
         <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} />
       </div>}
     </nav>
@@ -568,7 +565,7 @@ export function App({controller}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} autoAway={self?.kind === "human" ? humanStatus : undefined} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
+          webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
   </div></AvatarContext.Provider>;
 }
 

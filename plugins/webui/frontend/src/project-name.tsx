@@ -4,18 +4,14 @@ import {IconButton} from "./icons";
 import type {ProjectSettings, ProjectStore} from "./project";
 
 /**
- * The top bar's title: the project's alias, or "Teamup" (owner, 2026-10-13:
- * "hover on the Teamup banner to display an edit button"). The alias also
- * names the browser tab; the project ID stays in the tooltip.
+ * The top bar's title: the project's alias, or "Teamup". It also names the
+ * browser tab. Editing has one home in General (owner, 2026-10-14).
  */
 export function ProjectName({store, projectID}: {store: ProjectStore | undefined; projectID?: string}) {
   const [settings, setSettings] = useState<ProjectSettings>(() => store?.current() ?? {revision: 0, alias: null});
-  const [editing, setEditing] = useState(false);
-  const [loadError, setLoadError] = useState<string>();
-  const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!store) return;
-    const unsubscribe = store.subscribe(() => { setSettings(store.current()); setLoadError(store.loadError()); });
+    const unsubscribe = store.subscribe(() => setSettings(store.current()));
     const reload = () => void store.load();
     reload();
     window.addEventListener("focus", reload);
@@ -24,8 +20,6 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
   useEffect(() => { document.title = settings.alias ? `${settings.alias} · Teamup` : "Teamup"; }, [settings.alias]);
   return <div className="project-name">
     <h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.alias ?? "Teamup"}</h1>
-    {store && <IconButton buttonRef={opener} className="project-edit" icon="edit" label="Rename project" aria-haspopup="dialog" onClick={() => setEditing(true)} />}
-    {editing && store && <RenameProject store={store} settings={settings} loadError={loadError} onDone={() => setEditing(false)} returnTo={opener} />}
   </div>;
 }
 
@@ -33,8 +27,8 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
   const [open, setOpen] = useState(false); const trigger = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState(() => store.current());
   useEffect(() => store.subscribe(() => setSettings(store.current())), [store]);
-  return <><IconButton icon="edit" label="Rename project" buttonRef={trigger} onClick={() => setOpen(true)} />
-    {open && <RenameProject store={store} settings={settings} loadError={store.loadError()} onDone={() => setOpen(false)} returnTo={trigger} />}</>;
+  return <div className="settings-project"><strong title={settings.alias ?? "Teamup"}>{settings.alias ?? "Teamup"}</strong><IconButton icon="edit" label="Rename project" buttonRef={trigger} onClick={() => setOpen(true)} />
+    {open && <RenameProject store={store} settings={settings} loadError={store.loadError()} onDone={() => setOpen(false)} returnTo={trigger} />}</div>;
 }
 
 function RenameProject({store, settings, loadError, onDone, returnTo}: {store: ProjectStore; settings: ProjectSettings; loadError?: string; onDone: () => void; returnTo: React.RefObject<HTMLButtonElement | null>}) {
@@ -49,6 +43,7 @@ function RenameProject({store, settings, loadError, onDone, returnTo}: {store: P
   const length = [...value.trim()].length;
   const tooLong = length > 128;
   const save = async (alias: string | null) => {
+    if (!stale && alias === base) { onDone(); return; }
     setBusy(true); setError(undefined);
     try { await store.save(base, alias); onDone(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "The project name was not saved."); }
@@ -56,15 +51,14 @@ function RenameProject({store, settings, loadError, onDone, returnTo}: {store: P
   };
   return <ActionDialog title="Rename project" onClose={onDone} returnTo={returnTo} bare>
     <form className="compact-form" onSubmit={(event) => { event.preventDefault(); const trimmed = value.trim(); void save(trimmed ? trimmed : null); }}>
-      <label>Project name<input autoFocus disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} /></label>
+      <input aria-label="Project name" autoFocus disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} />
       {tooLong && <p id="project-name-length" className="validation-error">{length} characters; the limit is 128.</p>}
-      <p className="field-note">Shown in the top bar and the browser tab for everyone using this project's Web UI. Leave it empty to show "Teamup".</p>
       {stale && <div className="notice warning"><p>Someone renamed the project while you were editing. Current name: {settings.alias ?? "none"}. Your draft is kept.</p>
         <button type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</button></div>}
       {loadError && !error && <p className="validation-error" role="alert">{loadError}</p>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button>
-        <button className="primary" type="submit" disabled={busy || stale || tooLong || value.trim() === (base ?? "")}>Save</button></div>
+        <button className="primary" type="submit" disabled={busy || stale || tooLong}>Save</button></div>
     </form>
   </ActionDialog>;
 }

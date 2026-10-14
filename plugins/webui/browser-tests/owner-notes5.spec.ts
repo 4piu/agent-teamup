@@ -164,20 +164,21 @@ test("a non-admin has personal Web UI settings but no plugin or diagnostics cont
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
-test("personal theme and sound controls stay synchronized with the top bar after reload", async ({page}) => {
+test("theme stays in Settings and sound stays in the app bar after reload", async ({page}) => {
   await load(page);
   const sound = page.getByRole("button", {name: "Message sound", exact: true, includeHidden: true});
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  const panel = await settings(page);
-  await panel.getByRole("checkbox", {name: "Play a sound", exact: true}).uncheck();
+  await sound.click();
   await expect(sound).toHaveAttribute("aria-pressed", "false");
+  const panel = await settings(page);
+  await expect(panel.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await panel.getByRole("radio", {name: "Dark", exact: true}).check();
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await page.reload();
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const again = await settings(page);
-  await expect(again.getByRole("checkbox", {name: "Play a sound", exact: true})).not.toBeChecked();
+  await expect(again.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(again.getByRole("radio", {name: "Dark", exact: true})).toBeChecked();
 });
 
@@ -188,7 +189,7 @@ test("project rename is trimmed, shared across pages, retained on reload and cle
   await expect(page.getByRole("heading", {level: 1})).toHaveText("Teamup");
   const dialog = await rename(page);
   await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toBeFocused();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  协作 🚀  ");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog).toHaveCount(0);

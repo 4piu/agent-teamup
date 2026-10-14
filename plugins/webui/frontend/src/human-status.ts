@@ -89,7 +89,9 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
   const manual = useRef<AbortController>(undefined);
   useEffect(() => {
     if (!memberID) return;
-    const clock: AwayClock = {now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: window.clearTimeout,
+    // Native browser methods need their Window receiver. The fake-clock
+    // equivalents don't, so the real-room gate also exercises native time.
+    const clock: AwayClock = {now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
       readActivity: () => { try { return Number(localStorage.getItem(activityKey)) || 0; } catch { return 0; } },
       writeActivity: (time) => { try { localStorage.setItem(activityKey, String(time)); } catch { /* local tab still works */ } }};
     const auto = new AutoAway(clock, (state, signal) => controller.setHumanStatus(state, true, signal));
@@ -108,5 +110,5 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
     catch { if (!request.signal.aborted) setError("Couldn’t update status."); }
     finally { if (!request.signal.aborted) setChanging(false); }
   };
-  return {minutes, set, choose, changing, error};
+  return {minutes, set, choose, changing, error, dismissError: () => setError(undefined)};
 }

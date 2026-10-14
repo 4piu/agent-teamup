@@ -197,7 +197,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   if (info.project.name === "phone") {
     const title = page.locator(".project-name h1");
     expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await expect(page.getByRole("button", {name: "Message sound", exact: true})).toHaveCount(0);
+    await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
     const row = page.locator(".message-row:not([data-continued=true])").last();
     const name = (await row.locator(".sender").boundingBox())!, actions = (await row.locator(".actions-anchor").boundingBox())!;
     expect(Math.abs(name.y + name.height / 2 - actions.y - actions.height / 2)).toBeLessThan(3);

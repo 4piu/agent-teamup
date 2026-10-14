@@ -25,12 +25,13 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("the top bar shows no project ID, and the connection is a dot whose words are a tooltip", async ({page}) => {
+test("the top bar shows no project ID or connection dot, and connection changes stay announced", async ({page}) => {
   await loadDemo(page);
   await expect(page.locator(".topbar")).not.toContainText("prj_");
   const connection = page.locator(".connection");
-  await expect(connection).toHaveAttribute("data-tooltip", "Connected");
-  expect(await connection.locator(".visually-hidden").textContent()).toBe("Connected");
+  await expect(connection).toHaveClass(/visually-hidden/);
+  await expect(connection).toHaveText("Connected");
+  await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Settings"})).toHaveAttribute("data-tooltip", "Settings");
 });
 

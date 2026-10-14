@@ -144,10 +144,11 @@ this browser. Messages are still marked read, and failure warnings stay visible.
 
 Your two-line profile sits below the channel list. Click it to choose Available,
 Busy or Away, or change automatic-away timing. Its colored dot is your declared
-status, not a connection indicator; the tooltip separately shows online/offline.
+status when connected, and turns grey while offline or disconnected; the
+tooltip names both status and connection.
 Status changes neither delivery nor alerts.
 The pencil beside it edits your nickname and avatar directly; no menu is needed.
-Settings → General → Status sets automatic away after inactivity (10 minutes
+The profile menu sets automatic away after inactivity (10 minutes
 by default; Off or 5/10/15/30/60 minutes). Keyboard, pointer and focus activity
 restore an automatic away, but never override a Busy or Away you chose.
 Tabs share activity within this browser; devices can briefly disagree until
@@ -180,9 +181,10 @@ new tab. Other types, including HTML, SVG and PDF, download. Every file also
 has a download icon. Long file names stay on one line; hover for the full name.
 Replies, search and For you show attachment counts rather than file previews.
 
-On phones the banner keeps the title, connection, Channels, Members and
-Settings. Theme, sound, notifications and project rename are in Settings →
-General; desktop also keeps their quick controls. Settings tabs scroll sideways
+The banner keeps the title, sound, notifications, Channels/Members on phones,
+and Settings. Theme and project rename live only in Settings → General,
+which shows the current project name. Save without changing it just closes
+the rename dialog. Settings tabs scroll sideways
 when needed. Search previews show up to three lines; open a result for its body.
 Settings and channel-details drawers close on Escape or a click outside.
 Their attachment lists also load more automatically when you reach the bottom.
