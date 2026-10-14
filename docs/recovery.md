@@ -195,32 +195,52 @@ Compare versions in diagnostics only when investigating encountered problems.
 
 ### Optional wake traces
 
-For a missing Codex BYOC notification investigation, set `TEAMUP_WAKE_TRACE=1`
-in the environments that launch both the server and the Codex connector.
-It is off by default and requires those processes to be started with the
-setting; it does not enable tracing in an already running process. For
-example, during an explicitly planned server restart:
+For a missing wake-up investigation, set `TEAMUP_WAKE_TRACE=1` in the
+environment that launches the server, and for a BYOC agent also in the one
+that launches its connector. It is off by default and requires those
+processes to be started with the setting; it does not enable tracing in an
+already running process. For example, during an explicitly planned server
+restart:
 
 ```sh
 TEAMUP_WAKE_TRACE=1 teamup server up -d
 ```
 
-The server writes JSON lines to `.teamup/logs/server.stderr.log`; the
-connector writes them to its harness-managed stderr. Records distinguish
-server emission/coalescing/empty settlement from connector deferral, an
-empty-hint drop, and a native queue/start/steer attempt and result. Counts
-are from the hint, not a later mailbox read. They include routing IDs, not
-message bodies or sender labels. An attempt/result is not proof that an
-agent read or acted on a message.
+The server passes the setting to the session manager, and through it to the
+connectors of managed Claude workers, once they are next started. Managed
+Codex connectors do not receive it: Codex passes an MCP server only the
+variables its configuration lists. Records are JSON lines:
+
+| Process | Where the lines go |
+| --- | --- |
+| Server | `.teamup/logs/server.stderr.log` |
+| Session manager (managed Claude controller and driver) | `.teamup/logs/plugins/teamup.session-manager.stderr.log` |
+| Connector | the harness's MCP server stderr log (BYOC: the harness's own stderr) |
+
+Records distinguish:
+
+- server emission, coalescing and empty settlement;
+- connector receipt, deferral, and drops of not-current or empty hints;
+- a native queue, start or steer attempt and its result;
+- for managed Claude, the driver admitting or refusing a wake-up and the
+  controller's stream failing.
+
+Counts are from the hint, not a later mailbox read. Records include routing
+IDs, not message bodies or sender labels. An attempt or result is not proof
+that an agent read or acted on a message.
 
 Deferral is recorded once per pending hint, not every activity poll. Output
 grows with wake decisions; this switch adds no retention or rotation policy.
-The server log is replaced on the next server start, and the harness controls
-connector log retention. Save relevant logs before restarting. Tracing cannot
-reconstruct an incident that happened while it was disabled. Unset the
-variable in both launch environments when the investigation is complete.
+The server log is replaced on the next server start. The plugin log keeps
+64 KiB plus one previous file, so a long trace pushes its oldest records out
+(see [plugins](plugins.md)). The harness controls connector log retention. Save relevant logs before
+restarting. Tracing cannot reconstruct an incident that happened while it was
+disabled. Unset the variable in the launch environments when the
+investigation is complete.
+
 Enable connector tracing only when the harness drains its stderr: a blocked
-stderr pipe can stall the wake loop. The server also writes synchronously.
+stderr pipe can stall the wake loop. Claude Code and Codex drain MCP server
+stderr. The server also writes synchronously.
 
 ## Project-local state and unsupported formats
 
