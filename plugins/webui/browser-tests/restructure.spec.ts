@@ -760,3 +760,42 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
   });
 }
+
+// Owner, 2026-10-14: after an install the server had not restarted for,
+// Add agent showed an empty app list and a dead Adopt button. A running
+// manager without this Web UI's operations now says why.
+async function runningManager(page: Page, restartNeeded: boolean, change: (operations: Array<{id: string; version: number}>) => Array<{id: string; version: number}>) {
+  await page.route("**/api/v1/plugins", async (route) => {
+    const body = await (await route.fetch()).json() as {plugins: Array<{plugin_id: string; restart_needed: boolean}>};
+    for (const plugin of body.plugins) if (plugin.plugin_id === "teamup.session-manager") plugin.restart_needed = restartNeeded;
+    await route.fulfill({contentType: "application/json", body: JSON.stringify(body)});
+  });
+  await page.route("**/api/v1/services", async (route) => {
+    const body = await (await route.fetch()).json() as {services: Array<{plugin_id: string; operations: Array<{id: string; version: number}>}>};
+    for (const service of body.services) if (service.plugin_id === "teamup.session-manager") service.operations = change(service.operations);
+    await route.fulfill({contentType: "application/json", body: JSON.stringify(body)});
+  });
+}
+
+test("Add agent names a pending server restart instead of an empty app list", async ({page}) => {
+  // The live manager at the report: start v2, adopt v3, no conversation list.
+  await runningManager(page, true, (operations) => operations.filter((operation) => operation.id !== "worker.enroll-candidates")
+    .map((operation) => operation.id === "worker.spawn" ? {...operation, version: 2} : operation.id === "worker.enroll" ? {...operation, version: 3} : operation));
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await expect(dialog).toContainText("An update to managed agents is installed. Restart the Teamup server to use it.");
+  await expect(dialog.getByRole("combobox", {name: "App"})).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+});
+
+test("without the conversation list, Start works and Adopt says why it is off", async ({page}) => {
+  await runningManager(page, false, (operations) => operations.filter((operation) => operation.id !== "worker.enroll-candidates"));
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await expect(dialog.getByRole("combobox", {name: "App"})).toContainText("Claude Code");
+  const adopt = dialog.getByRole("button", {name: "Adopt existing"});
+  await expect(adopt).toBeDisabled();
+  await expect(adopt).toHaveAttribute("title", "Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+});

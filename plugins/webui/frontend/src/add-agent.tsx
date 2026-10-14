@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
-import {managerOperation, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
+import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
 import type {RoomController} from "./state";
@@ -78,17 +78,22 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   // runtime refreshes every 2 s while held, and treating each refresh as
   // "unknown" made the dialog alternate (owner, 2026-10-13).
   const unavailable = runtime?.loaded ? managerUnavailable(runtime.plugins, service) : undefined;
+  // A running manager without the operations this dialog uses says why,
+  // instead of an empty app list (owner, 2026-10-14).
+  const startOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.spawn"]) : undefined;
+  const adoptOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.enroll", "worker.enroll-candidates"]) : undefined;
+  const closed = !service ? unavailable : startOutdated;
   return <ActionDialog className="add-agent" title="Add agent" onClose={onClose} bare>
     {/* The form shows from the first frame (controls wait for the data);
         only a definite "not available" answer replaces it, so the dialog
         never jumps from a loading line to the form. */}
-    {!service && unavailable ? <>
-      <p>{unavailable}</p>
+    {closed ? <>
+      <p>{closed}</p>
       <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
-      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || !managerOperation(service, "worker.enroll") || !managerOperation(service, "worker.enroll-candidates")} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} title={adoptOutdated} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);

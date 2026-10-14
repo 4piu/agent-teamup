@@ -43,6 +43,19 @@ export function managerUnavailable(plugins: PluginStatus[], service: ServiceView
   return "Managed agents are starting or not running. Check them in Settings.";
 }
 
+/**
+ * Why a running session manager does not offer an operation this Web UI
+ * uses: an installed update waits for a server restart (owner, 2026-10-14:
+ * Add agent showed an empty app list instead), or the two were installed
+ * from different builds. Undefined when every operation is offered.
+ */
+export function managerOutdated(plugins: PluginStatus[], service: ServiceView | undefined, ids: readonly ManagerOperationID[]): string | undefined {
+  if (!service || ids.every((id) => managerOperation(service, id))) return undefined;
+  return plugins.find((value) => value.plugin_id === managerPluginID)?.restart_needed
+    ? "An update to managed agents is installed. Restart the Teamup server to use it."
+    : "Managed agents and this Web UI are different versions. Install both from the same Teamup build.";
+}
+
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
   const version = id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1;
   return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));

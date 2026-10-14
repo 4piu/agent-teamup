@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
+import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerOutdated, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
 import {canAttemptWorkerLaunch, CommandHistory, RuntimeSections, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
@@ -458,5 +458,18 @@ describe("runtime result rendering", () => {
     expect(markup).toContain("task may have been interrupted");
     expect(markup).toContain("No automatic retry");
     expect(markup).not.toContain("confirmed the exact task ended as interrupted");
+  });
+});
+
+describe("a running manager without this Web UI's operations", () => {
+  const operation = (id: string, version: number) => ({id, version, allowed_callers: ["operator"]}) as unknown as ServiceOperation;
+  const service = (operations: ServiceOperation[]) => ({plugin_id: "teamup.session-manager", operations}) as unknown as ServiceView;
+  const plugin = (restart_needed: boolean) => [{plugin_id: "teamup.session-manager", restart_needed}] as unknown as PluginStatus[];
+  it("names a pending server restart, else a version mismatch, and nothing when offered", () => {
+    const old = service([operation("worker.spawn-options", 1), operation("worker.spawn", 2)]);
+    expect(managerOutdated(plugin(true), old, ["worker.spawn-options", "worker.spawn"])).toBe("An update to managed agents is installed. Restart the Teamup server to use it.");
+    expect(managerOutdated(plugin(false), old, ["worker.spawn"])).toBe("Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+    expect(managerOutdated(plugin(true), service([operation("worker.spawn-options", 1), operation("worker.spawn", 3)]), ["worker.spawn-options", "worker.spawn"])).toBeUndefined();
+    expect(managerOutdated(plugin(true), undefined, ["worker.spawn"])).toBeUndefined();
   });
 });
