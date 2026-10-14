@@ -509,7 +509,7 @@ export function App({controller}: AppProps) {
           });
         }}>
           {room.loadingOlder ? "Loading…" : controller.olderError ? "Retry" : "Load older messages"}
-        </button>{controller.olderError && !controller.olderErrorHidden && !unreadError && <span className="error" role="alert" title={controller.olderError}>
+        </button>{controller.olderError && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
           Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
@@ -547,7 +547,12 @@ export function App({controller}: AppProps) {
           {unreadError.retry && <button type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadError.entry.channelID)}>Retry</button>}
           {!unreadError.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
-            if (unreadError.retry) setUnreadError({...unreadError, hidden: true});
+            if (unreadError.retry) {
+              // Dismiss this failed attempt in both presentations. A fresh
+              // history Retry failure resets the controller's dismissal.
+              controller.dismissOlderError();
+              setUnreadError({...unreadError, hidden: true});
+            }
             else { setUnreadError(undefined); controller.clearUnreadEntry(); }
             requestAnimationFrame(() => { if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
           }} />}

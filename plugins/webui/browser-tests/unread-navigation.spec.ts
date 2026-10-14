@@ -326,6 +326,46 @@ for (const theme of ["light", "dark"]) {
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
   });
 
+  test(`a fresh history Retry failure stays dismissible after unread error dismissal in ${theme}`, async ({page}, info) => {
+    if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    let failed = true, attempts = 0;
+    await page.route("**/api/v1/messages?*", route => {
+      if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) !== 40) return route.continue();
+      attempts++;
+      return failed ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
+    });
+    await banner(page).click();
+    const unreadClose = page.getByRole("button", {name: "Dismiss unread navigation error", exact: true});
+    await expect(unreadClose).toBeVisible(); await unreadClose.click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const scroller = page.locator("#message-scroller");
+    await scroller.evaluate(element => { element.scrollTop = 0; });
+    const anchor = article(page, "unread_41");
+    const before = (await anchor.boundingBox())!.y;
+    const relative = before - (await scroller.boundingBox())!.y;
+    const historyRetry = page.getByRole("button", {name: "Retry", exact: true});
+    await historyRetry.click();
+    await expect.poll(() => attempts).toBe(2);
+    const historyError = page.getByRole("alert").filter({hasText: "Couldn't load older messages."});
+    await expect(historyError).toBeVisible();
+    const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
+    await expect(close).toBeVisible();
+    await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - before)).toBeLessThan(4);
+    await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
+    await page.screenshot({path: info.outputPath("fresh-history-error.png"), animations: "disabled"});
+    await close.focus(); await page.keyboard.press("Enter");
+    await expect(historyError).toHaveCount(0); await expect(historyRetry).toBeFocused();
+    await scroller.evaluate(element => { element.scrollTop = 200; }); await paint(page);
+    await scroller.evaluate(element => { element.scrollTop = 0; }); await paint(page);
+    expect(attempts).toBe(2);
+    failed = false;
+    await page.getByRole("button", {name: "Retry unread navigation", exact: true}).click();
+    await expect(article(page)).toBeFocused(); await expect(article(page)).toBeInViewport();
+    await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
+    expect(attempts).toBe(3);
+  });
+
   test(`unread Retry and disconnected notice clear visible history controls in ${theme}`, async ({page, request}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
