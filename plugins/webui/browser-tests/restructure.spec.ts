@@ -784,9 +784,24 @@ test("Add agent names a pending server restart instead of an empty app list", as
   await loadDemo(page);
   await page.getByRole("button", {name: "Add agent"}).click();
   const dialog = page.getByRole("dialog", {name: "Add agent"});
-  await expect(dialog).toContainText("An update to managed agents is installed. Restart the Teamup server to use it.");
+  const notice = dialog.getByText("Restart Teamup to update.", {exact: true});
+  await expect(notice).toHaveAttribute("title", "An update to managed agents is installed; it runs after the Teamup server restarts.");
+  // One line (spec09 rule 5), down to a 320 px phone.
+  const lines = async () => notice.evaluate((element) => { const range = document.createRange(); range.selectNodeContents(element); return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size; });
+  expect(await lines()).toBe(1);
+  if (page.viewportSize()!.width < 600) { await page.setViewportSize({width: 320, height: 568}); expect(await lines()).toBe(1); }
   await expect(dialog.getByRole("combobox", {name: "App"})).toHaveCount(0);
   await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+});
+
+test("a version mismatch without a pending restart is one line too", async ({page}) => {
+  await runningManager(page, false, (operations) => operations.map((operation) => operation.id === "worker.spawn" ? {...operation, version: 2} : operation));
+  await loadDemo(page);
+  if (page.viewportSize()!.width < 600) await page.setViewportSize({width: 320, height: 568});
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const notice = page.getByRole("dialog", {name: "Add agent"}).getByText("Update agents and Web UI.", {exact: true});
+  await expect(notice).toHaveAttribute("title", "Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+  expect(await notice.evaluate((element) => { const range = document.createRange(); range.selectNodeContents(element); return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size; })).toBe(1);
 });
 
 test("without the conversation list, Start works and Adopt says why it is off", async ({page}) => {
@@ -797,5 +812,5 @@ test("without the conversation list, Start works and Adopt says why it is off", 
   await expect(dialog.getByRole("combobox", {name: "App"})).toContainText("Claude Code");
   const adopt = dialog.getByRole("button", {name: "Adopt existing"});
   await expect(adopt).toBeDisabled();
-  await expect(adopt).toHaveAttribute("title", "Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+  await expect(adopt).toHaveAttribute("title", "Update agents and Web UI. Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
 });

@@ -82,18 +82,18 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   // instead of an empty app list (owner, 2026-10-14).
   const startOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.spawn"]) : undefined;
   const adoptOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.enroll", "worker.enroll-candidates"]) : undefined;
-  const closed = !service ? unavailable : startOutdated;
+  const closed = !service ? (unavailable ? {line: unavailable, detail: undefined} : undefined) : startOutdated;
   return <ActionDialog className="add-agent" title="Add agent" onClose={onClose} bare>
     {/* The form shows from the first frame (controls wait for the data);
         only a definite "not available" answer replaces it, so the dialog
         never jumps from a loading line to the form. */}
     {closed ? <>
-      <p>{closed}</p>
+      <p title={closed.detail}>{closed.line}</p>
       <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
-      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} title={adoptOutdated} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);

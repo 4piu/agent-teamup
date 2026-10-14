@@ -467,8 +467,8 @@ describe("a running manager without this Web UI's operations", () => {
   const plugin = (restart_needed: boolean) => [{plugin_id: "teamup.session-manager", restart_needed}] as unknown as PluginStatus[];
   it("names a pending server restart, else a version mismatch, and nothing when offered", () => {
     const old = service([operation("worker.spawn-options", 1), operation("worker.spawn", 2)]);
-    expect(managerOutdated(plugin(true), old, ["worker.spawn-options", "worker.spawn"])).toBe("An update to managed agents is installed. Restart the Teamup server to use it.");
-    expect(managerOutdated(plugin(false), old, ["worker.spawn"])).toBe("Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+    expect(managerOutdated(plugin(true), old, ["worker.spawn-options", "worker.spawn"])).toEqual({line: "Restart Teamup to update.", detail: "An update to managed agents is installed; it runs after the Teamup server restarts."});
+    expect(managerOutdated(plugin(false), old, ["worker.spawn"])).toEqual({line: "Update agents and Web UI.", detail: "Managed agents and this Web UI are different versions. Install both from the same Teamup build."});
     expect(managerOutdated(plugin(true), service([operation("worker.spawn-options", 1), operation("worker.spawn", 3)]), ["worker.spawn-options", "worker.spawn"])).toBeUndefined();
     expect(managerOutdated(plugin(true), undefined, ["worker.spawn"])).toBeUndefined();
   });
