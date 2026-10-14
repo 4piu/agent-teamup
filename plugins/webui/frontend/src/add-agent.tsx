@@ -33,6 +33,10 @@ export function memberDetailsProblem(name: string, description: string): string 
  * empty OpenCode model list still let it be chosen). Adopt keeps the
  * conversation's own model, so this check is for Start only.
  */
+export function adoptProblem(entry: SpawnHarnessOption): string | undefined {
+  return canAttemptWorkerLaunch(entry) ? undefined : entry.reason ?? `${appName(entry.harness_id)} cannot adopt here.`;
+}
+
 export function startProblem(entry: SpawnHarnessOption): string | undefined {
   if (!canAttemptWorkerLaunch(entry)) return entry.reason ?? `${appName(entry.harness_id)} cannot start here.`;
   if (entry.model_selection === "catalog" && entry.models.length === 0 && !entry.default_model)
@@ -88,7 +92,7 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   const detailsProblem = nameProblem ?? descriptionProblem;
   // Start stays off until the form is complete; its tooltip names the first
   // thing missing (owner, 2026-10-14), and a field over its limit is red.
-  const appProblem = (entry: SpawnHarnessOption) => mode === "start" ? startProblem(entry) : canAttemptWorkerLaunch(entry) ? undefined : entry.reason ?? undefined;
+  const appProblem = (entry: SpawnHarnessOption) => mode === "start" ? startProblem(entry) : adoptProblem(entry);
   const formProblem = !app ? "Choose an app." : appProblem(app) ?? (needsModel ? "Choose a model."
     : mode === "adopt" && !fields.native_conversation_id ? "Choose a conversation." : detailsProblem);
 
