@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
-import {ScrollMore} from "./scroll-more";
+import {PagingError, ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
@@ -146,7 +146,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         </button>
       </li>)}
     </ol>}
-    {error && <p className="validation-error paging-error" role="alert">{error} <button type="button" onClick={() => void run(Boolean(results?.hasMore && !stale))}>Retry search</button></p>}
+    {error && <PagingError message={results && !stale ? "Couldn’t load more results." : "Couldn’t search messages."} details={error} retry={() => void run(Boolean(results?.hasMore && !stale))} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
     </section>}
   </div>;

@@ -3,7 +3,7 @@ import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
 import {browserURL} from "./transport";
 import {FileDownload, ImageViewer} from "./image-viewer";
-import {ScrollMore} from "./scroll-more";
+import {PagingError, ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
 
@@ -199,7 +199,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         current.current = next; setPage(next);
       }} />
     </li>)}</ul>
-    {error && <p role="alert" className="validation-error paging-error">{error} <button type="button" onClick={() => void read(false)}>Retry attachments</button></p>}
+    {error && <PagingError message={page ? "Couldn’t load more files." : "Couldn’t load files."} details={error} retry={() => void read(false)} />}
     {page?.next_cursor && !error && <ScrollMore cursor={page.next_cursor} enabled={!busy} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
   </section>;
 }

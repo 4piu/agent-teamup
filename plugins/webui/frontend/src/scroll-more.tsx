@@ -25,3 +25,10 @@ export function ScrollMore({cursor, enabled, load, label}: {cursor?: string | nu
   }, [cursor, enabled]);
   return <div ref={sentinel} className="scroll-more" role="status" aria-label={label}>{!enabled && label}</div>;
 }
+
+/** In-flow feedback, revealed once, never covering the list's last row. */
+export function PagingError({message, details, retry}: {message: string; details: string; retry: () => void}) {
+  const row = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { row.current?.scrollIntoView({block: "nearest"}); }, [message, details]);
+  return <p ref={row} className="validation-error paging-error" role="alert" title={details}>{message} <button type="button" className="paging-retry" onClick={retry}>Retry</button></p>;
+}

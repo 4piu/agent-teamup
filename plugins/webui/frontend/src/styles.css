@@ -207,7 +207,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .details-panel { position: fixed; z-index: 30; inset: 0 0 0 auto; width: min(48rem, 96vw); overflow: auto; padding: 1.25rem; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -.3rem 0 1.2rem rgba(0,0,0,.2); }
 .panel-scrim { position: fixed; z-index: 29; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: #0003; }
 .scroll-more { min-height: 1px; font-size: .8rem; color: var(--muted); }
-.paging-error { position: sticky; bottom: 0; background: var(--panel); padding: .5rem 0; margin-bottom: 0; }
+.paging-error { display: flex; align-items: center; gap: .5rem; margin: .5rem 0 0; }
+.paging-retry { border: 0; padding: .2rem .3rem; min-height: 32px; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .admin-section, .details-panel section { margin-block: 1.2rem; }
 .admin-card, .runtime-card { border: 1px solid var(--line); border-radius: .65rem; margin-block: .7rem; padding: .75rem; }
 .admin-card > summary, .runtime-card > summary { cursor: pointer; font-weight: 750; }
