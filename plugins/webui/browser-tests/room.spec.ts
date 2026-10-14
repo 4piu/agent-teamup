@@ -247,6 +247,9 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
 
 test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  // This exercises the cold inspection gates; keep automatic Members
+  // preparation off, rather than racing it against the manual inspection.
+  await page.setViewportSize({width: 390, height: 844});
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"online",runtime: null, activity:{status:"unknown",reason:null,observed_at:null,historical:false},delivery_paused:false,last_online_at:null,control_mode:"managed",revision:1,
     created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};

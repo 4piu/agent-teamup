@@ -54,11 +54,29 @@ test("each card shows room presence and activity apart from the manager facts, a
 });
 
 test("an OpenCode binding offers no Pause after inspection, and the outcome shows on its card", async ({page}) => {
+  // Keep Members closed so this explicitly tests a cold manual inspection,
+  // rather than racing the visible pane's automatic read-only preparation.
+  await page.setViewportSize({width: 390, height: 844});
   const panel = await openWorkers(page);
   const working = card(panel, "opencode-worker a1b2c3");
   await expect(working.getByText("Inspect this binding to check whether Pause is supported.")).toBeVisible();
   await working.getByRole("button", {name: "Inspect binding"}).click();
   await expect(working.getByRole("status")).toContainText("Last action: Inspect binding · succeeded");
+  await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
+  await working.getByText("Diagnostics", {exact: true}).click();
+  await expect(working.getByText("opencode-service")).toBeVisible();
+});
+
+test("a preloaded OpenCode card already knows Pause is unsupported", async ({page, request}) => {
+  await page.setViewportSize({width: 1280, height: 900});
+  const panel = await openWorkers(page);
+  const working = card(panel, "opencode-worker a1b2c3");
+  await expect.poll(async () => {
+    const document = await (await request.get(`${mock}/test-launch/api/v1/service-commands`)).json();
+    return document.commands.some((command: {operation_id: string; state: string; arguments: {binding_id?: string}}) => command.operation_id === "worker.inspect" &&
+      command.state === "succeeded" && command.arguments.binding_id === "bnd_01JWORKER1OPENCODE000000000");
+  }).toBe(true);
+  await expect(working.getByText("Inspect this binding to check whether Pause is supported.")).toHaveCount(0);
   await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await working.getByText("Diagnostics", {exact: true}).click();
   await expect(working.getByText("opencode-service")).toBeVisible();

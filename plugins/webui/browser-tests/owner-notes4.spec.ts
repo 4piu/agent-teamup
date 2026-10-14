@@ -459,7 +459,12 @@ test("Add agent has its full form on the first frame and does not jump when apps
   await loadDemo(page);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/v1/services", async (route) => { await waiting; await route.continue(); });
+  // Hold the actual app catalog read. The service catalog may already be
+  // warm from Members, but these app choices have not been requested yet.
+  await page.route("**/api/v1/services/*/commands", async (route) => {
+    if (route.request().postDataJSON().operation_id === "worker.spawn-options") await waiting;
+    await route.continue();
+  });
   await page.evaluate(() => {
     const show = HTMLDialogElement.prototype.showModal;
     HTMLDialogElement.prototype.showModal = function () {
