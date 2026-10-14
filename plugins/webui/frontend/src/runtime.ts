@@ -178,6 +178,27 @@ interface ListContext { generation: number; serviceID: string; enablementRevisio
 
 const terminalStates = new Set(["succeeded", "failed", "outcome_unknown", "cancelled"]);
 
+/**
+ * Decision: queued refusals show one short line plus a full tooltip.
+ * Serves: useful compact errors on phones; full messages wrapped 2–4 lines.
+ * Alternative: show the full message inline. Cost: a typed presentation
+ * hint, with the original explanation still available to callers and logs.
+ */
+export class WorkerActionRefusal extends Error {
+  constructor(readonly line: string, detail: string) { super(detail); }
+}
+function workerActionRefusal(kind: "closed" | "uncertain" | "failed" | "manager" | "changed" | "pending"): WorkerActionRefusal {
+  const reasons = {
+    closed: ["View closed. Reopen it.", "The worker view closed before the action could be sent."],
+    uncertain: ["No reply. Open Settings.", "The refresh response was lost. Resolve that exact request in Settings → Diagnostics before choosing the worker action again."],
+    failed: ["Read failed. Try again.", "The worker refresh failed. Check its details before applying the action."],
+    manager: ["Manager changed. Reopen.", "The worker manager changed before the action could be sent."],
+    changed: ["Changed. Reopen menu.", "This agent changed; choose again from its menu. A newer worker-list read is needed before the action can be sent."],
+    pending: ["Please wait for this change.", "A worker action is already waiting for the current refresh."]
+  };
+  return new WorkerActionRefusal(reasons[kind][0], reasons[kind][1]);
+}
+
 export class RuntimeController {
   private state: RuntimeView = {open: false, loading: false, loaded: false, plugins: [], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}};
   private readonly listeners = new Set<(state: RuntimeView) => void>();
@@ -336,7 +357,7 @@ export class RuntimeController {
    * intent, cancelled on retirement/failure, with its original revision kept.
    */
   async submitWorkerAction(operationID: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand> {
-    if (this.state.waitingForList) throw new Error("A worker action is already waiting for the current refresh.");
+    if (this.state.waitingForList) throw workerActionRefusal("pending");
     if (this.state.listRefreshing && this.state.provenanceKnown && !this.state.uncertainCommand &&
       (!this.state.admissionBusy || this.state.listAdmissionBusy)) {
       const generation = this.generation;
@@ -345,25 +366,39 @@ export class RuntimeController {
       try {
         await new Promise<void>((resolve, reject) => {
           const check = (state: RuntimeView) => {
-            let error: string | undefined;
-            if (!this.isCurrent(generation)) error = "The worker view closed before the action could be sent.";
-            else if (state.uncertainCommand) error = "The refresh response was lost. Resolve that exact request before applying the worker action.";
-            else if (!state.listRefreshing && !state.provenanceKnown) error = "The worker refresh failed. Check its details before applying the action.";
+            let error: WorkerActionRefusal | undefined;
+            if (!this.isCurrent(generation)) error = workerActionRefusal("closed");
+            else if (state.uncertainCommand) error = workerActionRefusal("uncertain");
+            else if (!state.listRefreshing && !state.provenanceKnown) error = workerActionRefusal("failed");
             else {
               const current = managerService(state.plugins, state.services);
               if (current?.service_id !== service?.service_id || current?.enablement_revision !== service?.enablement_revision)
-                error = "The worker manager changed before the action could be sent.";
+                error = workerActionRefusal("manager");
             }
             if (error || !state.listRefreshing) {
               this.listeners.delete(check);
-              if (error) reject(new Error(error)); else resolve();
+              if (error) reject(error); else resolve();
             }
           };
           this.listeners.add(check); check(this.state);
         });
+        // The promise can resolve just before another listener retires the
+        // view; recheck authority at the continuation, before any admission.
+        if (!this.isCurrent(generation)) throw workerActionRefusal("closed");
+        const currentService = managerService(this.state.plugins, this.state.services);
+        if (currentService?.service_id !== service?.service_id || currentService?.enablement_revision !== service?.enablement_revision)
+          throw workerActionRefusal("manager");
+        // A change observed during this read can require a newer list even
+        // when this reply still carries the clicked revision. Cancel rather
+        // than carry intent through more reads; conservatively this also
+        // asks for a new choice when another worker caused the invalidation.
+        if (this.workerRefreshRequested) throw workerActionRefusal("changed");
         const binding = this.state.bindings.find((binding) => binding.binding_id === fields.binding_id);
-        if (!binding || binding.revision !== Number(fields.expected_revision)) throw new Error("This agent changed; choose again from its menu.");
-      } finally { this.patch({waitingForList: undefined}); }
+        if (!binding || binding.revision !== Number(fields.expected_revision)) throw workerActionRefusal("changed");
+      } finally {
+        this.patch({waitingForList: undefined});
+        this.flushWorkerRefresh();
+      }
     }
     // Never silently advance a clicked operation to a new binding revision.
     return await this.submitManager(operationID, fields);

@@ -171,6 +171,47 @@ describe("managed Pause controls", () => {
 });
 
 describe("runtime command observation", () => {
+  it("rechecks retirement after the list resolves but before the waiting action resumes", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const oldRead = deferred<unknown>(); transport.postResults = [oldRead.promise];
+    const list = controller.refreshWorkers(); await settle();
+    const action = controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision});
+    const refused = expect(action).rejects.toThrow("view closed");
+    const unsubscribe = controller.subscribe((state) => {
+      if (state.open && !state.listRefreshing && state.waitingForList) controller.close();
+    });
+    oldRead.resolve({command: command("cmd_2", "succeeded", {bindings: [worker], next_cursor: null})});
+    await list; await refused; await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    unsubscribe(); controller.close();
+  });
+
+  it.each(["controller.acquire", "worker.remove"])("cancels a waiting action when an external %s invalidated its captured list", async (operationID) => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const oldRead = deferred<unknown>();
+    const newer = operationID === "worker.remove" ? [] : [{...worker, revision: 2}];
+    transport.postResults = [oldRead.promise, {command: command("cmd_3", "succeeded", {bindings: newer, next_cursor: null})}];
+    const list = controller.refreshWorkers(); await settle();
+    const action = controller.submitWorkerAction("controller.acquire", {binding_id: worker.binding_id, expected_revision: worker.revision});
+    const refused = expect(action).rejects.toThrow("This agent changed; choose again");
+    transport.visibleCommands = [{...command("cmd_external2", "succeeded"), operation_id: operationID, arguments: {binding_id: worker.binding_id}}];
+    await controller.refresh(); await settle();
+    oldRead.resolve({command: command("cmd_2", "succeeded", {bindings: [worker], next_cursor: null})});
+    await list; await refused; await settle();
+    expect(controller.current().bindings).toEqual(newer);
+    expect(controller.current().waitingForList).toBeUndefined();
+    const posts = transport.calls.filter((call) => call.init?.method === "POST");
+    expect(posts).toHaveLength(3);
+    expect(posts.every((call) => JSON.parse(String(call.init?.body)).operation_id === "worker.list")).toBe(true);
+    controller.close();
+  });
+
   it("also waits when the warm list was admitted but its terminal result is still pending", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     const worker = binding("bnd_1", "mem_a");

@@ -170,7 +170,14 @@ for (const theme of ["light", "dark"]) for (const outcome of ["unchanged", "chan
         expect(action.arguments).toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
         await expect(row(page).getByRole("alert")).toHaveCount(0);
       } else {
-        await expect(row(page).getByRole("alert")).toContainText(outcome === "changed" ? "This agent changed; choose again" : "Resolve that exact request");
+        const refusal = row(page).getByRole("alert");
+        await expect(refusal).toContainText(outcome === "changed" ? "Changed. Reopen menu." : "No reply. Open Settings.");
+        await expect(refusal.locator("span")).toHaveAttribute("title", new RegExp(outcome === "changed" ? "This agent changed" : "Settings → Diagnostics"));
+        const lines = await refusal.locator("span").evaluate((element) => {
+          const range = document.createRange(); range.selectNodeContents(element);
+          return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+        });
+        expect(lines).toBe(1);
         expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
       }
     } finally { release(); }
@@ -228,3 +235,49 @@ test("a dialog stays explanatory if its refresh removes the worker", async ({pag
   expect(errors).toEqual([]);
   expect((await commands(request)).filter((command) => command.operation_id === "worker.configure")).toHaveLength(0);
 });
+
+for (const externalOperation of ["controller.acquire", "worker.remove"]) {
+  test(`a waiting Resume never overtakes an external ${externalOperation} observed during its list`, async ({page, request}) => {
+    await page.goto("./#test-secret");
+    if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+    await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
+    const mutations: unknown[] = [];
+    page.on("request", (call) => {
+      if (call.method() === "POST" && call.url().endsWith("/services/svc_manager/commands") && call.postDataJSON().operation_id === "controller.acquire") mutations.push(call.postDataJSON());
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let lists = 0, externalID = "", externalSeen = false;
+    await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      if (value.command.operation_id === "worker.list") {
+        lists++;
+        if (lists === 1) await held;
+        else if (externalOperation === "worker.remove") value.command.result.bindings = value.command.result.bindings.filter((binding: Record<string, unknown>) => binding.member_id !== "mem_worker2");
+      }
+      await route.fulfill({response, json: value});
+    });
+    await page.route("**/api/v1/service-commands?*", async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      await route.fulfill({response, json: value});
+      if (externalID && value.commands.some((command: {command_id: string}) => command.command_id === externalID)) externalSeen = true;
+    });
+    try {
+      await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+      await expect.poll(() => lists).toBe(1);
+      await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+      await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
+      const external = await request.post(`${mock}/test-launch/api/v1/services/svc_manager/commands`, {data: {operation_id: externalOperation, operation_version: 1,
+        arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});
+      externalID = (await external.json()).command.command_id;
+      await expect.poll(() => externalSeen).toBe(true);
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      release();
+      await expect(row(page).getByRole("alert")).toContainText("Changed. Reopen menu.");
+      await expect.poll(() => lists).toBe(2);
+      expect(mutations).toEqual([]);
+    } finally { release(); }
+  });
+}

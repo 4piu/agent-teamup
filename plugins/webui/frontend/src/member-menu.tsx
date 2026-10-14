@@ -4,7 +4,7 @@ import {useDismissOnOutside} from "./dismiss";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, WorkerActionRefusal, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, WorkerBindingSummary} from "./types";
 
@@ -20,6 +20,10 @@ interface MenuAction {
   unavailable?: string;
   run: () => void;
 }
+
+interface ActionError {line: string; detail?: string}
+const actionError = (cause: unknown): ActionError => cause instanceof WorkerActionRefusal
+  ? {line: cause.line, detail: cause.message} : {line: cause instanceof Error ? cause.message : "That action failed."};
 
 /**
  * Everything one person's "⋯" menu offers, in the words of a chat app
@@ -37,7 +41,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   preload?: boolean}) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<ActionError>();
   const menuID = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -81,7 +85,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {
     setError(undefined);
-    try { await operation(); } catch (cause) { setError(cause instanceof Error ? cause.message : "That action failed."); }
+    try { await operation(); } catch (cause) { setError(actionError(cause)); }
   };
   const choose = (action: MenuAction) => {
     setOpen(false);
@@ -129,7 +133,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
       <p role="status">Checking the latest worker details before applying your change…</p>}
     {pending?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</button>}
     {/* Dismissible (rule 23); the next action clears it too. */}
-    {error && <p role="alert" className="member-action-error"><span>{error}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
+    {error && <p role="alert" className="member-action-error"><span title={error.detail}>{error.line}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
     {dialog?.kind === "explain" && <ActionDialog returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
       confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></ActionDialog>}
     {dialog?.kind === "confirm" && <ActionDialog returnTo={opener} title={dialog.title} confirmLabel={dialog.confirmLabel} onClose={() => setDialog(undefined)}
@@ -270,7 +274,7 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
   const binding = correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id);
   const [model, setModel] = useState(member.runtime?.model?.id ?? "");
   const [effort, setEffort] = useState(member.runtime?.model?.effort ?? "");
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<ActionError>();
   const [busy, setBusy] = useState(false);
   const requested = useRef(false);
   const choices = runtime.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.configure-options" &&
@@ -300,7 +304,7 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
     try {
       await controller.runtime.submitWorkerAction("worker.configure", {binding_id: binding.binding_id, expected_revision: String(binding.revision), model, reasoning_effort: effort});
       onDone();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The change failed."); } finally { setBusy(false); }
+    } catch (cause) { setError(actionError(cause)); } finally { setBusy(false); }
   }}>
     <p>Applies to its next turns; the conversation and its history stay the same.</p>
     {runtime.waitingForList?.bindingID === binding.binding_id && <p role="status">Checking the latest worker details before applying your change…</p>}
@@ -313,7 +317,7 @@ function ChangeModelForm({member, runtime, controller, onDone}: {member: Member;
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
     {listError && <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
       <button type="button" onClick={() => { setListError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;
 }
