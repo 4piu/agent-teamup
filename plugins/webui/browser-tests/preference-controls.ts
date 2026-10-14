@@ -22,6 +22,20 @@ export async function openProjectRename(page: Page) {
   return page.getByRole("dialog", {name: "Rename project", exact: true});
 }
 
+export async function cycleTheme(page: Page) {
+  const quick = page.getByRole("button", {name: /^Theme/, includeHidden: true});
+  if (await quick.isVisible()) { await quick.click(); return; }
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  const labels = ["Follow the system", "Light", "Dark"];
+  for (let index = 0; index < labels.length; index++) {
+    if (await panel.getByRole("radio", {name: labels[index], exact: true}).isChecked()) {
+      await panel.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true}).check(); break;
+    }
+  }
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+}
+
 export async function chooseStatus(page: Page, control: Locator, choice: "available" | "busy" | "away") {
   await control.click();
   const label = choice[0].toUpperCase() + choice.slice(1);

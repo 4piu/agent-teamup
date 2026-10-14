@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useState, type ReactNode, type RefObject} from "react";
+import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
@@ -30,21 +30,39 @@ export function SettingsPanel({controller, close, panelRef, webui, attachments}:
   const [tab, setTab] = useState<SettingsTab>("webui");
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
+  const tabStrip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({left: false, right: false});
+  const measureTabs = () => {
+    const strip = tabStrip.current;
+    if (!strip) return;
+    const left = strip.scrollLeft > 1, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+    setEdges((old) => old.left === left && old.right === right ? old : {left, right});
+  };
+  // An overlay cue, not a new layout row, exposes hidden tabs. It exists only
+  // while the open Settings strip overflows; no polling or background work.
+  useEffect(() => {
+    const strip = tabStrip.current; if (!strip) return;
+    measureTabs(); const observer = new ResizeObserver(measureTabs); observer.observe(strip);
+    return () => observer.disconnect();
+  }, [tabs.length]);
   const move = (offset: number) => {
     const next = tabs[(tabs.indexOf(shown) + offset + tabs.length) % tabs.length];
     setTab(next);
-    requestAnimationFrame(() => document.getElementById(`${id}-${next}-tab`)?.focus());
+    requestAnimationFrame(() => {
+      const target = document.getElementById(`${id}-${next}-tab`);
+      target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
+    });
   };
   return <aside ref={panelRef} className="details-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
     <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
-    {tabs.length > 1 && <div className="settings-tabs" role="tablist" aria-label="Settings sections"
+    {tabs.length > 1 && <div className="settings-tabs-wrap"><div ref={tabStrip} onScroll={measureTabs} className="settings-tabs" role="tablist" aria-label="Settings sections"
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
         else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
       }}>
       {tabs.map((value) => <button key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</button>)}
-    </div>}
+    </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? webui : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>

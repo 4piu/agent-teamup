@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {isMarkdown, renderMarkdown} from "./markdown";
+import {isMarkdown, plainMarkdownExcerpt, renderMarkdown} from "./markdown";
 
 describe("message markdown", () => {
   it("renders the allowed syntax", () => {
@@ -56,5 +56,30 @@ describe("message markdown", () => {
   it("treats only text/markdown as markdown", () => {
     expect(isMarkdown("text/markdown")).toBe(true);
     expect(isMarkdown("text/plain")).toBe(false);
+  });
+});
+
+describe("plain search excerpts", () => {
+  const project = (text: string, words: string[]) => {
+    const ranges = words.map((word): [number, number] => { const start = Array.from(text.slice(0, text.indexOf(word))).length; return [start, start + Array.from(word).length]; }).sort((a, b) => a[0] - b[0]);
+    const result = plainMarkdownExcerpt(text, ranges);
+    expect(result.ranges.map(([start, end]) => Array.from(result.text).slice(start, end).join(""))).toEqual(words);
+    return result.text;
+  };
+  it("strips formatting while preserving emoji and accented match coordinates", () => {
+    expect(project("# Plan\n\n😀 **café** and _work_ with `code`", ["café", "code"])).toBe("Plan\n😀 café and work with code");
+  });
+  it("preserves nested emphasis matches and punctuation inside code", () => {
+    expect(project("***bold*** and `a_b **code**`", ["bold", "code"])).toBe("bold and a_b **code**");
+  });
+  it("shows a matched URL target without creating an interactive link", () => {
+    expect(project("[site](https://example.com/path)", ["example"])).toBe("site (https://example.com/path)");
+    expect(project("[site](https://example.com/path)", ["site"])).toBe("site");
+  });
+  it("keeps raw HTML literal and makes no markup from it", () => {
+    expect(project('<script>alert(1)</script> **text**', ["alert"])).toBe('<script>alert(1)</script> text');
+  });
+  it("does not confuse source text with the private coordinate annotations", () => {
+    expect(project("\uE0000o\uE001 **word**", ["word"])).toBe("\uE0000o\uE001 word");
   });
 });

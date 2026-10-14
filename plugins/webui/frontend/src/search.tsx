@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
+import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 
@@ -139,7 +140,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
-            <Excerpt excerpt={message.search_excerpt} />
+            <Excerpt excerpt={message.search_excerpt} format={message.content.format} />
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
           </span>
         </button>
@@ -151,10 +152,11 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 }
 
 /** The excerpt with its matched spans marked; code points, never markup. */
-export function Excerpt({excerpt}: {excerpt?: SearchExcerpt}) {
+export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: string}) {
   // The core sends an excerpt with every result; a response without one is
   // said to be so rather than shown as if it were one.
   if (!excerpt) return <span className="search-excerpt field-note">No excerpt for this result; open it to read the message.</span>;
+  if (format && isMarkdown(format)) excerpt = {...excerpt, ...plainMarkdownExcerpt(excerpt.text, excerpt.ranges)};
   const points = Array.from(excerpt.text);
   const parts: React.ReactNode[] = [];
   let at = 0;

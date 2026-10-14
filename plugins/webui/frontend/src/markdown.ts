@@ -14,6 +14,14 @@ const renderer = new MarkdownIt("commonmark", {html: false, linkify: false, typo
   .disable(["image", "html_block", "html_inline", "hr"])
   .enable(["table"]);
 
+// Previews produce React text only, never links or HTML. Preserve the source
+// target instead of URL/punycode normalization, which would destroy match
+// annotations inside a URL. This projection has no clickable targets.
+const previewParser = new MarkdownIt("commonmark", {html: false, linkify: false, typographer: false, breaks: true})
+  .disable(["image", "html_block", "html_inline", "hr"]).enable(["table"]);
+previewParser.normalizeLink = (value) => value;
+previewParser.validateLink = () => true;
+
 renderer.validateLink = (url) => allowedLink.test(url.trim());
 
 const defaultLinkOpen = renderer.renderer.rules.link_open ?? ((tokens, index, options, _env, self) => self.renderToken(tokens, index, options));
@@ -37,4 +45,47 @@ export function renderMarkdown(text: string): string {
 /** Whether a message's content is rendered as markdown or kept as plain text. */
 export function isMarkdown(format: string): boolean {
   return format === "text/markdown";
+}
+
+/** Plain preview text with matches kept in code-point coordinates. */
+export function plainMarkdownExcerpt(text: string, ranges: Array<[number, number]>): {text: string; ranges: Array<[number, number]>} {
+  // Decision: annotate source matches, parse the bounded excerpt, then strip
+  // token structure and recover coordinates. Serves: readable search without
+  // displaced highlights. Evidence: stripping ** shifts the server offsets.
+  // Alternative: render fragments independently breaks nested formatting.
+  // Cost: one small parse; incomplete Markdown remains literal, as in a body.
+  let serial = 0, open: string, close: string;
+  do { open = `\uE000${serial}o\uE001`; close = `\uE000${serial++}c\uE001`; } while (text.includes(open) || text.includes(close));
+  const points = Array.from(text); let at = 0, annotated = "";
+  for (const [start, end] of ranges) {
+    if (start < at || end <= start || end > points.length) break;
+    annotated += points.slice(at, start).join("") + open + points.slice(start, end).join("") + close; at = end;
+  }
+  annotated += points.slice(at).join("");
+  const flatten = (tokens: ReturnType<typeof renderer.parse>): string => {
+    let result = ""; const links: string[] = [];
+    for (const token of tokens) {
+      if (token.type === "inline" && token.children) result += flatten(token.children);
+      else if (token.type === "link_open") {
+        const href = String(token.attrGet("href") ?? "");
+        links.push(href);
+      } else if (token.type === "link_close") {
+        const href = links.pop() ?? "";
+        // A match in a destination must remain visible; previews never link.
+        if (href.includes(open)) result += ` (${href})`;
+      } else if (["text", "code_inline", "code_block", "fence"].includes(token.type)) result += token.content;
+      else if (["softbreak", "hardbreak", "paragraph_close", "heading_close", "tr_close", "list_item_close"].includes(token.type)) result += "\n";
+      else if (token.type === "th_close" || token.type === "td_close") result += " ";
+    }
+    return result;
+  };
+  const plain = flatten(previewParser.parse(annotated, {})).replace(/\n{2,}/g, "\n").trim();
+  let output = "", index = 0, count = 0, start: number | undefined;
+  const mapped: Array<[number, number]> = [];
+  while (index < plain.length) {
+    if (plain.startsWith(open, index)) { start = count; index += open.length; }
+    else if (plain.startsWith(close, index)) { if (start !== undefined && count > start) mapped.push([start, count]); start = undefined; index += close.length; }
+    else { const point = String.fromCodePoint(plain.codePointAt(index)!); output += point; index += point.length; count++; }
+  }
+  return {text: output, ranges: mapped};
 }

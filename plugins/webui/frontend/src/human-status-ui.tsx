@@ -7,8 +7,8 @@ import type {HumanStatusState, Member} from "./types";
 export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
 const labels = {available: "Available", busy: "Busy", away: "Away"};
 export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set">) {
-  return <label>Set me away after <select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
-    {awayChoices.map((value) => <option key={value} value={value}>{value === 0 ? "Off" : `${value} minutes without activity`}</option>)}
+  return <label title="Without keyboard, pointer or focus activity">Set me away after <select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
+    {awayChoices.map((value) => <option key={value} value={value}>{value === 0 ? "Off" : `${value} minutes`}</option>)}
   </select></label>;
 }
 

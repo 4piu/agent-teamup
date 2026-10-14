@@ -187,6 +187,10 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await search(page).fill("paragraph"); await search(page).press("Enter");
   const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
   const excerpt = dropdown.locator(".search-excerpt").first(); await expect(excerpt).toBeVisible();
+  await expect(excerpt).not.toContainText("**Plan");
+  expect(await excerpt.locator("mark").allTextContents()).toEqual(expect.arrayContaining(["paragraph"]));
+  expect((await excerpt.locator("mark").allTextContents()).every((text) => text === "paragraph")).toBe(true);
+  expect(await excerpt.locator("mark").first().evaluate((element) => getComputedStyle(element).outlineStyle)).toBe("none");
   await expect(dropdown.getByRole("heading")).toHaveCount(0); await expect(dropdown.getByRole("button", {name: "Close search", exact: true})).toHaveCount(0);
   expect(await excerpt.evaluate((element) => element.clientHeight <= Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1)).toBe(true);
   await page.screenshot({path: info.outputPath("walkthrough-search-long.png")}); await search(page).press("Escape");
@@ -203,6 +207,8 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   const choices = page.getByRole("dialog", {name: "Choose your status", exact: true});
   await expect(choices.getByRole("button")).toHaveText(["Available", "Busy", "Away"]);
   await expect(choices.getByRole("combobox", {name: "Set me away after", exact: true})).toBeVisible();
+  const sidebar = (await page.locator("#channel-panel").boundingBox())!, menu = (await choices.boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(sidebar.x); expect(menu.x + menu.width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
   await page.screenshot({path: info.outputPath("walkthrough-profile-menu.png")}); await page.keyboard.press("Escape");
   if (info.project.name === "phone") await page.getByRole("button", {name: "Close", exact: true}).click();
   const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");

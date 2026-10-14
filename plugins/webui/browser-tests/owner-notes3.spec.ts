@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {cycleTheme} from "./preference-controls";
 
 // The owner's third round of notes (2026-10-13): thinner bars, aligned
 // heading actions, no unread total, a theme override, resizable panels,
@@ -39,17 +40,16 @@ test("the top bar is thin and has no unread total; heading actions sit at the ri
 test("the theme follows the system, or light or dark, and is remembered", async ({page}) => {
   await page.emulateMedia({colorScheme: "light"});
   await loadDemo(page);
-  const toggle = page.getByRole("button", {name: /^Theme/});
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const light = await background();
-  await toggle.click();
+  await cycleTheme(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await toggle.click();
+  await cycleTheme(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(await background()).not.toBe(light);
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", {name: /^Theme/}).click();
+  await cycleTheme(page);
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 });
 
