@@ -51,7 +51,7 @@ class FakeTransport implements RoomTransport {
     if (/^\/api\/v1\/members\/[^/]+\/inbox:acknowledge$/.test(path)) {
       return next(this.acknowledgeResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "acknowledged", acknowledged_at: "2026-01-01T00:00:09Z"}))}));
     }
-    if (path === "/api/v1/activity") return next(this.activityResponses, () => undefined);
+    if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
     const messageRead = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
     if (messageRead && (init?.method ?? "GET") === "GET") {
       const queue = this.messageReads.get(decodeURIComponent(messageRead[1]));
@@ -859,11 +859,11 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     const controller=new RoomController(transport);await controller.start();await settle();
     await controller.dismissNotice("ntc_1");
     const mutations=transport.calls.filter(c=>c.init?.method==="POST").map(c=>[c.path,c.init?.body]);
-    expect(mutations).toEqual([["/api/v1/activity",undefined],["/api/v1/members/mem_human/inbox:acknowledge",JSON.stringify({ids:["ntc_1"]})]]);
+    expect(mutations).toEqual([["/api/v1/session:use",undefined],["/api/v1/members/mem_human/inbox:acknowledge",JSON.stringify({ids:["ntc_1"]})]]);
     await settle();
     expect(controller.current().inbox?.notices.map(n=>n.id)).toEqual(["ntc_2"]);
     await controller.dismissNotice("ntc_2");
-    expect(transport.calls.filter(c=>c.init?.method==="POST").map(c=>c.path).slice(2)).toEqual(["/api/v1/activity","/api/v1/members/mem_human/inbox:acknowledge"]);
+    expect(transport.calls.filter(c=>c.init?.method==="POST").map(c=>c.path).slice(2)).toEqual(["/api/v1/session:use","/api/v1/members/mem_human/inbox:acknowledge"]);
     expect(controller.current().noticeActions).toEqual({});
   });
 });

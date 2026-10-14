@@ -279,7 +279,7 @@ createServer(async (request, response) => {
     inbox = {...inbox, notices: inbox.notices.filter((notice) => !ids.includes(notice.id)), messages: inbox.messages.filter((message) => !ids.includes(message.id))};
     return json(response, {items: ids.map((id) => ({id, state: "acknowledged", acknowledged_at: now}))});
   }
-  if (request.method === "POST" && path === "/api/v1/activity") {
+  if (request.method === "POST" && path === "/api/v1/session:use") {
     mailboxCalls.push({path});
     response.writeHead(204, securityHeaders); return response.end();
   }

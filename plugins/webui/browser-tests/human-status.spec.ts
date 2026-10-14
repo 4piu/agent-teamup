@@ -22,12 +22,27 @@ test("manual status records one use, persists, and is separate from presence", a
   const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   const statusIndex = calls.findIndex((call: {path: string}) => call.path.endsWith("human-status"));
   expect(calls[statusIndex]).toMatchObject({state: "busy", automatic: false});
-  expect(calls[statusIndex - 1].path).toBe("/api/v1/activity");
-  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(1);
+  expect(calls[statusIndex - 1].path).toBe("/api/v1/session:use");
+  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(1);
   await page.clock.fastForward(15 * 60000); await expect(picker).toHaveAttribute("data-status", "busy");
   await page.reload(); picker = await profile(page); await expect(picker).toHaveAttribute("data-status", "busy");
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath("human-status.png")});
+});
+test("manual status works when a browser filter blocks the activity URL", async ({page, request}) => {
+  const blocked: string[] = [];
+  await page.route("**/api/v1/activity", (route) => {
+    blocked.push(route.request().url());
+    return route.abort("blockedbyclient");
+  });
+  const picker = await profile(page);
+  await chooseStatus(page, picker, "busy");
+  await expect(picker).toHaveAttribute("data-status", "busy");
+  const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(blocked).toEqual([]);
+  const index = calls.findIndex((call: {path: string}) => call.path.endsWith("human-status"));
+  expect(calls[index - 1]).toEqual({path: "/api/v1/session:use"});
+  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(1);
 });
 test("auto-away uses no activity call, restores on input, and honors Off", async ({page, request}) => {
   const panel = await settings(page);
@@ -36,7 +51,7 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   await page.clock.fastForward(5 * 60000);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
-  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(0);
+  expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(0);
   // Inspect without a pointer/focus event, which itself is real activity.
   await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "away");
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
@@ -50,7 +65,7 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   await expect(afterReload.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("0");
 });
 test("a failed manual activity request never sends status", async ({page, request}) => {
-  await page.route("**/api/v1/activity", (route) => route.fulfill({status: 503, body: "{}", contentType: "application/json"}));
+  await page.route("**/api/v1/session:use", (route) => route.fulfill({status: 503, body: "{}", contentType: "application/json"}));
   const picker = await profile(page); await picker.click(); await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Away", exact: true}).click();
   await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toBeVisible();
   await expect(picker).toHaveAttribute("data-status", "available");

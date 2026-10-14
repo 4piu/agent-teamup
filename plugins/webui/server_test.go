@@ -768,7 +768,9 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		{http.MethodGet, "/v1/members/mem_1/notices", false},
 		{http.MethodGet, "/v1/members/mem_1/inbox/other", false},
 		{http.MethodPost, "/v1/members/mem_1/inbox:acknowledge", true},
-		{http.MethodPost, "/v1/activity", true},
+		{http.MethodPost, "/v1/activity", false},
+		{http.MethodPost, "/v1/session:use", true},
+		{http.MethodGet, "/v1/session:use", false},
 		{http.MethodGet, "/v1/members/mem_1/inbox-cursor", false},
 		{http.MethodPut, "/v1/members/mem_1/inbox-cursor", false},
 		{http.MethodPost, "/v1/services/svc_1/commands", true},
@@ -804,6 +806,50 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 }
 
 type budgetTransport func(*http.Request) (*http.Response, error)
+
+func TestBrowserSessionUseKeepsMutationChecks(t *testing.T) {
+	const origin = "http://127.0.0.1:12345"
+	for _, tc := range []struct {
+		name, method, route, origin, csrf string
+		want                              int
+	}{
+		{"use", http.MethodPost, "/api/v1/session:use", origin, "csrf", http.StatusNoContent},
+		{"old path removed", http.MethodPost, "/api/v1/activity", origin, "csrf", http.StatusNotFound},
+		{"read refused", http.MethodGet, "/api/v1/session:use", origin, "csrf", http.StatusNotFound},
+		{"csrf required", http.MethodPost, "/api/v1/session:use", origin, "", http.StatusForbidden},
+		{"same origin required", http.MethodPost, "/api/v1/session:use", "http://other.test", "csrf", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			core := newCoreClient("unused", nil)
+			core.handle = testCoreHandle
+			core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
+				calls++
+				if request.Method != http.MethodPost || request.URL.Path != "/v1/activity" || request.Header.Get(intentHeader) != intentUse || request.Body != nil {
+					t.Fatalf("unexpected core request: %s %s intent=%q body=%v", request.Method, request.URL.Path, request.Header.Get(intentHeader), request.Body)
+				}
+				return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: http.NoBody}, nil
+			})
+			instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", signedIn: true}
+			request := httptest.NewRequest(tc.method, origin+tc.route, nil)
+			request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
+			request.Header.Set("Origin", tc.origin)
+			request.Header.Set("X-Teamup-CSRF", tc.csrf)
+			recorder := httptest.NewRecorder()
+			instance.proxyAPI(recorder, request, tc.route)
+			if recorder.Code != tc.want {
+				t.Fatalf("status=%d, want %d: %s", recorder.Code, tc.want, recorder.Body.String())
+			}
+			wantCalls := 0
+			if tc.want == http.StatusNoContent {
+				wantCalls = 1
+			}
+			if calls != wantCalls {
+				t.Fatalf("core calls=%d, want %d", calls, wantCalls)
+			}
+		})
+	}
+}
 
 func (transport budgetTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return transport(request)
@@ -841,7 +887,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		{http.MethodGet, "/api/v1/messages/msg_1", ""},
 		{http.MethodPost, "/api/v1/messages", `{"priority":"priority"}`},
 		{http.MethodPost, "/api/v1/members/mem_1/inbox:acknowledge", `{"ids":["ntc_1"]}`},
-		{http.MethodPost, "/api/v1/activity", ""},
+		{http.MethodPost, "/api/v1/session:use", ""},
 		{http.MethodPut, "/api/v1/session/human-status", `{"state":"away","automatic":true}`},
 	} {
 		var body io.Reader

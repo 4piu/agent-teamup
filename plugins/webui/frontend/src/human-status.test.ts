@@ -64,7 +64,7 @@ it("the controller uses activity only for a manual choice, before the passive PU
   const fetchJSON = vi.fn(async (path: string) => path.endsWith("human-status") ? {human_status: status("busy")} : undefined);
   const controller = new RoomController({fetchJSON} as unknown as RoomTransport); controller.stop();
   await controller.setHumanStatus("busy", false);
-  expect(fetchJSON.mock.calls.map(([path]) => path)).toEqual(["/api/v1/activity", "/api/v1/session/human-status"]);
+  expect(fetchJSON.mock.calls.map(([path]) => path)).toEqual(["/api/v1/session:use", "/api/v1/session/human-status"]);
   fetchJSON.mockClear(); await controller.setHumanStatus("away", true);
   expect(fetchJSON.mock.calls.map(([path]) => path)).toEqual(["/api/v1/session/human-status"]);
   fetchJSON.mockClear(); fetchJSON.mockRejectedValueOnce(new Error("activity refused"));

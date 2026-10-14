@@ -416,7 +416,7 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
   await notices.getByRole("button",{name:"Dismiss"}).click();
   await expect(notices).toHaveCount(0);
   const calls=await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json();
-  expect(calls.slice(1)).toEqual([{path:"/api/v1/activity"},{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["ntc_browser"]}]);
+  expect(calls.slice(1)).toEqual([{path:"/api/v1/session:use"},{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["ntc_browser"]}]);
   await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
   await expectAccessible(page);
 });

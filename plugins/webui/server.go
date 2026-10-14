@@ -431,6 +431,14 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		http.Error(writer, "route is not available to the browser", http.StatusNotFound)
 		return
 	}
+	// Decision: explicit human use has a browser-local session:use path.
+	// Serves: status choices work with URL content filters. Evidence: Ghostery
+	// blocked the browser activity request. Alternative: rename core's route,
+	// which needlessly changes every client. Cost: one fixed proxy translation;
+	// the core endpoint, intent and mutation checks remain unchanged.
+	if corePath == "/v1/session:use" {
+		corePath = "/v1/activity"
+	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		if !sameOrigin(request, false) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
 			http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
@@ -691,7 +699,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
 	}
 	if method == http.MethodPost {
-		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "activity") {
+		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use") {
 			return false, true
 		}
 		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {

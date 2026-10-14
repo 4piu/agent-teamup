@@ -131,7 +131,7 @@ export class RoomController {
     // record use, like explicit mailbox handling. Serves: active choices wake
     // the room, timers do not. Alternative: inspect the body in the proxy.
     // Cost: two requests for a manual choice; no extra proxy parser.
-    if (!automatic) await this.transport.fetchJSON("/api/v1/activity", {method: "POST", signal});
+    if (!automatic) await this.transport.fetchJSON("/api/v1/session:use", {method: "POST", signal});
     if (signal?.aborted) throw new DOMException("Status choice retired", "AbortError");
     const result = await this.transport.fetchJSON<{human_status: HumanStatus}>("/api/v1/session/human-status", {
       method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({state, automatic}), signal
@@ -778,7 +778,7 @@ export class RoomController {
     if (this.state.noticeActions?.[noticeID]) return;
     this.patch({noticeActions: {...this.state.noticeActions, [noticeID]: "Dismissing…"}});
     try {
-      try { await this.transport.fetchJSON<void>("/api/v1/activity", {method: "POST"}); }
+      try { await this.transport.fetchJSON<void>("/api/v1/session:use", {method: "POST"}); }
       catch { /* see above */ }
       await this.acknowledge(memberID, [noticeID]);
     } finally {

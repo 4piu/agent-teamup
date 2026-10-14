@@ -179,6 +179,24 @@ test("real core manual status remains usable with native browser timers", async 
   expect(errors).toEqual([]);
 });
 
+test("real core manual status works through session:use with activity URLs blocked", async ({page}) => {
+  const blocked: string[] = [];
+  await page.route("**/api/v1/activity", (route) => {
+    blocked.push(route.request().url());
+    return route.abort("blockedbyclient");
+  });
+  await page.goto(launchURL);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const picker = page.getByRole("button", {name: "Your status", exact: true});
+  const used = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/session:use"));
+  await chooseStatus(page, picker, "busy");
+  expect((await used).status()).toBe(204);
+  expect(blocked).toEqual([]);
+  await page.reload();
+  await expect(picker).toHaveAttribute("data-status", "busy");
+  await chooseStatus(page, picker, "available");
+});
+
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
   await page.clock.install(); await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
