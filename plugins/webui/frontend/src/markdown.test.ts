@@ -75,6 +75,7 @@ describe("plain search excerpts", () => {
   it("shows a matched URL target without creating an interactive link", () => {
     expect(project("[site](https://example.com/path)", ["example"])).toBe("site (https://example.com/path)");
     expect(project("[site](https://example.com/path)", ["site"])).toBe("site");
+    expect(project("<https://example.com/path>", ["example"])).toBe("https://example.com/path");
   });
   it("keeps raw HTML literal and makes no markup from it", () => {
     expect(project('<script>alert(1)</script> **text**', ["alert"])).toBe('<script>alert(1)</script> text');

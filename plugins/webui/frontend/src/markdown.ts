@@ -20,6 +20,7 @@ const renderer = new MarkdownIt("commonmark", {html: false, linkify: false, typo
 const previewParser = new MarkdownIt("commonmark", {html: false, linkify: false, typographer: false, breaks: true})
   .disable(["image", "html_block", "html_inline", "hr"]).enable(["table"]);
 previewParser.normalizeLink = (value) => value;
+previewParser.normalizeLinkText = (value) => value;
 previewParser.validateLink = () => true;
 
 renderer.validateLink = (url) => allowedLink.test(url.trim());
@@ -63,16 +64,16 @@ export function plainMarkdownExcerpt(text: string, ranges: Array<[number, number
   }
   annotated += points.slice(at).join("");
   const flatten = (tokens: ReturnType<typeof renderer.parse>): string => {
-    let result = ""; const links: string[] = [];
+    let result = ""; const links: Array<{href: string; automatic: boolean}> = [];
     for (const token of tokens) {
       if (token.type === "inline" && token.children) result += flatten(token.children);
       else if (token.type === "link_open") {
         const href = String(token.attrGet("href") ?? "");
-        links.push(href);
+        links.push({href, automatic: token.markup === "autolink"});
       } else if (token.type === "link_close") {
-        const href = links.pop() ?? "";
+        const link = links.pop();
         // A match in a destination must remain visible; previews never link.
-        if (href.includes(open)) result += ` (${href})`;
+        if (link && !link.automatic && link.href.includes(open)) result += ` (${link.href})`;
       } else if (["text", "code_inline", "code_block", "fence"].includes(token.type)) result += token.content;
       else if (["softbreak", "hardbreak", "paragraph_close", "heading_close", "tr_close", "list_item_close"].includes(token.type)) result += "\n";
       else if (token.type === "th_close" || token.type === "td_close") result += " ";
