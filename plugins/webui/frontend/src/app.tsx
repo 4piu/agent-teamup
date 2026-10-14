@@ -811,7 +811,14 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
           startInlineHeight = element.style.height;
         }
       };
-      const finish = () => { rememberDrag(); dragging = false; };
+      const finish = () => {
+        if (!dragging) return;
+        rememberDrag();
+        dragging = false;
+        // A held press may defer width/viewport measurement. Complete it
+        // on release or cancellation; measure preserves a real manual target.
+        measure();
+      };
       const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
         rememberDrag();
         const nextWidth = element.getBoundingClientRect().width;

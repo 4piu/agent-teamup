@@ -36,7 +36,7 @@ test.beforeEach(async ({page, request}) => {
 test.afterEach(async ({page}, testInfo) => {
   await testInfo.attach("sizing-events", {body: JSON.stringify(await page.evaluate(() =>
     (window as unknown as {sizingEvents: unknown[]}).sizingEvents), null, 2), contentType: "application/json"});
-  await page.screenshot({path: testInfo.outputPath("final-state.png")});
+  await page.screenshot({path: testInfo.outputPath("final-state.png"), animations: "disabled"});
 });
 
 test("viewport cap changes do not disable automatic sizing", async ({page}) => {
@@ -79,6 +79,24 @@ test("a stationary corner press with a CSS cap change is not manual resizing", a
   await input(page).fill("short");
   await expect.poll(() => height(page)).toBeLessThan(100);
 });
+
+for (const finish of ["release", "cancel"]) {
+  test(`deferred width reflow completes on tracked gesture ${finish}`, async ({page}, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "confirmed desktop pointer interleaving");
+    await input(page).fill("A wrapping draft with enough words to occupy several lines when the conversation becomes narrower. ".repeat(3));
+    const box = (await input(page).boundingBox())!;
+    const inline = await input(page).evaluate(element => element.style.height);
+    await page.mouse.move(box.x + box.width - 18, box.y + box.height - 18);
+    await page.mouse.down();
+    await page.setViewportSize({width: 390, height: 900});
+    await paint(page);
+    expect(await input(page).evaluate(element => element.style.height)).toBe(inline);
+    if (finish === "cancel") await input(page).dispatchEvent("pointercancel");
+    else await page.mouse.up();
+    await expect.poll(() => height(page)).toBeGreaterThan(box.height + 40);
+    if (finish === "cancel") await page.mouse.up();
+  });
+}
 
 test("remount sizes the retained draft immediately", async ({page}) => {
   await page.setViewportSize({width: 1280, height: 900});
