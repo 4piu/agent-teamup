@@ -219,6 +219,8 @@ The server log is replaced on the next server start, and the harness controls
 connector log retention. Save relevant logs before restarting. Tracing cannot
 reconstruct an incident that happened while it was disabled. Unset the
 variable in both launch environments when the investigation is complete.
+Enable connector tracing only when the harness drains its stderr: a blocked
+stderr pipe can stall the wake loop. The server also writes synchronously.
 
 ## Project-local state and unsupported formats
 
