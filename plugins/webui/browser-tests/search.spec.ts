@@ -49,7 +49,7 @@ test("live search highlights words safely and pages newest first with the same q
   expect(await page.evaluate(() => (window as Window & {badSearch?: boolean}).badSearch)).toBeUndefined();
   await expect(results(page).first().locator("script")).toHaveCount(0);
   await expect(results(page).first().locator(".search-excerpt")).toContainText("…");
-  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await panel(page).locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(25);
   await expect(results(page).last()).toContainText("confirmed 1");
   const calls = await (await request.get(`${mock}/test/search-calls`)).json();
@@ -59,19 +59,19 @@ test("live search highlights words safely and pages newest first with the same q
 test("scope and query changes start fresh and hide stale pagination immediately", async ({page, request}) => {
   await open(page);
   await search(page);
-  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await panel(page).locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(25);
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await panel(page).getByRole("radio", {name: /This channel/}).check();
   await expect(panel(page).locator(".search-results")).toHaveAttribute("data-stale", "true");
-  await expect(panel(page).getByRole("button", {name: "Load older results"})).toHaveCount(0);
+  await expect(panel(page).locator(".scroll-more")).toHaveCount(0);
   await page.clock.runFor(250);
   await expect(results(page)).toHaveCount(13);
   const scopeCalls = await (await request.get(`${mock}/test/search-calls`)).json();
   expect(scopeCalls.at(-1)).toMatchObject({q: query, channel: "chn_global", before: 26});
   await field(page).fill("absentword");
-  await expect(panel(page).getByRole("button", {name: "Load older results"})).toHaveCount(0);
+  await expect(panel(page).locator(".scroll-more")).toHaveCount(0);
   await page.clock.runFor(250);
   await expect(panel(page).getByRole("status")).toHaveText("No messages match.");
   const calls = await (await request.get(`${mock}/test/search-calls`)).json();
@@ -83,7 +83,7 @@ test("Enter does not leave a delayed search that resets already loaded older res
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await search(page);
-  await panel(page).getByRole("button", {name: "Load older results"}).click();
+  await panel(page).locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(25);
   await page.clock.runFor(250);
   await expect(results(page)).toHaveCount(25);

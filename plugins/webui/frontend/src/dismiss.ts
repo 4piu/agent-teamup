@@ -9,6 +9,7 @@ export function useDismissOnOutside(open: boolean, container: RefObject<HTMLElem
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
       if (container.current && !container.current.contains(event.target as Node)) close();
     };
     const escape = (event: KeyboardEvent) => {

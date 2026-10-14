@@ -3,6 +3,7 @@ import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
 import {browserURL} from "./transport";
 import {FileDownload, ImageViewer} from "./image-viewer";
+import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
 
@@ -73,22 +74,33 @@ export function AttachmentPicker({files, setFiles, disabled, limits}: {files: Fi
 export function DraftAttachments({files, setFiles, disabled, limits, error, retry}: {
   files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; retry: () => void;
 }) {
-  const [thumbnails, setThumbnails] = useState<Map<File, string>>(new Map());
+  const [previews, setPreviews] = useState<Map<File, string>>(new Map());
+  const urls = useRef(new Map<File, string>());
+  const [image, setImage] = useState<File>();
   useEffect(() => {
-    const urls = new Map(files.filter((file) => attachmentKind({media_type: file.type, file_name: file.name}) === "image")
-      .map((file) => [file, URL.createObjectURL(file)]));
-    setThumbnails(urls);
-    return () => { for (const url of urls.values()) URL.revokeObjectURL(url); };
+    // Keep a retained file's URL stable while other files are added/removed.
+    // Text previews force plain text: a .txt containing HTML is not a page.
+    for (const [file, url] of urls.current) if (!files.includes(file)) { URL.revokeObjectURL(url); urls.current.delete(file); }
+    for (const file of files) if (!urls.current.has(file)) {
+      const kind = attachmentKind({media_type: file.type, file_name: file.name});
+      urls.current.set(file, URL.createObjectURL(kind === "text" ? new Blob([file], {type: "text/plain;charset=utf-8"}) : file));
+    }
+    setPreviews(new Map(urls.current));
   }, [files]);
+  useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); urls.current.clear(); }, []);
   const errors = attachmentErrors(files, limits);
   if (files.length === 0 && !error) return null;
   return <div className="draft-attachments">
     {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={retry}>Retry limits</button></p>}
-    {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => <li key={index} data-error={limits && file.size > limits.max_attachment_bytes}>
-      {thumbnails.has(file) && <img src={thumbnails.get(file)} alt="" />}
-      <span title={file.name}>{file.name} <small>{attachmentBytes(file.size)}</small></span>
+    {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
+      const kind = attachmentKind({media_type: file.type, file_name: file.name});
+      const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span>{file.name}<small>{attachmentBytes(file.size)}</small></span></>;
+      return <li key={index} data-error={limits && file.size > limits.max_attachment_bytes}>
+      {kind === "image" ? <button type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</button>
+        : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
-    </li>)}</ul>}
+    </li>; })}</ul>}
+    {image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}
     {errors.map((message) => {
       const file = files.find((item) => message.startsWith(`${item.name} `) || message.startsWith(`${item.name}:`));
       return <p key={message} className="validation-error attachment-error" role="alert" title={message}>
@@ -163,7 +175,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       const next = {...result!, attachments: more ? [...base!.attachments, ...entries] : entries};
       if (more) loadedCount.current = Math.max(50, next.attachments.length);
       current.current = next; setPage(next);
-    } catch (cause) { if (request === latest.current) setError(cause instanceof Error ? cause.message : "Could not read attachments."); }
+    } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
     finally { if (request === latest.current) setBusy(false); }
   };
   useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.attachmentRevision, room.connection]);
@@ -188,7 +200,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         current.current = next; setPage(next);
       }} />
     </li>)}</ul>
-    {page?.next_cursor && <button type="button" disabled={busy} onClick={() => void read(true)}>Load more attachments</button>}
+    {page?.next_cursor && <ScrollMore cursor={page.next_cursor} enabled={!busy && !error} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
   </section>;
 }
 

@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
+import {ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
@@ -54,11 +55,11 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     return () => document.removeEventListener("pointerdown", outside);
   }, [expanded, close]);
 
-  // "Load older" continues the shown results with their own query, scope
+  // Automatic paging continues the shown results with their own query, scope
   // and cursor; a new search starts from the current input.
   const run = async (more: boolean) => {
     const base = more ? results : undefined;
-    if (more && !base) return;
+    if (more && (!base?.hasMore || busy || stale)) return;
     const q = base?.query ?? query;
     const searchScope = base?.scope ?? scope;
     const searchChannel = base ? base.channelID : (scope === "channel" ? channelID : undefined);
@@ -84,7 +85,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 
   // Live results: a new query or scope starts over after a short pause. The
   // change at once invalidates any request in flight and the shown results,
-  // so an older answer or a stale "Load older" can never land.
+  // so an older answer or a stale continuation can never land.
   useEffect(() => {
     latest.current++;
     if (!expanded) return;
@@ -128,7 +129,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={() => void run(Boolean(results?.hasMore && !stale))}>Retry search</button></p>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     {results && count > 0 && <ol className="search-results" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => <li key={message.id}>
@@ -146,7 +147,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         </button>
       </li>)}
     </ol>}
-    {results?.hasMore && !stale && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{busy ? "Loading…" : "Load older results"}</button>}
+    {results?.hasMore && !stale && <ScrollMore cursor={results.next} enabled={!busy && !error} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
     </section>}
   </div>;
 }

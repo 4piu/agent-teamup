@@ -88,8 +88,10 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   if (actions.length === 0) return null;
 
   return <div className="member-actions" ref={container}>
-    <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />
-    <div id={menuID} className="member-action-row" hidden={!open}>
+    {self && actions.length === 1
+      ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
+      : <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />}
+    <div id={menuID} className="member-action-row" hidden={!open || (self && actions.length === 1)}>
       {actions.map((action) => <IconButton key={action.label} icon={action.icon} label={action.label} aria-disabled={Boolean(action.unavailable)}
         data-tooltip={action.unavailable ? `${action.label}: not available now` : action.label} onClick={() => choose(action)} />)}
     </div>

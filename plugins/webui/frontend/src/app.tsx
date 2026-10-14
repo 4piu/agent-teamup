@@ -559,6 +559,10 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
+    {(runtimeOpen || channelDialog) && <button type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
+      if (channelDialog) closeChannelDialog();
+      if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
+    }} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
@@ -591,7 +595,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		const container = panel.current;
 		if (!active || !container) return;
 		const siblings = container.parentElement
-			? [...container.parentElement.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== container)
+			? [...container.parentElement.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== container && !element.matches(".panel-scrim, .drawer-scrim"))
 			: [];
 		const priorInert = siblings.map((element) => element.inert);
 		for (const sibling of siblings) sibling.inert = true;
@@ -601,7 +605,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			// which still has client rects in Chromium but takes no focus.
 			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()) && sequentiallyFocusable(element));
 		const trap = (event: KeyboardEvent) => {
-			if (event.key !== "Tab") return;
+			if (event.key !== "Tab" || document.querySelector("dialog[open]")) return;
 			const controls = focusable();
 			if (controls.length === 0) { event.preventDefault(); container.focus(); return; }
 			const first = controls[0]; const last = controls[controls.length - 1];
@@ -610,7 +614,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 		};
 		const contain = (event: FocusEvent) => {
-			if (container.contains(event.target as Node)) return;
+			if (container.contains(event.target as Node) || document.querySelector("dialog[open]")) return;
 			(focusable()[0] ?? container).focus();
 		};
 		// A control disabled while focused (a refresh or a busy form) drops
@@ -623,6 +627,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		let displaced: HTMLElement | null = null;
 		const remember = (event: FocusEvent) => { if (container.contains(event.target as Node) && event.target !== container) { lastFocused = event.target as HTMLElement; displaced = null; } };
 		const recover = () => requestAnimationFrame(() => {
+			if (document.querySelector("dialog[open]")) return;
 			const lost = document.activeElement === null || document.activeElement === document.body;
 			if (lost && lastFocused && container.contains(lastFocused)) { displaced = lastFocused; container.focus(); return; }
 			if (document.activeElement === container && displaced && container.contains(displaced) && !displaced.matches(":disabled")) { const control = displaced; displaced = null; control.focus(); }

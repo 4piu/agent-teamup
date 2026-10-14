@@ -133,7 +133,8 @@ not resubmit automatically or reuse its request identity for a different
 draft.
 
 The search box centered in the app banner (or `/`) searches message text in
-all channels by default. Results appear in a scrollable dropdown; choose
+all channels by default. Results appear in a scrollable dropdown and load more
+as you reach the bottom; choose
 “This channel” to narrow them. Choosing a result opens its exact message,
 without losing your draft. Escape or a click outside closes the dropdown.
 
@@ -145,6 +146,7 @@ Your two-line profile sits below the channel list. Click it to choose Available,
 Busy or Away, or change automatic-away timing. Its colored dot is your declared
 status, not a connection indicator; the tooltip separately shows online/offline.
 Status changes neither delivery nor alerts.
+The pencil beside it edits your nickname and avatar directly; no menu is needed.
 Settings → General → Status sets automatic away after inactivity (10 minutes
 by default; Off or 5/10/15/30/60 minutes). Keyboard, pointer and focus activity
 restore an automatic away, but never override a Busy or Away you chose.
@@ -168,6 +170,8 @@ file-size and file-count limits appear in brief errors and the picker tooltip;
 an over-limit selection stays intact so you can remove files. Upload
 progress measures the request body, not durable admission. An uncertain send
 keeps its exact message, files, order and request key for an explicit retry.
+Click a selected image to preview it before sending. Text files open in a
+plain-text tab; other types download. Previewing never uploads the file.
 
 Sent files appear by name, never as inline images. Click a PNG, JPEG, GIF or
 WebP for a full-screen dark overlay with zoom, drag-to-pan, Fit, Download and
@@ -180,6 +184,8 @@ On phones the banner keeps the title, connection, Channels, Members and
 Settings. Theme, sound, notifications and project rename are in Settings →
 General; desktop also keeps their quick controls. Settings tabs scroll sideways
 when needed. Search previews show up to three lines; open a result for its body.
+Settings and channel-details drawers close on Escape or a click outside.
+Their attachment lists also load more automatically when you reach the bottom.
 
 Operators can manage files in Settings → Attachments for the whole room, or
 in a channel's settings for that channel. Sort largest or newest first, load

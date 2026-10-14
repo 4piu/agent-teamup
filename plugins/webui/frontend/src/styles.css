@@ -205,6 +205,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .notices ul { display: grid; gap: .6rem; list-style: none; margin: 0; padding: 0; }
 .notices blockquote { border-left: .2rem solid var(--line); color: var(--muted); margin: .3rem 0; padding-left: .6rem; white-space: pre-wrap; }
 .details-panel { position: fixed; z-index: 30; inset: 0 0 0 auto; width: min(48rem, 96vw); overflow: auto; padding: 1.25rem; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -.3rem 0 1.2rem rgba(0,0,0,.2); }
+.panel-scrim { position: fixed; z-index: 29; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: #0003; }
+.scroll-more { min-height: 1px; font-size: .8rem; color: var(--muted); }
 .admin-section, .details-panel section { margin-block: 1.2rem; }
 .admin-card, .runtime-card { border: 1px solid var(--line); border-radius: .65rem; margin-block: .7rem; padding: .75rem; }
 .admin-card > summary, .runtime-card > summary { cursor: pointer; font-weight: 750; }
@@ -598,6 +600,7 @@ button.danger:disabled { opacity: .6; }
 .declared-status-dot[data-status="away"] { background: #bd7900; }
 .human-profile { position: relative; min-width: 0; }
 .self-profile > .member-actions { flex: none; }
+.self-profile .member-action-row { position: absolute; bottom: calc(100% + .5rem); right: 0; z-index: 25; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .3rem; }
 .profile-status-button { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .15rem; border: 0; border-radius: .3rem; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .profile-status-button:hover { background: var(--row-hover); }
 .profile-picture { position: relative; flex: none; }
@@ -648,6 +651,8 @@ button.danger:disabled { opacity: .6; }
 .attachment-chips li { display: flex; align-items: center; gap: .4rem; min-width: 0; max-width: 100%; padding: .25rem .4rem; border: 1px solid var(--line); border-radius: .4rem; }
 .attachment-chips li > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .attachment-chips img { width: 32px; height: 32px; object-fit: contain; }
+.draft-file { display: flex; align-items: center; gap: .4rem; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: none; text-align: left; cursor: pointer; }
+.draft-file > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .attachment-chips small { display: block; color: var(--muted); }
 .attachment-item { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-block: .35rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .4rem; }
 .attachment-item > svg, .attachment-item > small, .attachment-item > .icon-button { flex: none; }

@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {createPortal} from "react-dom";
 import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
 
@@ -12,6 +13,7 @@ export function FileDownload({url, name}: {url: string; name: string}) {
 // zoom changes all controls. Cost: a small transform state; no image library.
 export function ImageViewer({url, name, close}: {url: string; name: string; close: () => void}) {
   const viewport = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<{id: number; x: number; y: number}>(undefined);
   const [view, setView] = useState({scale: 1, x: 0, y: 0});
   const [unavailable, setUnavailable] = useState(false);
@@ -19,6 +21,9 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   const zoom = (factor: number) => setView((old) => ({...old, scale: scale(old.scale * factor)}));
   const fit = () => setView({scale: 1, x: 0, y: 0});
   useEffect(() => {
+    // React focuses autoFocus before showModal; focus the close control once
+    // the dialog is in the top layer instead of leaving it on Zoom out.
+    closeButton.current?.focus();
     const element = viewport.current;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -27,14 +32,16 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     element?.addEventListener("wheel", wheel, {passive: false});
     return () => element?.removeEventListener("wheel", wheel);
   }, []);
-  return <ActionDialog title={name} className="image-viewer" bare onClose={close}>
+  // Lists hide their own row actions until hover. A body portal keeps the
+  // viewer out of those selectors and of the drawer's inherited styles.
+  return createPortal(<ActionDialog title={name} className="image-viewer" bare onClose={close}>
     <div className="image-viewer-toolbar">
       <IconButton icon="minus" label="Zoom out" disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
       <output aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
       <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
       <button type="button" disabled={unavailable} onClick={fit}>Fit</button>
       <FileDownload url={url} name={name} />
-      <IconButton icon="close" label="Close image" autoFocus onClick={close} />
+      <IconButton buttonRef={closeButton} icon="close" label="Close image" onClick={close} />
     </div>
     <div ref={viewport} className="image-viewport" tabIndex={0} role="group" aria-label="Image view: drag or use arrow keys to pan; plus and minus to zoom; zero to fit"
       onKeyDown={(event) => {
@@ -52,5 +59,5 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
         style={{transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}} />}
     </div>
-  </ActionDialog>;
+  </ActionDialog>, document.body);
 }

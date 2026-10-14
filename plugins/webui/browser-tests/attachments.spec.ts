@@ -155,7 +155,7 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await expect(list.locator(".attachment-item")).toHaveCount(50);
   await expect(list.locator(".attachment-item").first()).toContainText("log-0.log");
   await expect(list).toContainText("55 files");
-  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(list.locator(".attachment-item")).toHaveCount(55);
   await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
@@ -210,7 +210,7 @@ test("live file refresh keeps the loaded count and uses fresh totals without dup
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
-  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(list.locator(".attachment-item")).toHaveCount(55);
   const fresh = {...entries[0], id: "att_newest", file_name: "new.log", size_bytes: 9999};
   await request.post(`${mock}/test/attachments`, {data: {entries: [...entries, fresh]}});
@@ -220,7 +220,7 @@ test("live file refresh keeps the loaded count and uses fresh totals without dup
   await expect(list.locator(".attachment-item").first()).toContainText("new.log");
   await expect(list.locator(".attachment-item")).toHaveCount(55);
   await expect(list).toContainText("56 files");
-  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(list.locator(".attachment-item")).toHaveCount(56);
   const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   expect(new Set(ids).size).toBe(56);
@@ -241,7 +241,7 @@ test("a stale file page cannot replace a different sort", async ({page, request}
     else await route.continue();
   });
   try {
-    await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+    await list.locator(".scroll-more").scrollIntoViewIfNeeded();
     await sent;
     await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
     await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
@@ -255,7 +255,7 @@ test("removing a file refills the already-loaded range from later pages", async 
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
-  await list.getByRole("button", {name: "Load more attachments", exact: true}).click();
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(list.locator(".attachment-item")).toHaveCount(100);
   await list.getByRole("button", {name: "Remove attachment log-0.log", exact: true}).click();
   await page.getByRole("dialog", {name: "Remove log-0.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
