@@ -239,7 +239,7 @@ test("Adopt says when an app has no conversations here, and a failed page offers
   await expect(dialog.getByText("No conversations for this project in OpenCode.")).toBeVisible();
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
   const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("Couldn't read Codex conversations.");
+  await expect(alert).toContainText("Couldn't load.");
   await request.post(`${mock}/test/candidate-pages`, {data: {codex: {"": {conversations: [{native_conversation_id: "019a3f12-0000-7000-8000-000000000009", title: "Recovered", updated_at: "2026-10-14T06:00:00Z", state: "adoptable", member_id: null}], next_cursor: null}}}});
   await alert.getByRole("button", {name: "Retry"}).click();
   await expect(dialog.getByRole("option", {name: /Recovered/})).toBeVisible();
@@ -249,9 +249,11 @@ test("a late page for the previous app never reaches the new app's list", async 
   // Review of fa4153bb: switching App while a page request is in flight.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
+  let intercepted!: () => void;
+  const codexRequested = new Promise<void>((resolve) => { intercepted = resolve; });
   await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
     const input = route.request().postDataJSON() as {operation_id?: string; arguments?: {harness_id?: string}} | null;
-    if (input?.operation_id === "worker.enroll-candidates" && input.arguments?.harness_id === "codex") await held;
+    if (input?.operation_id === "worker.enroll-candidates" && input.arguments?.harness_id === "codex") { intercepted(); await held; }
     return route.continue();
   });
   await loadDemo(page);
@@ -259,6 +261,8 @@ test("a late page for the previous app never reaches the new app's list", async 
   const dialog = page.getByRole("dialog", {name: "Add agent"});
   await dialog.getByRole("button", {name: "Adopt existing"}).click();
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  // The Codex page request exists and is held before the app changes.
+  await codexRequested;
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "OpenCode"});
   release();
   await expect(dialog.getByText("No conversations for this project in OpenCode.")).toBeVisible();
@@ -304,11 +308,36 @@ test("Retry after a lost page response resends that exact request and shows its 
   await dialog.getByRole("button", {name: "Adopt existing"}).click();
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
   const alert = dialog.getByRole("alert");
-  await expect(alert).toHaveText(/Couldn't read Codex conversations\./);
+  await expect(alert).toHaveText(/Couldn't load\./);
   await alert.getByRole("button", {name: "Retry"}).click();
   await expect(dialog.getByRole("option", {name: /Fix the flaky attachment test/})).toBeVisible();
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
+});
+
+test("rows arriving in the conversation list move nothing else in the dialog", async ({page}) => {
+  // Review of fa4153bb (R4): a populated first page arriving grew the list
+  // and moved Name and the actions.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (input?.operation_id === "worker.enroll-candidates") await held;
+    return route.continue();
+  });
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await expect(dialog.getByText("Loading conversations…")).toBeVisible();
+  const where = async () => ({name: (await dialog.getByRole("textbox", {name: "Name (optional)"}).boundingBox())!.y,
+    adopt: (await dialog.getByRole("button", {name: "Adopt", exact: true}).boundingBox())!.y, top: (await dialog.boundingBox())!.y});
+  const before = await where();
+  release();
+  await expect(dialog.getByRole("listbox").getByRole("option")).toHaveCount(4);
+  const after = await where();
+  for (const key of ["name", "adopt", "top"] as const) expect(Math.abs(after[key] - before[key])).toBeLessThanOrEqual(1);
 });
 
 test("the conversation list keeps its place and is accessible while loading, empty and failed", async ({page, request}) => {
@@ -338,6 +367,65 @@ test("the conversation list keeps its place and is accessible while loading, emp
   await expect(dialog.getByRole("alert")).toBeVisible();
   expect((await new AxeBuilder({page}).include(".adopt-list").analyze()).violations).toEqual([]);
 });
+
+test("a recovery in flight is shared across an app switch, and its late reply settles only itself", async ({page}) => {
+  // Review of 376d0462 (R2b): overlapping exact retries let an older reply
+  // clear a newer request, stranding the next list on Loading.
+  const posts: string[] = [];
+  let lostOnce = false;
+  let releaseRetry!: () => void;
+  const heldRetry = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  let retryHeld!: () => void;
+  const retryArrived = new Promise<void>((resolve) => { retryHeld = resolve; });
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string; arguments?: {harness_id?: string}} | null;
+    if (input?.operation_id !== "worker.enroll-candidates") return route.continue();
+    const key = route.request().headers()["idempotency-key"];
+    posts.push(`${input.arguments?.harness_id}:${key}`);
+    if (input.arguments?.harness_id === "codex" && !lostOnce) { lostOnce = true; await route.fetch(); return route.abort("failed"); }
+    if (input.arguments?.harness_id === "codex") { retryHeld(); await heldRetry; }
+    return route.continue();
+  });
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await dialog.getByRole("alert").getByRole("button", {name: "Retry"}).click();
+  await retryArrived;
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "OpenCode"});
+  // The new list shows why it is waiting, and its Retry joins the same recovery.
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", {name: "Retry"}).click();
+  await page.waitForTimeout(300);
+  expect(posts.filter((post) => post.startsWith("codex:"))).toHaveLength(2);
+  releaseRetry();
+  await expect(dialog.getByText("No conversations for this project in OpenCode.")).toBeVisible();
+  const codexKeys = posts.filter((post) => post.startsWith("codex:"));
+  expect(codexKeys[1]).toBe(codexKeys[0]);
+  expect(posts.filter((post) => post.startsWith("opencode:"))).toHaveLength(1);
+});
+
+for (const size of [{width: 390, height: 844}, {width: 320, height: 568}]) {
+  test(`a failed page says so on one line at ${size.width}px`, async ({page, request}) => {
+    // Review of 376d0462 (R5). Phone widths belong to the phone project.
+    test.skip(test.info().project.name !== "phone", "phone widths");
+    await request.post(`${mock}/test/candidate-pages`, {data: {opencode: {"": {fail: "OpenCode did not return a readable conversation list"}}}});
+    await page.setViewportSize(size);
+    await loadDemo(page);
+    await page.getByRole("button", {name: "Add agent"}).click();
+    const dialog = page.getByRole("dialog", {name: "Add agent"});
+    await dialog.getByRole("button", {name: "Adopt existing"}).click();
+    await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "OpenCode"});
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveAttribute("title", /OpenCode did not return a readable conversation list/);
+    // One row: the alert is no taller than its Retry control.
+    const height = (await alert.boundingBox())!.height, retry = (await alert.getByRole("button", {name: "Retry"}).boundingBox())!.height;
+    expect(height).toBeLessThanOrEqual(retry + 2);
+  });
+}
 
 test("Adopt offers only apps whose conversations can be listed", async ({page}) => {
   // Design D5: an app without a listing is not offered for Adopt; there is

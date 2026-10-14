@@ -127,7 +127,7 @@ export function AdoptList({controller, runtime, harnessID, appLabel, selected, o
         </button>;
       })}
     </div>}
-    {failure ? <PagingError message={`Couldn't read ${appLabel} conversations.`} details={failure} retry={retry} />
+    {failure ? <PagingError message="Couldn't load." details={`${appLabel}: ${failure}`} retry={retry} />
       : done && rows.length === 0 ? <p className="adopt-empty">No conversations for this project in {appLabel}.</p>
       : !done && <ScrollMore cursor={nextCursor ?? (commandIDs.length === 0 ? 0 : undefined)} enabled={!pending && rows.length > 0 && Boolean(nextCursor)}
         load={() => { if (nextCursor) setRequest({cursor: nextCursor, attempt: 0}); }} label={pending || commandIDs.length === 0 ? "Loading conversations…" : "More conversations"} />}

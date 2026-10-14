@@ -299,7 +299,21 @@ export class RuntimeController {
     this.patch({admissionBusy: true});
     return await this.performCommand(pending);
   }
-  async retryUncertainCommand(): Promise<ServiceCommand> {
+  private recovery?: Promise<ServiceCommand>;
+  /**
+   * Retries the uncertain request exactly (same key and arguments). Callers
+   * that ask while a retry is in flight share it, so no second exact retry
+   * can overlap and settle a newer request (review of 376d0462).
+   */
+  retryUncertainCommand(): Promise<ServiceCommand> {
+    if (this.recovery) return this.recovery;
+    const recovery = this.retryUncertainCommandOnce();
+    this.recovery = recovery;
+    const clear = () => { if (this.recovery === recovery) this.recovery = undefined; };
+    recovery.then(clear, clear);
+    return recovery;
+  }
+  private async retryUncertainCommandOnce(): Promise<ServiceCommand> {
     if (!this.pendingCommand || !this.state.uncertainCommand) throw new Error("There is no uncertain command to retry.");
     const operationID = this.pendingCommand.operation.id;
     this.pendingCommand.generation = this.generation;
@@ -361,12 +375,16 @@ export class RuntimeController {
         method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": pending.idempotencyKey},
         body: JSON.stringify({operation_id: pending.operation.id, operation_version: pending.operation.version, arguments: pending.arguments})
       });
-      this.pendingCommand = undefined;
-      this.patch({commands: mergeCommands(this.state.commands, [response.command]), uncertainCommand: undefined, admissionBusy: false});
+      // Only this request's own reply settles the pending state; a late reply
+      // for an older request never clears a newer one.
+      const current = this.pendingCommand === pending;
+      if (current) this.pendingCommand = undefined;
+      this.patch({commands: mergeCommands(this.state.commands, [response.command]), ...(current ? {uncertainCommand: undefined, admissionBusy: false} : {})});
       if (!terminalStates.has(response.command.state)) this.observe(response.command.command_id, pending.generation);
       else if (response.command.operation_id !== "worker.list") this.refreshAfterTerminal(response.command);
       return response.command;
     } catch (error) {
+      if (this.pendingCommand !== pending) throw error;
       if (error instanceof TransportResponseLostError) this.patch({uncertainCommand: {operationID: pending.operation.id, message: "The command may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and submitting again may duplicate the effect."}, admissionBusy: false});
       else {
         this.pendingCommand = undefined;

@@ -218,6 +218,39 @@ describe("runtime command observation", () => {
     controller.close();
   });
 
+  it("shares one exact retry between callers, so retries never overlap (review of 376d0462)", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    let release!: (value: unknown) => void;
+    transport.postResults = [new TransportResponseLostError(), new Promise((resolve) => { release = resolve; })];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const first = controller.retryUncertainCommand();
+    const second = controller.retryUncertainCommand();
+    expect(second).toBe(first);
+    release({command: command("cmd_3", "succeeded", {bindings: [], next_cursor: null})});
+    await first;
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    controller.close();
+  });
+
+  it("a late reply to an older request never settles a newer uncertain request (review of 376d0462)", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    let releaseA!: (value: unknown) => void;
+    transport.postResults = [new TransportResponseLostError(), new Promise((resolve) => { releaseA = resolve; }), new TransportResponseLostError()];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const lateA = controller.retryUncertainCommand();
+    controller.discardUncertainCommand();
+    await expect(controller.submitManager("worker.spawn-options", {})).rejects.toBeInstanceOf(TransportResponseLostError);
+    expect(controller.current().uncertainCommand?.operationID).toBe("worker.spawn-options");
+    releaseA({command: command("cmd_3", "succeeded", {bindings: [], next_cursor: null})});
+    await lateA; await settle();
+    expect(controller.current().uncertainCommand?.operationID).toBe("worker.spawn-options");
+    transport.postResults = [{command: {...command("cmd_4", "succeeded", {harnesses: []}), operation_id: "worker.spawn-options"}}];
+    const recovered = await controller.retryUncertainCommand();
+    expect(recovered.command_id).toBe("cmd_4");
+    expect(controller.current().uncertainCommand).toBeUndefined();
+    controller.close();
+  });
+
   it("observes dispatched work through terminal success without resubmitting", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     transport.postResults = [{command: command("cmd_4", "accepted")}];
