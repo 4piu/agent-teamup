@@ -69,6 +69,98 @@ test("Add agent waits for a worker-list refresh still in progress, then loads th
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
 
+test("Add agent lists app names only, with no preset field", async ({page, request}) => {
+  // Owner, 2026-10-14: the app list wrote an essay and pushed the dialog
+  // wider than the screen; "preset name" was an internal term.
+  const essay = "the native default model is not observable; select a model from the catalog";
+  await request.post(`${mock}/test/spawn-options`, {data: {observed_at: new Date().toISOString(), harnesses: [
+    {harness_id: "codex", availability_code: "ready", reason: essay, model_selection: "catalog", default_model: null, default_reasoning_effort: null,
+      models: [{model: "gpt-5.6-a-model-name-long-enough-to-matter-at-phone-width", reasoning_efforts: ["low"]}]},
+    {harness_id: "opencode", availability_code: "setup_required", reason: "OpenCode is not installed", model_selection: "unavailable", default_model: null, default_reasoning_effort: null, models: []}]}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  const apps = dialog.getByRole("combobox", {name: "App"});
+  await expect(apps.locator("option", {hasText: "Codex"})).toHaveText("Codex");
+  await expect(apps.locator("option", {hasText: "OpenCode"})).toHaveText("OpenCode");
+  await expect(apps.locator("option", {hasText: "OpenCode"})).toHaveAttribute("disabled", "");
+  await expect(apps.locator("option", {hasText: "OpenCode"})).toHaveAttribute("title", "OpenCode is not installed");
+  await expect(apps.locator("option", {hasText: "Codex"})).not.toHaveAttribute("title", /.*/);
+  await apps.selectOption({label: "Codex"});
+  await dialog.getByRole("combobox", {name: "Model"}).selectOption({index: 1});
+  await expect(dialog).not.toContainText(essay);
+  await expect(dialog).not.toContainText(/preset|more options/i);
+  await expect(dialog.locator("form > p")).toHaveCount(0);
+  // Safari widened the dialog from the long option (owner's screenshot).
+  // Chromium and Playwright's WebKit do not reproduce that widening, so
+  // this bound catches other overflow only; the names above are the test.
+  for (const mode of ["Start new", "Adopt existing"]) {
+    await dialog.getByRole("button", {name: mode}).click();
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect((await dialog.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+});
+
+test("Add agent saves an optional name and description once the agent is in the room", async ({page, request}) => {
+  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("UI checker");
+  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("Reviews landed UI commits");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())).toEqual({
+    path: "/api/v1/members/mem_worker1", method: "PATCH", body: {expected_revision: 1, display_name: "UI checker", description: "Reviews landed UI commits"}});
+  await expect(page.locator("#roster-panel .person").filter({hasText: "UI checker"})).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+test("a name that could not be saved says so inside the dialog and can be dismissed", async ({page, request}) => {
+  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
+  await page.route("**/api/v1/members/mem_worker1", (route) => route.request().method() === "PATCH"
+    ? route.fulfill({status: 409, contentType: "application/json", body: JSON.stringify({error: {code: "stale_revision", message: "the member changed"}})})
+    : route.continue());
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  const empty = (await dialog.boundingBox())!.width;
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  expect(Math.abs((await dialog.boundingBox())!.width - empty)).toBeLessThanOrEqual(1);
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("UI checker");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Couldn't save its name");
+  const box = (await dialog.boundingBox())!, inner = (await alert.boundingBox())!;
+  expect(inner.y).toBeGreaterThanOrEqual(box.y);
+  expect(inner.y + inner.height).toBeLessThanOrEqual(box.y + box.height);
+  await alert.getByRole("button", {name: "Dismiss name error"}).click();
+  await expect(alert).toHaveCount(0);
+});
+
+test("Adopt keeps the conversation's own model: no model or effort choice", async ({page}) => {
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("textbox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("combobox", {name: "Effort"})).toHaveCount(0);
+});
+
+test("Add agent without a name or description leaves the member as the app named it", async ({page, request}) => {
+  await request.post(`${mock}/test/spawn-member`, {data: {member_id: "mem_worker1"}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect(dialog.getByRole("status")).toContainText("Added");
+  await page.waitForTimeout(500);
+  expect(await (await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
+});
+
 test("a refused app list is read once and offers Try again", async ({page}) => {
   let reads = 0;
   let refuse = true;
@@ -107,6 +199,63 @@ test("a lost Start response keeps its error on screen", async ({page}) => {
   await expect(alert).toBeVisible();
   await page.waitForTimeout(800);
   await expect(alert).toBeVisible();
+});
+
+test("an open action menu floats above everything, fully on screen", async ({page}) => {
+  // Owner, 2026-10-14: the row was clipped by the members panel's edge.
+  await loadDemo(page);
+  const row = await openMenu(page, "claude-live 6b4ffc41");
+  await expect(row).toBeVisible();
+  expect(await row.evaluate((element) => element.matches(":popover-open"))).toBe(true);
+  const box = (await row.boundingBox())!, viewport = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+  // Nothing covers it: the element at each action's centre is that action.
+  for (const button of await row.getByRole("button").all()) {
+    const at = (await button.boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".member-action-row") !== null, [at.x + at.width / 2, at.y + at.height / 2])).toBe(true);
+  }
+});
+
+test("a managed worker's actions stay steady while the runtime refreshes", async ({page}) => {
+  // Owner, 2026-10-14: Pause and Change model flickered every 2 s.
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (input?.operation_id === "worker.list") await new Promise((resolve) => setTimeout(resolve, 400));
+    return route.continue();
+  });
+  await loadDemo(page);
+  const row = await openMenu(page, "claude-live 6b4ffc41");
+  const model = row.getByRole("button", {name: "Change model"});
+  await expect(model).toHaveAttribute("aria-disabled", "false");
+  await row.evaluate((element) => {
+    const changes: string[] = [];
+    (window as unknown as {menuChanges: string[]}).menuChanges = changes;
+    new MutationObserver((records) => { for (const record of records) changes.push(`${(record.target as Element).getAttribute("aria-label")}=${(record.target as Element).getAttribute("aria-disabled")}`); })
+      .observe(element, {subtree: true, attributes: true, attributeFilter: ["aria-disabled"]});
+  });
+  await page.waitForTimeout(5000);
+  expect(await page.evaluate(() => (window as unknown as {menuChanges: string[]}).menuChanges)).toEqual([]);
+});
+
+test("saving an agent's details shows no warning on the way to closing", async ({page}) => {
+  // Owner, 2026-10-14: an orange warning flashed while the dialog closed.
+  await loadDemo(page);
+  const row = await openMenu(page, "opencode-worker a1b2c3");
+  await row.getByRole("button", {name: "Edit details"}).click();
+  const dialog = page.getByRole("dialog", {name: "Edit opencode-worker a1b2c3"});
+  await dialog.evaluate((element) => {
+    const seen: string[] = [];
+    (window as unknown as {warnings: string[]}).warnings = seen;
+    new MutationObserver(() => { for (const notice of element.querySelectorAll(".notice.warning")) seen.push(notice.textContent ?? ""); })
+      .observe(element, {subtree: true, childList: true});
+  });
+  await dialog.getByRole("textbox", {name: "Name"}).fill("Store refactor");
+  await dialog.getByRole("radio").nth(2).check();
+  await dialog.getByRole("button", {name: "Save"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#roster-panel .person").filter({hasText: "Store refactor"})).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as {warnings: string[]}).warnings)).toEqual([]);
 });
 
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {

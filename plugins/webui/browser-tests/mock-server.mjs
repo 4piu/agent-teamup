@@ -143,7 +143,7 @@ createServer(async (request, response) => {
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; spawnMember = undefined;
     searchCalls = [];
     return json(response, {ok: true});
   }
@@ -165,6 +165,8 @@ createServer(async (request, response) => {
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
+  if (url.pathname === "/test/spawn-member" && request.method === "POST") { spawnMember = (await body(request)).member_id; return json(response, {ok: true}); }
+  if (url.pathname === "/test/spawn-options" && request.method === "POST") { services.spawnOptions = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);
     history.push(message);
@@ -420,6 +422,7 @@ function serviceCommand(input) {
   switch (input.operation_id) {
     case "worker.list": result = {bindings: services.bindings, next_cursor: null}; break;
     case "worker.spawn-options": result = services.spawnOptions; break;
+    case "worker.spawn": result = spawnMember ? {member_id: spawnMember} : {}; break;
     case "worker.inspect": result = {...current, adapter_id: services.adapters[current.member_id], native_conversation_id: `native-${current.member_id}`,
       availability: {code: current.availability_code, observed_at: current.availability_observed_at, summary: "ready"},
       requested_settings: {model: null, reasoning_effort: null}, effective_settings: {model: "unknown", reasoning_effort: "unknown"},
@@ -444,6 +447,7 @@ function serviceCommand(input) {
   return command;
 }
 let queueNextList = false;
+let spawnMember;
 
 let paginate = false;
 function seedDemo() {

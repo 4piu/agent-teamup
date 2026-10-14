@@ -427,8 +427,9 @@ button.danger:disabled { opacity: .6; }
 .composer .priority-field { font-weight: 500; }
 .add-recipient { max-width: 10rem; }
 .person-head .member-actions { margin-left: auto; position: relative; }
-.person-head .member-action-row { position: absolute; z-index: 6; top: 50%; right: calc(100% + .25rem); transform: translateY(-50%);
-  padding: .2rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); }
+/* The open row is a top-layer popover placed by useFloatingRow. */
+.member-action-row:popover-open { position: fixed; inset: auto; margin: 0; padding: .2rem; color: var(--ink);
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"], .person-head .member-actions > button:not(.icon-button) {
   position: absolute; top: 100%; right: 0; z-index: 6; width: max-content; max-width: 14rem; margin: .2rem 0 0; padding: .3rem .5rem; font-size: .75rem;
   border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); }
@@ -452,6 +453,13 @@ button.danger:disabled { opacity: .6; }
 .diagnostics { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: .6rem; }
 .diagnostics > summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; font-weight: 650; color: var(--muted); }
 .action-dialog .compact-form { margin: .4rem 0 0; }
+/* A long option never widens a dialog past the screen (owner, 2026-10-14). */
+/* Add agent keeps one width as its fields appear (rule 13). */
+.add-agent.action-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.validation-error.dismissible { display: flex; align-items: center; gap: .3rem; }
+.validation-error.dismissible > span { flex: 1; min-width: 0; }
+.action-dialog .compact-form, .action-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
+.action-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .action-dialog details { margin-top: .2rem; }
 .action-dialog details > summary { cursor: pointer; color: var(--muted); font-size: .85rem; min-height: 1.5rem; line-height: 1.5rem; }
 .member-action-row .icon-button[aria-disabled="true"] { opacity: .4; }
@@ -597,7 +605,6 @@ button.danger:disabled { opacity: .6; }
 .declared-status-dot[data-status="offline"] { background: #858d89; }
 .human-profile { position: relative; min-width: 0; }
 .self-profile > .member-actions { flex: none; }
-.self-profile .member-action-row { position: absolute; bottom: calc(100% + .5rem); right: 0; z-index: 25; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .3rem; }
 .profile-status-button { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .15rem; border: 0; border-radius: .3rem; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .profile-status-button:hover { background: var(--row-hover); }
 .profile-picture { position: relative; flex: none; }

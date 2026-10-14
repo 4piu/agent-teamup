@@ -413,15 +413,26 @@ func TestRestartCannotReleaseClaimOrInventExitFromReservedJournal(t *testing.T) 
 }
 
 func TestManagedDisplayNameDistinguishesSharedPreset(t *testing.T) {
-	first := managedDisplayName("mini", "6b3624ae-2b92-46f0-8d6f-3f50c5f201a5")
-	second := managedDisplayName("mini", "e53460c9-9e12-47db-8789-4ebd5fadd8b4")
+	first := managedDisplayName("mini", "codex", "6b3624ae-2b92-46f0-8d6f-3f50c5f201a5")
+	second := managedDisplayName("mini", "codex", "e53460c9-9e12-47db-8789-4ebd5fadd8b4")
 	if first != "mini 6b3624ae" || second != "mini e53460c9" {
 		t.Fatalf("display names = %q, %q", first, second)
 	}
-	if got := managedDisplayName("mini", "abc"); got != "mini abc" {
+	if got := managedDisplayName("mini", "codex", "abc"); got != "mini abc" {
 		t.Fatalf("short locator name = %q", got)
 	}
-	if got := managedDisplayName("mini", ""); got != "mini" {
+	if got := managedDisplayName("mini", "codex", ""); got != "mini" {
 		t.Fatalf("missing locator name = %q", got)
+	}
+}
+
+func TestManagedDisplayNameUsesTheAppWithoutAPreset(t *testing.T) {
+	for _, item := range []struct{ namespace, want string }{
+		{"codex", "Codex 019a3f12"}, {"claude", "Claude 019a3f12"}, {"copilot", "Copilot 019a3f12"},
+		{"opencode", "OpenCode 019a3f12"}, {"antigravity/conversation-v1", "antigravity 019a3f12"},
+	} {
+		if got := managedDisplayName(directProfileID, item.namespace, "019a3f12-77aa"); got != item.want {
+			t.Fatalf("%s: display name = %q, want %q", item.namespace, got, item.want)
+		}
 	}
 }

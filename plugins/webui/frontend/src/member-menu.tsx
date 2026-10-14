@@ -41,6 +41,8 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   const container = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setOpen(false), []);
   useDismissOnOutside(open, container, closeMenu, opener);
+  const row = useRef<HTMLDivElement>(null);
+  useFloatingRow(open, row, opener);
   const snapshot = room.snapshot;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
@@ -91,7 +93,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
     {self && actions.length === 1
       ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
       : <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />}
-    <div id={menuID} className="member-action-row" hidden={!open || (self && actions.length === 1)}>
+    <div id={menuID} ref={row} popover="manual" className="member-action-row" hidden={!open || (self && actions.length === 1)}>
       {actions.map((action) => <IconButton key={action.label} icon={action.icon} label={action.label} aria-disabled={Boolean(action.unavailable)}
         data-tooltip={action.unavailable ? `${action.label}: not available now` : action.label} onClick={() => choose(action)} />)}
     </div>
@@ -112,6 +114,42 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
 }
 
 /** The runtime view while `held`, refreshed as it changes; undefined otherwise. */
+/**
+ * The open action row floats in the top layer (owner, 2026-10-14: "the
+ * action menu should be above all"), so no scrolling panel or drawer clips
+ * it. It sits left of its trigger, or below it when there is no room, and
+ * above the trigger in the sidebar profile; it follows scrolling and resizing.
+ */
+function useFloatingRow(open: boolean, row: React.RefObject<HTMLDivElement | null>, trigger: React.RefObject<HTMLButtonElement | null>): void {
+  useEffect(() => {
+    const element = row.current, anchor = trigger.current;
+    if (!open || !element || !anchor || element.hidden || typeof element.showPopover !== "function") return;
+    element.showPopover();
+    const gap = 4, edge = 8;
+    const place = () => {
+      const at = anchor.getBoundingClientRect(), size = element.getBoundingClientRect();
+      let left: number, top: number;
+      if (anchor.closest(".self-profile")) {
+        left = Math.min(at.right - size.width, window.innerWidth - edge - size.width); top = at.top - gap - size.height;
+      } else if (at.left - gap - size.width >= edge) {
+        left = at.left - gap - size.width; top = at.top + at.height / 2 - size.height / 2;
+      } else {
+        left = at.right - size.width; top = at.bottom + gap;
+      }
+      element.style.left = `${Math.max(edge, left)}px`;
+      element.style.top = `${Math.max(edge, top)}px`;
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      if (element.matches(":popover-open")) element.hidePopover();
+    };
+  }, [open, row, trigger]);
+}
+
 export function useHeldRuntime(controller: RoomController, held: boolean): RuntimeView | undefined {
   const [runtime, setRuntime] = useState<RuntimeView>();
   useEffect(() => {
@@ -157,10 +195,14 @@ function managedActions(member: Member, runtime: RuntimeView | undefined, contro
   setDialog: (dialog: Dialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>): MenuAction[] {
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
-  const loading = !runtime || runtime.loading || (service && !runtime.provenanceKnown) ? "Its manager details are still loading; try again in a moment." : undefined;
-  const absent = runtime && !runtime.loading ? managerUnavailable(runtime.plugins, service) : undefined;
+  // "loading" is true during every 2 s refresh; "loaded" is the first answer.
+  const loading = !runtime?.loaded || (service && !runtime.provenanceKnown) ? "Its manager details are still loading; try again in a moment." : undefined;
+  const absent = runtime?.loaded ? managerUnavailable(runtime.plugins, service) : undefined;
   const unknown = runtime?.provenanceKnown && service && !binding ? "Teamup has no managed record for this agent." : undefined;
-  const busyRuntime = runtime && (runtime.admissionBusy || runtime.listRefreshing || runtime.uncertainCommand) ? "Another worker command is still being applied." : undefined;
+  // Judged on the last answer (owner, 2026-10-14: the controls flickered on
+  // every 2 s refresh). A routine list refresh does not disable them; each
+  // write carries its expected revision, so a stale click is refused.
+  const busyRuntime = runtime && (runtime.admissionBusy || runtime.uncertainCommand) ? "Another worker command is still being applied." : undefined;
   const blocked = absent ?? loading ?? unknown ?? busyRuntime;
   const gates = binding && service ? workerGates(binding, runtime!.commands, service.service_id) : undefined;
   const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => perform(() => controller.runtime.submitManager(id, {binding_id: target.binding_id, expected_revision: String(target.revision)}));

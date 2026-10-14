@@ -195,7 +195,10 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const [name, setName] = useState(member.display_name); const [description, setDescription] = useState(member.description ?? "");
   const base = useRef({revision: member.revision, name: member.display_name, description: member.description ?? ""});
   const [, redrawReview] = useState(0);
-  const stale = member.revision !== base.current.revision;
+  // The revision this form's own save produces: the room's event for it
+  // can arrive before the save's response, and is not someone else's change.
+  const ownSave = useRef<number | undefined>(undefined);
+  const stale = member.revision !== base.current.revision && member.revision !== ownSave.current;
   // The picture this edit started from (null: the default); a save replaces
   // only that one. A change made elsewhere is taken over while the draft is
   // untouched, and otherwise shown for review.
@@ -217,7 +220,13 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const pictureChanged = seed !== baseSeed;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
-    if (metadataChanged && !await perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description)))) return;
+    if (metadataChanged) {
+      ownSave.current = base.current.revision + 1;
+      if (!await perform(() => controller.updateMember(member.id, adminBodies.member({...member, revision: base.current.revision}, name, description)))) { ownSave.current = undefined; return; }
+      // The room advances a member's revision by one per accepted save; that
+      // revision is ours (owner, 2026-10-14: a warning flashed on save).
+      base.current = {revision: base.current.revision + 1, name, description};
+    }
     // The member's ID is the default picture, saved as "no choice".
     if (pictureChanged && !await perform(() => controller.avatars.save(member.id, pictureBase.current, seed === member.id ? null : seed))) return;
     onDone();

@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -164,7 +165,7 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 		if current.Owner != nil {
 			revision = current.Owner.Revision
 		}
-		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.NativeLocator),
+		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.SubjectNamespace, binding.NativeLocator),
 			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision}
 		binding, err = manager.store.PrepareControlClaim(ctx, prepared)
 		if err != nil {
@@ -446,10 +447,24 @@ func (manager *NativeManager) closeCapturedNative(ctx context.Context, controlle
 	return nil
 }
 
+// harnessNames are the apps' own names, for the default member name of a
+// worker started without a preset (owner, 2026-10-14: not "direct").
+var harnessNames = map[string]string{
+	"codex": "Codex", "claude": "Claude", "copilot": "Copilot", "opencode": "OpenCode", "cursor": "Cursor", "pi": "Pi",
+}
+
 // managedDisplayName gives each new managed member a readable default that
-// stays distinguishable when several workers share one preset. It only seeds a
+// stays distinguishable when several workers share one preset or app: the
+// preset name, or the app's name when there is no preset. It only seeds a
 // new member; names remain mutable aliases and never identify the worker.
-func managedDisplayName(profileID, nativeLocator string) string {
+func managedDisplayName(profileID, subjectNamespace, nativeLocator string) string {
+	if profileID == directProfileID {
+		app, _, _ := strings.Cut(subjectNamespace, "/")
+		if name, known := harnessNames[app]; known {
+			app = name
+		}
+		profileID = app
+	}
 	suffix := nativeLocator
 	if len(suffix) > 8 {
 		suffix = suffix[:8]
