@@ -317,26 +317,33 @@ const catalogPollInterval = 250 * time.Millisecond
 // catalog that is really empty answers at the caller's deadline; without a
 // deadline it is read once, as before.
 func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
-	var response struct {
+	type catalogResponse struct {
 		Location Location          `json:"location"`
 		Data     []json.RawMessage `json:"data"`
 	}
-	_, bounded := ctx.Deadline()
+	var response catalogResponse
+	deadline, bounded := ctx.Deadline()
 	for {
+		// Each read decodes into a fresh value, so a reply cannot inherit an
+		// earlier reply's location (Codex review of fc895d01).
+		response = catalogResponse{}
 		if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
 			return nil, err
 		}
 		if response.Location.Directory != controller.workspace {
 			return nil, errors.New("OpenCode returned a mismatched model catalog location")
 		}
-		if len(response.Data) > 0 || !bounded {
+		// An empty catalog at the deadline is the observed answer; there is
+		// no time left for another read.
+		if len(response.Data) > 0 || !bounded || time.Until(deadline) <= catalogPollInterval {
 			break
 		}
 		timer := time.NewTimer(catalogPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return []ModelOption{}, nil
+			// Cancellation is not an observed empty catalog.
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
 	}
