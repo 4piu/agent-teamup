@@ -235,7 +235,7 @@ export function readSpawnOptions(value: unknown): SpawnOptions | undefined {
   return {observed_at: result.observed_at, harnesses};
 }
 
-const operationLabels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Resume worker", "controller.release": "Release controller", "controller.pause": "Pause worker", "controller.stop-task": "Stop task"};
+const operationLabels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.enroll-candidates": "List adoptable conversations", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Resume worker", "controller.release": "Release controller", "controller.pause": "Pause worker", "controller.stop-task": "Stop task"};
 function labelFor(operationID: string): string { return (operationLabels as Record<string, string>)[operationID] ?? operationID; }
 
 /**

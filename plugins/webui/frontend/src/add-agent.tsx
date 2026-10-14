@@ -1,7 +1,8 @@
-import {useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
+import {AdoptList} from "./adopt-list";
 import type {RoomController} from "./state";
 import type {ServiceCommand} from "./types";
 
@@ -25,7 +26,7 @@ export function memberDetailsProblem(name: string, description: string): string 
   return undefined;
 }
 
-export function AddAgentDialog({controller, onClose}: {controller: RoomController; onClose: () => void}) {
+export function AddAgentDialog({controller, names, onClose}: {controller: RoomController; names: Map<string, string>; onClose: () => void}) {
   const runtime = useHeldRuntime(controller, true);
   const [mode, setMode] = useState<"start" | "adopt">("start");
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -64,6 +65,10 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
   // f272f70). They are checked here against the room's limits before
   // anything starts; the manager checks them again at admission.
   const [details, setDetails] = useState({name: "", description: ""});
+  // Apps whose conversations the manager cannot list are adopted by ID.
+  const [byID, setByID] = useState<Record<string, boolean>>({});
+  const markUnsupported = useCallback(() => { if (fields.harness_id) setByID((current) => ({...current, [fields.harness_id]: true})); }, [fields.harness_id]);
+  const listing = mode === "adopt" && app && !byID[app.harness_id] && service && managerOperation(service, "worker.enroll-candidates");
   const detailsProblem = memberDetailsProblem(details.name, details.description);
 
   // One dialog throughout (loading, unavailable, the form), so it is opened
@@ -105,9 +110,13 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
       {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
         <option value="">Default{app?.default_reasoning_effort ? ` (${app.default_reasoning_effort})` : ""}</option>
         {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+      {/* The conversation is chosen right after its app, before naming it. */}
+      {listing && app && <div className="adopt-field"><span className="adopt-label" aria-hidden="true">Conversation</span>
+        <AdoptList controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
+          selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} onUnsupported={markUnsupported} /></div>}
+      {mode === "adopt" && app && !listing && <label>Conversation ID (from the app)<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
       <label>Name (optional)<input value={details.name} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
       <label>Description (optional)<input value={details.description} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
-      {mode === "adopt" && <label>Conversation ID (from the app)<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
       {command && <p role="status">{command.state === "succeeded" ? "Added. It appears in People when it joins the room."
         : command.state === "failed" ? `Could not add it: ${command.terminal_summary ?? command.terminal_code ?? "the app refused"}.`
         : command.state === "outcome_unknown" ? "The result is unknown; check People and Settings › Diagnostics before trying again."
@@ -117,7 +126,7 @@ export function AddAgentDialog({controller, onClose}: {controller: RoomControlle
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
-        <button className="primary" type="submit" disabled={!app || !canAttemptWorkerLaunch(app) || Boolean(needsModel) || Boolean(submitted && command?.state !== "failed")}>
+        <button className="primary" type="submit" disabled={!app || !canAttemptWorkerLaunch(app) || Boolean(needsModel) || (mode === "adopt" && !fields.native_conversation_id) || Boolean(submitted && command?.state !== "failed")}>
           {mode === "start" ? "Start" : "Adopt"}</button>
       </div>
     </form>

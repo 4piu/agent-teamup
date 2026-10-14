@@ -133,6 +133,7 @@ export function App({controller}: AppProps) {
   const snapshot = room.snapshot;
   const liveByMember = useMemo(() => new Map((room.live?.members ?? []).map((value) => [value.id, value])), [room.live]);
   const memberByID = useMemo(() => new Map((snapshot?.members ?? []).map((value) => [value.id, liveByMember.get(value.id) ?? value])), [snapshot, liveByMember]);
+  const memberNames = useMemo(() => new Map([...memberByID].map(([id, member]) => [id, member.display_name])), [memberByID]);
   const channels = (snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
@@ -562,7 +563,7 @@ export function App({controller}: AppProps) {
     }} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
-	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
+	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} projectAction={<ProjectRenameAction store={controller.project} />} />} />}

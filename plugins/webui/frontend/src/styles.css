@@ -668,3 +668,16 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .attachment-list select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; padding: .2rem; }
 .settings-tabs { overflow-x: auto; flex-shrink: 0; }
 .settings-tabs button { flex: none; }
+/* Adopt from a list: one line per conversation, the row is the choice. */
+.adopt-list { display: grid; align-content: start; max-height: min(16rem, 40vh); overflow-y: auto; border: 1px solid var(--line); border-radius: .45rem; }
+.adopt-row { display: flex; align-items: baseline; gap: .6rem; min-width: 0; padding: .45rem .6rem; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.adopt-row:last-of-type { border-bottom: 0; }
+.adopt-row[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.adopt-row[aria-disabled="true"] { cursor: default; color: var(--muted); }
+.adopt-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adopt-title[data-untitled="true"] { font-style: italic; }
+.adopt-meta { flex: none; font-size: .8rem; color: var(--muted); }
+.adopt-empty { margin: 0; padding: .6rem; color: var(--muted); }
+.adopt-list .scroll-more { padding: .45rem .6rem; color: var(--muted); font-size: .85rem; }
+.adopt-field { display: grid; gap: .3rem; min-width: 0; }
+.adopt-label { font-weight: 650; }

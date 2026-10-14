@@ -143,7 +143,7 @@ createServer(async (request, response) => {
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
     searchCalls = [];
     return json(response, {ok: true});
   }
@@ -165,6 +165,7 @@ createServer(async (request, response) => {
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
+  if (url.pathname === "/test/candidate-pages" && request.method === "POST") { candidatePages = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/spawn-options" && request.method === "POST") { services.spawnOptions = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);
@@ -418,9 +419,19 @@ function serviceCommand(input) {
   const current = services.bindings[index];
   const change = (extra) => { services.bindings[index] = {...current, ...extra, revision: current.revision + 1}; return services.bindings[index]; };
   let result;
+  let failure;
   switch (input.operation_id) {
     case "worker.list": result = {bindings: services.bindings, next_cursor: null}; break;
     case "worker.spawn-options": result = services.spawnOptions; break;
+    case "worker.enroll-candidates": {
+      // Pages keyed by app, then by cursor ("" for the first page).
+      const pages = (candidatePages ?? defaultCandidatePages)[args.harness_id];
+      const page = pages?.[args.cursor ?? ""];
+      if (!page) failure = {terminal_code: "unsupported_operation", terminal_summary: "listing existing conversations is not supported for this app yet"};
+      else if (page.fail) failure = {terminal_code: "provider_unavailable", terminal_summary: page.fail};
+      else result = {harness_id: args.harness_id, observed_at: now, ...page};
+      break;
+    }
     case "worker.inspect": result = {...current, adapter_id: services.adapters[current.member_id], native_conversation_id: `native-${current.member_id}`,
       availability: {code: current.availability_code, observed_at: current.availability_observed_at, summary: "ready"},
       requested_settings: {model: null, reasoning_effort: null}, effective_settings: {model: "unknown", reasoning_effort: "unknown"},
@@ -434,7 +445,8 @@ function serviceCommand(input) {
   const command = {creation_sequence: sequence, command_id: `cmd_demo_${sequence}`, service_id: "svc_manager", operation_id: input.operation_id,
     operation_version: services.services[0].operations.find((item) => item.id === input.operation_id)?.version ?? 1,
     destructive: services.services[0].operations.find((item) => item.id === input.operation_id)?.destructive ?? false,
-    arguments: args, requester_role: "operator", state: "succeeded", revision: 2, created_at: now, updated_at: now, terminal_at: now, result};
+    arguments: args, requester_role: "operator", state: failure ? "failed" : "succeeded", revision: 2, created_at: now, updated_at: now, terminal_at: now,
+    ...(failure ?? {result})};
   services.commands.push(command);
   // A real service may answer a worker list as still queued; the browser
   // then observes the command until it is terminal.
@@ -445,6 +457,16 @@ function serviceCommand(input) {
   return command;
 }
 let queueNextList = false;
+let candidatePages;
+const defaultCandidatePages = {
+  codex: {"": {conversations: [
+    {native_conversation_id: "019a3f12-0000-7000-8000-000000000001", title: "Fix the flaky attachment test", updated_at: now, state: "adoptable", member_id: null},
+    {native_conversation_id: "019a3f12-0000-7000-8000-000000000002", title: "", updated_at: now, state: "adoptable", member_id: null},
+    {native_conversation_id: "019a3f12-0000-7000-8000-000000000003", title: "Owner notes round four", updated_at: now, state: "in_room", member_id: "mem_codex"},
+    {native_conversation_id: "019a3f12-0000-7000-8000-000000000004", title: "Old migration spike", updated_at: now, state: "removed", member_id: null}],
+    next_cursor: null}},
+  opencode: {"": {conversations: [], next_cursor: null}}
+};
 
 let paginate = false;
 function seedDemo() {

@@ -169,11 +169,90 @@ test("Adopt sends the details with the enrollment too", async ({page, request}) 
   const dialog = page.getByRole("dialog", {name: "Add agent"});
   await dialog.getByRole("button", {name: "Adopt existing"}).click();
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await dialog.getByRole("option", {name: /Fix the flaky attachment test/}).click();
   await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("Old review thread");
-  await dialog.getByRole("textbox", {name: "Conversation ID (from the app)"}).fill("019a3f12-0000-7000-8000-000000000001");
   await dialog.getByRole("button", {name: "Adopt", exact: true}).click();
   await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.enroll")?.arguments)
     .toEqual({harness_id: "codex", native_conversation_id: "019a3f12-0000-7000-8000-000000000001", display_name: "Old review thread"});
+});
+
+test("Adopt lists this project's conversations, with why some cannot be adopted", async ({page}) => {
+  // Owner, 2026-10-14: "Adopt existing should show a list of conversations
+  // instead of asking for id."
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  const list = dialog.getByRole("listbox", {name: "Codex conversations"});
+  await expect(list.getByRole("option")).toHaveCount(4);
+  await expect(dialog.getByRole("textbox", {name: /Conversation ID/})).toHaveCount(0);
+  await expect(list.getByRole("option", {name: /Untitled · 019a3f12/})).toHaveCount(1);
+  const inRoom = list.getByRole("option", {name: /Owner notes round four/});
+  await expect(inRoom).toHaveAttribute("aria-disabled", "true");
+  await expect(inRoom).toHaveAttribute("title", "Already in the room as Codex 01a0b89d");
+  await expect(list.getByRole("option", {name: /Old migration spike/})).toHaveAttribute("title", "Removed earlier from this room");
+  const adopt = dialog.getByRole("button", {name: "Adopt", exact: true});
+  await expect(adopt).toBeDisabled();
+  await inRoom.dispatchEvent("click");
+  await expect(inRoom).toHaveAttribute("aria-selected", "false");
+  await expect(adopt).toBeDisabled();
+  await list.getByRole("option", {name: /Fix the flaky attachment test/}).click();
+  await expect(list.getByRole("option", {name: /Fix the flaky attachment test/})).toHaveAttribute("aria-selected", "true");
+  await expect(adopt).toBeEnabled();
+  for (const mode of ["Adopt existing"]) {
+    await dialog.getByRole("button", {name: mode}).focus();
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("Adopt reads past empty filtered pages and continues on scroll", async ({page, request}) => {
+  const row = (index: number) => ({native_conversation_id: `019a3f12-0000-7000-8000-${String(index).padStart(12, "0")}`, title: `Conversation ${index}`, updated_at: "2026-10-14T06:00:00Z", state: "adoptable", member_id: null});
+  await request.post(`${mock}/test/candidate-pages`, {data: {codex: {
+    "": {conversations: [], next_cursor: "c2"},
+    c2: {conversations: [], next_cursor: "c3"},
+    c3: {conversations: Array.from({length: 30}, (_, index) => row(index + 1)), next_cursor: "c4"},
+    c4: {conversations: [row(31), row(32)], next_cursor: null}}}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  const list = dialog.getByRole("listbox", {name: "Codex conversations"});
+  // Two empty pages are read without any scrolling: nothing was shown yet.
+  await expect(list.getByRole("option")).toHaveCount(30);
+  await expect(list.getByText("No conversations")).toHaveCount(0);
+  await list.getByRole("option", {name: "Conversation 30"}).scrollIntoViewIfNeeded();
+  await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(list.getByRole("option")).toHaveCount(32);
+  const reads = (await commands(request)).filter((command) => command.operation_id === "worker.enroll-candidates").map((command) => command.arguments.cursor ?? "");
+  expect(reads).toEqual(["", "c2", "c3", "c4"]);
+});
+
+test("Adopt says when an app has no conversations here, and a failed page offers Retry", async ({page, request}) => {
+  await request.post(`${mock}/test/candidate-pages`, {data: {opencode: {"": {conversations: [], next_cursor: null}}, codex: {"": {fail: "Codex did not return a readable conversation list"}}}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "OpenCode"});
+  await expect(dialog.getByText("No conversations for this project in OpenCode.")).toBeVisible();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Could not read the conversations");
+  await request.post(`${mock}/test/candidate-pages`, {data: {codex: {"": {conversations: [{native_conversation_id: "019a3f12-0000-7000-8000-000000000009", title: "Recovered", updated_at: "2026-10-14T06:00:00Z", state: "adoptable", member_id: null}], next_cursor: null}}}});
+  await alert.getByRole("button", {name: "Retry"}).click();
+  await expect(dialog.getByRole("option", {name: /Recovered/})).toBeVisible();
+});
+
+test("an app whose conversations cannot be listed is adopted by ID", async ({page}) => {
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Copilot"});
+  await expect(dialog.getByRole("textbox", {name: "Conversation ID (from the app)"})).toBeVisible();
+  await expect(dialog.getByRole("listbox")).toHaveCount(0);
 });
 
 test("a refused app list is read once and offers Try again", async ({page}) => {

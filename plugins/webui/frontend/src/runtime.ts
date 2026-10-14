@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -63,6 +63,7 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
       if (typeof fields.description === "string" && fields.description) result.description = fields.description;
       return result;
     }
+    case "worker.enroll-candidates": return {harness_id: requiredString(fields.harness_id, "harness"), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
     case "worker.inspect": {
       const bindingID = typeof fields.binding_id === "string" ? fields.binding_id : "";
