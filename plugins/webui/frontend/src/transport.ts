@@ -13,8 +13,17 @@ export interface RoomTransport {
   cancelLater(handle: number): void;
 }
 export type RoomRequestInit = RequestInit & {uploadProgress?: (loaded: number, total?: number) => void};
+/**
+ * A refused request. Its message is core's own one-line reason when the
+ * response carries one ({error: {message}}), so a failure names its cause
+ * (owner, 2026-10-14: Pause failed with only "Teamup request failed (400)").
+ */
 export class HTTPError extends Error {
-  constructor(readonly status: number, readonly document?: unknown) { super(`Teamup request failed (${status})`); }
+  constructor(readonly status: number, readonly document?: unknown) { super(httpErrorMessage(status, document)); }
+}
+function httpErrorMessage(status: number, document: unknown): string {
+  const reason = (document as {error?: {message?: unknown}} | null | undefined)?.error?.message;
+  return typeof reason === "string" && reason.trim() ? `${reason.trim()} (${status})` : `Teamup request failed (${status})`;
 }
 export class TransportResponseLostError extends Error {
   constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }

@@ -684,3 +684,5 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .adopt-list .scroll-more { padding: .45rem .6rem; color: var(--muted); font-size: .85rem; }
 .adopt-field { display: grid; gap: .3rem; min-width: 0; }
 .adopt-label { font-weight: 650; }
+.member-action-error { display: flex; align-items: center; gap: .3rem; }
+.member-action-error > span { flex: 1; min-width: 0; }

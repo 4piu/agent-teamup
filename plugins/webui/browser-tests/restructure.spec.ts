@@ -586,6 +586,30 @@ test("saving an agent's details shows no warning on the way to closing", async (
   expect(await page.evaluate(() => (window as unknown as {warnings: string[]}).warnings)).toEqual([]);
 });
 
+test("a released managed worker shown as byoc still offers Resume from its menu", async ({page, request}) => {
+  // Owner, 2026-10-14: after a server restart the managed reviewers read
+  // "byoc" (released and handed back) and their menu had no Resume, although
+  // the manager kept their bindings.
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const released = (member: {id: string; control_mode?: string}) => member.id === "mem_worker2" ? {...member, control_mode: "byoc"} : member;
+  await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
+  await loadDemo(page);
+  const menu = await openMenu(page, "claude-live 6b4ffc41");
+  const resume = menu.getByRole("button", {name: "Resume"});
+  await expect(resume).toHaveAttribute("aria-disabled", "false");
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
+  await resume.click();
+  await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "controller.acquire")?.arguments)
+    .toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
+});
+
+test("a byoc agent without a manager binding keeps its delivery menu", async ({page}) => {
+  await loadDemo(page);
+  const menu = await openMenu(page, "Codex 01a0b89d");
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toBeVisible();
+  await expect(menu.getByRole("button", {name: "Resume"})).toHaveCount(0);
+});
+
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");

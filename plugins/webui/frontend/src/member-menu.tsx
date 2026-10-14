@@ -46,10 +46,15 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   const snapshot = room.snapshot;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
-  const managed = member.kind === "agent" && member.control_mode === "managed";
-  // Held while the menu or one of its dialogs is open: a confirmation or
-  // Change model acts on the runtime after the menu itself has closed.
-  const runtime = useHeldRuntime(controller, (open || dialog !== undefined) && managed && Boolean(permissions?.managerOperations));
+  // Held while an agent's menu or one of its dialogs is open: a confirmation
+  // or Change model acts on the runtime after the menu itself has closed.
+  const runtime = useHeldRuntime(controller, (open || dialog !== undefined) && member.kind === "agent" && Boolean(permissions?.managerOperations));
+  // A released managed worker is handed back and reads "byoc" in the room,
+  // yet the manager keeps its binding and can resume it (owner, 2026-10-14:
+  // after a restart the reviewers had no Resume). Managed means either.
+  const managerService_ = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
+  const hasBinding = Boolean(runtime && managerService_ && correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id));
+  const managed = member.kind === "agent" && (member.control_mode === "managed" || hasBinding);
   const pending = room.memberActions?.[member.id];
   useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {
@@ -99,7 +104,8 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
     </div>
     {pending && <p role="status">{pending.message}</p>}
     {pending?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</button>}
-    {error && <p role="alert">{error}</p>}
+    {/* Dismissible (rule 23); the next action clears it too. */}
+    {error && <p role="alert" className="member-action-error"><span>{error}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
     {dialog?.kind === "explain" && <ActionDialog returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
       confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></ActionDialog>}
     {dialog?.kind === "confirm" && <ActionDialog returnTo={opener} title={dialog.title} confirmLabel={dialog.confirmLabel} onClose={() => setDialog(undefined)}

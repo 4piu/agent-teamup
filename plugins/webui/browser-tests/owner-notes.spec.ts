@@ -151,6 +151,25 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
   await expect(page.getByRole("textbox", {name: "Message"})).toBeFocused();
 });
 
+test("a refused member action names core's reason and can be dismissed", async ({page}) => {
+  // Owner, 2026-10-14: Pause failed with only "Teamup request failed (400)",
+  // and the error could not be dismissed (rule 23).
+  await page.route("**/api/v1/members/*/delivery-fence", (route) => route.fulfill({status: 200, contentType: "application/json",
+    body: JSON.stringify({fence: {member_id: "mem_claude", revision: 3, paused: false, operation_token: null}, replayed: false})}));
+  await page.route("**/api/v1/members/*:fence-deliveries", (route) => route.fulfill({status: 400, contentType: "application/json",
+    body: JSON.stringify({error: {code: "invalid_request", message: "expected_revision is stale"}})}));
+  await loadDemo(page);
+  await openPeople(page);
+  const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+  await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
+  await person.getByRole("button", {name: "Pause room delivery"}).click();
+  await page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"}).getByRole("button", {name: "Pause delivery"}).click();
+  const alert = person.getByRole("alert");
+  await expect(alert).toHaveText("expected_revision is stale (400)");
+  await alert.getByRole("button", {name: "Dismiss"}).click();
+  await expect(person.getByRole("alert")).toHaveCount(0);
+});
+
 test("a managed worker's Pause is greyed out here and explains where it lives", async ({page}) => {
   await loadDemo(page);
   await openPeople(page);

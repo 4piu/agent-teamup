@@ -12,3 +12,14 @@ describe("localAnswer", () => {
     expect(localAnswer(new Error("other"))).toBeUndefined();
   });
 });
+
+describe("HTTPError", () => {
+  it("names core's own reason when the response carries one (owner, 2026-10-14)", () => {
+    expect(new HTTPError(400, {error: {code: "invalid_request", message: "expected_revision is required"}}).message).toBe("expected_revision is required (400)");
+  });
+  it("falls back to the status when there is no reason", () => {
+    expect(new HTTPError(502).message).toBe("Teamup request failed (502)");
+    expect(new HTTPError(400, {error: {message: "   "}}).message).toBe("Teamup request failed (400)");
+    expect(new HTTPError(400, "not json").message).toBe("Teamup request failed (400)");
+  });
+});
