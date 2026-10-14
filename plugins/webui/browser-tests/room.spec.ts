@@ -246,7 +246,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
 });
 
 test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  test.skip(testInfo.project.name !== "desktop", "one run is enough; a narrow viewport keeps Members closed");
   // This exercises the cold inspection gates; keep automatic Members
   // preparation off, rather than racing it against the manual inspection.
   await page.setViewportSize({width: 390, height: 844});
