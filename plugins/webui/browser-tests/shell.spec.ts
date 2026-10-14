@@ -81,7 +81,7 @@ test("a reconnect that brings new history is not announced as a live arrival", a
     created_at: "2026-10-12T10:32:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
   await request.post(`${mock}/test/core-up`);
   await expect(page.locator('#message-scroller li[data-message-id="msg_while_down"]')).toHaveCount(1, {timeout: 15_000});
-  await expect(page.locator(".visually-hidden[role=status]")).toHaveText("");
+  await expect(page.locator("main .visually-hidden[role=status]")).toHaveText("");
   await expect(page.getByRole("button", {name: /new message/})).toHaveCount(0);
 });
 
@@ -122,7 +122,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
     created_at: "2026-10-12T10:30:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
   const jump = page.getByRole("button", {name: "Jump to latest: 1 new message"});
   await expect(jump).toBeVisible();
-  await expect(page.locator(".visually-hidden[role=status]")).toHaveText("1 new message in # global");
+  await expect(page.locator("main .visually-hidden[role=status]")).toHaveText("1 new message in # global");
   const kept = page.locator(`#message-scroller li[data-message-id="${anchorID}"]`);
   expect(Math.abs((await kept.boundingBox())!.y - anchorTop)).toBeLessThan(2);
   await expect(page.getByRole("button", {name: "Settings"})).toBeFocused();
