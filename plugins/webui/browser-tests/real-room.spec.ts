@@ -371,7 +371,7 @@ test("real core preserves exact browser admission and shows live read state", as
     closed = true;
     const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
     await expect(offline.locator(".presence")).toContainText(/^Offline · last online /);
-    await expect(offline.getByText("Last seen Busy", {exact: true})).toBeVisible();
+    await expect(offline.locator('.activity[data-historical="true"]')).toHaveText("Busy");
     await expect(offline.locator(".presence")).toHaveText(/^Offline · last online .+/);
   } finally {
     if (!closed) {

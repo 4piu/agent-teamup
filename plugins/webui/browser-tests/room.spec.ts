@@ -370,7 +370,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
   // An offline member shows presence, its retained last state and when it was last online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  await expect(offline.getByText("Last seen Idle",{exact:true})).toBeVisible();
+  await expect(offline.locator('.activity[data-historical="true"]')).toHaveText("Idle");
   await expect(offline.locator(".presence")).toContainText("Offline · last online");
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await clearDefaultRecipients(page);

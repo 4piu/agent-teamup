@@ -12,7 +12,8 @@ const harnessNames: Record<string, string> = {"claude-code": "Claude Code", code
  * model and effort, a small context meter, and a usage limit only when one
  * is close to running out. "More" adds the rest in plain words. Where and
  * when each value was observed belongs to diagnostics, not here; values
- * from an earlier session are only marked "last known".
+ * from an earlier session retain that distinction in a tooltip, not a label
+ * repeated beside every value.
  */
 export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
   if (!runtime) return null;
@@ -22,21 +23,21 @@ export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
   if (glance.length === 0 && more.length === 0) return null;
   return <>
     {glance.length > 0 && <span className="runtime-glance">
-      {glance.map((part, index) => <span key={index} className="runtime-part" data-warning={part.warning} data-historical={part.historical}>
-        {part.content}{part.historical && <span className="last-known"> (last known)</span>}</span>)}
+      {glance.map((part, index) => <span key={index} className="runtime-part" data-warning={part.warning} data-historical={part.historical}
+        title={part.historical ? "Last observation from an earlier session." : undefined}>
+        {part.content}</span>)}
     </span>}
     {more.length > 0 && <details className="runtime-details"><summary>More</summary>
       <dl className="fact-grid">{more.map(([label, value, last]) =>
-        <div key={label} className="fact" data-historical={last}><dt>{label}</dt><dd>{value}{last && <span className="fact-note"> (last known)</span>}</dd></div>)}</dl>
+        <div key={label} className="fact" data-historical={last}><dt>{label}</dt><dd title={last ? "Last observation from an earlier session." : undefined}>{value}</dd></div>)}</dl>
     </details>}
   </>;
 }
 
 /**
- * Each glance part is marked "last known" on its own when it comes from an
- * earlier session, so a current value is never called old because another
- * is. A limit from an earlier session is not raised as a warning here; its
- * row in More says it is last known.
+ * Each retained value keeps its own historical flag for the tooltip; a
+ * current value is never called old because another is. A limit from an
+ * earlier session is not raised as a current warning.
  */
 function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string): Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> {
   const parts: Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> = [];

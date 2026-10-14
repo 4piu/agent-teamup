@@ -56,13 +56,29 @@ test("More lists the rest in plain words, with meters that also state their numb
   await expect(claude).not.toContainText("observed");
 });
 
-test("an offline member shows its last known state as such and when it was last online", async ({page}) => {
+test("an offline member keeps historical state in a tooltip without repeated qualifiers", async ({page, request}, info) => {
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const runtime = structuredClone(snapshot.members.find((member: {display_name: string}) => member.display_name === "Claude 98d7fe32").runtime);
+  for (const value of Object.values(runtime)) {
+    for (const item of Array.isArray(value) ? value : [value]) if (item) item.historical = true;
+  }
+  for (const member of [...snapshot.members, ...snapshot.live.members]) if (member.display_name === "claude-live 6b4ffc41") member.runtime = runtime;
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await loadDemo(page);
   const offline = person(page, "claude-live 6b4ffc41");
   const badge = offline.locator(".activity");
-  await expect(badge).toHaveText("Last seen Idle");
+  await expect(badge).toHaveText("Idle");
   await expect(badge).toHaveAttribute("data-historical", "true");
+  await expect(badge).toHaveAttribute("title", "Last observed state of an earlier session.");
   await expect(offline.locator(".presence")).toContainText(/^Offline · last online /);
+  await offline.getByText("More", {exact: true}).click();
+  await expect(offline).not.toContainText("last known");
+  await expect(offline).not.toContainText("Last seen");
+  for (const part of await offline.locator('.runtime-part[data-historical="true"]').all()) {
+    expect(await part.evaluate((element) => getComputedStyle(element).fontStyle)).toBe("normal");
+    await expect(part).toHaveAttribute("title", "Last observation from an earlier session.");
+  }
+  await page.screenshot({path: info.outputPath("retained-runtime.png")});
 });
 
 test("the people panel does not overflow with every card open", async ({page}) => {

@@ -43,7 +43,8 @@ test("each card shows room presence and activity apart from the manager facts, a
   const offline = card(panel, "claude-live 6b4ffc41");
   await expect(offline.locator(".room-status")).toContainText("Presence");
   await expect(offline.locator(".room-status dd").first()).toHaveText(/^Offline · last online /);
-  await expect(offline.locator(".room-status dd").nth(1)).toHaveText("Last seen Idle");
+  await expect(offline.locator(".room-status dd").nth(1)).toHaveText("Idle");
+  await expect(offline.locator(".room-status dd").nth(1)).toHaveAttribute("title", "Last observed state of an earlier session.");
   await expect(offline.locator(".runtime-chip").filter({hasText: "Turn:"})).toHaveText("Turn: idle");
   // A live change arrives while the modal panel is open.
   const room = await (await request.get(`${mock}/test/snapshot`)).json();

@@ -266,17 +266,15 @@ button.danger:disabled { opacity: .6; }
 .activity[data-status="busy"] { background: var(--badge-busy-bg); color: var(--badge-busy-ink); }
 .activity[data-status="waiting"] { background: var(--badge-wait-bg); color: var(--badge-wait-ink); }
 .activity[data-status="unavailable"] { background: var(--badge-error-bg); color: var(--badge-error-ink); }
-.activity[data-historical="true"] { background: transparent; border: 1px solid var(--line); color: var(--muted); font-style: italic; }
+.activity[data-historical="true"] { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 .activity-reason { color: var(--ink) !important; }
 .runtime { display: flex; flex-wrap: wrap; gap: .25rem; }
 .runtime-chip { border: 1px solid var(--line); border-radius: .35rem; padding: 0 .35rem; font-size: .72rem; color: var(--ink); background: var(--panel); }
-.runtime-chip[data-historical="true"] { color: var(--muted); font-style: italic; }
 .fact-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; margin: .4rem 0; font-size: .8rem; }
 .fact { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
 .fact dt { color: var(--muted); }
 .fact dd { margin: 0; overflow-wrap: anywhere; }
 .fact code, .runtime-details li { overflow-wrap: anywhere; word-break: break-word; }
-.fact[data-historical="true"] dd { color: var(--muted); font-style: italic; }
 .fact-note { color: var(--muted); font-size: .75rem; }
 /* Disclosure summaries in the roster meet the 24px minimum target size. */
 .person summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; }
@@ -286,7 +284,6 @@ button.danger:disabled { opacity: .6; }
 .presence { display: flex !important; align-items: center; gap: .35rem; }
 .presence i { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: #9ba29e; }
 .presence i[data-online="true"] { background: #16845d; }
-.runtime [data-historical="true"], .runtime-details [data-historical="true"] { color: var(--muted); font-style: italic; }
 .runtime-details summary { cursor: pointer; font-size: .8rem; }
 .runtime-details ul { margin: .25rem 0 0; padding-left: 1rem; font-size: .8rem; }
 .empty { color: var(--muted); font-size: .9rem; }
@@ -356,7 +353,6 @@ button.danger:disabled { opacity: .6; }
 .room-status > div { display: flex; gap: .35rem; }
 .room-status dt { color: var(--muted); }
 .room-status dd { margin: 0; }
-.room-status dd[data-historical="true"] { color: var(--muted); font-style: italic; }
 .compact-form > button { justify-self: start; }
 .notice, .admin-card > summary, .worker-card h4 { overflow-wrap: anywhere; }
 
@@ -414,7 +410,6 @@ button.danger:disabled { opacity: .6; }
 .composer .priority-field input { width: auto; margin: 0; }
 
 .runtime-glance { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--muted); font-size: .78rem; }
-.runtime-glance[data-historical="true"] { font-style: italic; }
 .runtime-part { display: inline-flex; align-items: center; gap: .3rem; }
 .runtime-part meter { width: 3rem; height: .5rem; }
 .runtime-part[data-warning="true"] { color: var(--warn); font-weight: 650; }
@@ -463,8 +458,6 @@ button.danger:disabled { opacity: .6; }
 .person-head { flex-wrap: nowrap; }
 .person-head > strong { min-width: 0; overflow-wrap: anywhere; }
 .person-head .activity { flex: none; }
-.runtime-part[data-historical="true"] { font-style: italic; }
-.last-known { font-style: normal; }
 
 /* Owner notes, 2026-10-13 (third round). */
 /* Thinner top bar and channel header. */

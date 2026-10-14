@@ -3,7 +3,7 @@ import {describe, expect, it} from "vitest";
 import {MemberRuntimeSummary} from "./member-runtime";
 
 describe("member runtime summary", () => {
-  it("marks historical items visibly beside current ones and offers details", () => {
+  it("keeps historical qualifiers in tooltips and offers details without repeated labels", () => {
     const at = "2026-10-11T23:00:00Z";
     const markup = renderToStaticMarkup(<MemberRuntimeSummary runtime={{
       harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null,
@@ -15,20 +15,22 @@ describe("member runtime summary", () => {
     // not raised as a current warning in the glance.
     expect(markup).toContain('data-historical="false">gpt-x</span>');
     expect(markup).not.toContain('data-warning="true"');
-    // A value from an earlier session is marked in words, in More.
+    // The distinction stays available without a repeated visible qualifier.
     expect(markup).toContain("<summary>More</summary>");
-    expect(markup).toContain("(last known)");
+    expect(markup).toContain('title="Last observation from an earlier session."');
+    expect(markup).not.toContain("(last known)");
     // No observation sources or times: those belong to diagnostics.
     expect(markup).not.toContain("codex.rollout");
     expect(markup).not.toContain("observed");
   });
-  it("marks each historical glance part visibly as last known", () => {
+  it("preserves each historical glance part without inline labels", () => {
     const at = "2026-10-11T23:00:00Z";
     const markup = renderToStaticMarkup(<MemberRuntimeSummary runtime={{
       harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null, limits: [],
       model: {id: "old-model", effort: null, observed_at: at, source: "test", historical: true},
     }} />);
-    expect(markup).toContain('old-model<span class="last-known"> (last known)</span>');
+    expect(markup).toContain('data-historical="true" title="Last observation from an earlier session.">old-model</span>');
+    expect(markup).not.toContain("(last known)");
   });
   it("renders nothing without runtime items", () => {
     expect(renderToStaticMarkup(<MemberRuntimeSummary runtime={null} />)).toBe("");

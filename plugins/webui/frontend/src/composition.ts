@@ -71,7 +71,7 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
 // An unknown activity with no observation time means nothing was reported yet.
 export function activityLabel(activity: MemberActivity): string {
   if (activity.status === "unknown" && !activity.observed_at) return "Not reported yet";
-  return `${activity.historical ? "Last seen " : ""}${humanize(activity.status)}`;
+  return humanize(activity.status);
 }
 export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 export function memberCondition(member: Member): string {
