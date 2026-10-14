@@ -140,9 +140,11 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		// Wait may close the pipe while lifecycle receipts remain buffered.
 		<-readComplete
 		err := cmd.Wait()
+		// Close returns once it receives from wait, and callers then treat
+		// Done as proof of exit, so done is closed before the buffered send.
+		close(c.done)
 		c.wait <- err
 		close(c.wait)
-		close(c.done)
 	}()
 	return c, nil
 }
