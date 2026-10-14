@@ -20,8 +20,8 @@ const (
 	ProtocolVersion = 1
 	MethodID        = "claude/queue-message"
 	// MethodStatus reads the controller's current activity for room status.
-	MethodStatus = "status"
-	commandDomain   = "https://agent-teamup.local/claude-delivery-command/v1"
+	MethodStatus  = "status"
+	commandDomain = "https://agent-teamup.local/claude-delivery-command/v1"
 )
 
 var (

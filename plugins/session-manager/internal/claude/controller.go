@@ -42,6 +42,7 @@ type Controller struct {
 	sessionID    string
 	capabilities map[string]bool
 	initialized  bool
+	nativeTurn   bool
 	notify       chan struct{}
 	terminalErr  error
 	wait         chan error
@@ -67,7 +68,7 @@ type streamEnvelope struct {
 	SessionID       string          `json:"session_id"`
 	CommandUUID     string          `json:"command_uuid"`
 	UUID            string          `json:"uuid"`
-	UserMessageUUID string          `json:"user_message_uuid"`
+	UserMessageUUID *string         `json:"user_message_uuid"`
 	Capabilities    []string        `json:"capabilities"`
 	TerminalReason  string          `json:"terminal_reason"`
 	Result          string          `json:"result"`
@@ -415,6 +416,9 @@ func (c *Controller) WaitIdle(ctx context.Context) error {
 }
 
 func (c *Controller) idleLocked() bool {
+	if c.nativeTurn {
+		return false
+	}
 	for _, candidate := range c.deliveries {
 		if !terminalLifecycle(candidate.state) {
 			return false
@@ -528,6 +532,11 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("Claude identity is invalid", true)
 		}
+		// A later init with no identified delivery running opens a turn
+		// Claude started itself; its result carries no user_message_uuid.
+		if c.initialized && !c.callerTurnStartedLocked() {
+			c.nativeTurn = true
+		}
 		c.initialized = true
 		for _, capability := range event.Capabilities {
 			if capability == "" || len(capability) > 128 {
@@ -547,14 +556,36 @@ func (c *Controller) accept(event streamEnvelope) error {
 			return err
 		}
 	case "result":
-		if !canonicalID.MatchString(event.UserMessageUUID) || !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
+		if !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("invalid result identity", true)
 		}
-		d := c.deliveries[event.UserMessageUUID]
+		// Decision: a result without user_message_uuid ends a turn Claude
+		// started itself (a finished background task, for example) and is
+		// native activity, not a violation. Serves: managed Claude stays
+		// wakeable after such turns. Evidence: Claude Code 2.1.x omits the
+		// key for those turns; failing on it left workers deaf (live misses
+		// 2026-10-14). Alternative: treat it as a protocol error, as before.
+		// Cost: none for identified input; only an absent key counts, so a
+		// present but malformed UUID still fails, and no delivery settles.
+		if event.UserMessageUUID == nil {
+			if event.Subtype == "" || event.TerminalReason == "" {
+				return protocolError("invalid native turn result", true)
+			}
+			c.nativeTurn = false
+			break
+		}
+		messageID := *event.UserMessageUUID
+		if !canonicalID.MatchString(messageID) {
+			return protocolError("invalid result identity", true)
+		}
+		d := c.deliveries[messageID]
 		if d == nil || !d.queued || d.result != nil || event.Subtype == "" || event.TerminalReason == "" {
 			return protocolError("invalid or duplicate correlated result", true)
 		}
-		d.result = &Result{MessageID: event.UserMessageUUID, SessionID: event.SessionID, Subtype: event.Subtype, TerminalReason: event.TerminalReason, Text: event.Result, IsError: event.IsError}
+		// A queued message Claude took into a running native turn ends that
+		// turn with its own result.
+		c.nativeTurn = false
+		d.result = &Result{MessageID: messageID, SessionID: event.SessionID, Subtype: event.Subtype, TerminalReason: event.TerminalReason, Text: event.Result, IsError: event.IsError}
 	case "control_response":
 		var response struct {
 			Subtype   string `json:"subtype"`
@@ -606,6 +637,17 @@ func advance(d *delivery, state, sessionID string) error {
 	return nil
 }
 
+// callerTurnStartedLocked reports whether an identified delivery is running,
+// so a system/init belongs to its turn rather than to one Claude started.
+func (c *Controller) callerTurnStartedLocked() bool {
+	for _, candidate := range c.deliveries {
+		if candidate.state == "started" {
+			return true
+		}
+	}
+	return false
+}
+
 func terminalLifecycle(state string) bool {
 	return state == "completed" || state == "failed" || state == "cancelled" || state == "interrupted"
 }
@@ -629,8 +671,9 @@ func (c *Controller) signalLocked() {
 
 func (c *Controller) fail(err error) {
 	c.mu.Lock()
+	first := c.terminalErr == nil
 	var controls map[string]chan controlOutcome
-	if c.terminalErr == nil {
+	if first {
 		c.terminalErr = err
 		EmitWakeTrace(WakeTrace{Component: "claude-controller", Stage: "stream_failed", NativeThread: c.sessionID, Reason: streamFailure(err)})
 		controls = c.controls
@@ -640,6 +683,42 @@ func (c *Controller) fail(err error) {
 	c.mu.Unlock()
 	for _, pending := range controls {
 		pending <- controlOutcome{err: err}
+	}
+	if first {
+		go c.terminate()
+	}
+}
+
+// terminate ends the native process after the stream failed.
+//
+// Decision: a failed stream ends its process. Serves: "recover, not
+// unknown": Done fires, and the manager's existing unexpected-exit recovery
+// runs instead of keeping a live process that refuses every input. Evidence:
+// a stream failure left managed Claude alive, attached and deaf (2026-10-14).
+// Alternative: a separate health signal for the manager, which is more
+// surface for the same effect. Cost: a stream violation now costs the native
+// process, as a crash would. It runs once, off c.mu and off the read loop:
+// cmd.Wait waits for the reader, so waiting here inside it would deadlock.
+// Done still closes only when the process has exited, and outcomes stay as
+// they were: an exit does not prove that Claude had no effect.
+func (c *Controller) terminate() {
+	if c.cmd == nil || c.cmd.Process == nil {
+		return
+	}
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		_ = syscall.Kill(-c.cmd.Process.Pid, signal)
+		timer := time.NewTimer(c.closeGrace)
+		select {
+		case <-c.done:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 }
 
