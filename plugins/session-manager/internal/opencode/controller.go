@@ -314,8 +314,8 @@ const catalogPollInterval = 250 * time.Millisecond
 // (owner, 2026-10-14: "model list is empty"). Evidence: OpenCode 2.0.22
 // listed 0 models 36 ms after start and 9 at 1 s, live. Alternative: one
 // read, which reported "no enabled models" for a working install. Cost: a
-// catalog that is really empty answers at the caller's deadline; without a
-// deadline it is read once, as before.
+// catalog that is really empty answers within one poll interval of the
+// caller's deadline; without a deadline it is read once, as before.
 func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
 	type catalogResponse struct {
 		Location Location          `json:"location"`
@@ -333,8 +333,8 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		if response.Location.Directory != controller.workspace {
 			return nil, errors.New("OpenCode returned a mismatched model catalog location")
 		}
-		// An empty catalog at the deadline is the observed answer; there is
-		// no time left for another read.
+		// An empty catalog read within one poll interval of the deadline is
+		// the observed answer; another read would not fit.
 		if len(response.Data) > 0 || !bounded || time.Until(deadline) <= catalogPollInterval {
 			break
 		}
