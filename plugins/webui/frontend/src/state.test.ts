@@ -872,7 +872,98 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       inbox({messages:[tracked("msg_5",5,[["mem_human","unread"]],"chn_build")],notices:[notice],next_after_sequence:5,unread_total:4,unread_notices:1})];
     const controller=new RoomController(transport);await controller.start();await settle();
     expect(transport.requests.filter(r=>r.includes("/inbox?"))).toEqual(["/api/v1/members/mem_human/inbox?after_sequence=0&limit=100","/api/v1/members/mem_human/inbox?after_sequence=3&limit=100"]);
-    expect(controller.current().inbox).toEqual({unreadTotal:4,unreadPriority:0,unreadNotices:1,byChannel:{chn_global:1,chn_build:2},notices:[notice]});
+    expect(controller.current().inbox).toEqual({unreadTotal:4,unreadPriority:0,unreadNotices:1,byChannel:{chn_global:1,chn_build:2},
+      firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}},notices:[notice]});
+  });
+
+  it("captures an older exact unread boundary before asynchronous presentation ack and never retargets it", async () => {
+    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    const oldest = tracked("msg_2", 2, [["mem_human", "unread"]]);
+    const loaded = tracked("msg_20", 20, [["mem_human", "unread"]]);
+    const projection = inbox({messages: [loaded, oldest], unread_total: 2});
+    transport.responses = [snapshot(20), {...history(loaded), has_more: true, next_at_or_before_sequence: 10}];
+    transport.inboxResponses = [pending.promise, projection];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const acknowledging = controller.acknowledgePresented(["msg_20"]);
+    await settle();
+    expect(posts(transport, "/inbox:acknowledge")).toHaveLength(0);
+    pending.resolve(projection);
+    await acknowledging;
+    expect(controller.current().unreadEntry).toEqual({channelID: "chn_global", id: "msg_2", sequence: 2, count: 2, reached: false});
+    const post = posts(transport, "/inbox:acknowledge")[0];
+    expect(JSON.parse(String(post.init?.body)).ids).toEqual(["msg_20"]);
+    expect(transport.requests.filter(path => path.includes("at_or_before_sequence=10"))).toHaveLength(0);
+    transport.inboxResponses = [inbox({messages: [tracked("msg_21", 21, [["mem_human", "unread"]])], unread_total: 1})];
+    await controller.refreshInbox();
+    expect(controller.current().unreadEntry?.id).toBe("msg_2");
+    expect(controller.current().unreadEntry?.count).toBe(2);
+    controller.reachUnreadEntry("msg_2");
+    expect(controller.current().unreadEntry?.reached).toBe(true);
+    expect(controller.current().unreadEntry?.id).toBe("msg_2");
+    controller.clearUnreadEntry();
+    expect(controller.current().unreadEntry).toBeUndefined();
+  });
+
+  it("does not create an old-channel episode from a late inbox read after leaving", async () => {
+    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    transport.responses = [snapshot(20), history()];
+    transport.inboxResponses = [pending.promise];
+    const controller = new RoomController(transport);
+    await controller.start();
+    controller.clearUnreadEntry(true);
+    pending.resolve(inbox({messages: [tracked("msg_old", 2, [["mem_human", "unread"]])], unread_total: 1}));
+    await settle();
+    expect(controller.current().unreadEntry).toBeUndefined();
+  });
+
+  it("fences retired paging and shares the current read after a successful refresh", async () => {
+    const transport = new FakeTransport(), retired = deferred<MessagePage>(), current = deferred<MessagePage>();
+    transport.responses = [snapshot(20), page(20, true, 10), retired.promise,
+      snapshot(21), page(21, true, 20), {...page(2), messages: [...page(2).messages, ...page(20).messages]}, current.promise];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const reveal = controller.loadThrough("msg_2", () => true);
+    await settle();
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 21, event_type: "message.accepted"});
+    transport.runTimer(0);
+    await settle();
+    const reads = () => transport.requests.filter(path => /at_or_before_sequence=(10|19)&/.test(path));
+    expect(controller.current().messages.map(message => message.id)).toEqual(["msg_20", "msg_21"]);
+    expect(controller.current().olderCursor).toBe(19);
+    expect(reads()).toHaveLength(1);
+    retired.resolve(page(2));
+    await settle();
+    expect(controller.current().messages.map(message => message.id)).toEqual(["msg_20", "msg_21"]);
+    expect(controller.current().olderCursor).toBe(19);
+    expect(controller.current().loadingOlder).toBe(true);
+    expect(reads()).toHaveLength(2);
+    const duplicate = controller.loadThrough("msg_2", () => true);
+    await settle();
+    expect(reads()).toHaveLength(2);
+    current.resolve(page(2));
+    expect(await reveal).toBe(true);
+    expect(await duplicate).toBe(true);
+    expect(controller.current().messages.map(message => message.id)).toEqual(["msg_2", "msg_20", "msg_21"]);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it("retires superseded bounded revelation without changing the cursor or applying its page", async () => {
+    const transport = new FakeTransport(), pending = deferred<MessagePage>();
+    transport.responses = [snapshot(20), {...history(tracked("msg_20", 20, [])), has_more: true, next_at_or_before_sequence: 10}, pending.promise];
+    const controller = new RoomController(transport);
+    await controller.start();
+    let current = true;
+    const reveal = controller.loadThrough("msg_2", () => current);
+    await settle();
+    current = false;
+    pending.resolve(history(tracked("msg_2", 2, [])));
+    expect(await reveal).toBe(false);
+    expect(controller.current().messages.map(message => message.id)).toEqual(["msg_20"]);
+    expect(controller.current().olderCursor).toBe(10);
+    expect(controller.current().loadingOlder).toBe(false);
   });
 
   it("an acknowledgment keeps an earlier seen time and takes one the core reports",async()=>{

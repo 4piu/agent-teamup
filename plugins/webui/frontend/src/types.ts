@@ -340,7 +340,16 @@ export interface InboxView {
   unreadPriority: number;
   unreadNotices: number;
   byChannel: Record<string, number>;
+  firstUnread?: Record<string, {id: string; sequence: number}>;
   notices: Notice[];
+}
+
+export interface UnreadEntry {
+  channelID: string;
+  id: string;
+  sequence: number;
+  count: number;
+  reached: boolean;
 }
 
 /**
@@ -361,6 +370,7 @@ export interface RoomView {
   messages: Message[];
   messageChange?: MessageChange;
   inbox?: InboxView;
+  unreadEntry?: UnreadEntry;
   noticeActions?: Record<string, string>;
   memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};

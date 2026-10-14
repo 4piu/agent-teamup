@@ -104,7 +104,12 @@ export class RoomController {
   // resynchronization. A failed acknowledgment is not retried until the next
   // resynchronization reads the authoritative state again.
   private readonly presentedAcknowledgments = new Set<string>();
-  private inboxReading = false;
+  private inboxRead?: Promise<void>;
+  private unreadEntryChannel?: string;
+  private unreadEntryCaptured = false;
+  private unreadChannelActive = true;
+  private olderRead?: Promise<void>;
+  private refreshRead?: Promise<void>;
   private inboxStale = false;
   private channelRequest = 0;
   private pagingError?: string;
@@ -165,8 +170,9 @@ export class RoomController {
     this.runtime.stop();
   }
 
-  async selectChannel(channelID: string): Promise<void> {
-    if (!this.state.snapshot || this.state.selectedChannelID === channelID) return;
+  async selectChannel(channelID: string, retryInitialRead = false): Promise<void> {
+    if (this.state.snapshot && activeChannels(this.state.snapshot).some(channel => channel.id === channelID)) this.enterUnreadChannel(channelID);
+    if (!this.state.snapshot || (this.state.selectedChannelID === channelID && !retryInitialRead)) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
     this.pagingError = undefined;
@@ -180,6 +186,38 @@ export class RoomController {
       if (request !== this.channelRequest || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
     }
+  }
+
+  // Capture the exact inbox projection before channel presentation can ack it.
+  // Counts alone never manufacture a destination; later inbox updates do not
+  // replace an entry episode. The passive scan's existing IDs own the boundary.
+  enterUnreadChannel(channelID: string): void {
+    this.unreadChannelActive = true;
+    if (this.unreadEntryChannel === channelID) return;
+    this.unreadEntryChannel = channelID;
+    this.unreadEntryCaptured = false;
+    this.patch({unreadEntry: undefined});
+    this.captureUnreadEntry(channelID);
+  }
+
+  private captureUnreadEntry(channelID: string): void {
+    if (this.unreadEntryCaptured || this.unreadEntryChannel !== channelID) return;
+    if (!this.state.inbox) return;
+    this.unreadEntryCaptured = true;
+    const target = this.state.inbox.firstUnread?.[channelID];
+    const count = this.state.inbox.byChannel[channelID] ?? 0;
+    if (target && count > 0) this.patch({unreadEntry: {channelID, ...target, count, reached: false}});
+  }
+
+  reachUnreadEntry(id: string): void {
+    const entry = this.state.unreadEntry;
+    if (entry?.id === id && !entry.reached) this.patch({unreadEntry: {...entry, reached: true}});
+  }
+
+  clearUnreadEntry(leave = false): void {
+    if (leave) { this.unreadEntryChannel = undefined; this.unreadEntryCaptured = false; this.unreadChannelActive = false; }
+    else this.unreadEntryCaptured = true;
+    this.patch({unreadEntry: undefined});
   }
 
   /**
@@ -200,37 +238,50 @@ export class RoomController {
    * Loads older history of the open channel until the message is loaded or
    * nothing older is left. Returns whether the message is now loaded.
    */
-  async loadThrough(messageID: string): Promise<boolean> {
+  async loadThrough(messageID: string, stillCurrent?: () => boolean): Promise<boolean> {
     // Bound to the channel open now: a channel switch while a page loads
     // stops the search instead of paging the newly opened channel.
     const channelID = this.state.selectedChannelID;
-    const request = this.channelRequest;
-    const moved = () => this.state.selectedChannelID !== channelID || this.channelRequest !== request;
+    let request = this.channelRequest;
+    const current = stillCurrent ?? (() => true);
+    const moved = () => this.state.selectedChannelID !== channelID || (!stillCurrent && this.channelRequest !== request) || !current();
     for (;;) {
       if (moved()) return false;
+      if (stillCurrent && this.refreshRead) { await this.refreshRead; if (moved()) return false; request = this.channelRequest; }
       if (this.state.messages.some((message) => message.id === messageID)) return true;
+      if (this.state.loadingOlder && this.olderRead) { await this.olderRead; continue; }
       const cursor = this.state.olderCursor;
       if (!this.state.hasMore || cursor === undefined) return false;
-      await this.loadOlder();
+      await this.loadOlder(false, current);
       if (moved()) return false;
+      if (stillCurrent && this.channelRequest !== request) { request = this.channelRequest; continue; }
       // No progress (a failed page): stop here.
       if (this.state.olderCursor === cursor) return this.state.messages.some((message) => message.id === messageID);
     }
   }
 
-  async loadOlder(automatic = false): Promise<void> {
+  loadOlder(automatic = false, stillCurrent: () => boolean = () => true): Promise<void> {
     const {selectedChannelID, olderCursor, loadingOlder, hasMore} = this.state;
-    if (!selectedChannelID || olderCursor === undefined || loadingOlder || !hasMore || (automatic && this.pagingError)) return;
+    if (!selectedChannelID || olderCursor === undefined || loadingOlder || !hasMore || (automatic && this.pagingError)) return Promise.resolve();
     const request = this.channelRequest;
     this.patch({loadingOlder: true});
+    const reading = this.readOlder(selectedChannelID, olderCursor, request, stillCurrent);
+    this.olderRead = reading;
+    void reading.finally(() => { if (this.olderRead === reading) this.olderRead = undefined; });
+    return reading;
+  }
+
+  private async readOlder(selectedChannelID: string, olderCursor: number, request: number, stillCurrent: () => boolean): Promise<void> {
     try {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
+      if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
       this.pagingError = undefined;
       this.pagingErrorDismissed = false;
       this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")});
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
+      if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
       this.pagingError = describeError(error);
       this.pagingErrorDismissed = false;
       this.patch({loadingOlder: false});
@@ -370,7 +421,14 @@ export class RoomController {
    * failure never turns "disconnected" back into "reconnecting"; only the
    * stream's live snapshot reports "connected" again.
    */
-  private async resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync"): Promise<void> {
+  private resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync"): Promise<void> {
+    const reading = this.readSynchronization(connection, reason);
+    this.refreshRead = reading;
+    void reading.finally(() => { if (this.refreshRead === reading) this.refreshRead = undefined; });
+    return reading;
+  }
+
+  private async readSynchronization(connection: ConnectionState | "refresh", reason: "live" | "resync"): Promise<void> {
     if (this.retryTimer !== undefined) {
       this.transport.cancelLater(this.retryTimer);
       this.retryTimer = undefined;
@@ -422,6 +480,7 @@ export class RoomController {
         return;
       }
       this.presentedAcknowledgments.clear();
+      if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
@@ -729,11 +788,17 @@ export class RoomController {
   }
 
   /** Reads the human's unread mailbox (passive). Overlapping calls coalesce into one more read. */
-  async refreshInbox(): Promise<void> {
+  refreshInbox(): Promise<void> {
     const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID || this.stopped) return;
-    if (this.inboxReading) { this.inboxStale = true; return; }
-    this.inboxReading = true;
+    if (!memberID || this.stopped) return Promise.resolve();
+    if (this.inboxRead) { this.inboxStale = true; return this.inboxRead; }
+    const reading = this.scanInbox(memberID);
+    this.inboxRead = reading;
+    void reading.finally(() => { if (this.inboxRead === reading) this.inboxRead = undefined; });
+    return reading;
+  }
+
+  private async scanInbox(memberID: string): Promise<void> {
     try {
       do {
         this.inboxStale = false;
@@ -743,16 +808,20 @@ export class RoomController {
       } while (this.inboxStale);
     } catch {
       // Badges are presentation; the next event or resynchronization reads again.
-    } finally { this.inboxReading = false; }
+    }
   }
 
   private async readInbox(memberID: string): Promise<InboxView> {
-    const inbox: InboxView = {unreadTotal: 0, unreadPriority: 0, unreadNotices: 0, byChannel: {}, notices: []};
+    const inbox: InboxView = {unreadTotal: 0, unreadPriority: 0, unreadNotices: 0, byChannel: {}, firstUnread: {}, notices: []};
     let after = 0;
     for (;;) {
       const query = new URLSearchParams({after_sequence: String(after), limit: String(inboxPageSize)});
       const page = await this.transport.fetchJSON<InboxPage>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox?${query}`);
-      for (const message of page.messages) inbox.byChannel[message.channel_id] = (inbox.byChannel[message.channel_id] ?? 0) + 1;
+      for (const message of page.messages) {
+        inbox.byChannel[message.channel_id] = (inbox.byChannel[message.channel_id] ?? 0) + 1;
+        const first = inbox.firstUnread![message.channel_id];
+        if (!first || message.accepted_sequence < first.sequence) inbox.firstUnread![message.channel_id] = {id: message.id, sequence: message.accepted_sequence};
+      }
       inbox.notices.push(...page.notices);
       inbox.unreadTotal = page.unread_total; inbox.unreadPriority = page.unread_priority; inbox.unreadNotices = page.unread_notices;
       if (!page.has_more) return inbox;
@@ -768,6 +837,14 @@ export class RoomController {
    * message never paged in is never acknowledged. The request is passive.
    */
   async acknowledgePresented(messageIDs: string[]): Promise<void> {
+    const channelID = this.state.selectedChannelID;
+    const request = this.channelRequest;
+    if (channelID && this.unreadEntryChannel === channelID && !this.unreadEntryCaptured) {
+      if (!this.state.inbox) await this.refreshInbox();
+      if (request !== this.channelRequest || this.unreadEntryChannel !== channelID) return;
+      this.captureUnreadEntry(channelID);
+      if (!this.state.inbox) this.unreadEntryCaptured = true;
+    }
     const memberID = this.state.snapshot?.caller.member_id;
     if (!memberID) return;
     const loaded = new Map(this.state.messages.map((message) => [message.id, message]));

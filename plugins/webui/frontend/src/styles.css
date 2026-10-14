@@ -516,6 +516,16 @@ button.danger:disabled { opacity: .6; }
    hover or keyboard focus, inside the row on the right (like Slack). */
 .conversation-heading { padding-inline: .9rem; }
 .channels li { position: relative; }
+.channel-scroller > ul > li { display: flex; align-items: center; padding-right: 2rem; }
+.channel-scroller > ul > li .channel-button { flex: 1; min-width: 0; padding-right: .5rem; }
+.channel-unread-action { flex: none; border: 0; margin: 0 .25rem; min-width: 1.5rem; min-height: 1.5rem; cursor: pointer; }
+.unread-floating { position: absolute; z-index: 4; top: .5rem; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: .3rem; max-width: calc(100% - 1rem); border: 1px solid var(--line); border-radius: 2rem; padding: .3rem .6rem; background: var(--panel); color: var(--ink); box-shadow: 0 .2rem .6rem rgba(0,0,0,.15); white-space: nowrap; }
+.unread-navigation-banner > .icon { transform: rotate(180deg); }
+.unread-navigation-error { font-size: .8rem; }
+.unread-navigation-error button { font: inherit; }
+.unread-navigation-error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
+.unread-divider { display: flex; align-items: center; gap: .5rem; color: var(--accent-ink); font-size: .8rem; font-weight: 650; margin-block: .5rem; }
+.unread-divider::before, .unread-divider::after { content: ""; height: 1px; background: var(--accent); flex: 1; }
 .channel-edit { position: absolute; top: 50%; right: .15rem; transform: translateY(-50%); opacity: 0; background: var(--panel); min-width: 1.75rem; min-height: 1.75rem; padding: .2rem; border-radius: .3rem; }
 .channel-edit .icon { width: .9rem; height: .9rem; }
 .channels li:hover .channel-edit, .channel-edit:focus-visible, .channel-edit[aria-expanded="true"] { opacity: 1; }

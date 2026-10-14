@@ -4,7 +4,7 @@ import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
-import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
@@ -52,6 +52,9 @@ export function App({controller}: AppProps) {
   // open could undo For you. Alternative: one-frame reveals miss delayed
   // rendering. Cost: one request counter, shared by message jumps.
   const messageNavigation = useRef(0);
+  const unreadJump = useRef<{id: string; channelID: string; request: number; promise: Promise<void>}>(undefined);
+  const channelOpening = useRef<{id: string; promise: Promise<void>}>(undefined);
+  const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
@@ -145,6 +148,101 @@ export function App({controller}: AppProps) {
   const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, forYou ? undefined : selected?.id);
+  const [topControls, setTopControls] = useState({paging: false, pagingBottom: 0, noticeHeight: 0});
+  const measureTopControls = () => {
+    const scroller = scroll.scrollerRef.current;
+    if (!scroller || forYou) return;
+    const pane = scroller.parentElement!;
+    const bounds = scroller.getBoundingClientRect();
+    const paging = scroller.querySelector<HTMLElement>(".history-paging")?.getBoundingClientRect();
+    const visible = Boolean(paging && paging.bottom > bounds.top && paging.top < bounds.bottom);
+    const next = {paging: visible, pagingBottom: visible ? paging!.bottom - pane.getBoundingClientRect().top : 0,
+      noticeHeight: pane.querySelector<HTMLElement>(".floating-notice")?.getBoundingClientRect().height ?? 0};
+    setTopControls(previous => previous.paging === next.paging && previous.pagingBottom === next.pagingBottom && previous.noticeHeight === next.noticeHeight ? previous : next);
+  };
+  useLayoutEffect(() => {
+    measureTopControls();
+    const scroller = scroll.scrollerRef.current;
+    if (!scroller || forYou) return;
+    const observer = new ResizeObserver(measureTopControls);
+    observer.observe(scroller);
+    for (const element of [scroller.querySelector(".history-paging"), scroller.parentElement?.querySelector(".floating-notice")]) if (element) observer.observe(element);
+    return () => observer.disconnect();
+  }, [room.messages, room.hasMore, room.loadingOlder, room.connection, room.error, unreadError, forYou]);
+  const noticeTop = Math.max(8, topControls.pagingBottom + 8);
+  const unreadTop = noticeTop + (topControls.noticeHeight ? topControls.noticeHeight + 8 : 0);
+  const checkUnreadBoundary = () => {
+    const entry = controller.current().unreadEntry;
+    const scroller = scroll.scrollerRef.current;
+    if (!entry || entry.reached || !scroller || forYou || entry.channelID !== controller.current().selectedChannelID) return;
+    const article = scroller.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
+    if (!article) return;
+    const box = scroller.getBoundingClientRect(), target = article.getBoundingClientRect();
+    if (target.top >= box.top && target.top < box.bottom) controller.reachUnreadEntry(entry.id);
+  };
+  useLayoutEffect(() => { checkUnreadBoundary(); }, [room.messages, room.unreadEntry, forYou]);
+  useEffect(() => {
+    if (unreadError && room.unreadEntry?.id !== unreadError.entry.id) setUnreadError(undefined);
+  }, [room.unreadEntry, unreadError]);
+  const openChannel = (channelID: string, retryInitialRead = false) => {
+    const promise = controller.selectChannel(channelID, retryInitialRead);
+    channelOpening.current = {id: channelID, promise};
+    return promise;
+  };
+  const jumpUnread = (channelID: string): Promise<void> => {
+    controller.enterUnreadChannel(channelID);
+    const entry = controller.current().unreadEntry;
+    if (!entry || entry.channelID !== channelID) return Promise.resolve();
+    if (unreadJump.current?.id === entry.id && unreadJump.current.channelID === channelID && unreadJump.current.request === messageNavigation.current) return unreadJump.current.promise;
+    const request = ++messageNavigation.current;
+    setUnreadError(undefined);
+    setForYou(false); setChannelsOpen(false);
+    const current = () => request === messageNavigation.current && controller.current().unreadEntry?.id === entry.id;
+    const run = async () => {
+      try {
+        if (controller.current().selectedChannelID !== channelID) await openChannel(channelID);
+        else if (controller.current().messages.length === 0 && controller.current().error) await openChannel(channelID, true);
+        else if (channelOpening.current?.id === channelID) await channelOpening.current.promise;
+        if (!current()) return;
+        const target = await controller.message(entry.id);
+        if (!current()) return;
+        if (!target || target.channel_id !== channelID) { setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); return; }
+        const loaded = await controller.loadThrough(entry.id, current);
+        if (!current()) return;
+        if (!loaded) {
+          const remains = await controller.message(entry.id);
+          if (!current()) return;
+          setUnreadError({entry, message: remains ? "Couldn't load unread message." : "Unread message is gone.", retry: Boolean(remains), hidden: false});
+          return;
+        }
+        await new Promise<void>(resolve => {
+          const reveal = () => {
+            if (!current()) { resolve(); return; }
+            const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
+            if (!article) {
+              if (!controller.current().messages.some(message => message.id === entry.id)) {
+                setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); resolve(); return;
+              }
+              requestAnimationFrame(reveal); return;
+            }
+            article.scrollIntoView({block: "center"});
+            article.focus({preventScroll: true});
+            // Record the reveal before a pending ack can publish a layout;
+            // native scroll delivery may arrive after that update.
+            scroll.onScroll();
+            controller.reachUnreadEntry(entry.id);
+            resolve();
+          };
+          requestAnimationFrame(reveal);
+        });
+      } catch {
+        if (current()) setUnreadError({entry, message: "Couldn't load unread message.", retry: true, hidden: false});
+      }
+    };
+    const promise = run().finally(() => { if (unreadJump.current?.promise === promise) unreadJump.current = undefined; });
+    unreadJump.current = {id: entry.id, channelID, request, promise};
+    return promise;
+  };
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
@@ -346,19 +444,22 @@ export function App({controller}: AppProps) {
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
       {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={forYou} aria-current={forYou ? "page" : undefined}
-        onClick={() => { messageNavigation.current++; setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
+        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={!forYou && channel.id === selected?.id} aria-current={!forYou && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
-              draftVersion.current++; messageNavigation.current++; setForYou(false); void controller.selectChannel(channel.id);
+              draftVersion.current++; messageNavigation.current++; setForYou(false); void openChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
             <span><span className="channel-label">{channel.global ? "# global" : `# ${channel.name}`}</span>
-              {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <span className="unread-badge" aria-label={`${room.inbox?.byChannel[channel.id]} unread`}>{room.inbox?.byChannel[channel.id]}</span>}</span>
+              </span>
           </button>
+          {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <button type="button" className="unread-badge channel-unread-action"
+            aria-label={`Jump to first unread in # ${channel.name}: ${room.inbox?.byChannel[channel.id]} unread messages`}
+            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
@@ -395,10 +496,10 @@ export function App({controller}: AppProps) {
       <div className="message-pane">
       {/* A lost connection floats over the top of the messages instead of
           pushing them down (owner, 2026-10-13). */}
-      {disconnectedNotice(room) && <div className="floating-notice" role="status" title={room.error}>
+      {disconnectedNotice(room) && <div className="floating-notice" style={{top: noticeTop}} role="status" title={room.error}>
         <p>{disconnectedNotice(room)} Run <code>teamup server up</code>.</p></div>}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
-        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); }} tabIndex={0}>
+        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); checkUnreadBoundary(); measureTopControls(); }} tabIndex={0}>
         {room.hasMore && <div className="history-paging"><button className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
           const focused = document.activeElement === button;
@@ -408,7 +509,7 @@ export function App({controller}: AppProps) {
           });
         }}>
           {room.loadingOlder ? "Loading…" : controller.olderError ? "Retry" : "Load older messages"}
-        </button>{controller.olderError && !controller.olderErrorHidden && <span className="error" role="alert" title={controller.olderError}>
+        </button>{controller.olderError && !controller.olderErrorHidden && !unreadError && <span className="error" role="alert" title={controller.olderError}>
           Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
@@ -428,6 +529,7 @@ export function App({controller}: AppProps) {
                 sameRecipients(previous, message) && Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60_000;
               return <li key={message.id} data-message-id={message.id}>
                 {newDay && <h3 className="day-separator">{day}</h3>}
+                {room.unreadEntry?.id === message.id && room.unreadEntry.channelID === selected?.id && <div className="unread-divider">New messages</div>}
                 <MessageRow message={message} senderName={memberName(memberByID, message.sender_member_id)}
                   recipientNames={message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ")}
                   continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
@@ -439,9 +541,24 @@ export function App({controller}: AppProps) {
               </li>;
             })}</ol>}
       </section>
+      {room.unreadEntry && room.unreadEntry.channelID === selected?.id && (unreadError && unreadError.entry.id === room.unreadEntry.id && unreadError.entry.channelID === selected.id
+        ? <div className="unread-floating unread-navigation-error" style={{top: unreadTop}}>
+          {!unreadError.hidden && <span role="alert">{unreadError.message}</span>}
+          {unreadError.retry && <button type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadError.entry.channelID)}>Retry</button>}
+          {!unreadError.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
+            const focused = document.activeElement === event.currentTarget;
+            if (unreadError.retry) setUnreadError({...unreadError, hidden: true});
+            else { setUnreadError(undefined); controller.clearUnreadEntry(); }
+            requestAnimationFrame(() => { if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
+          }} />}
+        </div>
+        : !room.unreadEntry.reached && !topControls.paging && <IconButton className="unread-floating unread-navigation-banner" style={{top: unreadTop}} icon="down"
+          label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
+          title="Unread at channel entry" text={`${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
+          onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />)}
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
-      {!scroll.atBottom && <IconButton className="new-messages" icon="down" onClick={scroll.jumpToLatest}
+      {!scroll.atBottom && <IconButton className="new-messages" icon="down" onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(); scroll.jumpToLatest(); }}
         label={scroll.unseen > 0 ? `Jump to latest: ${scroll.unseen} new ${scroll.unseen === 1 ? "message" : "messages"}` : "Jump to latest"}
         text={scroll.unseen > 0 ? `${scroll.unseen} new` : undefined} />}
       </div>
