@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {togglePreference} from "./preference-controls";
 
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
@@ -497,25 +498,25 @@ test("enabling notifications shows a test notification and remembers the sound t
     Object.defineProperty(window, "Notification", {value: FakeNotification});
   });
   await loadDemo(page);
-  const bell = page.getByRole("button", {name: "Notifications", exact: true});
-  const sound = page.getByRole("button", {name: "Message sound", exact: true});
+  const bell = page.getByRole("button", {name: "Notifications", exact: true, includeHidden: true});
+  const sound = page.getByRole("button", {name: "Message sound", exact: true, includeHidden: true});
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  await bell.click();
+  await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => page.evaluate(() => (window as unknown as {shown: Array<{title: string; tag?: string}>}).shown))
     .toEqual([{title: "Teamup notifications are on", tag: "teamup-test"}]);
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  await sound.click();
+  await togglePreference(page, "sound");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notification-sound"))).toBe("off");
   await page.reload();
   // Permission is intentionally re-granted by the stub on each document.
-  await bell.click();
+  await togglePreference(page, "notifications");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
-  await sound.click();
+  await togglePreference(page, "sound");
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notification-sound"))).toBe("on");
-  await bell.click();
+  await togglePreference(page, "notifications");
   await expect(sound).toHaveAttribute("aria-pressed", "true");
 });
 

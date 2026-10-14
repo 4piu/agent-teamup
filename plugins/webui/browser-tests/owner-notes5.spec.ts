@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {openProjectRename} from "./preference-controls";
 
 // Decision: assert browser-observable results, including CAS race cuts and
 // audio API calls. Serves: the owner's fifth UI review. Evidence: alias and
@@ -22,9 +23,7 @@ async function settings(page: Page) {
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 async function rename(page: Page) {
-  await page.locator(".project-name").hover();
-  await page.getByRole("button", {name: "Rename project", exact: true}).click();
-  return page.getByRole("dialog", {name: "Rename project", exact: true});
+  return openProjectRename(page);
 }
 async function setAlias(request: APIRequestContext, expected_alias: string | null, alias: string | null) {
   const response = await request.put(`${mock}/test-launch/project`, {data: {expected_alias, alias}});
@@ -127,8 +126,8 @@ test("last-used defaults exclude dismissed recipients without changing an active
 test("Settings separates Web UI, Attachments, Plugins and Diagnostics with keyboard tabs", async ({page}) => {
   await load(page);
   const panel = await settings(page);
-  await expect(panel.getByRole("tab")).toHaveText(["Web UI", "Attachments", "Plugins", "Diagnostics"]);
-  const web = panel.getByRole("tab", {name: "Web UI", exact: true});
+  await expect(panel.getByRole("tab")).toHaveText(["General", "Attachments", "Plugins", "Diagnostics"]);
+  const web = panel.getByRole("tab", {name: "General", exact: true});
   await expect(web).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toBeChecked();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
@@ -167,7 +166,7 @@ test("a non-admin has personal Web UI settings but no plugin or diagnostics cont
 
 test("personal theme and sound controls stay synchronized with the top bar after reload", async ({page}) => {
   await load(page);
-  const sound = page.getByRole("button", {name: "Message sound", exact: true});
+  const sound = page.getByRole("button", {name: "Message sound", exact: true, includeHidden: true});
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   const panel = await settings(page);
   await panel.getByRole("checkbox", {name: "Play a sound", exact: true}).uncheck();
@@ -402,7 +401,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await load(page);
     const panel = await settings(page);
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    for (const tab of ["Web UI", "Plugins", "Diagnostics"]) {
+    for (const tab of ["General", "Plugins", "Diagnostics"]) {
       await panel.getByRole("tab", {name: tab, exact: true}).click();
       expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
     }

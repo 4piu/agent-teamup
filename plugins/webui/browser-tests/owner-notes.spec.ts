@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {togglePreference} from "./preference-controls";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -192,9 +193,9 @@ test("the bell turns notifications on, and a message to me in a hidden tab notif
     Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible"});
   });
   await loadDemo(page);
-  const bell = page.getByRole("button", {name: "Notifications"});
+  const bell = page.getByRole("button", {name: "Notifications", includeHidden: true});
   await expect(bell).toHaveAttribute("aria-pressed", "false");
-  await bell.click();
+  await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   await expect(bell).toHaveAttribute("data-tooltip", "Notifications on");
   await page.evaluate(() => (window as unknown as {setHidden: (value: boolean) => void}).setHidden(true));

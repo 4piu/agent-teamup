@@ -167,10 +167,14 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .attachment-details > span { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attachment-details > time { flex: none; white-space: nowrap; }
 .attachment-list > ul > li { padding: 0; border: 0; }
-.attachment-list .attachment-item { padding: .5rem; gap: .35rem; flex-wrap: nowrap; }
+.attachment-list .attachment-item { padding: .4rem .2rem; gap: .35rem; flex-wrap: nowrap; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.attachment-list .attachment-name { text-decoration: none; }
+.attachment-list .attachment-item .icon-button { opacity: 0; }
+.attachment-list .attachment-item:hover .icon-button, .attachment-list .attachment-item:focus-within .icon-button { opacity: 1; }
+@media (hover: none) { .attachment-list .attachment-item .icon-button { opacity: 1; } }
 .attachment-list .attachment-item > .icon { flex: none; }
 .attachment-item .icon-button { flex: none; }
-.attachment-error { display: flex; gap: .25rem; white-space: nowrap; }
+.attachment-error { display: flex; gap: .25rem; white-space: nowrap; margin: .15rem 0 0; }
 .attachment-error > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .attachment-error > span:last-child { flex: none; }
 .image-viewer.action-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #fff; overflow: hidden; }
@@ -588,11 +592,31 @@ button.danger:disabled { opacity: .6; }
 .search-result-head strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .search-dropdown h2 { font-size: 1rem; }
 .self-profile { position: relative; }
-.human-status-picker { display: block; width: 100%; max-width: 10rem; min-height: 24px; padding: 0 .2rem; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: .8rem; }
-.human-status { font-size: .75rem; border-radius: .3rem; padding: 0 .3rem; background: var(--line); white-space: nowrap; }
+.human-status { display: inline-flex; align-items: center; gap: .3rem; font-size: .75rem; white-space: nowrap; }
+.declared-status-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #218554; flex: none; }
+.declared-status-dot[data-status="busy"] { background: #cf3b3b; }
+.declared-status-dot[data-status="away"] { background: #bd7900; }
+.human-profile { position: relative; min-width: 0; }
+.self-profile > .member-actions { flex: none; }
+.profile-status-button { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .15rem; border: 0; border-radius: .3rem; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.profile-status-button:hover { background: var(--row-hover); }
+.profile-picture { position: relative; flex: none; }
+.profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--panel); }
+.profile-label { min-width: 0; overflow: hidden; }
+.profile-label small { display: block; color: var(--muted); }
+.status-popover { position: absolute; z-index: 25; bottom: calc(100% + .5rem); left: 0; width: 17rem; max-width: calc(100vw - 2rem); padding: .5rem; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; box-shadow: 0 .3rem 1rem #0003; }
+.status-popover button { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .45rem; border: 0; border-radius: .3rem; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--accent-soft); }
+.status-popover label { display: grid; gap: .3rem; margin-top: .4rem; padding: .4rem; border-top: 1px solid var(--line); font-size: .8rem; }
+.status-popover select { max-width: 100%; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: .3rem; padding: .3rem; font: inherit; }
 .status-error { position: absolute; bottom: 100%; left: .5rem; right: .5rem; padding: .4rem; background: var(--panel); color: var(--error); border: 1px solid var(--line); border-radius: .3rem; font-size: .8rem; }
-.search-dropdown .search-scope { margin-block: .75rem; }
+.search-dropdown .search-scope { margin-block: 0 .5rem; }
 .search-dropdown .search-scope input { width: 24px; height: 24px; margin: 0; flex: none; }
+.search-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.4; }
+.settings-tabs { overflow-x: auto; flex-wrap: nowrap; }
+.settings-tabs [role="tab"] { flex: none; white-space: nowrap; }
+.settings-project { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 650; }
+.attachment-chips li[data-error="true"] { border-color: var(--error); }
 @media (max-width: 900px) {
   .topbar { display: flex; flex-wrap: wrap; }
   .banner-actions { margin-left: auto; }
@@ -601,6 +625,14 @@ button.danger:disabled { opacity: .6; }
 }
 @media (max-width: 600px) {
   .banner-actions, .banner-actions .mobile-actions { gap: .25rem; }
+  .topbar .quick-preference, .topbar .project-edit { display: none; }
+  .message-row header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .4rem; align-items: center; }
+  .message-row header .sender { grid-column: 1; grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .message-row header .recipients { grid-column: 1; grid-row: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .message-row header time { grid-column: 2; grid-row: 2; font-size: .7rem; }
+  .message-row header .actions-anchor { grid-column: 2; grid-row: 1; }
+  .message-row header .priority { grid-column: 1; grid-row: 3; justify-self: start; }
+  .settings-tabs { padding-right: 1rem; mask-image: linear-gradient(to right, #000 calc(100% - .8rem), transparent); }
 }
 .for-you { padding-top: .5rem; }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }

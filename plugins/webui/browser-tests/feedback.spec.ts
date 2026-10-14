@@ -181,3 +181,35 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
   await expect(page.getByRole("alert").filter({hasText: "too-large.log is over the 4 B limit."})).toBeVisible();
   await page.screenshot({path: info.outputPath("walkthrough-error.png")});
 });
+
+test("review fixes keep search, phone banner, settings and profile compact", async ({page}, info) => {
+  await search(page).fill("paragraph"); await search(page).press("Enter");
+  const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
+  const excerpt = dropdown.locator(".search-excerpt").first(); await expect(excerpt).toBeVisible();
+  await expect(dropdown.getByRole("heading")).toHaveCount(0); await expect(dropdown.getByRole("button", {name: "Close search", exact: true})).toHaveCount(0);
+  expect(await excerpt.evaluate((element) => element.clientHeight <= Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1)).toBe(true);
+  await page.screenshot({path: info.outputPath("walkthrough-search-long.png")}); await search(page).press("Escape");
+  if (info.project.name === "phone") {
+    const title = page.locator(".project-name h1");
+    expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(page.getByRole("button", {name: "Message sound", exact: true})).toHaveCount(0);
+    const row = page.locator(".message-row:not([data-continued=true])").last();
+    const name = (await row.locator(".sender").boundingBox())!, actions = (await row.locator(".actions-anchor").boundingBox())!;
+    expect(Math.abs(name.y + name.height / 2 - actions.y - actions.height / 2)).toBeLessThan(3);
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+  }
+  const own = page.getByRole("button", {name: "Your status", exact: true}); await own.click();
+  const choices = page.getByRole("dialog", {name: "Choose your status", exact: true});
+  await expect(choices.getByRole("button")).toHaveText(["Available", "Busy", "Away"]);
+  await expect(choices.getByRole("combobox", {name: "Set me away after", exact: true})).toBeVisible();
+  await page.screenshot({path: info.outputPath("walkthrough-profile-menu.png")}); await page.keyboard.press("Escape");
+  if (info.project.name === "phone") await page.getByRole("button", {name: "Close", exact: true}).click();
+  const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
+  await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
+  await expect(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true})).toBeDisabled();
+  await expect(panel.getByRole("button", {name: "Rename project", exact: true})).toBeVisible();
+  await page.screenshot({path: info.outputPath("walkthrough-general-settings.png")});
+  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).focus();
+  const tab = (await panel.getByRole("tab", {name: "Diagnostics", exact: true}).boundingBox())!;
+  expect(tab.x + tab.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});

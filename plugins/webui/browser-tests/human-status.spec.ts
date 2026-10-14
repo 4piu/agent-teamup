@@ -1,5 +1,6 @@
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import {chooseStatus} from "./preference-controls";
 const mock = "http://127.0.0.1:4179";
 async function settings(page: Page) {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
@@ -8,7 +9,7 @@ async function settings(page: Page) {
 }
 async function profile(page: Page) {
   if (test.info().project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
-  return page.getByRole("combobox", {name: "Your status", exact: true});
+  return page.getByRole("button", {name: "Your status", exact: true});
 }
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
@@ -16,15 +17,15 @@ test.beforeEach(async ({page, request}) => {
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 });
 test("manual status records one use, persists, and is separate from presence", async ({page, request}, info) => {
-  let picker = await profile(page); await picker.selectOption("busy"); await expect(picker).toHaveValue("busy");
-  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
+  let picker = await profile(page); await chooseStatus(page, picker, "busy");
+  await expect(picker).toHaveAttribute("title", /Online/);
   const calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   const statusIndex = calls.findIndex((call: {path: string}) => call.path.endsWith("human-status"));
   expect(calls[statusIndex]).toMatchObject({state: "busy", automatic: false});
   expect(calls[statusIndex - 1].path).toBe("/api/v1/activity");
   expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(1);
-  await page.clock.fastForward(15 * 60000); await expect(picker).toHaveValue("busy");
-  await page.reload(); picker = await profile(page); await expect(picker).toHaveValue("busy");
+  await page.clock.fastForward(15 * 60000); await expect(picker).toHaveAttribute("data-status", "busy");
+  await page.reload(); picker = await profile(page); await expect(picker).toHaveAttribute("data-status", "busy");
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath("human-status.png")});
 });
@@ -37,9 +38,9 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   expect(calls.filter((call: {path: string}) => call.path === "/api/v1/activity")).toHaveLength(0);
   // Inspect without a pointer/focus event, which itself is real activity.
-  await expect(page.getByRole("combobox", {name: "Your status", includeHidden: true})).toHaveValue("away");
+  await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "away");
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
-  await expect(page.getByRole("combobox", {name: "Your status", includeHidden: true})).toHaveValue("available");
+  await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "available");
   const reopened = await settings(page); await reopened.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("0");
   await reopened.getByRole("button", {name: "Close", exact: true}).click();
   await page.clock.fastForward(60 * 60000);
@@ -50,9 +51,9 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
 });
 test("a failed manual activity request never sends status", async ({page, request}) => {
   await page.route("**/api/v1/activity", (route) => route.fulfill({status: 503, body: "{}", contentType: "application/json"}));
-  const picker = await profile(page); await picker.selectOption("away");
+  const picker = await profile(page); await picker.click(); await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Away", exact: true}).click();
   await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toBeVisible();
-  await expect(picker).toHaveValue("available");
+  await expect(picker).toHaveAttribute("data-status", "available");
   expect((await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(0);
 });
 

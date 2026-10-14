@@ -15,7 +15,7 @@ import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperat
  * a Diagnostics disclosure on each card.
  */
 type SettingsTab = "webui" | "attachments" | "plugins" | "diagnostics";
-const tabNames: Record<SettingsTab, string> = {webui: "Web UI", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
+const tabNames: Record<SettingsTab, string> = {webui: "General", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
 
 /**
  * Settings, in tabs so this browser's choices, plugins and diagnostics do

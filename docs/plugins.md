@@ -137,19 +137,21 @@ all channels by default. Results appear in a scrollable dropdown; choose
 “This channel” to narrow them. Choosing a result opens its exact message,
 without losing your draft. Escape or a click outside closes the dropdown.
 
-Settings → Web UI → “Show read and seen receipts” hides those indicators in
+Settings → General → “Show read and seen receipts” hides those indicators in
 this browser. Messages are still marked read, and failure warnings stay visible.
 “Hide my own read and seen receipts” hides only your indicators, not others'.
 
-Your profile sits below the channel list. Choose Available, Busy or Away there;
-this is separate from online/offline and changes neither delivery nor alerts.
-Settings → Web UI → Status sets automatic away after inactivity (10 minutes
+Your two-line profile sits below the channel list. Click it to choose Available,
+Busy or Away, or change automatic-away timing. Its colored dot is your declared
+status, not a connection indicator; the tooltip separately shows online/offline.
+Status changes neither delivery nor alerts.
+Settings → General → Status sets automatic away after inactivity (10 minutes
 by default; Off or 5/10/15/30/60 minutes). Keyboard, pointer and focus activity
 restore an automatic away, but never override a Busy or Away you chose.
 Tabs share activity within this browser; devices can briefly disagree until
 your next input. Turning automatic away off does not itself clear Away.
 
-Settings → Web UI → “Send messages with” chooses Enter or Ctrl+Enter / ⌘+Enter.
+Settings → General → “Send messages with” chooses Enter or Ctrl+Enter / ⌘+Enter.
 The default is Ctrl+Enter / ⌘+Enter. Shift+Enter always adds a new line;
 the other Enter combination also adds a line. IME composition never sends.
 
@@ -173,6 +175,11 @@ Close; Escape returns to the file. Plain text and `.log`/`.txt` files open in a
 new tab. Other types, including HTML, SVG and PDF, download. Every file also
 has a download icon. Long file names stay on one line; hover for the full name.
 Replies, search and For you show attachment counts rather than file previews.
+
+On phones the banner keeps the title, connection, Channels, Members and
+Settings. Theme, sound, notifications and project rename are in Settings →
+General; desktop also keeps their quick controls. Settings tabs scroll sideways
+when needed. Search previews show up to three lines; open a result for its body.
 
 Operators can manage files in Settings → Attachments for the whole room, or
 in a channel's settings for that channel. Sort largest or newest first, load

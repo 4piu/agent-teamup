@@ -73,7 +73,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     <div className="message-main">
     <header>
       <strong className="sender">{senderName}</strong>
-      <span className="recipients"><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
+      <span className="recipients" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
       {message.priority === "priority" && <span className="priority priority-priority">Priority</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
       <div className="actions-anchor" ref={anchor}>

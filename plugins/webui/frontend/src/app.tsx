@@ -3,8 +3,9 @@ import {useConversationScroll} from "./conversation-scroll";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
-import type {HumanStatusState, Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import {useHumanStatus} from "./human-status";
+import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
@@ -12,7 +13,7 @@ import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
 import {WebUISettings} from "./settings-webui";
-import {ProjectName} from "./project-name";
+import {ProjectName, ProjectRenameAction} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
@@ -315,16 +316,16 @@ export function App({controller}: AppProps) {
         <span aria-hidden="true" className="status-dot" />
         <span className="visually-hidden">{connectionLabel(room.connection)}</span>
       </div>
-      <IconButton icon={theme.theme === "dark" ? "moon" : theme.theme === "light" ? "sun" : "contrast"} onClick={theme.next}
+      <IconButton className="quick-preference" icon={theme.theme === "dark" ? "moon" : theme.theme === "light" ? "sun" : "contrast"} onClick={theme.next}
         label={`Theme: ${theme.theme === "system" ? "system" : theme.theme}`} data-tooltip={`Theme: ${theme.theme === "system" ? "follows the system" : theme.theme}. Click to change.`} />
-      <IconButton icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
+      <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
         aria-disabled={notifications.support !== "available" && !notifications.enabled}
         label="Notifications" aria-describedby="notifications-state"
         data-tooltip={notifications.enabled ? "Notifications on" : notifications.support === "insecure" ? "Notifications need a loopback or HTTPS address"
           : notifications.support === "denied" ? "Notifications are blocked in this browser's site settings"
           : notifications.support === "unsupported" ? "This browser cannot show notifications" : "Notifications off"}
         onClick={() => { if (notifications.support === "available" || notifications.enabled) notifications.toggle(); }} />
-      {<IconButton icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
+      {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
       <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support === "available" ? "Off." : "Unavailable here."}</span>
       <div className="mobile-actions">
@@ -363,15 +364,7 @@ export function App({controller}: AppProps) {
       </ul>}
       </div>
       {self && <div className="self-profile" aria-label="Your profile">
-        <Avatar memberID={self.id} size={32} />
-        <div><strong title={self.display_name}>{self.display_name}</strong>
-          {self.kind === "human" && self.human_status && <select className="human-status-picker" aria-label="Your status" value={self.human_status.state} disabled={humanStatus.changing}
-            title="Status is shared with the room; notifications stay unchanged."
-            onChange={(event) => void humanStatus.choose(event.target.value as HumanStatusState)}>
-            <option value="available">Available</option><option value="busy">Busy</option><option value="away">Away{self.human_status.automatic ? " (automatic)" : ""}</option>
-          </select>}
-          <span className="presence"><i data-online={self.presence === "online"} />{humanize(self.presence)}</span>
-        </div>
+        {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
         {humanStatus.error && <p className="status-error" role="alert">{humanStatus.error}</p>}
         <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} />
       </div>}
@@ -551,7 +544,7 @@ export function App({controller}: AppProps) {
               {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
                 title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
                 {activityLabel(condition.activity)}</span>}
-              {condition.kind === "human" && condition.human_status && <span className="human-status" data-status={condition.human_status.state}>{humanize(condition.human_status.state)}</span>}
+              {condition.kind === "human" && condition.human_status && <span className="human-status"><i className="declared-status-dot" data-status={condition.human_status.state} aria-hidden="true" />{humanize(condition.human_status.state)}</span>}
               </span>
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
@@ -571,7 +564,7 @@ export function App({controller}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} autoAway={self?.kind === "human" ? humanStatus : undefined} />} />}
+          webui={<WebUISettings theme={theme} notifications={notifications} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} autoAway={self?.kind === "human" ? humanStatus : undefined} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
   </div></AvatarContext.Provider>;
 }
 

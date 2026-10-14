@@ -1,7 +1,7 @@
 import type {NotificationSupport} from "./notifications";
 import type {RecipientDefault, SendKey} from "./preferences";
 import type {ThemeChoice} from "./theme";
-import {awayChoices} from "./human-status";
+import {AwaySetting} from "./human-status-ui";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -10,6 +10,7 @@ interface Props {
   receipts: {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void};
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   autoAway?: {minutes: number; set: (minutes: number) => void};
+  projectAction?: React.ReactNode;
 }
 
 const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
@@ -19,8 +20,9 @@ const unsupported: Record<Exclude<NotificationSupport, "available">, string> = {
 };
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, notifications, recipients, receipts, sendKey, autoAway}: Props) {
+export function WebUISettings({theme, notifications, recipients, receipts, sendKey, autoAway, projectAction}: Props) {
   return <div className="webui-settings">
+    {projectAction && <div className="settings-project"><span>Project name</span>{projectAction}</div>}
     <fieldset><legend>Theme</legend>
       {(["system", "light", "dark"] as const).map((value) => <label key={value}>
         <input type="radio" name="theme" checked={theme.theme === value} onChange={() => theme.set(value)} />
@@ -39,16 +41,14 @@ export function WebUISettings({theme, notifications, recipients, receipts, sendK
     </fieldset>
     <fieldset title="Display only; messages are still marked read and failure warnings remain visible."><legend>Message display</legend>
       <label><input type="checkbox" checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} />Show read and seen receipts</label>
-      <label><input type="checkbox" checked={receipts.hideOwn} onChange={(event) => receipts.setHideOwn(event.target.checked)} />Hide my own read and seen receipts</label>
+      <label><input type="checkbox" checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} />Hide my own read and seen receipts</label>
     </fieldset>
     <fieldset title="Shift+Enter always adds a new line."><legend>Send messages with</legend>
       <label><input type="radio" name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} />Ctrl+Enter / ⌘+Enter</label>
       <label><input type="radio" name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} />Enter</label>
     </fieldset>
     {autoAway && <fieldset><legend>Status</legend>
-      <label>Set me away after <select aria-label="Set me away after" value={autoAway.minutes} onChange={(event) => autoAway.set(Number(event.target.value))}>
-        {awayChoices.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? "Off" : `${minutes} minutes without activity`}</option>)}
-      </select></label>
+      <AwaySetting {...autoAway} />
     </fieldset>}
     <p className="field-note">These choices are kept in this browser.</p>
   </div>;

@@ -1,5 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseStatus} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
@@ -132,20 +133,20 @@ test.afterAll(async () => {
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
   await page.clock.install(); await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const picker = page.getByRole("combobox", {name: "Your status", exact: true});
-  await picker.selectOption("busy"); await expect(picker).toHaveValue("busy");
-  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
-  await picker.selectOption("available"); await expect(picker).toHaveValue("available");
+  const picker = page.getByRole("button", {name: "Your status", exact: true});
+  await chooseStatus(page, picker, "busy");
+  await expect(picker).toHaveAttribute("title", /Online/);
+  await chooseStatus(page, picker, "available");
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await page.clock.fastForward(5 * 60000);
-  await expect(picker).toHaveValue("away");
-  await expect(picker.locator("option:checked")).toHaveText("Away (automatic)");
-  await expect(page.locator(".self-profile .presence")).toHaveText("Online");
+  await expect(picker).toHaveAttribute("data-status", "away");
+  await expect(picker).toContainText("Away (automatic)");
+  await expect(picker).toHaveAttribute("title", /Online/);
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
-  await expect(picker).toHaveValue("available");
+  await expect(picker).toHaveAttribute("data-status", "available");
 });
 
 test("real core admits browser files once, serves exact bytes, and removes only the selected file", async ({page}) => {

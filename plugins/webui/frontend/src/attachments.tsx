@@ -84,7 +84,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
   if (files.length === 0 && !error) return null;
   return <div className="draft-attachments">
     {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={retry}>Retry limits</button></p>}
-    {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => <li key={index}>
+    {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => <li key={index} data-error={limits && file.size > limits.max_attachment_bytes}>
       {thumbnails.has(file) && <img src={thumbnails.get(file)} alt="" />}
       <span title={file.name}>{file.name} <small>{attachmentBytes(file.size)}</small></span>
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
@@ -116,7 +116,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
       </div>{details}</div>
       <FileDownload url={url} name={item.file_name} />
       {actions}
-      {owner && <IconButton icon="close" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
+      {owner && <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
       {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
       {confirm && <ActionDialog title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
@@ -172,7 +172,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       <label>Sort <select value={order} onChange={(event) => { latest.current++; current.current = undefined; loadedCount.current = 50; setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </select></label></div>
-    {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)} tracked</p>}
+    {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     {error && <p role="alert" className="validation-error">{error} <button type="button" onClick={() => void read(false)}>Retry attachments</button></p>}
     {busy && !page && <p role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p>No attachments.</p>}
@@ -194,6 +194,5 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
 
 function fileWhen(value: string): string {
   const date = new Date(value);
-  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})
-    : date.toLocaleDateString(undefined, {month: "short", day: "numeric"});
+  return date.toLocaleString(undefined, {month: "short", day: "numeric", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit"});
 }

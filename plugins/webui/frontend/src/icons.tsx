@@ -8,6 +8,7 @@ import type {ButtonHTMLAttributes, ReactNode, Ref} from "react";
 const paths = {
   attachment: <path d="M8 13l7-7a3 3 0 014 4l-9 9a5 5 0 01-7-7l9-9M6 15l9-9" />,
   download: <path d="M12 3v12M7 10l5 5 5-5M4 16v5h16v-5" />,
+  trash: <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />,
   minus: <path d="M5 12h14" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></>,

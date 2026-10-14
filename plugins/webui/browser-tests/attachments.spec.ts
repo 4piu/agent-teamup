@@ -272,7 +272,7 @@ test("byte totals above the JavaScript integer range retain their exact decimal 
   await request.post(`${mock}/test/attachments`, {data: {entries}});
   await load(page);
   const panel = await settings(page);
-  await expect(panel.locator('[title="9007199254740993 bytes"]')).toHaveText("2 files · 8.0 PiB tracked");
+  await expect(panel.locator('[title="9007199254740993 bytes"]')).toHaveText("2 files · 8.0 PiB");
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

@@ -1,6 +1,5 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
-import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 
@@ -116,10 +115,9 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           const first = panelRef?.current?.querySelector<HTMLButtonElement>(".search-result");
           if (first) { event.preventDefault(); first.focus(); }
         } }}
-        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { expand(); setQuery(event.target.value); }} />
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else close(); setQuery(event.target.value); }} />
     </form>
-    {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-labelledby={`${statusID}-heading`}>
-    <div className="region-heading"><h2 id={`${statusID}-heading`}>Search messages</h2><IconButton icon="close" label="Close search" onClick={() => { close(); inputRef.current?.focus(); }} /></div>
+    {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">
         <label><input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
         <label><input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
@@ -127,7 +125,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
       {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
-        : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "message" : "messages"}, newest first.`) : ""}
+        : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
     {error && <p className="validation-error" role="alert">{error}</p>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}

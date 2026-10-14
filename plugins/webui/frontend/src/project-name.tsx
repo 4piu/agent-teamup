@@ -29,6 +29,14 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
   </div>;
 }
 
+export function ProjectRenameAction({store}: {store: ProjectStore}) {
+  const [open, setOpen] = useState(false); const trigger = useRef<HTMLButtonElement>(null);
+  const [settings, setSettings] = useState(() => store.current());
+  useEffect(() => store.subscribe(() => setSettings(store.current())), [store]);
+  return <><IconButton icon="edit" label="Rename project" buttonRef={trigger} onClick={() => setOpen(true)} />
+    {open && <RenameProject store={store} settings={settings} loadError={store.loadError()} onDone={() => setOpen(false)} returnTo={trigger} />}</>;
+}
+
 function RenameProject({store, settings, loadError, onDone, returnTo}: {store: ProjectStore; settings: ProjectSettings; loadError?: string; onDone: () => void; returnTo: React.RefObject<HTMLButtonElement | null>}) {
   // The alias this edit started from; a save replaces only that one.
   const [base, setBase] = useState(settings.alias);

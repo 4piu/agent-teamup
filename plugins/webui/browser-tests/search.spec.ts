@@ -164,7 +164,7 @@ test("slash respects typing and Escape closes the non-modal dropdown with focus 
   await expect(field(page)).toHaveValue("/");
   await field(page).focus();
   await page.keyboard.press("Tab");
-  await expect(panel(page).getByRole("button", {name: "Close search", exact: true})).toBeFocused();
+  await expect(panel(page).getByRole("radio", {name: "All channels", exact: true})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await expect(field(page)).toBeFocused();

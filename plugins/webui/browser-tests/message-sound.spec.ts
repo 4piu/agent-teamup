@@ -1,4 +1,5 @@
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+import {togglePreference} from "./preference-controls";
 
 const mock = "http://127.0.0.1:4179";
 type AudioProbe = {starts: number[]; shown: string[]; setHidden: (value: boolean) => void};
@@ -68,7 +69,7 @@ test("foreground arrivals chime with notifications off; sound off, own and unadd
   await loaded(page, await append(request, "msg_sound_own", "human_self", ["mem_codex"]));
   await loaded(page, await append(request, "msg_sound_other", "mem_codex", ["mem_claude"]));
   expect(await starts(page)).toBe(2);
-  await page.getByRole("button", {name: "Message sound", exact: true}).click();
+  await togglePreference(page, "sound");
   await loaded(page, await append(request, "msg_sound_disabled"));
   expect(await starts(page)).toBe(2);
 });
@@ -77,8 +78,8 @@ test("notifications remain background-only and sound is independently enabled", 
   await recordAudio(page);
   await page.goto("./#test-secret");
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const bell = page.getByRole("button", {name: "Notifications", exact: true});
-  await bell.click();
+  const bell = page.getByRole("button", {name: "Notifications", exact: true, includeHidden: true});
+  await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   expect(await shown(page)).toEqual(["Teamup notifications are on"]);
   await loaded(page, await append(request, "msg_sound_visible_enabled"));
@@ -88,11 +89,11 @@ test("notifications remain background-only and sound is independently enabled", 
   await loaded(page, await append(request, "msg_sound_background"));
   await expect.poll(() => starts(page)).toBe(4);
   await expect.poll(() => shown(page)).toEqual(["Teamup notifications are on", "Codex 01a0b89d"]);
-  await page.getByRole("button", {name: "Message sound", exact: true}).click();
+  await togglePreference(page, "sound");
   await loaded(page, await append(request, "msg_sound_background_muted"));
   expect(await starts(page)).toBe(4);
   await expect.poll(() => shown(page)).toHaveLength(3);
-  await bell.click();
+  await togglePreference(page, "notifications");
   await loaded(page, await append(request, "msg_sound_both_disabled"));
   expect(await starts(page)).toBe(4);
   expect(await shown(page)).toHaveLength(3);
