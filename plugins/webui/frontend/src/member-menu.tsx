@@ -4,7 +4,7 @@ import {useDismissOnOutside} from "./dismiss";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {correlateBindings, managerOperation, managerService, managerUnavailable, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, WorkerBindingSummary} from "./types";
 
@@ -51,10 +51,17 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   const runtime = useHeldRuntime(controller, (open || dialog !== undefined) && member.kind === "agent" && Boolean(permissions?.managerOperations));
   // A released managed worker is handed back and reads "byoc" in the room,
   // yet the manager keeps its binding and can resume it (owner, 2026-10-14:
-  // after a restart the reviewers had no Resume). Managed means either.
-  const managerService_ = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
-  const hasBinding = Boolean(runtime && managerService_ && correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id));
+  // after a restart the reviewers had no Resume). Managed means either; a
+  // known binding stays evidence while the manager is briefly unavailable.
+  const hasBinding = Boolean(runtime && correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id));
   const managed = member.kind === "agent" && (member.control_mode === "managed" || hasBinding);
+  // BYOC only when known (review of bf7ecbd9): the caller cannot manage
+  // workers, or the manager's complete worker list has no binding for it, or
+  // no session manager is enabled. Until then the delivery controls wait, so
+  // a retained managed worker is never fenced as a BYOC agent.
+  const managerEnabled = Boolean(runtime?.plugins.some((plugin) => plugin.plugin_id === managerPluginID && plugin.enabled));
+  const ownershipKnown = managed || !permissions?.managerOperations || Boolean(runtime?.loaded && (runtime.provenanceKnown || !managerEnabled));
+  const checking = ownershipKnown ? undefined : "Checking whether this agent is managed; try again in a moment.";
   const pending = room.memberActions?.[member.id];
   useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {
@@ -72,9 +79,9 @@ export function MemberMenu({member, room, controller, onMessage, channelName}: {
   if (member.kind === "agent" && snapshot?.caller.role === "operator") {
     if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform));
     else actions.push(member.delivery_paused
-      ? {icon: "play", label: "Resume room delivery", unavailable: pending ? "The previous delivery change is still being applied." : undefined,
+      ? {icon: "play", label: "Resume room delivery", unavailable: checking ?? (pending ? "The previous delivery change is still being applied." : undefined),
         run: () => void perform(() => controller.setBYOCPause(member.id, false))}
-      : {icon: "pause", label: "Pause room delivery", unavailable: pending ? "The previous delivery change is still being applied." : undefined,
+      : {icon: "pause", label: "Pause room delivery", unavailable: checking ?? (pending ? "The previous delivery change is still being applied." : undefined),
         run: () => setDialog({kind: "confirm", title: `Pause room delivery for ${member.display_name}?`, confirmLabel: "Pause delivery",
           text: ["It is not woken for new messages, which stay unread in its mailbox until you resume.", "Work it is already doing is not stopped, and room history is kept."],
           run: () => void perform(() => controller.setBYOCPause(member.id, true))})});

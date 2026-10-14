@@ -603,11 +603,62 @@ test("a released managed worker shown as byoc still offers Resume from its menu"
     .toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
 });
 
-test("a byoc agent without a manager binding keeps its delivery menu", async ({page}) => {
+test("until the worker list says otherwise, a byoc-flagged agent's delivery controls wait (review of bf7ecbd9)", async ({page, request}) => {
+  // A retained managed worker reads "byoc" before the binding list arrives;
+  // a raw delivery fence must not be possible in that window.
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const released = (member: {id: string; control_mode?: string}) => member.id === "mem_worker2" ? {...member, control_mode: "byoc"} : member;
+  await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const input = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (input?.operation_id === "worker.list") await held;
+    return route.continue();
+  });
+  await loadDemo(page);
+  const menu = await openMenu(page, "claude-live 6b4ffc41");
+  const pause = menu.getByRole("button", {name: "Pause room delivery"});
+  await expect(pause).toHaveAttribute("aria-disabled", "true");
+  await expect(pause).toHaveAttribute("data-tooltip", /not available now/);
+  release();
+  await expect(menu.getByRole("button", {name: "Resume"})).toBeVisible();
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
+});
+
+test("a known binding keeps the worker managed while the manager is briefly unavailable (review of bf7ecbd9)", async ({page, request}) => {
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const released = (member: {id: string; control_mode?: string}) => member.id === "mem_worker2" ? {...member, control_mode: "byoc"} : member;
+  await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
+  await loadDemo(page);
+  const menu = await openMenu(page, "claude-live 6b4ffc41");
+  await expect(menu.getByRole("button", {name: "Resume"})).toHaveAttribute("aria-disabled", "false");
+  // The manager's service goes away; the next 2 s refresh sees none.
+  await page.route("**/api/v1/services", (route) => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({services: []})}));
+  // Still managed: its manager controls show, unavailable while the manager
+  // is down; the raw BYOC delivery fence never appears.
+  await expect(menu.getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true", {timeout: 6000});
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
+  await expect(menu.getByRole("button", {name: "Resume room delivery"})).toHaveCount(0);
+});
+
+test("a byoc agent the complete worker list shows unbound gets its delivery menu", async ({page}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toBeVisible();
+  // Verified unbound once the manager's worker list is complete.
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
   await expect(menu.getByRole("button", {name: "Resume"})).toHaveCount(0);
+});
+
+test("a byoc agent gets its delivery menu when no session manager is enabled", async ({page}) => {
+  await page.route("**/api/v1/plugins", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as {plugins: Array<{plugin_id: string; enabled: boolean}>};
+    return route.fulfill({response, json: {...body, plugins: body.plugins.map((plugin) => plugin.plugin_id === "teamup.session-manager" ? {...plugin, enabled: false} : plugin)}});
+  });
+  await loadDemo(page);
+  const menu = await openMenu(page, "Codex 01a0b89d");
+  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
 });
 
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {
