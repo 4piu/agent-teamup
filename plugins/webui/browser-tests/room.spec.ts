@@ -432,7 +432,7 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   const posts:Array<{path:string;body:Record<string,unknown>}>=[];
   await page.route("**/api/v1/members/agent_byoc**",async route=>{
     const path=new URL(route.request().url()).pathname;
-    if(route.request().method()==="GET") return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(fence)});
+    if(route.request().method()==="GET") return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,replayed:false})});
     const body=route.request().postDataJSON();
     posts.push({path,body});
     const paused=path.endsWith(":fence-deliveries");

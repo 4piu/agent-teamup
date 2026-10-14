@@ -637,7 +637,7 @@ describe("managed-worker delivery fence",()=>{
   it("uses BYOC fence revision/token and never routes managed Pause through raw core fences",async()=>{
     const transport=new FakeTransport();
     const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",activity:{status:"busy",reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:false,control_mode:"byoc"});
-    transport.responses=[room,page(1),{member_id:"mem_agent",state:"released",revision:3},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},replayed:false},room,page(1)];
+    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"released",revision:3},replayed:false},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},replayed:false},room,page(1)];
     const controller=new RoomController(transport);await controller.start();
     await controller.setBYOCPause("mem_agent",true);
     const post=transport.calls.find(c=>c.path.endsWith(":fence-deliveries"))!;
@@ -647,6 +647,38 @@ describe("managed-worker delivery fence",()=>{
     controller.current().snapshot!.members[1].control_mode="managed";
     await expect(controller.setBYOCPause("mem_agent",false)).rejects.toThrow("operator BYOC");
     expect(transport.calls.filter(c=>c.init?.method==="POST")).toHaveLength(1);
+  });
+
+  it("resumes BYOC delivery with the revision and original token from the fence envelope",async()=>{
+    const transport=new FakeTransport();
+    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",control_mode:"byoc",delivery_paused:true});
+    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"original-pause"},replayed:false},
+      {fence:{member_id:"mem_agent",state:"released",revision:5},replayed:false},room,page(1)];
+    const controller=new RoomController(transport);await controller.start();
+    await controller.setBYOCPause("mem_agent",false);
+    const post=transport.calls.find(c=>c.path.endsWith(":release-deliveries"))!;
+    expect(JSON.parse(String(post.init?.body))).toEqual({expected_revision:4,operation_token:"original-pause"});
+    controller.stop();
+  });
+
+  it("replays the exact BYOC fence request after losing its response without another fence read",async()=>{
+    const transport=new FakeTransport();
+    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",control_mode:"byoc"});
+    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"released",revision:3},replayed:false},new TransportResponseLostError(),room,page(1)];
+    const controller=new RoomController(transport);await controller.start();
+    await expect(controller.setBYOCPause("mem_agent",true)).rejects.toBeInstanceOf(TransportResponseLostError);
+    await settle();
+    expect(controller.current().memberActions?.mem_agent.state).toBe("uncertain");
+    const first=transport.calls.find(c=>c.path.endsWith(":fence-deliveries"))!;
+    const token=JSON.parse(String(first.init?.body)).operation_token;
+    transport.responses.push({fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:token},replayed:true},room,page(1));
+    await controller.retryMemberAction("mem_agent");
+    const posts=transport.calls.filter(c=>c.path.endsWith(":fence-deliveries"));
+    expect(posts).toHaveLength(2);
+    expect(posts[1].init).toEqual(posts[0].init);
+    expect(JSON.parse(String(posts[0].init?.body)).expected_revision).toBe(3);
+    expect(transport.calls.filter(c=>c.path.endsWith("/delivery-fence"))).toHaveLength(1);
+    controller.stop();
   });
 });
 

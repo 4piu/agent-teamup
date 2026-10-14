@@ -130,6 +130,43 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
+test("real core BYOC Pause and Resume use the fence envelope and preserve its token", async ({page}) => {
+  const attached = await joinAgent(roomID, "real-webui-pause", "Pause Probe");
+  expect(attached.status).toBe(201);
+  const memberID = attached.body.member.id;
+  try {
+    await page.goto(launchURL);
+    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    const person = page.locator("#roster-panel .person").filter({hasText: "Pause Probe"});
+    await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
+    await person.getByRole("button", {name: "Pause room delivery", exact: true}).click();
+    const paused = page.waitForResponse((response) => response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith(`/members/${memberID}:fence-deliveries`));
+    await page.getByRole("dialog", {name: "Pause room delivery for Pause Probe?"}).getByRole("button", {name: "Pause delivery", exact: true}).click();
+    const pauseResponse = await paused;
+    expect(pauseResponse.status()).toBe(200);
+    const pauseBody = pauseResponse.request().postDataJSON();
+    expect(pauseBody.expected_revision).toBe(0);
+    expect(pauseBody.operation_token).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await pauseResponse.json()).fence.state).toBe("fenced");
+    const memberURL = new URL(`api/v1/members/${memberID}`, page.url()).href;
+    await expect.poll(async () => (await (await page.request.get(memberURL)).json()).delivery_paused).toBe(true);
+    await expect(person.getByText("Online · delivery paused", {exact: true})).toBeVisible();
+    await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
+    const resumed = page.waitForResponse((response) => response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith(`/members/${memberID}:release-deliveries`));
+    await person.getByRole("button", {name: "Resume room delivery", exact: true}).click();
+    const resumeResponse = await resumed;
+    expect(resumeResponse.status()).toBe(200);
+    expect(resumeResponse.request().postDataJSON()).toEqual({expected_revision: 1, operation_token: pauseBody.operation_token});
+    expect((await resumeResponse.json()).fence.state).toBe("released");
+    await expect.poll(async () => (await (await page.request.get(memberURL)).json()).delivery_paused).toBe(false);
+  } finally {
+    const closed = await coreCall(roomID, "DELETE", "/v1/session", undefined, attached.body.session_handle);
+    expect(closed.status).toBe(204);
+  }
+});
+
 test("real core manual status remains usable with native browser timers", async ({page}) => {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(launchURL);

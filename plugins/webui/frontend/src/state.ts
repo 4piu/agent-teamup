@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
@@ -252,7 +252,7 @@ export class RoomController {
     this.preparingMembers.add(memberID);
     this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Reading current delivery fence…"}}});
     try {
-      const fence = await this.transport.fetchJSON<DeliveryFence>(`/api/v1/members/${encodeURIComponent(memberID)}/delivery-fence`);
+      const {fence} = await this.transport.fetchJSON<FenceResult>(`/api/v1/members/${encodeURIComponent(memberID)}/delivery-fence`);
       const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}:${paused ? "fence" : "release"}-deliveries`,
         body:JSON.stringify({expected_revision:fence.revision,operation_token:paused ? crypto.randomUUID() : fence.operation_token})};
       this.pendingMemberActions.set(memberID,pending);
