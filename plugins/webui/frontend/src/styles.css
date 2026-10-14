@@ -194,6 +194,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .validation-error, .validation-errors { color: var(--error); }
 .disabled-reason { display: inline-flex; }
 .compact-form input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }
+/* While typing, the focus outline would cover the red (Codex-Reviewer, 2026-10-14). */
+.compact-form input[aria-invalid="true"]:focus, .compact-form input[aria-invalid="true"]:focus-visible { outline: 2px solid var(--error); outline-offset: 0; }
 .notice.warning { border: 1px solid #d6a05d; background: #fff8e8; color: var(--warn); }
 .send-button { justify-self: end; padding: .7rem 1rem; }
 .read-state { align-items: center; display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }

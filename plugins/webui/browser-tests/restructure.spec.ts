@@ -875,6 +875,10 @@ test("Start stays off until the form is complete and names what is missing", asy
   await name.fill("n".repeat(129));
   await expect(name).toHaveAttribute("aria-invalid", "true");
   await expect(name).toHaveAttribute("title", "The name is over 128 bytes.");
+  // Red while still typing: the focus outline is the error colour too.
+  await expect(name).toBeFocused();
+  const colours = await name.evaluate((element) => { const style = getComputedStyle(element); return {outline: style.outlineColor, border: style.borderTopColor}; });
+  expect(colours.outline).toBe(colours.border);
   await expect(start).toBeDisabled();
   await expect(startReason).toHaveAttribute("title", "The name is over 128 bytes.");
   const box = await dialog.boundingBox();
