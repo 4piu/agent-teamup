@@ -129,7 +129,6 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
-    {error && <p className="validation-error" role="alert">{error} <button type="button" onClick={() => void run(Boolean(results?.hasMore && !stale))}>Retry search</button></p>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     {results && count > 0 && <ol className="search-results" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => <li key={message.id}>
@@ -147,7 +146,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         </button>
       </li>)}
     </ol>}
-    {results?.hasMore && !stale && <ScrollMore cursor={results.next} enabled={!busy && !error} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
+    {error && <p className="validation-error paging-error" role="alert">{error} <button type="button" onClick={() => void run(Boolean(results?.hasMore && !stale))}>Retry search</button></p>}
+    {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
     </section>}
   </div>;
 }

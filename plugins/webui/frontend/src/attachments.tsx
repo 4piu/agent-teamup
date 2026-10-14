@@ -185,7 +185,6 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </select></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
-    {error && <p role="alert" className="validation-error">{error} <button type="button" onClick={() => void read(false)}>Retry attachments</button></p>}
     {busy && !page && <p role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p>No attachments.</p>}
     <ul>{page?.attachments.map((item) => <li key={item.id}>
@@ -200,7 +199,8 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         current.current = next; setPage(next);
       }} />
     </li>)}</ul>
-    {page?.next_cursor && <ScrollMore cursor={page.next_cursor} enabled={!busy && !error} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
+    {error && <p role="alert" className="validation-error paging-error">{error} <button type="button" onClick={() => void read(false)}>Retry attachments</button></p>}
+    {page?.next_cursor && !error && <ScrollMore cursor={page.next_cursor} enabled={!busy} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
   </section>;
 }
 

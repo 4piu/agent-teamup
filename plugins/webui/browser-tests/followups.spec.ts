@@ -139,6 +139,7 @@ test("failed automatic search page stops and explicit retry keeps its query and 
   await expect(dropdown.locator(".search-result")).toHaveCount(20);
   await dropdown.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(dropdown.getByRole("alert")).toContainText("Search unavailable");
+  await expect(dropdown.getByRole("button", {name: "Retry search", exact: true})).toBeInViewport();
   let calls = 0; page.on("request", (request) => { if (new URL(request.url()).searchParams.has("q")) calls++; });
   await dropdown.evaluate((element) => { element.scrollTop = 0; element.scrollTop = element.scrollHeight; });
   await page.waitForTimeout(350); expect(calls).toBe(0);
@@ -187,12 +188,14 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
+  await list.evaluate((element) => { const panel = element.closest(".details-panel")!; panel.scrollTop = panel.scrollHeight; });
   await expect(list.getByRole("alert")).toContainText("Files unavailable");
+  await expect(list.getByRole("button", {name: "Retry attachments", exact: true})).toBeInViewport();
   await page.waitForTimeout(350); expect(continuations).toBe(1);
   await page.screenshot({path: info.outputPath("followup-file-error.png")});
   fail = false; await list.getByRole("button", {name: "Retry attachments", exact: true}).click();
-  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
+  await expect(list).not.toHaveAttribute("aria-busy", "true");
+  await list.evaluate((element) => { const panel = element.closest(".details-panel")!; panel.scrollTop = panel.scrollHeight; });
   await expect(list.locator(".attachment-item")).toHaveCount(55);
   const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   expect(new Set(ids).size).toBe(55);
