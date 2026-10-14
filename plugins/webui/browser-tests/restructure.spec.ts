@@ -148,16 +148,20 @@ test("details over the room's byte limits are refused before anything starts and
   const dialog = page.getByRole("dialog", {name: "Add agent"});
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
   const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  const start = dialog.getByRole("button", {name: "Start", exact: true});
+  const reason = dialog.locator(".disabled-reason", {has: page.getByRole("button", {name: "Start", exact: true})});
   await name.fill("é".repeat(65)); // 130 bytes
-  await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect(dialog.getByRole("alert")).toHaveText("The name is over 128 bytes.");
+  // Owner, 2026-10-14: Start stays off while a field is over its limit.
+  await expect(start).toBeDisabled();
+  await expect(reason).toHaveAttribute("title", "The name is over 128 bytes.");
   expect((await commands(request)).some((command) => command.operation_id === "worker.spawn")).toBe(false);
   await expect(name).toBeEditable();
   await name.fill("é".repeat(64)); // exactly 128 bytes
-  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("x".repeat(4097));
-  await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect(dialog.getByRole("alert")).toHaveText("The description is over 4,096 bytes.");
-  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("x".repeat(4096));
+  const description = dialog.getByRole("textbox", {name: "Description (optional)"});
+  await description.fill("x".repeat(4097));
+  await expect(description).toHaveAttribute("aria-invalid", "true");
+  await expect(reason).toHaveAttribute("title", "The description is over 4,096 bytes.");
+  await description.fill("x".repeat(4096));
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
   await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.spawn")?.arguments)
     .toEqual({harness_id: "claude", display_name: "é".repeat(64), description: "x".repeat(4096)});
@@ -833,5 +837,52 @@ test("without the conversation list, Start works and Adopt says why it is off", 
   await expect(dialog.getByRole("combobox", {name: "App"})).toContainText("Claude Code");
   const adopt = dialog.getByRole("button", {name: "Adopt existing"});
   await expect(adopt).toBeDisabled();
-  await expect(adopt).toHaveAttribute("title", "Update agents and Web UI. Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+  await expect(dialog.locator(".disabled-reason", {has: page.getByRole("button", {name: "Adopt existing"})})).toHaveAttribute("title", "Update agents and Web UI. Managed agents and this Web UI are different versions. Install both from the same Teamup build.");
+});
+
+// Owner, 2026-10-14: "I tried to add opencode but model list is empty. The
+// start button should be disabled if the config is incomplete, or red
+// highlight the problems in the config."
+test("an app with no models cannot be chosen to start, and says why", async ({page, request}) => {
+  const now = new Date().toISOString();
+  await request.post(`${mock}/test/spawn-options`, {data: {observed_at: now, harnesses: [
+    {harness_id: "codex", availability_code: "ready", reason: null, model_selection: "catalog", default_model: "gpt-5.6", default_reasoning_effort: "medium", models: [{model: "gpt-5.6", reasoning_efforts: ["low", "medium"]}]},
+    {harness_id: "opencode", availability_code: "provider_unavailable", reason: "OpenCode returned no enabled models", model_selection: "catalog", default_model: null, default_reasoning_effort: null, models: []}]}});
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  const opencode = dialog.getByRole("combobox", {name: "App"}).locator("option", {hasText: "OpenCode"});
+  await expect(opencode).toHaveJSProperty("disabled", true);
+  await expect(opencode).toHaveAttribute("title", "OpenCode returned no enabled models");
+  // Adopt keeps the conversation's own model, so OpenCode stays adoptable.
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await expect(dialog.getByRole("combobox", {name: "App"}).locator("option", {hasText: "OpenCode"})).toHaveJSProperty("disabled", false);
+});
+
+test("Start stays off until the form is complete and names what is missing", async ({page}) => {
+  await loadDemo(page);
+  await page.getByRole("button", {name: "Add agent"}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  const start = dialog.getByRole("button", {name: "Start", exact: true});
+  await expect(start).toBeDisabled();
+  const startReason = dialog.locator(".disabled-reason", {has: page.getByRole("button", {name: "Start", exact: true})});
+  await expect(startReason).toHaveAttribute("title", "Choose an app.");
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Copilot"});
+  await expect(startReason).toHaveAttribute("title", "Choose a model.");
+  await dialog.getByRole("combobox", {name: "Model"}).selectOption("gpt-5.6");
+  await expect(start).toBeEnabled();
+  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  await name.fill("n".repeat(129));
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toHaveAttribute("title", "The name is over 128 bytes.");
+  await expect(start).toBeDisabled();
+  await expect(startReason).toHaveAttribute("title", "The name is over 128 bytes.");
+  const box = await dialog.boundingBox();
+  await name.fill("Reviewer");
+  await expect(name).toHaveAttribute("aria-invalid", "false");
+  await expect(start).toBeEnabled();
+  expect(Math.abs((await dialog.boundingBox())!.height - box!.height)).toBeLessThanOrEqual(1);
+  await dialog.getByRole("button", {name: "Adopt existing"}).click();
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
+  await expect(dialog.locator(".disabled-reason", {has: page.getByRole("button", {name: "Adopt", exact: true})})).toHaveAttribute("title", "Choose a conversation.");
 });

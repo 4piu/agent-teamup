@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
-import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses} from "./runtime-ui";
+import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
 import type {RoomController} from "./state";
 import type {ServiceCommand} from "./types";
@@ -20,9 +20,23 @@ const memberNameBytes = 128, memberDescriptionBytes = 4096;
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
 
 /** The room's member limits (UTF-8 bytes), as one line naming the limit. */
+export const memberNameProblem = (name: string) => name.trim() && byteLength(name) > memberNameBytes ? `The name is over ${memberNameBytes} bytes.` : undefined;
+export const memberDescriptionProblem = (description: string) =>
+  byteLength(description) > memberDescriptionBytes ? `The description is over ${memberDescriptionBytes.toLocaleString("en")} bytes.` : undefined;
 export function memberDetailsProblem(name: string, description: string): string | undefined {
-  if (name.trim() && byteLength(name) > memberNameBytes) return `The name is over ${memberNameBytes} bytes.`;
-  if (byteLength(description) > memberDescriptionBytes) return `The description is over ${memberDescriptionBytes.toLocaleString("en")} bytes.`;
+  return memberNameProblem(name) ?? memberDescriptionProblem(description);
+}
+
+/**
+ * Why an app cannot start a new agent, or undefined. A catalog app with no
+ * models and no default has nothing to start with (owner, 2026-10-14: an
+ * empty OpenCode model list still let it be chosen). Adopt keeps the
+ * conversation's own model, so this check is for Start only.
+ */
+export function startProblem(entry: SpawnHarnessOption): string | undefined {
+  if (!canAttemptWorkerLaunch(entry)) return entry.reason ?? `${appName(entry.harness_id)} cannot start here.`;
+  if (entry.model_selection === "catalog" && entry.models.length === 0 && !entry.default_model)
+    return entry.reason ?? `${appName(entry.harness_id)} has no models to choose.`;
   return undefined;
 }
 
@@ -70,7 +84,13 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   // anything starts; the manager checks them again at admission.
   const [details, setDetails] = useState({name: "", description: ""});
   const listing = mode === "adopt" && app && candidates;
-  const detailsProblem = memberDetailsProblem(details.name, details.description);
+  const nameProblem = memberNameProblem(details.name), descriptionProblem = memberDescriptionProblem(details.description);
+  const detailsProblem = nameProblem ?? descriptionProblem;
+  // Start stays off until the form is complete; its tooltip names the first
+  // thing missing (owner, 2026-10-14), and a field over its limit is red.
+  const appProblem = (entry: SpawnHarnessOption) => mode === "start" ? startProblem(entry) : canAttemptWorkerLaunch(entry) ? undefined : entry.reason ?? undefined;
+  const formProblem = !app ? "Choose an app." : appProblem(app) ?? (needsModel ? "Choose a model."
+    : mode === "adopt" && !fields.native_conversation_id ? "Choose a conversation." : detailsProblem);
 
   // One dialog throughout (loading, unavailable, the form), so it is opened
   // once and does not flash between states.
@@ -93,7 +113,8 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
       <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
-      <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button>
+      <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
+        <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault(); setError(undefined);
@@ -105,8 +126,8 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
         <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
         {/* Names only (owner, 2026-10-14): an app that cannot start is
             disabled, and why is its tooltip. */}
-        {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={!canAttemptWorkerLaunch(entry)}
-          title={!canAttemptWorkerLaunch(entry) ? entry.reason ?? undefined : undefined}>{appName(entry.harness_id)}</option>)}
+        {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={Boolean(appProblem(entry))}
+          title={appProblem(entry)}>{appName(entry.harness_id)}</option>)}
       </select></label>
       {mode === "start" && app?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
         <option value="" disabled={!app.default_model}>{app.default_model ? `Default (${app.default_model})` : "Choose a model"}</option>
@@ -122,8 +143,8 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
             the previous app's page can only reach the list it belonged to. */}
         <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
           selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
-      <label>Name (optional)<input value={details.name} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
-      <label>Description (optional)<input value={details.description} disabled={Boolean(submitted)} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
+      <label>Name (optional)<input value={details.name} disabled={Boolean(submitted)} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
+      <label>Description (optional)<input value={details.description} disabled={Boolean(submitted)} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       {command && <p role="status">{command.state === "succeeded" ? "Added. It appears in People when it joins the room."
         : command.state === "failed" ? `Could not add it: ${command.terminal_summary ?? command.terminal_code ?? "the app refused"}.`
         : command.state === "outcome_unknown" ? "The result is unknown; check People and Settings › Diagnostics before trying again."
@@ -133,8 +154,11 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
-        <button className="primary" type="submit" disabled={!app || !canAttemptWorkerLaunch(app) || Boolean(needsModel) || (mode === "adopt" && !fields.native_conversation_id) || Boolean(submitted && command?.state !== "failed")}>
-          {mode === "start" ? "Start" : "Adopt"}</button>
+        {/* The reason sits on a wrapper: a disabled button shows no tooltip
+            in every browser. */}
+        <span className="disabled-reason" title={formProblem}>
+          <button className="primary" type="submit" disabled={Boolean(formProblem) || Boolean(submitted && command?.state !== "failed")}>
+            {mode === "start" ? "Start" : "Adopt"}</button></span>
       </div>
     </form>
     </>}
