@@ -768,36 +768,73 @@ function snippetOf(text: string): string {
  * is kept until the draft is cleared.
  */
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string): void {
-  const manual = useRef(false);
-  const applied = useRef(0);
-  const observed = useRef<{element: HTMLTextAreaElement; observer: ResizeObserver}>(undefined);
-  useEffect(() => () => observed.current?.observer.disconnect(), []);
-  // Every render: the composer appears only once the room has loaded, maybe
-  // with the text unchanged, so the observer follows whichever element is
-  // current. Its present height counts as ours, so a later drag is noticed.
+  const manualHeight = useRef<number>(undefined);
+  const previousText = useRef(text);
+  const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; dispose: () => void}>(undefined);
+  useEffect(() => () => binding.current?.dispose(), []);
+  // Decision: only a resize-handle gesture establishes a manual target.
+  // Serves: preserve deliberate sizing while allowing layout-driven growth.
+  // Evidence: cap changes were mistaken for drags; width changes and retained
+  // draft mounts were not measured. Alternative: unexplained height deltas
+  // also include CSS/layout changes. Cost: pointer and reflow listeners.
   useLayoutEffect(() => {
+    if (text === "" && previousText.current !== "") manualHeight.current = undefined;
+    const changedText = text !== previousText.current;
+    previousText.current = text;
     const element = ref.current;
-    if (!element || observed.current?.element === element || typeof ResizeObserver === "undefined") return;
-    observed.current?.observer.disconnect();
-    applied.current = Math.round(element.getBoundingClientRect().height);
-    // A height we did not set came from the reader's resize handle.
-    const observer = new ResizeObserver(() => {
-      const height = Math.round(element.getBoundingClientRect().height);
-      if (applied.current && Math.abs(height - applied.current) > 2) manual.current = true;
-    });
-    observer.observe(element);
-    observed.current = {element, observer};
+    if (binding.current?.element !== element) {
+      binding.current?.dispose();
+      binding.current = undefined;
+      if (!element) return;
+      let dragging = false;
+      let startHeight = 0;
+      let width = element.getBoundingClientRect().width;
+      const measure = () => {
+        if (dragging) return;
+        if (manualHeight.current !== undefined) {
+          element.style.height = `${manualHeight.current}px`;
+          return;
+        }
+        element.style.height = "auto";
+        element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+      };
+      const rememberDrag = () => {
+        if (!dragging) return;
+        const height = element.getBoundingClientRect().height;
+        if (Math.abs(height - startHeight) > 2) manualHeight.current = parseFloat(element.style.height) || height;
+      };
+      const start = (event: PointerEvent) => {
+        const box = element.getBoundingClientRect();
+        if (event.button === 0 && event.clientX >= box.right - 20 && event.clientY >= box.bottom - 20) {
+          dragging = true;
+          startHeight = box.height;
+        }
+      };
+      const finish = () => { rememberDrag(); dragging = false; };
+      const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+        rememberDrag();
+        const nextWidth = element.getBoundingClientRect().width;
+        if (Math.abs(nextWidth - width) > .5) { width = nextWidth; measure(); }
+      });
+      observer?.observe(element);
+      element.addEventListener("pointerdown", start);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      window.addEventListener("resize", measure);
+      window.visualViewport?.addEventListener("resize", measure);
+      binding.current = {element, measure, dispose: () => {
+        observer?.disconnect();
+        element.removeEventListener("pointerdown", start);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("resize", measure);
+        window.visualViewport?.removeEventListener("resize", measure);
+      }};
+      measure();
+    } else if (changedText) {
+      binding.current?.measure();
+    }
   });
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    if (text === "") manual.current = false;
-    if (manual.current) return;
-    element.style.height = "auto";
-    const height = Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4));
-    element.style.height = `${height}px`;
-    applied.current = Math.round(element.getBoundingClientRect().height);
-  }, [ref, text]);
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }

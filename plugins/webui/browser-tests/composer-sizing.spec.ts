@@ -1,0 +1,129 @@
+import {expect, test, type Page} from "@playwright/test";
+
+const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
+const height = (page: Page) => input(page).evaluate(element => element.getBoundingClientRect().height);
+const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+test.beforeEach(async ({page, request}) => {
+  await page.addInitScript(() => {
+    const events: unknown[] = [];
+    (window as unknown as {sizingEvents: unknown[]}).sizingEvents = events;
+    const record = (event: string) => {
+      const element = document.querySelector<HTMLTextAreaElement>("#composer-text");
+      if (!element) return;
+      const box = element.getBoundingClientRect();
+      events.push({event, at: performance.now(), viewport: [innerWidth, innerHeight],
+        width: box.width, height: box.height, inlineHeight: element.style.height,
+        scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, length: element.value.length});
+    };
+    document.addEventListener("input", () => record("input"), true);
+    document.addEventListener("pointerdown", () => record("pointerdown"), true);
+    document.addEventListener("pointerup", () => record("pointerup"), true);
+    window.addEventListener("resize", () => record("viewport"));
+    const native = window.ResizeObserver;
+    window.ResizeObserver = class extends native {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => { record("observer-before"); callback(entries, observer); record("observer-after"); });
+      }
+    };
+  });
+  await request.post("http://127.0.0.1:4179/test/reset");
+  await request.post("http://127.0.0.1:4179/test/seed-demo");
+  await page.goto("./#test-secret");
+  await expect(input(page)).toBeVisible();
+});
+
+test.afterEach(async ({page}, testInfo) => {
+  await testInfo.attach("sizing-events", {body: JSON.stringify(await page.evaluate(() =>
+    (window as unknown as {sizingEvents: unknown[]}).sizingEvents), null, 2), contentType: "application/json"});
+  await page.screenshot({path: testInfo.outputPath("final-state.png")});
+});
+
+test("viewport cap changes do not disable automatic sizing", async ({page}) => {
+  const viewport = page.viewportSize()!;
+  await input(page).fill(Array(80).fill("A draft line").join("\n"));
+  await expect.poll(() => height(page)).toBeGreaterThan(viewport.height * .35);
+  await page.setViewportSize({...viewport, height: 600});
+  await paint(page);
+  await page.setViewportSize(viewport);
+  await paint(page);
+  await input(page).fill("short draft");
+  await expect.poll(() => height(page)).toBeLessThan(100);
+});
+
+test("width reflow resizes a draft without another keystroke", async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 900});
+  await input(page).fill("A wrapping draft with enough words to occupy several lines when the conversation becomes narrower. ".repeat(3));
+  await paint(page);
+  const wide = await height(page);
+  await page.setViewportSize({width: 390, height: 900});
+  await expect.poll(() => height(page)).toBeGreaterThan(wide + 40);
+  await page.setViewportSize({width: 1280, height: 900});
+  await expect.poll(() => height(page)).toBeLessThanOrEqual(wide + 2);
+});
+
+test("remount sizes the retained draft immediately", async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 900});
+  const draft = Array(12).fill("Retained draft line").join("\n");
+  await input(page).fill(draft);
+  const before = await height(page);
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await expect(input(page)).toHaveCount(0);
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(input(page)).toHaveValue(draft);
+  await expect.poll(() => height(page)).toBeGreaterThanOrEqual(before - 2);
+});
+
+test("manual target survives viewport, width and retained-draft remount until clear", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "native resize handle is unavailable on touch");
+  await input(page).fill("Manual draft");
+  const box = (await input(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height + 100, {steps: 8});
+  await page.mouse.up();
+  await paint(page);
+  const target = await height(page);
+  expect(target).toBeGreaterThan(box.height + 40);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.screenshot({path: testInfo.outputPath(`manual-before-reflow-${theme}.png`)});
+  }
+  await page.setViewportSize({width: 1100, height: 300});
+  await paint(page);
+  expect(await height(page)).toBeLessThanOrEqual(122);
+  await page.setViewportSize({width: 1280, height: 900});
+  await paint(page);
+  expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(input(page)).toHaveValue("Manual draft");
+  expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
+  await input(page).pressSequentially(" more words");
+  expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.screenshot({path: testInfo.outputPath(`manual-after-reflow-${theme}.png`)});
+  }
+  await input(page).fill("");
+  await expect.poll(() => height(page)).toBeLessThan(100);
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`automatic sizing retains text, caret and cap in ${theme}`, async ({page}, testInfo) => {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await page.screenshot({path: testInfo.outputPath(`empty-${theme}.png`)});
+    await input(page).pressSequentially("beforeafter");
+    await input(page).press("Home");
+    await input(page).press("ArrowRight");
+    await input(page).press("Shift+Enter");
+    await expect(input(page)).toHaveValue("b\neforeafter");
+    expect(await input(page).evaluate(element => (element as HTMLTextAreaElement).selectionStart)).toBe(2);
+    await input(page).fill(Array(100).fill("Long draft line").join("\n"));
+    await expect.poll(() => height(page)).toBeLessThanOrEqual(Math.round(page.viewportSize()!.height * .4) + 2);
+    expect(await input(page).evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+    await page.screenshot({path: testInfo.outputPath(`long-${theme}.png`)});
+    await input(page).fill("short");
+    await expect.poll(() => height(page)).toBeLessThan(100);
+  });
+}
