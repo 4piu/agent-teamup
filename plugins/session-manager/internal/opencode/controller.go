@@ -301,19 +301,44 @@ func (controller *Controller) MoveSession(ctx context.Context, sessionID, direct
 	return controller.request(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/move", nil, map[string]string{"directory": directory}, nil)
 }
 
+// catalogPollInterval spaces catalog reads while a just-started server's
+// catalog is still empty.
+const catalogPollInterval = 250 * time.Millisecond
+
 // ListModels returns enabled models from the exact workspace catalog. The
 // server response is allowed to contain additive model metadata, but the
 // identity, display name, and native variants exposed to Teamup are bounded.
+//
+// Decision: an empty catalog is read again until the caller's deadline.
+// Serves: Add agent's model list and launches right after server start
+// (owner, 2026-10-14: "model list is empty"). Evidence: OpenCode 2.0.22
+// listed 0 models 36 ms after start and 9 at 1 s, live. Alternative: one
+// read, which reported "no enabled models" for a working install. Cost: a
+// catalog that is really empty answers at the caller's deadline; without a
+// deadline it is read once, as before.
 func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
 	var response struct {
 		Location Location          `json:"location"`
 		Data     []json.RawMessage `json:"data"`
 	}
-	if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
-		return nil, err
-	}
-	if response.Location.Directory != controller.workspace {
-		return nil, errors.New("OpenCode returned a mismatched model catalog location")
+	_, bounded := ctx.Deadline()
+	for {
+		if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
+			return nil, err
+		}
+		if response.Location.Directory != controller.workspace {
+			return nil, errors.New("OpenCode returned a mismatched model catalog location")
+		}
+		if len(response.Data) > 0 || !bounded {
+			break
+		}
+		timer := time.NewTimer(catalogPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return []ModelOption{}, nil
+		case <-timer.C:
+		}
 	}
 	result := make([]ModelOption, 0, min(len(response.Data), maximumModels))
 	seen := make(map[string]bool)

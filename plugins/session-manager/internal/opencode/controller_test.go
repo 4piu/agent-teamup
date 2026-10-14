@@ -309,3 +309,44 @@ func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
 		t.Fatalf("error=%T %v", err, err)
 	}
 }
+
+func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
+	workspace := filepath.Clean(t.TempDir())
+	reads, loadAfter := 0, 2
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/api/model" {
+			http.NotFound(writer, request)
+			return
+		}
+		reads++
+		data := []any{}
+		if loadAfter > 0 && reads > loadAfter {
+			data = append(data, map[string]any{"id": "big-pickle", "providerID": "opencode", "name": "Big Pickle", "enabled": true})
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"location": Location{Directory: workspace}, "data": data})
+	}))
+	defer server.Close()
+	parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	models, err := controller.ListModels(ctx)
+	if err != nil || len(models) != 1 || models[0].Model != "opencode/big-pickle" || reads != 3 {
+		t.Fatalf("models=%#v reads=%d err=%v", models, reads, err)
+	}
+	// A catalog that stays empty answers empty at the deadline.
+	reads, loadAfter = 0, 0
+	short, stop := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer stop()
+	if models, err := controller.ListModels(short); err != nil || len(models) != 0 || reads < 2 {
+		t.Fatalf("empty models=%#v reads=%d err=%v", models, reads, err)
+	}
+	// Without a deadline it is read once, as before.
+	reads = 0
+	if models, err := controller.ListModels(context.Background()); err != nil || len(models) != 0 || reads != 1 {
+		t.Fatalf("unbounded models=%#v reads=%d err=%v", models, reads, err)
+	}
+}
