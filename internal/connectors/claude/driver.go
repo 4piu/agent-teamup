@@ -156,7 +156,7 @@ func (client *DriverClient) ManagedBootstrapContext(ctx context.Context) (connec
 	if err != nil {
 		return connectorchat.ManagedContext{}, err
 	}
-	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.ManagedContext.Owner.BindingID != client.bindingID {
+	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.Status != "" || response.ObservedAt != "" || response.ManagedContext.Owner.BindingID != client.bindingID {
 		return connectorchat.ManagedContext{}, errors.New("managed Claude acquisition is not armed for room attachment")
 	}
 	if err = response.ManagedContext.Validate(SubjectNamespace, client.sessionID); err != nil {

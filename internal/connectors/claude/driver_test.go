@@ -79,6 +79,26 @@ func TestDriverManagedContextQueryIsSeparateFromNativeInput(t *testing.T) {
 	}
 }
 
+// Each private reply has one shape: a managed-context reply carrying status
+// fields is refused, as status refuses a managed context (review of f624930).
+func TestDriverManagedContextRejectsStatusFields(t *testing.T) {
+	value := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+	path, requests, closeServer := startDriverServer(t, func(map[string]any) DriverResponse {
+		return DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", ManagedContext: &value,
+			Status: "idle", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	})
+	defer closeServer()
+	client, err := NewDriverClient(path, testBindingID, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.ManagedBootstrapContext(context.Background()); err == nil {
+		t.Fatalf("mixed managed-context and status reply accepted: %+v", got)
+	}
+	<-requests
+}
+
 func TestDriverCancellationAfterWriteDoesNotWaitForNativeReceipt(t *testing.T) {
 	release := make(chan struct{})
 	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {

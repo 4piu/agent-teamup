@@ -136,3 +136,65 @@ func (writer *lockedWriter) Write(data []byte) (int, error) {
 	defer writer.mu.Unlock()
 	return writer.writer.Write(data)
 }
+
+// gatedStatusDriver holds each status read until the test releases it.
+type gatedStatusDriver struct {
+	fakeNativeDriver
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (driver *gatedStatusDriver) Status(context.Context) (localroom.AgentStatus, error) {
+	driver.entered <- struct{}{}
+	<-driver.release
+	now := time.Now()
+	return localroom.AgentStatus{Status: "busy", ObservedAt: &now}, nil
+}
+
+// A read in flight while its room is retired or replaced never publishes to
+// either room once it returns (review of f624930). The cut is after the
+// connector dropped the room and before the delivery context is cancelled,
+// where only the room-currency check guards publication.
+func TestManagedStatusReadInFlightAtDetachPublishesNothing(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "retired", true: "replaced"}[replace], func(t *testing.T) {
+			old := newDeliveryRoomFor(testSessionID, "mem_claude")
+			replacement := newDeliveryRoomFor(testSessionID, "mem_claude")
+			connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return old, nil }, &fakeNativeDriver{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			connector.mu.Lock()
+			connector.room = old
+			connector.mu.Unlock()
+			driver := &gatedStatusDriver{entered: make(chan struct{}), release: make(chan struct{})}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			exited := make(chan struct{})
+			go func() {
+				defer close(exited)
+				connector.followManagedStatus(ctx, old, driver)
+			}()
+			<-driver.entered
+			connector.mu.Lock()
+			if replace {
+				connector.room = replacement
+			} else {
+				connector.room = nil
+			}
+			connector.mu.Unlock()
+			close(driver.release)
+			select {
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the status read kept running after its room was dropped")
+			}
+			if got := old.statusValues(); len(got) != 0 {
+				t.Fatalf("old room got %v", got)
+			}
+			if got := replacement.statusValues(); len(got) != 0 {
+				t.Fatalf("replacement room got %v", got)
+			}
+		})
+	}
+}
