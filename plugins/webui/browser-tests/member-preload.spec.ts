@@ -80,3 +80,57 @@ test("a hidden document releases preload and becoming visible refreshes it", asy
   await page.evaluate(() => document.dispatchEvent(new CustomEvent("test-visibility", {detail: "visible"})));
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.list").length).toBeGreaterThan(lists);
 });
+
+for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
+  test(`a warm menu reclassifies after external ${operation}`, async ({page, request}) => {
+    let changed = false;
+    let template: Record<string, unknown>;
+    // Model a manager change without remounting the pane. CLI-style writes
+    // appear already terminal in the next commands page; recovery has none.
+    await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      const command = value.command;
+      template = command;
+      if (changed && command.operation_id === "worker.list") {
+        command.result.bindings = command.result.bindings.flatMap((binding: Record<string, unknown>) =>
+          binding.member_id !== "mem_worker2" ? [binding] : operation === "worker.remove" ? [] :
+            [{...binding, revision: 5, pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"}]);
+      }
+      if (changed && command.operation_id === "worker.inspect" && command.result?.member_id === "mem_worker2") {
+        Object.assign(command.result, {revision: 5, pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"});
+      }
+      await route.fulfill({response, json: value});
+    });
+    await page.route("**/api/v1/service-commands?*", async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      if (changed && operation !== "recovery") value.commands.push({...template, command_id: "cmd_external_terminal", creation_sequence: 9999,
+        operation_id: operation, state: "succeeded", revision: 2, result: {}});
+      await route.fulfill({response, json: value});
+    });
+    await page.goto("./#test-secret");
+    if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
+    await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
+    await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+    await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("Escape");
+    const lists = (await commands(request)).filter((command) => command.operation_id === "worker.list").length;
+    changed = true;
+    if (operation !== "recovery") {
+      // The ordinary two-second poll, not menu opening, must discover it.
+      await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.list").length).toBeGreaterThan(lists);
+    }
+    await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
+    if (operation === "worker.remove") {
+      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveCount(0);
+      await expect(row(page).getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true");
+      await row(page).getByRole("button", {name: "Pause", exact: true}).click({force: true});
+      await expect(page.getByRole("dialog", {name: "Pause is not available", exact: true})).toContainText("no managed record");
+      await expect(row(page).getByRole("button", {name: "Resume room delivery", exact: true})).toHaveCount(0);
+    } else {
+      await expect(row(page).getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "false");
+      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveCount(0);
+    }
+  });
+}

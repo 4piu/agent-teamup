@@ -188,6 +188,8 @@ export class RuntimeController {
   private readonly listCommandIDs = new Map<string, ListContext>();
   private generation = 0;
   private refreshRequest = 0;
+  private workerRefreshRequested = false;
+  private readonly terminalWorkerChanges = new Set<string>();
 
   constructor(private readonly transport: RoomTransport) {}
   current(): RuntimeView { return this.state; }
@@ -204,6 +206,8 @@ export class RuntimeController {
     this.listAccumulator = undefined;
     this.listContext = undefined;
     this.listCommandIDs.clear();
+    this.workerRefreshRequested = false;
+    this.terminalWorkerChanges.clear();
     this.patch({open: true, listRefreshing: false, provenanceKnown: false});
     await this.refresh(generation);
     this.schedulePoll(generation);
@@ -219,6 +223,8 @@ export class RuntimeController {
     this.listContext = undefined;
     this.listServiceKey = undefined;
     this.listCommandIDs.clear();
+    this.workerRefreshRequested = false;
+    this.terminalWorkerChanges.clear();
     this.patch({listRefreshing: false, provenanceKnown: false});
   }
   stop(): void {
@@ -269,7 +275,10 @@ export class RuntimeController {
       }
       this.patch({plugins: pluginDocument.plugins, services: serviceDocument.services, commands: mergedCommands, loading: false, loaded: true,
         ...(!service || serviceChanged ? {provenanceKnown: false, listRefreshing: false} : {})});
-      for (const command of mergedCommands) if (!terminalStates.has(command.state)) this.observe(command.command_id, generation);
+      for (const command of mergedCommands) {
+        if (!terminalStates.has(command.state)) this.observe(command.command_id, generation);
+        else this.refreshAfterTerminal(command, false);
+      }
       if (service && this.listServiceKey !== serviceKey) {
         this.listServiceKey = serviceKey;
         void this.refreshWorkers(undefined, generation);
@@ -277,6 +286,7 @@ export class RuntimeController {
         !this.state.listRefreshing && !this.state.admissionBusy && !this.pendingCommand) {
         void this.refreshWorkers(undefined, generation);
       }
+      this.flushWorkerRefresh();
     } catch (error) {
       if (this.isCurrent(generation) && request === this.refreshRequest) this.patch({loading: false, error: describe(error), provenanceKnown: false});
     }
@@ -365,8 +375,12 @@ export class RuntimeController {
     if (!service) return;
     if (!cursor) {
       if (this.state.listRefreshing) return;
+      if (this.state.admissionBusy || this.pendingCommand) { this.workerRefreshRequested = true; return; }
+      this.workerRefreshRequested = false;
       this.listContext = {generation, serviceID: service.service_id, enablementRevision: service.enablement_revision};
-      this.listAccumulator = []; this.patch({provenanceKnown: false, listRefreshing: true});
+      // Keep the last complete answer for warm menus while this read runs.
+      // A failed read or a changed manager still invalidates that knowledge.
+      this.listAccumulator = []; this.patch({listRefreshing: true});
     } else if (!this.listContext || !this.sameListContext(this.listContext) || this.listContext.serviceID !== service.service_id) {
       return;
     }
@@ -399,6 +413,7 @@ export class RuntimeController {
       this.patch({commands: mergeCommands(this.state.commands, [response.command]), ...(current ? {uncertainCommand: undefined, admissionBusy: false} : {})});
       if (!terminalStates.has(response.command.state)) this.observe(response.command.command_id, pending.generation);
       else if (response.command.operation_id !== "worker.list") this.refreshAfterTerminal(response.command);
+      this.flushWorkerRefresh();
       return response.command;
     } catch (error) {
       if (this.pendingCommand !== pending) throw error;
@@ -452,11 +467,22 @@ export class RuntimeController {
     this.listAccumulator = undefined;
     this.listContext = undefined;
     this.patch({bindings: [...unique.values()], provenanceKnown: true, listRefreshing: false});
+    this.flushWorkerRefresh();
   }
-  private refreshAfterTerminal(command: ServiceCommand): void {
-    if (command.state === "succeeded" && ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(command.operation_id)) {
-      void this.refreshWorkers();
-    }
+  private refreshAfterTerminal(command: ServiceCommand, flush = true): void {
+    const service = managerService(this.state.plugins, this.state.services);
+    if (command.service_id !== service?.service_id || !terminalStates.has(command.state) ||
+      !["worker.spawn", "worker.enroll", "worker.remove", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(command.operation_id)) return;
+    const key = `${command.command_id}:${command.revision}`;
+    if (this.terminalWorkerChanges.has(key)) return;
+    this.terminalWorkerChanges.add(key);
+    // A CLI/other-tab command may already be terminal at the next ordinary
+    // poll. Include it once, even if it finished during a list/admission.
+    this.workerRefreshRequested = true;
+    if (flush) this.flushWorkerRefresh();
+  }
+  private flushWorkerRefresh(): void {
+    if (this.workerRefreshRequested && !this.state.listRefreshing && !this.state.admissionBusy && !this.pendingCommand) void this.refreshWorkers();
   }
   private async fetchAllVisibleCommands(): Promise<ServiceCommand[]> {
     const commands: ServiceCommand[] = [];

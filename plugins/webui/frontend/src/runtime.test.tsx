@@ -11,12 +11,13 @@ class RuntimeTransport implements RoomTransport {
   timers: Array<{callback: () => void; delay: number; cancelled: boolean}> = [];
   postResults: unknown[] = [];
   commandResults = new Map<string, ServiceCommand[]>();
+  visibleCommands: ServiceCommand[] = [];
   constructor(public plugins: PluginStatus[], public services: ServiceView[]) {}
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.calls.push({path, init});
     if (path === "/api/v1/plugins") return {plugins: this.plugins} as T;
     if (path === "/api/v1/services") return {services: this.services} as T;
-    if (path.startsWith("/api/v1/service-commands?") ) return {commands: [], through_creation_sequence: 0, has_more: false} as T;
+    if (path.startsWith("/api/v1/service-commands?") ) return {commands: this.visibleCommands, through_creation_sequence: 0, has_more: false} as T;
     if (/^\/api\/v1\/services\/[^/]+\/commands$/.test(path) && init?.method === "POST") {
       const result = this.postResults.shift(); if (result instanceof Error) throw result; if (!result) throw new Error("unexpected command post"); return result as T;
     }
@@ -170,6 +171,54 @@ describe("managed Pause controls", () => {
 });
 
 describe("runtime command observation", () => {
+  it.each(["controller.acquire", "worker.remove"])("refreshes once for an externally finished %s between polls", async (operationID) => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [binding("bnd_1", "mem_a")], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    transport.visibleCommands = [{...command("cmd_external2", "succeeded"), operation_id: operationID}];
+    const next = operationID === "worker.remove" ? [] : [{...binding("bnd_1", "mem_a"), revision: 2}];
+    transport.postResults = [{command: command("cmd_3", "succeeded", {bindings: next, next_cursor: null})}];
+    transport.run(2000); await settle();
+    expect(controller.current().bindings).toEqual(next);
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    transport.run(2000); await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    controller.close();
+  });
+
+  it("keeps warm provenance and coalesces opens while a fresh list is in flight", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const initial = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [initial], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const read = deferred<unknown>(); transport.postResults = [read.promise];
+    const first = controller.refreshWorkers(); await settle();
+    await controller.refreshWorkers();
+    expect(controller.current().provenanceKnown).toBe(true);
+    expect(controller.current().bindings).toEqual([initial]);
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    read.resolve({command: command("cmd_2", "succeeded", {bindings: [], next_cursor: null})});
+    await first; await settle();
+    expect(controller.current().bindings).toEqual([]);
+    controller.close();
+  });
+
+  it("does not lose an external terminal change observed during a list", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [binding("bnd_1", "mem_a")], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    const read = deferred<unknown>();
+    transport.postResults = [read.promise, {command: command("cmd_3", "succeeded", {bindings: [], next_cursor: null})}];
+    const first = controller.refreshWorkers(); await settle();
+    transport.visibleCommands = [{...command("cmd_external2", "succeeded"), operation_id: "worker.remove"}];
+    await controller.refresh(); await settle();
+    read.resolve({command: command("cmd_2", "succeeded", {bindings: [binding("bnd_1", "mem_a")], next_cursor: null})});
+    await first; await settle();
+    expect(controller.current().bindings).toEqual([]);
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(3);
+    controller.close();
+  });
+
   it("refreshes a pausing binding until the background controller release completes", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     transport.postResults = [{command: command("cmd_1", "accepted")}, {command: command("cmd_2", "accepted")}];

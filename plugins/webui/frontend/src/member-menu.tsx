@@ -52,9 +52,18 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   // Serves: a worker's first menu is ready without waiting for a new read.
   // Evidence: menu-open loading delayed controls by about two seconds.
   // Alternative: guess ownership/app support, which can offer a wrong action.
-  // Cost: polling while Members is visible and one read-only inspection per
-  // binding revision. Menu/dialog holds still outlive a closed phone drawer.
+  // Cost: polling while Members is visible, a worker list per menu/dialog
+  // opening, and one read-only inspection per binding revision. Menu/dialog
+  // holds still outlive a closed phone drawer.
   const runtime = useHeldRuntime(controller, (preload || open || dialog !== undefined) && member.kind === "agent" && Boolean(permissions?.managerOperations));
+  // A warm list is the first paint, not a permanent snapshot: an external
+  // command or controller recovery may have changed this worker. Refresh
+  // once per opening (coalesced with an in-flight list), as the old cold
+  // menu did; no new polling loop or inferred ownership is introduced.
+  const hasDialog = dialog !== undefined;
+  useEffect(() => {
+    if ((open || hasDialog) && member.kind === "agent" && permissions?.managerOperations) void controller.runtime.refreshWorkers();
+  }, [open, hasDialog, member.kind, permissions?.managerOperations, controller]);
   // A released managed worker is handed back and reads "byoc" in the room,
   // yet the manager keeps its binding and can resume it (owner, 2026-10-14:
   // after a restart the reviewers had no Resume). Managed means either; a
