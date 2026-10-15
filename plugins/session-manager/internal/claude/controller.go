@@ -43,14 +43,17 @@ type Controller struct {
 	capabilities map[string]bool
 	initialized  bool
 	nativeTurn   bool
-	notify       chan struct{}
-	terminalErr  error
-	wait         chan error
-	done         chan struct{}
-	closeGrace   time.Duration
-	stderr       *boundedBuffer
-	closeOnce    sync.Once
-	closeErr     error
+	// nativeCommands holds the command UUIDs Claude opened itself (a cron
+	// or ScheduleWakeup turn) that have not yet ended.
+	nativeCommands map[string]bool
+	notify         chan struct{}
+	terminalErr    error
+	wait           chan error
+	done           chan struct{}
+	closeGrace     time.Duration
+	stderr         *boundedBuffer
+	closeOnce      sync.Once
+	closeErr       error
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -394,7 +397,8 @@ const (
 // Activity reports the controller's current view of its native session:
 // unknown before system/init, without a session, or once the stream failed or
 // ended; busy while any caller-identified message has not reached a terminal
-// lifecycle state (queued or started); otherwise idle. It describes controller
+// lifecycle state (queued or started), or while a turn or command Claude
+// started itself is open; otherwise idle. It describes controller
 // state at the moment of the call, not a native event time. The checks precede
 // idleLocked, which is true for no deliveries even before init.
 func (c *Controller) Activity() string {
@@ -436,7 +440,7 @@ func (c *Controller) WaitIdle(ctx context.Context) error {
 }
 
 func (c *Controller) idleLocked() bool {
-	if c.nativeTurn {
+	if c.nativeTurn || len(c.nativeCommands) > 0 {
 		return false
 	}
 	for _, candidate := range c.deliveries {
@@ -582,12 +586,32 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if !canonicalID.MatchString(event.CommandUUID) || !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("invalid lifecycle identity", true)
 		}
-		d := c.deliveries[event.CommandUUID]
-		if d == nil {
-			return protocolError("lifecycle event has unknown message UUID", true)
+		if d := c.deliveries[event.CommandUUID]; d != nil {
+			if err := advance(d, event.State, event.SessionID); err != nil {
+				return err
+			}
+			break
 		}
-		if err := advance(d, event.State, event.SessionID); err != nil {
-			return err
+		// Decision: a lifecycle for a command UUID Teamup never submitted is a
+		// command Claude started itself (a cron or ScheduleWakeup turn) and is
+		// native activity, but only when its first frame is started. Serves:
+		// managed Claude survives those self-starts. Evidence: Claude Code
+		// 2.1.288 sends started then completed for its own command UUID, with
+		// no queued, and failing on it killed the worker (Task 8 recordings,
+		// 2026-10-15). Alternative: tolerate every unknown UUID, which would
+		// hide real protocol drift. Cost: a queued, a repeated started or any
+		// other frame for a UUID not opened by started still fails, and a
+		// native command never settles or changes a submitted delivery.
+		switch {
+		case event.State == "started" && !c.nativeCommands[event.CommandUUID]:
+			if c.nativeCommands == nil {
+				c.nativeCommands = make(map[string]bool)
+			}
+			c.nativeCommands[event.CommandUUID] = true
+		case c.nativeCommands[event.CommandUUID] && terminalLifecycle(event.State):
+			delete(c.nativeCommands, event.CommandUUID)
+		default:
+			return protocolError("lifecycle event has unknown message UUID", true)
 		}
 	case "result":
 		if !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
