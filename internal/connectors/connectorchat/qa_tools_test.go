@@ -233,6 +233,7 @@ func TestQuestionBatchAgentInputRefusesExplicitNull(t *testing.T) {
 		"question id":    send(`{"id":null,"prompt":"p"}`),
 		"choice label":   send(`{"id":"q","prompt":"p","choices":[{"id":"a","label":null}]}`),
 		"null question":  send(`null`),
+		"null choice":    send(`{"id":"q","prompt":"p","choices":[null]}`),
 		"unknown field":  send(`{"id":"q","prompt":"p","due":"now"}`),
 		"answer text":    submit(`{"question_id":"q","choice_ids":["a"],"text":null}`),
 		"answer choices": submit(`{"question_id":"q","choice_ids":null,"text":"custom"}`),
