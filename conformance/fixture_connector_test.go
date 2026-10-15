@@ -48,12 +48,23 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	if err := os.Chmod(runtimeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Processes the test starts make their private socket directories under
+	// TMPDIR (the session manager's tu-sm-*). A process the test kills cannot
+	// remove its own, so each test gets a short TMPDIR of its own, removed
+	// after every process the test started has been stopped. Short, because
+	// Unix socket paths under it are bounded.
+	tmpDir, err := os.MkdirTemp("", "tu-t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
 	env := append(os.Environ(),
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		"XDG_DATA_HOME="+filepath.Join(root, "data"),
 		"XDG_STATE_HOME="+filepath.Join(root, "state"),
 		"XDG_RUNTIME_DIR="+runtimeDir,
+		"TMPDIR="+tmpDir,
 		// This enables only the guarded fixture.local bootstrap policy. The
 		// conformance client never calls /_test or hidden CLI commands.
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
