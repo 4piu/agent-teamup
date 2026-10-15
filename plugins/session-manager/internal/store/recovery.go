@@ -50,29 +50,58 @@ WHERE desired_running=1 AND (service_id<>? OR enablement_revision<>? OR intentio
 }
 
 // PromoteForServerStart marks running intent on every binding the on
-// setting brings back: active, not paused, without running intent, and
-// owned under the current service ID and enablement revision. It stamps the
-// current context, as Resume does, so SuppressMismatchedRecovery keeps the
-// intent and recovery accepts it. A binding owned under an older enablement
-// (a Turn off and on since) could never pass recovery, so it stays cleared.
-// It returns the number of bindings promoted.
+// setting brings back: without running intent and recoverable now, by the
+// same check recovery applies, under the current service ID and enablement
+// revision. It stamps the current context, as Resume does, so
+// SuppressMismatchedRecovery keeps the intent and recovery accepts it.
+// Promotion therefore never sets intent that recovery would refuse; a
+// binding owned under an older enablement (a Turn off and on since) stays
+// cleared. It returns the number of bindings promoted.
 func (s *Store) PromoteForServerStart(ctx context.Context, current ServiceContext) (int64, error) {
 	if err := validateServiceContext(current); err != nil {
 		return 0, err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE bindings SET desired_running=1,recovery_attempt_consumed=0,
-service_id=?,enablement_revision=?,intentional_stop_count=?
-WHERE desired_running=0 AND pause_state='none' AND binding_state NOT IN ('removing','removed')
-AND desired_source_acquisition_id IS NOT NULL
-AND json_extract(control_owner,'$.service_id')=? AND json_extract(control_owner,'$.enablement_revision')=?`,
-		current.ServiceID, current.EnablementRevision, current.IntentionalStopCount,
-		current.ServiceID, current.EnablementRevision)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, bindingSelect+` WHERE desired_running=0 AND pause_state='none' AND binding_state='managed' ORDER BY created_at,id`)
+	if err != nil {
+		return 0, err
+	}
+	var candidates []Binding
+	for rows.Next() {
+		binding, scanErr := scanBinding(rows)
+		if scanErr != nil {
+			rows.Close()
+			return 0, scanErr
+		}
+		candidates = append(candidates, binding)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	var promoted int64
+	for _, binding := range candidates {
+		if err := recoverableTx(ctx, tx, binding, current.ServiceID, current.EnablementRevision); errors.Is(err, ErrUnsafeState) {
+			continue
+		} else if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET desired_running=1,recovery_attempt_consumed=0,
+service_id=?,enablement_revision=?,intentional_stop_count=? WHERE id=? AND desired_running=0`,
+			current.ServiceID, current.EnablementRevision, current.IntentionalStopCount, binding.ID); err != nil {
+			return 0, err
+		}
+		promoted++
+	}
+	return promoted, tx.Commit()
 }
 
+// recoveryEligibleTx checks one automatic recovery reservation: the
+// binding's running intent and recorded context must match the request, and
+// the binding must be recoverable now.
 func recoveryEligibleTx(ctx context.Context, tx *sql.Tx, binding Binding, request MutationRequest) error {
 	if request.ServiceContext == nil || !binding.DesiredRunning || binding.RecoveryAttemptConsumed ||
 		binding.DesiredSourceAcquisitionID != request.SourceAcquisitionID ||
@@ -81,20 +110,29 @@ func recoveryEligibleTx(ctx context.Context, tx *sql.Tx, binding Binding, reques
 		binding.IntentionalStopCount != request.ServiceContext.IntentionalStopCount {
 		return ErrUnsafeState
 	}
-	if binding.NativeLocator == "" || binding.MemberID == "" || binding.BindingState != "managed" ||
+	return recoverableTx(ctx, tx, binding, request.ServiceContext.ServiceID, request.ServiceContext.EnablementRevision)
+}
+
+// recoverableTx is the one eligibility predicate recovery and promotion
+// share: an idle managed binding with an available conversation, handed back
+// by the exact owner of its source acquisition under the given service and
+// enablement, whose recorded native process for that acquisition has exited.
+func recoverableTx(ctx context.Context, tx *sql.Tx, binding Binding, serviceID string, enablementRevision int64) error {
+	source := binding.DesiredSourceAcquisitionID
+	if source == "" || binding.NativeLocator == "" || binding.MemberID == "" || binding.BindingState != "managed" ||
 		binding.ConversationState != "available" || binding.ControllerState != "none" || binding.TurnState != "idle" ||
 		binding.AttachmentState != "unknown" || binding.PauseState != "none" || binding.ActiveCommandID != "" ||
 		binding.PendingControlClaim != nil || binding.PendingOwnerRelease != nil || binding.ControlOwner == nil ||
 		binding.ControlOwner.ControlMode != "byoc" || binding.ControlOwner.BindingID != binding.ID ||
-		binding.ControlOwner.AcquisitionID != request.SourceAcquisitionID || binding.ControlOwner.ServiceID != request.ServiceContext.ServiceID ||
-		binding.ControlOwner.EnablementRevision != request.ServiceContext.EnablementRevision {
+		binding.ControlOwner.AcquisitionID != source || binding.ControlOwner.ServiceID != serviceID ||
+		binding.ControlOwner.EnablementRevision != enablementRevision {
 		return ErrUnsafeState
 	}
 	record, found, err := nativeProcessTx(ctx, tx, binding.ID)
 	if err != nil {
 		return err
 	}
-	if !found || !record.Exited || record.AcquisitionID != request.SourceAcquisitionID {
+	if !found || !record.Exited || record.AcquisitionID != source {
 		return ErrUnsafeState
 	}
 	return nil

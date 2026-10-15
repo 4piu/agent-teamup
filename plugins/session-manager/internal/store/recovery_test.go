@@ -442,6 +442,16 @@ func TestPromoteForServerStartSelectsOnlyEligibleBindings(t *testing.T) {
 	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET binding_state='removed' WHERE id=?`, removed.ID); err != nil {
 		t.Fatal(err)
 	}
+	// A handed-back failed enrollment keeps no locator; an unavailable
+	// conversation cannot be resumed. Recovery refuses both.
+	handedBack := recoveryReadyBinding(t, state, "cmd_promote_handed_back")
+	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET binding_state='failed',native_locator=NULL WHERE id=?`, handedBack.ID); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := recoveryReadyBinding(t, state, "cmd_promote_unavailable")
+	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET conversation_state='unavailable' WHERE id=?`, unavailable.ID); err != nil {
+		t.Fatal(err)
+	}
 	staleOwner := recoveryReadyBinding(t, state, "cmd_promote_stale")
 	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET control_owner=json_set(control_owner,'$.enablement_revision',6) WHERE id=?`, staleOwner.ID); err != nil {
 		t.Fatal(err)
@@ -493,7 +503,8 @@ func TestPromoteForServerStartSelectsOnlyEligibleBindings(t *testing.T) {
 	if runningAfter, _ := state.Get(ctx, running.ID); runningAfter.Revision != runningBefore.Revision || !runningAfter.DesiredRunning {
 		t.Fatalf("a binding with running intent was rewritten: %+v", runningAfter)
 	}
-	for name, id := range map[string]string{"paused": paused.ID, "removed": removed.ID, "stale owner": staleOwner.ID} {
+	for name, id := range map[string]string{"paused": paused.ID, "removed": removed.ID, "stale owner": staleOwner.ID,
+		"handed back": handedBack.ID, "unavailable conversation": unavailable.ID} {
 		if binding, _ := state.Get(ctx, id); binding.DesiredRunning {
 			t.Fatalf("%s binding was promoted: %+v", name, binding)
 		}
