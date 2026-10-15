@@ -142,6 +142,7 @@ func TestHostFailedStartOnNewBundleDoesNotFallBack(t *testing.T) {
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
+	_ = waitReadFile(t, paths.starts)
 	broken := writeHostBundle(t, fixture, "2.0.0", nil)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(broken), "fixture-service"), []byte("not an executable format"), 0o700); err != nil {
 		t.Fatal(err)
@@ -218,24 +219,45 @@ func TestHostConcurrentInstallDuringRestart(t *testing.T) {
 
 // A stop that cannot be proven starts nothing and says why.
 func TestHostUnconfirmedStopStartsNothing(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, false, true)
-	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil {
+	fixture, host, paths := newHostFixture(t, false, false)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
-	selectTestBundle(t, fixture.registry, writeHostBundle(t, fixture, "2.0.0", nil))
+	// The running generation ignores TERM from its first instruction, so the
+	// stop below depends only on the kill, which never lands.
+	stubborn := writeHostBundle(t, fixture, "2.0.0", nil)
+	script := "#!/bin/sh\ntrap '' TERM\ncat <&3 > \"$1\"\nprintf 'started\\n' >> \"$4\"\nwhile :; do sleep 1; done\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(stubborn), "fixture-service"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	selectTestBundle(t, fixture.registry, stubborn)
+	running, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil || running.Version != "2.0.0" {
+		t.Fatalf("restart onto the stubborn bundle = %#v, %v", running, err)
+	}
+	waitStarts := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for waitReadFile(t, paths.starts) != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("starts = %q, want %q", waitReadFile(t, paths.starts), want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitStarts("started\nstarted\n")
+	selectTestBundle(t, fixture.registry, writeHostBundle(t, fixture, "3.0.0", nil))
 	host.terminateProcess = func(*exec.Cmd) error { return nil } // the kill never lands
 	if _, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrStopUnconfirmed) {
 		t.Fatalf("restart with an unconfirmed stop = %v", err)
 	}
 	status := pluginStatus(t, host)
 	if status.RuntimeState != RuntimeStopping || status.RuntimeReason != RuntimeReasonStopUnconfirmed ||
-		status.RuntimeGeneration != first.Generation || status.PinnedVersion != "1.0.0" {
+		status.RuntimeGeneration != running.Generation || status.PinnedVersion != "2.0.0" {
 		t.Fatalf("unconfirmed stop status = %#v", status)
 	}
-	if starts := waitReadFile(t, paths.starts); starts != "started\n" {
-		t.Fatalf("a replacement started beside the old process: %q", starts)
-	}
+	time.Sleep(100 * time.Millisecond)
+	waitStarts("started\nstarted\n")
 	host.terminateProcess = terminateOwnedProcess
 	host.mu.Lock()
 	process := host.processes[projectRepositoryPluginID]
