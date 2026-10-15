@@ -350,33 +350,38 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	crashedDone := make(chan error, 1)
 	go func() { crashedDone <- crashed.Wait() }()
+	crashedWaited := false
+	t.Cleanup(func() { reapWebUIGroup(crashed, crashedDone, &crashedWaited) })
 	_, _ = waitWebUIPairingStatus(t, &crashedOutput)
 	// The process group holds the CLI and the Web UI process it started.
 	if err := syscall.Kill(-crashed.Process.Pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	<-crashedDone
+	crashedWaited = true
 	restarted := exec.Command(harness.executableFor(project), "webui")
 	restarted.Dir, restarted.Env = project, harness.env
 	var restartedOutput syncedOutput
 	restarted.Stdout, restarted.Stderr = &restartedOutput, &restartedOutput
+	restarted.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := restarted.Start(); err != nil {
 		t.Fatal(err)
 	}
 	restartedDone := make(chan error, 1)
 	go func() { restartedDone <- restarted.Wait() }()
+	restartedWaited := false
+	t.Cleanup(func() { reapWebUIGroup(restarted, restartedDone, &restartedWaited) })
 	_, _ = waitWebUIPairingStatus(t, &restartedOutput)
 	if err := restarted.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case err := <-restartedDone:
+		restartedWaited = true
 		if err != nil {
 			t.Fatalf("Web UI after a crashed one: %v\n%s", err, restartedOutput.String())
 		}
 	case <-time.After(5 * time.Second):
-		_ = restarted.Process.Kill()
-		<-restartedDone
 		t.Fatalf("Web UI after a crashed one did not exit: %s", restartedOutput.String())
 	}
 	harness.run(t, project, "server", "ensure") // reading never starts the server
@@ -388,6 +393,18 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 			t.Fatalf("SIGTERM Web UI human remained online: %#v", member)
 		}
 	}
+}
+
+// reapWebUIGroup kills and waits for a test's own teamup webui process
+// group unless the test already waited for it, so a failing test leaves no
+// Web UI running.
+func reapWebUIGroup(command *exec.Cmd, done <-chan error, waited *bool) {
+	if *waited || command.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+	<-done
+	*waited = true
 }
 
 // syncedOutput collects a process's output for concurrent reading.
