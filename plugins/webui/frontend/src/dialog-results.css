@@ -1,0 +1,15 @@
+/* How an Add agent or Change model request ended (AT-27): colour plus the
+   words, never colour alone. Kept apart from styles.css (AT-27 D3). Each
+   colour is at least 4.5:1 on the dialog panel in both themes. */
+:root { --success: #1d6b45; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --success: #8fe0b0; }
+}
+:root[data-theme="dark"] { --success: #8fe0b0; }
+
+.dialog-result { margin: 0; }
+div.dialog-result { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; }
+div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.result-success { color: var(--success); }
+.result-failure { color: var(--error); }
+.result-unknown { color: var(--warn); }

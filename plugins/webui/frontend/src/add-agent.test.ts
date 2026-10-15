@@ -1,5 +1,7 @@
 import {expect, it} from "vitest";
-import {adoptProblem, startProblem} from "./add-agent";
+import {addAgentEntry, admissionAfterError, adoptProblem, startProblem, type AddAdmission} from "./add-agent";
+import {HTTPError, TransportResponseLostError} from "./transport";
+import type {ServiceCommand} from "./types";
 import type {SpawnHarnessOption} from "./runtime-ui";
 
 const entry = (fields: Partial<SpawnHarnessOption>): SpawnHarnessOption => ({harness_id: "opencode", availability_code: "ready", reason: null,
@@ -20,4 +22,43 @@ it("an empty catalog blocks Start but not Adopt", () => {
   expect(adoptProblem(empty)).toBeUndefined();
   expect(startProblem({...empty, reason: null})).toBe("OpenCode has no models to choose.");
   expect(startProblem(entry({}))).toBeUndefined();
+});
+
+// AT-27 (owner, msg_54nzdjcnndjve552wzbkgbn2xw): an add shows how it ended,
+// a finished add allows another, and a sent operation is never edited.
+const command = (state: ServiceCommand["state"], fields: Partial<ServiceCommand> = {}): ServiceCommand => ({creation_sequence: 7, command_id: "cmd_add",
+  service_id: "svc_manager", operation_id: "worker.spawn", operation_version: 3, destructive: false, arguments: {}, requester_role: "operator",
+  state, revision: 1, created_at: "2026-10-15T17:00:00Z", updated_at: "2026-10-15T17:00:00Z", ...fields});
+const admitted: AddAdmission = {state: "admitted", commandID: "cmd_add"};
+
+it("an add freezes its entry from Submit, before any command exists", () => {
+  expect(addAgentEntry({state: "idle"}, undefined)).toEqual({locked: false, addAnother: false});
+  expect(addAgentEntry({state: "sending"}, undefined)).toMatchObject({locked: true, addAnother: false});
+  for (const state of ["accepted", "dispatched"] as const) expect(addAgentEntry(admitted, command(state))).toMatchObject({locked: true, addAnother: false, result: {text: "Adding…"}});
+});
+
+it("a successful add is styled as success and offers Add another", () => {
+  expect(addAgentEntry(admitted, command("succeeded"))).toEqual({locked: true, addAnother: true,
+    result: {className: "result-success", text: "Added. It appears in People when it joins the room."}});
+});
+
+it("a failed add is styled as failure and unlocks the entry for a new command", () => {
+  expect(addAgentEntry(admitted, command("failed", {terminal_code: "spawn_failed", terminal_summary: "Claude Code is not installed"}))).toEqual({locked: false, addAnother: false,
+    result: {className: "result-failure", text: "Could not add it: Claude Code is not installed."}});
+  // Cancelled happens only before dispatch: nothing ran.
+  expect(addAgentEntry(admitted, command("cancelled"))).toMatchObject({locked: false, addAnother: false, result: {className: "result-failure"}});
+});
+
+it("an unknown outcome keeps the entry frozen with a warning and no Add another", () => {
+  expect(addAgentEntry(admitted, command("outcome_unknown"))).toEqual({locked: true, addAnother: false,
+    result: {className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}});
+});
+
+it("a lost admission stays frozen; a definite refusal unlocks", () => {
+  const lost = admissionAfterError(new TransportResponseLostError());
+  expect(lost).toEqual({state: "uncertain"});
+  expect(addAgentEntry(lost, undefined)).toMatchObject({locked: true, addAnother: false, result: {className: "result-unknown"}});
+  const refused = admissionAfterError(new HTTPError(400, {error: {message: "display_name is taken"}}));
+  expect(refused).toEqual({state: "idle"});
+  expect(addAgentEntry(refused, undefined)).toEqual({locked: false, addAnother: false});
 });

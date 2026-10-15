@@ -1,8 +1,9 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it} from "vitest";
-import {MemberMenu} from "./member-menu";
+import {ChangeModelForm, managedActions, MemberMenu, modelListState} from "./member-menu";
+import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
-import type {Member, RoomView} from "./types";
+import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
 
 // Codex's review of bf7ecbd9: a handed-back managed worker reads "byoc"
 // before the manager's worker list is known, and must not be offered an
@@ -12,4 +13,58 @@ it("unresolved management never offers an enabled raw BYOC Pause", () => {
   const room = {snapshot: {caller: {role: "operator", member_id: "mem_owner"}, members: [member]}} as RoomView;
   const markup = renderToStaticMarkup(<MemberMenu member={member} room={room} controller={{} as RoomController} onMessage={() => {}} />);
   expect(markup).not.toMatch(/<button[^>]*aria-label="Pause room delivery"[^>]*aria-disabled="false"/);
+});
+
+// AT-27 (owner, msg_54nzdjcnndjve552wzbkgbn2xw): Change model for a Claude
+// worker said "Loading the model list…" forever after the manager refused.
+const operation = (id: string): ServiceOperation => ({id, version: 1, description: id, destructive: false, allowed_callers: ["operator"], input_schema: {}, result_schema: {}});
+const worker = {id: "mem_claude", kind: "agent", display_name: "Claude worker", control_mode: "managed", membership: "active", delivery_paused: false,
+  runtime: {model: {id: "claude-opus-5-5", effort: null}}} as Member;
+const binding = {binding_id: "bnd_claude", member_id: "mem_claude", revision: 4, binding_state: "bound", pause_state: "none", controller_state: "held",
+  turn_state: "idle", conversation_state: "ready", attachment_state: "attached"} as WorkerBindingSummary;
+const options = (sequence: number, state: ServiceCommand["state"], fields: Partial<ServiceCommand> = {}): ServiceCommand => ({creation_sequence: sequence,
+  command_id: `cmd_options_${sequence}`, service_id: "svc_manager", operation_id: "worker.configure-options", operation_version: 1, destructive: false,
+  arguments: {binding_id: "bnd_claude"}, requester_role: "operator", state, revision: 1, created_at: "2026-10-15T17:00:00Z", updated_at: "2026-10-15T17:00:00Z", ...fields});
+const listed = {models: [{model: "claude-sonnet-5-5", display_name: "Sonnet 5.5"}]};
+const runtimeWith = (commands: ServiceCommand[]): RuntimeView => ({open: true, loading: false, loaded: true, provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {},
+  plugins: [{plugin_id: managerPluginID, enabled: true, service_id: "svc_manager", enablement_revision: 1, state: "running", restart_needed: false, managed_adapters: []}],
+  services: [{service_id: "svc_manager", plugin_id: managerPluginID, enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true,
+    operations: ["worker.list", "worker.configure-options", "worker.configure"].map(operation)}],
+  bindings: [binding], commands});
+const form = (commands: ServiceCommand[]) => renderToStaticMarkup(<ChangeModelForm member={worker} runtime={runtimeWith(commands)} controller={{} as RoomController} onDone={() => {}} />);
+
+it("a refused model list shows the manager's reason and Try again, not Loading", () => {
+  const markup = form([options(5, "failed", {terminal_code: "unsupported_operation", terminal_summary: "Claude Code cannot change models in a running session"})]);
+  expect(markup).toContain("Could not load the model list: Claude Code cannot change models in a running session");
+  expect(markup).toContain(">Try again</button>");
+  expect(markup).toMatch(/aria-label="Dismiss model list error"/);
+  expect(markup).not.toContain("Loading the model list");
+  expect(markup).toContain('placeholder="Model ID"');
+});
+
+it("an unknown model list result says so with Try again", () => {
+  const markup = form([options(5, "outcome_unknown")]);
+  expect(markup).toContain("The model list result is unknown.");
+  expect(markup).toContain(">Try again</button>");
+  expect(markup).not.toContain("Loading the model list");
+});
+
+it("only a pending model list read shows Loading", () => {
+  expect(form([options(5, "dispatched")])).toContain('placeholder="Loading the model list…"');
+  expect(form([options(5, "succeeded", {result: listed})])).toContain("Sonnet 5.5");
+});
+
+it("the newest model list attempt decides, over a stale older success", () => {
+  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "failed", {terminal_code: "unsupported_operation"})], "svc_manager", "bnd_claude"))
+    .toMatchObject({state: "failed", reason: "unsupported_operation"});
+  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "outcome_unknown")], "svc_manager", "bnd_claude")).toMatchObject({state: "unknown"});
+  expect(modelListState([options(3, "failed"), options(5, "succeeded", {result: listed})], "svc_manager", "bnd_claude")).toEqual({state: "succeeded", result: listed});
+  const markup = form([options(3, "succeeded", {result: listed}), options(5, "failed", {terminal_summary: "refused"})]);
+  expect(markup).toContain("Could not load the model list: refused");
+  expect(markup).not.toContain("Sonnet 5.5");
+});
+
+it("Change model stays offered whatever the worker's app", () => {
+  const actions = managedActions(worker, runtimeWith([options(5, "failed")]), {} as RoomController, () => {}, async () => {});
+  expect(actions.find((action) => action.label === "Change model")?.unavailable).toBeUndefined();
 });

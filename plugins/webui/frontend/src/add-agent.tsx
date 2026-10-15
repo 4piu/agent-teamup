@@ -4,7 +4,9 @@ import {managerOperation, managerOutdated, managerService, managerUnavailable, t
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
 import type {RoomController} from "./state";
+import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
+import "./dialog-results.css";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -44,12 +46,59 @@ export function startProblem(entry: SpawnHarnessOption): string | undefined {
   return undefined;
 }
 
+/** Where this dialog's add stands: not sent, being admitted, admission outcome lost, or admitted as a command. */
+export type AddAdmission = {state: "idle"} | {state: "sending"} | {state: "uncertain"} | {state: "admitted"; commandID: string};
+export interface AddEntry {
+  /** Name, Description and the submit are frozen. */
+  locked: boolean;
+  /** The add succeeded: the primary action starts a fresh entry. */
+  addAnother: boolean;
+  result?: {className?: string; text: string};
+}
+
+/**
+ * What the entry allows and how the add ended (owner, 2026-10-15: names
+ * stayed locked after the first add, and the result needs a colour).
+ *
+ * Decision: a sent operation freezes its entry until it definitely did not
+ * run (failed, cancelled before dispatch, or refused at admission); success
+ * offers Add another as a fresh entry. Serves: adding several agents while
+ * each sent operation stays as sent (AT-27 D1). Evidence: an in-flight
+ * command's name must not change under it (Codex-PM's source check).
+ * Alternative: unlocking on any terminal state invites a duplicate after an
+ * unknown outcome. Cost: after an unknown outcome the dialog is reopened.
+ */
+export function addAgentEntry(admission: AddAdmission, command: ServiceCommand | undefined): AddEntry {
+  if (admission.state === "idle") return {locked: false, addAnother: false};
+  if (admission.state === "uncertain") return {locked: true, addAnother: false,
+    result: {className: "result-unknown", text: "The add may have started; check People and Settings › Diagnostics before trying again."}};
+  switch (admission.state === "admitted" ? command?.state : undefined) {
+    case "succeeded": return {locked: true, addAnother: true, result: {className: "result-success", text: "Added. It appears in People when it joins the room."}};
+    case "failed": return {locked: false, addAnother: false,
+      result: {className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
+    // Cancelled happens only before dispatch, so nothing ran.
+    case "cancelled": return {locked: false, addAnother: false, result: {className: "result-failure", text: "Could not add it: it was cancelled before it started."}};
+    case "outcome_unknown": return {locked: true, addAnother: false,
+      result: {className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
+    default: return {locked: true, addAnother: false, result: {text: "Adding…"}};
+  }
+}
+
+/** A lost response may have been admitted, so it stays frozen; any other refusal is definite. */
+export function admissionAfterError(cause: unknown): AddAdmission {
+  return cause instanceof TransportResponseLostError ? {state: "uncertain"} : {state: "idle"};
+}
+
 export function AddAgentDialog({controller, names, onClose}: {controller: RoomController; names: Map<string, string>; onClose: () => void}) {
   const runtime = useHeldRuntime(controller, true);
   const [mode, setMode] = useState<"start" | "adopt">("start");
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
-  const [submitted, setSubmitted] = useState<string>();
+  const [admission, setAdmission] = useState<AddAdmission>({state: "idle"});
+  // Set synchronously on Submit, so a second submit event in the same tick is ignored.
+  const sending = useRef(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const focusName = useRef(false);
   const requested = useRef(false);
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const id: ManagerOperationID = mode === "start" ? "worker.spawn" : "worker.enroll";
@@ -80,7 +129,11 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   const app = apps.find((entry) => entry.harness_id === fields.harness_id);
   const model = app?.models.find((entry) => entry.model === (fields.model || app.default_model));
   const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model;
-  const command: ServiceCommand | undefined = submitted ? runtime?.commands.find((item) => item.command_id === submitted) : undefined;
+  const command: ServiceCommand | undefined = admission.state === "admitted" ? runtime?.commands.find((item) => item.command_id === admission.commandID) : undefined;
+  const entry = addAgentEntry(admission, command);
+  // Add another enables Name in the same render that clears it; focus follows.
+  useEffect(() => { if (focusName.current && !entry.locked) { focusName.current = false; nameRef.current?.focus(); } });
+  const addAnother = () => { focusName.current = true; setAdmission({state: "idle"}); setDetails({name: "", description: ""}); setError(undefined); };
 
   // Name and description (owner, 2026-10-14) belong to the command that
   // creates the member, so closing the dialog cannot lose them (review of
@@ -121,10 +174,19 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
         <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
-      event.preventDefault(); setError(undefined);
+      event.preventDefault();
+      if (entry.locked || sending.current) return;
+      setError(undefined);
       if (detailsProblem) { setError(detailsProblem); return; }
-      try { setSubmitted((await controller.runtime.submitManager(id, {...fields, display_name: details.name, description: details.description})).command_id); }
-      catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the agent."); }
+      sending.current = true;
+      setAdmission({state: "sending"});
+      try { setAdmission({state: "admitted", commandID: (await controller.runtime.submitManager(id, {...fields, display_name: details.name, description: details.description})).command_id}); }
+      catch (cause) {
+        const next = admissionAfterError(cause);
+        setAdmission(next);
+        // A lost response is reported by the result line, not as a refusal.
+        if (next.state === "idle") setError(cause instanceof Error ? cause.message : "Could not add the agent.");
+      } finally { sending.current = false; }
     }}>
       <label>App<select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
         <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
@@ -147,22 +209,21 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
             the previous app's page can only reach the list it belonged to. */}
         <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
           selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
-      <label>Name (optional)<input value={details.name} disabled={Boolean(submitted)} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
-      <label>Description (optional)<input value={details.description} disabled={Boolean(submitted)} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
-      {command && <p role="status">{command.state === "succeeded" ? "Added. It appears in People when it joins the room."
-        : command.state === "failed" ? `Could not add it: ${command.terminal_summary ?? command.terminal_code ?? "the app refused"}.`
-        : command.state === "outcome_unknown" ? "The result is unknown; check People and Settings › Diagnostics before trying again."
-        : "Adding…"}</p>}
+      <label>Name (optional)<input ref={nameRef} value={details.name} disabled={entry.locked} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
+      <label>Description (optional)<input value={details.description} disabled={entry.locked} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
+      {entry.result && <p role="status" className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" onClick={onClose}>{command?.state === "succeeded" ? "Close" : "Cancel"}</button>
-        {/* The reason sits on a wrapper: a disabled button shows no tooltip
-            in every browser. */}
-        <span className="disabled-reason" title={formProblem}>
-          <button className="primary" type="submit" disabled={Boolean(formProblem) || Boolean(submitted && command?.state !== "failed")}>
-            {mode === "start" ? "Start" : "Adopt"}</button></span>
+        <button type="button" onClick={onClose}>{entry.addAnother ? "Close" : "Cancel"}</button>
+        {/* Add another sends nothing: it starts a fresh entry. Keyed apart
+            from the submit, so the click never becomes a submit. */}
+        {entry.addAnother ? <button key="add-another" className="primary" type="button" onClick={addAnother}>Add another</button>
+          // The reason sits on a wrapper: a disabled button shows no tooltip in every browser.
+          : <span key="submit" className="disabled-reason" title={formProblem}>
+            <button className="primary" type="submit" disabled={Boolean(formProblem) || entry.locked}>
+              {mode === "start" ? "Start" : "Adopt"}</button></span>}
       </div>
     </form>
     </>}
