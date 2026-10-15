@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -195,9 +196,9 @@ func (c *Controller) request(ctx context.Context, operation string, body map[str
 	c.controls[requestID] = response
 	c.mu.Unlock()
 
-	if err = c.write(map[string]any{"type": "control_request", "request_id": requestID, "request": body}); err != nil {
+	if err = c.writeControl(ctx, operation, map[string]any{"type": "control_request", "request_id": requestID, "request": body}); err != nil {
 		c.removeControl(requestID)
-		return controlOutcome{}, session, &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "control write failed", OutcomeUnknown: true, Cause: err}
+		return controlOutcome{}, session, err
 	}
 	select {
 	case outcome := <-response:
@@ -212,6 +213,60 @@ func (c *Controller) request(ctx context.Context, operation string, body map[str
 		c.removeControl(requestID)
 		return controlOutcome{}, session, &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
 	}
+}
+
+// writeControl writes one control frame within ctx, so a caller holding the
+// configuration guard never waits on native input without a bound, and the
+// writer never writes after it returns. A frame Claude already received may
+// still take effect later; that stays unknown and is never repeated.
+//
+// Decision: waiting for the writer slot ends with ctx and writes nothing;
+// the write itself runs under ctx's deadline on stdin. A deadline with no
+// byte written is a definite no-effect and leaves the session as it is; a
+// partly written frame leaves the stream untrustworthy, so the controller
+// fails it and ends the process, the only case that does. Serves: a switch
+// or its readback ends within the step timeout, and a session is never ended
+// merely because another writer was busy. Evidence: the stdin from
+// exec.Cmd.StdinPipe is an os.Pipe end, whose Write returns at its write
+// deadline. Alternatives: closing stdin and ending the process on every
+// timeout, which kills a session that was only waiting behind another
+// writer; abandoning a writer that may still write; holding the guard until
+// the write returns, which is unbounded. Cost: the deadline is sticky on the
+// shared stdin, so it is cleared on every path before the slot is released,
+// or a later deadline-free Submit write would fail at once.
+func (c *Controller) writeControl(ctx context.Context, operation string, frame map[string]any) error {
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the control frame could not be encoded", DefiniteNoEffect: true, Cause: err}
+	}
+	data = append(data, '\n')
+	slot := c.writerSlot()
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: ctx.Err()}
+	}
+	defer func() { <-slot }()
+	if deadline, bounded := ctx.Deadline(); bounded {
+		if file, ok := c.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
+			if err = file.SetWriteDeadline(deadline); err != nil {
+				return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native input deadline could not be set", DefiniteNoEffect: true, Cause: err}
+			}
+			defer func() { _ = file.SetWriteDeadline(time.Time{}) }()
+		}
+	}
+	count, err := c.stdin.Write(data)
+	if err == nil && count == len(data) {
+		return nil
+	}
+	if count == 0 && errors.Is(err, os.ErrDeadlineExceeded) {
+		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "native input did not accept the request in time", DefiniteNoEffect: true, Cause: err}
+	}
+	if count > 0 {
+		c.violate(&ControllerError{Kind: ErrorTransport, Operation: operation, Message: "a control frame was only partly written", Cause: err})
+		return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the control frame was only partly written", OutcomeUnknown: true, Cause: err}
+	}
+	return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "control write failed", OutcomeUnknown: true, Cause: err}
 }
 
 // appliedFrom decodes get_settings' applied.model and applied.effort. Both

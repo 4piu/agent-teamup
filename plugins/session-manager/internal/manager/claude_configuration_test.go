@@ -26,6 +26,7 @@ type configurableClaude struct {
 	setErr      error
 	setApplied  *claude.AppliedSettings
 	onRead      func()
+	onSet       func()
 	setCalls    []string
 	setPhases   []string
 	appliedRead int
@@ -50,6 +51,9 @@ func (c *configurableClaude) GetAppliedSettings(context.Context) (claude.Applied
 
 func (c *configurableClaude) SetModel(_ context.Context, model string) (claude.AppliedSettings, error) {
 	c.setCalls = append(c.setCalls, model)
+	if c.onSet != nil {
+		c.onSet()
+	}
 	if journal, found, err := c.state.Journal(context.Background(), c.commandID); err == nil && found {
 		c.setPhases = append(c.setPhases, journal.Phase)
 	}
@@ -295,6 +299,28 @@ func TestClaudeConfigureCatalogRefusalWithUnchangedReadbackIsDefinite(t *testing
 	stored, err := state.Get(context.Background(), spawned.BindingID)
 	if err != nil || stored.ControllerState != "ready" || stored.RequestedSettings.Model != nil {
 		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+}
+
+// A controller that ends after set_model may have been written makes even
+// a corroborated refusal unknown: effective settings are cleared, the
+// request stays, and replay never calls the setter again.
+func TestClaudeConfigureRefusalAfterControllerLossIsUnknown(t *testing.T) {
+	manager, state, spawned, native := configurableClaudeFixture(t)
+	native.setErr = &claude.ControllerError{Kind: claude.ErrorProtocol, Operation: "set_model", OutcomeUnknown: true,
+		Cause: &claude.ModelRefusal{Code: "catalog_unknown", Applied: &claude.AppliedSettings{SessionID: native.SessionID(), Model: native.applied.Model}}}
+	native.onSet = native.crash
+	request := switchClaude(manager, spawned, "claude-nonexistent-9")
+	outcome := manager.Configure(context.Background(), request)
+	if outcome.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
+		t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
+	}
+	stored, err := state.Get(context.Background(), spawned.BindingID)
+	if err != nil || stored.EffectiveSettings.ObservedAt != nil || stored.RequestedSettings.Model != nil {
+		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+	if replay := manager.Configure(context.Background(), request); replay.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
+		t.Fatalf("replay=%+v setter=%v", replay, native.setCalls)
 	}
 }
 

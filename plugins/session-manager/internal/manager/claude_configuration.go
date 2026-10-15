@@ -19,9 +19,10 @@ import (
 //
 // Decision: switch the model of the running native session (set_model),
 // model only, while idle. Serves: moving a managed Claude worker to another
-// model (Sonnet) in the same process and conversation. Evidence: dev-notes
-// experiments/2026-10-15-claude-model-switch-evidence; the owner accepted the
-// in-session switch and its native validation call. Alternatives: a restart
+// model (Sonnet) in the same process and conversation. Evidence: recorded
+// Claude Code 2.1.288 sessions switch with set_model, list models with
+// list_models and report the applied model with get_settings; the owner
+// accepted the in-session switch and its native validation call. Alternatives: a restart
 // or resume with another --model changes a working process; an effort
 // setter would need a second mutation with partial outcomes. Cost: each
 // switch makes one native validation call to the new model, and an uncertain
@@ -171,6 +172,11 @@ func (manager *NativeManager) configureClaude(ctx context.Context, request Confi
 		stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 		applied, err = configurator.SetModel(stepCtx, model)
 		cancelStep()
+		// A controller replaced or ended once set_model may have been written
+		// leaves the outcome unknown, whatever the switch reported.
+		if native, ok := claude.AsControllerError(err); err != nil && !(ok && native.DefiniteNoEffect) && !manager.claudeControlIsCurrent(binding.ID, control) {
+			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the manager-owned Claude controller changed during configuration", store.Patch{ClearEffectiveSettings: true})
+		}
 		if err != nil {
 			return manager.finishClaudeSwitchFailure(ctx, request.CommandID, binding.NativeLocator, before, err)
 		}

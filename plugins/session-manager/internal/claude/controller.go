@@ -38,9 +38,13 @@ type delivery struct {
 }
 
 type Controller struct {
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	writeMu      sync.Mutex
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	// writeSlot admits one writer at a time to stdin. It is a one-slot
+	// semaphore rather than a mutex so a control request can stop waiting
+	// for it when its context ends (writeControl in configuration.go).
+	writeSlot    chan struct{}
+	writeSlotSet sync.Once
 	mu           sync.Mutex
 	deliveries   map[string]*delivery
 	controls     map[string]chan controlOutcome
@@ -532,14 +536,20 @@ func (c *Controller) currentSessionID() string {
 	return c.sessionID
 }
 
+func (c *Controller) writerSlot() chan struct{} {
+	c.writeSlotSet.Do(func() { c.writeSlot = make(chan struct{}, 1) })
+	return c.writeSlot
+}
+
 func (c *Controller) write(value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	slot := c.writerSlot()
+	slot <- struct{}{}
+	defer func() { <-slot }()
 	frame := append(data, '\n')
 	var count int
 	count, err = c.stdin.Write(frame)

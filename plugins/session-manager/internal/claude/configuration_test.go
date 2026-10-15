@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -306,10 +309,10 @@ func TestSetModelReleasesTheGuardOnEveryEnd(t *testing.T) {
 			t.Fatalf("cancelled after the write: %v", result.err)
 		}
 		s.mu.Lock()
-		configuring := s.configuring
+		configuring, failed := s.configuring, s.terminalErr
 		s.mu.Unlock()
-		if configuring {
-			t.Fatal("the guard was left set")
+		if configuring || failed != nil {
+			t.Fatalf("after a cancelled answer wait: guard=%v stream failure=%v (the process must stay)", configuring, failed)
 		}
 	})
 	t.Run("refused", func(t *testing.T) {
@@ -428,5 +431,210 @@ func TestAppliedSettingsLeaveTheRuntimeUnchanged(t *testing.T) {
 	after := s.Runtime()
 	if before.Model == nil || after.Model == nil || after.Model.Value != before.Model.Value || after.Model.Value != "claude-haiku-4-5-20251001" {
 		t.Fatalf("runtime before=%+v after=%+v", before.Model, after.Model)
+	}
+}
+
+// pipedClaude is a controller whose stdin is a real os.Pipe, as from
+// exec.Cmd.StdinPipe, that the test drains only when it chooses, so a write
+// blocks as on a native process that stopped reading its input.
+type pipedClaude struct {
+	*Controller
+	input   *os.File
+	pipe    *os.File
+	answers io.WriteCloser
+}
+
+func newPipedClaude(t *testing.T) *pipedClaude {
+	t.Helper()
+	inputReader, inputWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputReader, outputWriter := io.Pipe()
+	controller := &Controller{
+		stdin: inputWriter, deliveries: make(map[string]*delivery), controls: make(map[string]chan controlOutcome),
+		capabilities: make(map[string]bool), notify: make(chan struct{}), done: make(chan struct{}), closeGrace: time.Second,
+	}
+	go controller.readLoop(outputReader)
+	t.Cleanup(func() {
+		_ = outputWriter.Close()
+		_ = inputWriter.Close()
+		_ = inputReader.Close()
+	})
+	piped := &pipedClaude{Controller: controller, input: inputReader, pipe: inputWriter, answers: outputWriter}
+	if _, err = outputWriter.Write([]byte(`{"type":"system","subtype":"init","session_id":"` + scriptedSession + `"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return controller.Activity() == ActivityIdle })
+	return piped
+}
+
+// capacity is the pipe's buffer size (F_GETPIPE_SZ). It reads the
+// descriptor through SyscallConn: os.File.Fd would switch the pipe to
+// blocking mode and disable its write deadline.
+func (p *pipedClaude) capacity(t *testing.T) int {
+	t.Helper()
+	raw, err := p.pipe.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size uintptr
+	var errno syscall.Errno
+	if err = raw.Control(func(fd uintptr) { size, _, errno = syscall.Syscall(syscall.SYS_FCNTL, fd, 1032, 0) }); err != nil || errno != 0 {
+		t.Fatal(err, errno)
+	}
+	return int(size)
+}
+
+// fill writes filler bytes that fit, leaving free bytes of buffer space.
+func (p *pipedClaude) fill(t *testing.T, free int) int {
+	t.Helper()
+	filler := p.capacity(t) - free
+	if count, err := p.pipe.Write(make([]byte, filler)); err != nil || count != filler {
+		t.Fatalf("fill: %d %v", count, err)
+	}
+	return filler
+}
+
+// drain reads whatever the pipe holds now, up to its read deadline.
+func (p *pipedClaude) drain(t *testing.T) []byte {
+	t.Helper()
+	var all []byte
+	buffer := make([]byte, 1<<16)
+	for {
+		_ = p.input.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		count, err := p.input.Read(buffer)
+		all = append(all, buffer[:count]...)
+		if err != nil {
+			return all
+		}
+	}
+}
+
+func (p *pipedClaude) state() (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.configuring, p.terminalErr
+}
+
+func awaitSet(t *testing.T, done chan setResult, bound time.Duration) setResult {
+	t.Helper()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(bound):
+		t.Fatalf("SetModel did not return within %v", bound)
+		return setResult{}
+	}
+}
+
+// A switch still waiting for the writer slot when its bound ends writes
+// nothing, ever: a definite no-effect, the guard released, the session left
+// as it is. When the other writer finishes, no set_model byte follows.
+func TestSetModelCancelledWhileWaitingForTheWriterWritesNothing(t *testing.T) {
+	p := newPipedClaude(t)
+	filler := p.fill(t, 0)
+	held := make(chan error, 1)
+	go func() { held <- p.write(map[string]any{"type": "keep_alive"}) }()
+	waitFor(t, func() bool { return len(p.writerSlot()) == 1 })
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	result := awaitSet(t, startSetModel(ctx, &scriptedClaude{Controller: p.Controller}, "claude-sonnet-5-5"), 3*time.Second)
+	if native, ok := AsControllerError(result.err); !ok || !native.DefiniteNoEffect {
+		t.Fatalf("cancelled while waiting for the writer: %v", result.err)
+	}
+	if configuring, failed := p.state(); configuring || failed != nil {
+		t.Fatalf("guard=%v stream failure=%v (the session must stay)", configuring, failed)
+	}
+	first := p.drain(t)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	written := append(first, p.drain(t)...)
+	if len(written) <= filler || !strings.Contains(string(written[filler:]), "keep_alive") || strings.Contains(string(written), "set_model") {
+		t.Fatalf("after the other writer finished: %q", written[min(filler, len(written)):])
+	}
+}
+
+// A write blocked on a full pipe until the deadline, with no byte written,
+// is a definite no-effect that leaves the session usable: the deadline is
+// cleared, so a later deadline-free Submit write still succeeds.
+func TestSetModelZeroByteDeadlineLeavesTheSessionUsable(t *testing.T) {
+	p := newPipedClaude(t)
+	filler := p.fill(t, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	result := awaitSet(t, startSetModel(ctx, &scriptedClaude{Controller: p.Controller}, "claude-sonnet-5-5"), 3*time.Second)
+	if native, ok := AsControllerError(result.err); !ok || !native.DefiniteNoEffect {
+		t.Fatalf("zero-byte deadline: %v", result.err)
+	}
+	if configuring, failed := p.state(); configuring || failed != nil {
+		t.Fatalf("guard=%v stream failure=%v (the session must stay)", configuring, failed)
+	}
+	if drained := p.drain(t); len(drained) != filler {
+		t.Fatalf("drained %d bytes, want only the %d filler bytes", len(drained), filler)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := p.write(map[string]any{"type": "user"}); err != nil {
+		t.Fatalf("a deadline-free write after the timed control write: %v", err)
+	}
+	if after := p.drain(t); !strings.Contains(string(after), `"user"`) || strings.Contains(string(after), "set_model") {
+		t.Fatalf("after the control write: %q", after)
+	}
+}
+
+// A frame larger than the room left in the pipe is written in part before
+// the deadline: the stream is failed (the only case that ends the process),
+// the switch is unknown, and nothing more is written.
+func TestSetModelPartialFrameFailsTheStream(t *testing.T) {
+	p := newPipedClaude(t)
+	filler := p.fill(t, 6000)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	model := "claude-" + strings.Repeat("m", 10000)
+	result := awaitSet(t, startSetModel(ctx, &scriptedClaude{Controller: p.Controller}, model), 3*time.Second)
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("partial frame: %v", result.err)
+	}
+	if configuring, failed := p.state(); configuring || failed == nil {
+		t.Fatalf("guard=%v stream failure=%v (the stream must be failed)", configuring, failed)
+	}
+	first := p.drain(t)
+	time.Sleep(100 * time.Millisecond)
+	written := append(first, p.drain(t)...)
+	if len(written) <= filler || len(written) >= filler+len(model) {
+		t.Fatalf("drained %d bytes after %d filler bytes; want a strict part of the frame", len(written), filler)
+	}
+}
+
+// The get_settings readback is bounded the same way. A zero-byte readback
+// failure after a written set_model leaves the switch unknown, never a
+// definite failure.
+func TestSetModelZeroByteReadbackLeavesTheSwitchUnknown(t *testing.T) {
+	p := newPipedClaude(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	done := startSetModel(ctx, &scriptedClaude{Controller: p.Controller}, "claude-sonnet-5-5")
+	var frame map[string]any
+	waitFor(t, func() bool {
+		data := p.drain(t)
+		return len(data) > 0 && json.Unmarshal(data, &frame) == nil
+	})
+	p.fill(t, 0)
+	if _, err := p.answers.Write([]byte(emptySuccess(frame["request_id"].(string)) + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	result := awaitSet(t, done, 3*time.Second)
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("zero-byte readback after the switch: %v", result.err)
+	}
+	if configuring, failed := p.state(); configuring || failed != nil {
+		t.Fatalf("guard=%v stream failure=%v (no byte of the readback was written)", configuring, failed)
+	}
+	if strings.Contains(string(p.drain(t)), "set_model") {
+		t.Fatal("set_model was written again")
 	}
 }
