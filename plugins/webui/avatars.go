@@ -66,10 +66,11 @@ func readAvatars(path string) (avatarsDocument, error) {
 }
 
 func (launcher *launcher) serveAvatars(writer http.ResponseWriter, request *http.Request) {
-	if !launcher.authenticatedBrowser(request) {
-		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
+	grant, ok := launcher.authorizeBrowser(writer, request, request.Method != http.MethodGet, true)
+	if !ok {
 		return
 	}
+	defer grant.done()
 	if request.Method == http.MethodGet {
 		document, err := readAvatars(launcher.avatarsPath())
 		if err != nil {
@@ -77,10 +78,6 @@ func (launcher *launcher) serveAvatars(writer http.ResponseWriter, request *http
 			return
 		}
 		writeBrowserJSON(writer, document)
-		return
-	}
-	if !sameOrigin(request, false) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
-		http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
 		return
 	}
 	if !isJSON(request.Header.Get("Content-Type")) {

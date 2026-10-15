@@ -31,7 +31,7 @@ func avatarRequest(t *testing.T, running runningLauncher, cookie *http.Cookie, c
 func TestAvatarChoicesPersistInProjectConfig(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 
 	status, document := avatarRequest(t, running, cookie, csrf, http.MethodGet, "")
 	if status != http.StatusOK || document["revision"] != float64(0) {
@@ -66,7 +66,7 @@ func TestAvatarChoicesPersistInProjectConfig(t *testing.T) {
 func TestAvatarSavesNeedSessionCSRFAndValidInput(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	if status, _ := avatarRequest(t, running, nil, csrf, http.MethodGet, ""); status != http.StatusUnauthorized {
 		t.Fatalf("no session read = %d", status)
 	}
@@ -89,7 +89,7 @@ func TestAvatarSavesNeedSessionCSRFAndValidInput(t *testing.T) {
 func TestAvatarCorruptFileIsReportedNotOverwritten(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	directory := *running.instance.bootstrap.ConfigPath
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestAvatarCorruptFileIsReportedNotOverwritten(t *testing.T) {
 func TestConcurrentSavesFromOnePictureAdmitOne(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	var wait sync.WaitGroup
 	statuses := make(chan int, 8)
 	for range 8 {

@@ -250,6 +250,7 @@ stderr. The server also writes synchronously.
 | Managed binding/recovery state (default) | `.teamup/plugin-config/teamup.session-manager/active/session-manager.sqlite3` |
 | Selected core and pin | `.teamup/bin/teamup-core`, `.teamup/toolchain.json` |
 | Plugin publication ownership | `.teamup/plugin-bundles.json` |
+| Web UI trusted browsers | `.teamup/plugin-config/teamup.webui/active/trusted-clients.json` |
 
 There is no automatic migration or pre-migration snapshot restore path.
 Older manager databases (current schema 9) and plugin ledgers (current format
@@ -261,6 +262,24 @@ A previous development room DB may also be rejected because a recorded
 migration checksum changed, even with unchanged tables. Preserve all of
 `.teamup` and the earlier core if available. Do not reinitialize or swap
 databases to bypass schema, pin or identity errors.
+
+### Web UI pairing and trusted browsers
+
+- "Web UI already running for this project": another `teamup webui` holds
+  the project. Stop it, or use its address; a crashed one releases the lock
+  when its process exits.
+- "Pairing may have succeeded": the answer to a pairing was lost. Open the
+  project address again; if the browser is not trusted, enter the current
+  code. An unused entry may remain in Settings → Trusted browsers; revoke it.
+- Pairing locked: ten wrong codes were entered in this ten-minute window. The
+  terminal and Settings show when pairing reopens; trusted browsers keep
+  working.
+- A revoked or expired browser, or one whose cookies were cleared, pairs again
+  with the current code. A browser kept its trust only for the address it
+  paired at: a new port, public URL or path prefix may require pairing again.
+- An unreadable or invalid `trusted-clients.json` stops the Web UI from
+  starting; it is never reset. Preserve it for diagnosis. Moving it aside
+  forgets every trusted browser, and each must pair again.
 
 For intentional full removal, preview `teamup destroy --dry-run`. Destroy
 verifies owned connector entries, stops the server normally and removes local

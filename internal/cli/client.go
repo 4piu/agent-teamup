@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -31,25 +32,41 @@ func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
 	return registration.ComponentKind, true, nil
 }
 
-// webuiArguments accepts an optional --listen HOST:PORT and returns the
-// arguments the Web UI client process receives.
+// webuiArguments accepts an optional --listen HOST:PORT and an optional
+// --public-url URL, each at most once, and returns the arguments the Web UI
+// client process receives. The Web UI validates the public URL fully.
 func webuiArguments(args []string) ([]string, error) {
-	const usage = "usage: teamup webui [--listen HOST:PORT]"
-	var listen string
-	switch {
-	case len(args) == 0:
-		return nil, nil
-	case len(args) == 1 && strings.HasPrefix(args[0], "--listen="):
-		listen = strings.TrimPrefix(args[0], "--listen=")
-	case len(args) == 2 && args[0] == "--listen":
-		listen = args[1]
-	default:
-		return nil, errors.New(usage)
+	usage := errors.New("usage: teamup webui [--listen HOST:PORT] [--public-url URL]")
+	var forwarded []string
+	seen := map[string]bool{}
+	for index := 0; index < len(args); index++ {
+		name, value, inline := strings.Cut(args[index], "=")
+		if !inline {
+			if index+1 >= len(args) {
+				return nil, usage
+			}
+			index++
+			value = args[index]
+		}
+		if value == "" || seen[name] {
+			return nil, usage
+		}
+		seen[name] = true
+		switch name {
+		case "--listen":
+			if _, _, err := net.SplitHostPort(value); err != nil {
+				return nil, usage
+			}
+		case "--public-url":
+			if parsed, err := url.Parse(value); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				return nil, usage
+			}
+		default:
+			return nil, usage
+		}
+		forwarded = append(forwarded, name, value)
 	}
-	if _, _, err := net.SplitHostPort(listen); err != nil || listen == "" {
-		return nil, errors.New(usage)
-	}
-	return []string{"--listen", listen}, nil
+	return forwarded, nil
 }
 
 func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []string, stdout, stderr io.Writer) int {

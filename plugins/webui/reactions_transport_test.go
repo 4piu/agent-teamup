@@ -13,7 +13,7 @@ import (
 func TestLauncherPassesTheReactionRoutes(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	body := `{"emoji":"` + "\U0001F44D" + `"}`
 	for _, call := range []struct {
 		method, query, key, body string

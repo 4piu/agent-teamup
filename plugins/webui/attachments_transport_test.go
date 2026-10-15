@@ -1,7 +1,6 @@
 package webui
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,10 +27,10 @@ func TestAttachmentProxyStreamsMultipartPastJSONCapAndKeepsDownloadHeaders(t *te
 			"Content-Disposition": {"inline; filename*=UTF-8''a.log"}, "Cache-Control": {"private"}, "Etag": {"digest"}, "X-Content-Type-Options": {"nosniff"}},
 			Body: io.NopCloser(strings.NewReader("log"))}, nil
 	})
-	instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", signedIn: true}
+	instance, cookie, _ := activatedTestLauncher(core)
 	call := func(method, route, media string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, "http://127.0.0.1:12345"+route, strings.NewReader(strings.Repeat("x", maximumBrowserBodyBytes+1)))
-		request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
+		request.AddCookie(cookie)
 		request.Header.Set("Origin", "http://127.0.0.1:12345")
 		request.Header.Set("X-Teamup-CSRF", "csrf")
 		request.Header.Set("Idempotency-Key", "files")

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -216,28 +217,39 @@ func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 }
 
 func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
+	return testBootstrapFor(t, socketPath, "prj_00000000000000000000000000")
+}
+
+func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstrap {
 	t.Helper()
 	root := t.TempDir()
 	config := filepath.Join(root, ".teamup", "plugin-config", webUIPluginID, "active")
 	return ClientBootstrap{
 		ConfigPath:      &config,
 		ProtocolVersion: supportedProtocolVersion,
-		ProjectID:       "prj_00000000000000000000000000",
+		ProjectID:       projectID,
 		ProjectRoot:     root,
 		SocketPath:      socketPath,
 		PluginID:        webUIPluginID,
 	}
 }
 
+// runningLauncher addresses one test server: entryURL is the public entry P
+// and baseURL the authenticated path A, both without their final "/".
 type runningLauncher struct {
 	instance  *launcher
+	entryURL  string
 	baseURL   string
 	origin    string
-	secret    string
 	serveDone <-chan error
 }
 
 func startTestLauncher(t *testing.T, fixture *coreFixture, options Options) runningLauncher {
+	t.Helper()
+	return startTestLauncherFor(t, testBootstrap(t, fixture.socketPath), options)
+}
+
+func startTestLauncherFor(t *testing.T, bootstrap ClientBootstrap, options Options) runningLauncher {
 	t.Helper()
 	if options.HeartbeatInterval == 0 {
 		options.HeartbeatInterval = time.Hour
@@ -245,53 +257,117 @@ func startTestLauncher(t *testing.T, fixture *coreFixture, options Options) runn
 	if options.ShutdownTimeout == 0 {
 		options.ShutdownTimeout = 100 * time.Millisecond
 	}
-	instance, err := newLauncher(testBootstrap(t, fixture.socketPath), options)
+	instance, err := newLauncher(bootstrap, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	launchURL, done, err := instance.start()
+	done, err := instance.start()
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := url.Parse(launchURL)
+	t.Cleanup(func() { _ = instance.shutdown() })
+	return runningFor(t, instance, done)
+}
+
+func runningFor(t *testing.T, instance *launcher, done <-chan error) runningLauncher {
+	t.Helper()
+	parsed, err := url.Parse(instance.publicAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
 	origin := parsed.Scheme + "://" + parsed.Host
-	result := runningLauncher{instance: instance, baseURL: origin + strings.TrimSuffix(parsed.Path, "/"), origin: origin, secret: parsed.Fragment, serveDone: done}
-	t.Cleanup(func() { _ = instance.shutdown() })
-	return result
+	return runningLauncher{instance: instance, entryURL: strings.TrimSuffix(instance.publicAddress, "/"),
+		baseURL: origin + strings.TrimSuffix(instance.authenticatedPath, "/"), origin: origin, serveDone: done}
 }
 
-func bootstrapBrowser(t *testing.T, running runningLauncher) (*http.Cookie, string) {
+// currentPairingCode is the code the terminal shows now, advancing a due
+// window as the pairing-code view does.
+func currentPairingCode(running runningLauncher) string {
+	running.instance.authMu.Lock()
+	defer running.instance.authMu.Unlock()
+	running.instance.advancePairingLocked(running.instance.options.Now())
+	return displayPairingCode(running.instance.pairing.code)
+}
+
+// pairRequest posts a pairing attempt with the given code as a browser at
+// the server's own origin would.
+func pairRequest(t *testing.T, client *http.Client, running runningLauncher, name, code string) *http.Response {
 	t.Helper()
-	body := strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret))
-	request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", body)
+	body, _ := json.Marshal(map[string]string{"name": name, "code": code})
+	request := browserRequest(t, http.MethodPost, running.entryURL+"/pair", nil, bytes.NewReader(body))
+	request.Header.Set("Origin", running.origin)
+	request.Header.Set("Content-Type", "application/json")
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return response
+}
+
+// pairTestBrowser pairs with the current code and returns the cookie.
+func pairTestBrowser(t *testing.T, running runningLauncher, name string) *http.Cookie {
+	t.Helper()
+	response := pairRequest(t, nil, running, name, currentPairingCode(running))
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || len(response.Cookies()) != 1 {
+		data, _ := io.ReadAll(response.Body)
+		t.Fatalf("pair = %s %q, cookies %#v", response.Status, data, response.Cookies())
+	}
+	var document struct {
+		ClientID          string `json:"client_id"`
+		AuthenticatedPath string `json:"authenticated_path"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&document); err != nil || document.AuthenticatedPath != running.instance.authenticatedPath {
+		t.Fatalf("pair response = %#v, %v", document, err)
+	}
+	return response.Cookies()[0]
+}
+
+func activationRequest(t *testing.T, running runningLauncher, cookie *http.Cookie) *http.Response {
+	t.Helper()
+	request := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:activate", cookie, strings.NewReader(`{}`))
 	request.Header.Set("Origin", running.origin)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return response
+}
+
+// activateTestBrowser activates a trusted cookie and returns its CSRF token.
+func activateTestBrowser(t *testing.T, running runningLauncher, cookie *http.Cookie) string {
+	t.Helper()
+	response := activationRequest(t, running, cookie)
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		data, _ := io.ReadAll(response.Body)
-		t.Fatalf("bootstrap status = %s: %s", response.Status, data)
-	}
-	if len(response.Cookies()) != 1 {
-		t.Fatalf("cookies = %#v", response.Cookies())
-	}
-	cookie := response.Cookies()[0]
 	var document struct {
 		CSRF string `json:"csrf_token"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&document); err != nil || document.CSRF == "" {
-		t.Fatalf("bootstrap response = %#v, %v", document, err)
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&document) != nil || document.CSRF == "" {
+		t.Fatalf("activate = %s, %#v", response.Status, document)
 	}
-	return cookie, document.CSRF
+	return document.CSRF
+}
+
+// signInBrowser pairs a new browser and activates it.
+func signInBrowser(t *testing.T, running runningLauncher) (*http.Cookie, string) {
+	t.Helper()
+	cookie := pairTestBrowser(t, running, "Test browser")
+	return cookie, activateTestBrowser(t, running, cookie)
+}
+
+const testClientID = "wcl_0123456789abcdef0123456789abcdef"
+
+// activatedTestLauncher is a bare launcher with one activated client, for
+// handler tests that call the proxy directly; its cookie and CSRF token.
+func activatedTestLauncher(core *coreClient) (*launcher, *http.Cookie, string) {
+	instance := &launcher{core: core, stopped: context.Background(), cookieName: "test-cookie", options: Options{Now: time.Now},
+		trust:     trustDocument{Clients: []trustedClient{{ID: testClientID, CredentialSHA256: credentialDigest("credential")}}},
+		activated: map[string]string{testClientID: "csrf"}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{}}
+	return instance, &http.Cookie{Name: "test-cookie", Value: testClientID + ".credential"}, "csrf"
 }
 
 func browserRequest(t *testing.T, method, target string, cookie *http.Cookie, body io.Reader) *http.Request {
@@ -306,7 +382,7 @@ func browserRequest(t *testing.T, method, target string, cookie *http.Cookie, bo
 	return request
 }
 
-func TestSecureBootstrapProxyAndReload(t *testing.T) {
+func TestPairActivateProxyAndReload(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 	parsed, _ := url.Parse(running.origin)
@@ -314,7 +390,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 		t.Fatalf("listener host = %q", parsed.Hostname())
 	}
 
-	wrongHost := browserRequest(t, http.MethodGet, running.baseURL+"/", nil, nil)
+	wrongHost := browserRequest(t, http.MethodGet, running.entryURL+"/", nil, nil)
 	wrongHost.Host = "localhost"
 	response, err := http.DefaultClient.Do(wrongHost)
 	if err != nil {
@@ -325,68 +401,84 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	}
 	_ = response.Body.Close()
 
-	missingOrigin := browserRequest(t, http.MethodPost, running.baseURL+"/bootstrap", nil, strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+	// The public entry knows only the project and its prefix, never A.
+	response, err = http.Get(running.entryURL + "/entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryData, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || string(entryData) != `{"project_id":"prj_00000000000000000000000000","public_prefix":"/"}`+"\n" ||
+		bytes.Contains(entryData, []byte(running.instance.trust.Namespace)) {
+		t.Fatalf("entry = %s %q", response.Status, entryData)
+	}
+
+	missingOrigin := browserRequest(t, http.MethodPost, running.entryURL+"/pair", nil, strings.NewReader(fmt.Sprintf(`{"name":"x","code":%q}`, currentPairingCode(running))))
 	missingOrigin.Header.Set("Content-Type", "application/json")
 	response, err = http.DefaultClient.Do(missingOrigin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusForbidden || fixture.bootstraps.Load() != 0 {
-		t.Fatalf("missing-origin status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
+	if response.StatusCode != http.StatusForbidden || lockedTrust(running, func(instance *launcher) bool { return len(instance.trust.Clients) != 0 }) {
+		t.Fatalf("missing-origin status = %s", response.Status)
 	}
 	_ = response.Body.Close()
 
-	cookie, csrf := bootstrapBrowser(t, running)
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != running.instance.browserPath+"/" || cookie.Domain != "" || cookie.Secure {
+	cookie := pairTestBrowser(t, running, "Laptop")
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != running.instance.authenticatedPath || cookie.Domain != "" || cookie.Secure ||
+		cookie.MaxAge != browserCookieMaxAge || cookie.Name != "teamup_webui_prj_00000000000000000000000000" {
 		t.Fatalf("cookie = %#v", cookie)
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	launchScope, _ := url.Parse(running.baseURL + "/")
-	hostileScope, _ := url.Parse(running.origin + "/unrelated-local-origin")
-	jar.SetCookies(launchScope, []*http.Cookie{cookie})
-	if sent := jar.Cookies(hostileScope); len(sent) != 0 {
-		t.Fatalf("path-scoped browser credential leaked outside launch namespace: %#v", sent)
-	}
-	if fixture.bootstraps.Load() != 1 {
-		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
-	}
-
-	reload := browserRequest(t, http.MethodGet, running.baseURL+"/browser-session", cookie, nil)
-	response, err = http.DefaultClient.Do(reload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reloadData, _ := io.ReadAll(response.Body)
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || !bytes.Contains(reloadData, []byte(csrf)) || bytes.Contains(reloadData, []byte(testCoreHandle)) || bytes.Contains(reloadData, []byte(fixture.socketPath)) {
-		t.Fatalf("reload status/body = %s %q", response.Status, reloadData)
+	authenticatedScope, _ := url.Parse(running.baseURL + "/")
+	jar.SetCookies(authenticatedScope, []*http.Cookie{cookie})
+	for _, outside := range []string{running.origin + "/", running.origin + "/unrelated-local-origin", running.entryURL + "/pair"} {
+		scope, _ := url.Parse(outside)
+		if sent := jar.Cookies(scope); len(sent) != 0 {
+			t.Fatalf("path-scoped browser credential leaked to %s: %#v", outside, sent)
+		}
 	}
 
-	reuse := browserRequest(t, http.MethodPost, running.baseURL+"/bootstrap", nil, strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
-	reuse.Header.Set("Origin", running.origin)
-	reuse.Header.Set("Content-Type", "application/json")
-	response, err = http.DefaultClient.Do(reuse)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The link signs in again without opening a second room session.
-	if response.StatusCode != http.StatusOK || fixture.bootstraps.Load() != 1 {
-		t.Fatalf("reuse status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
-	}
-	_ = response.Body.Close()
-
+	// A trusted cookie alone reaches nothing until this run activates it.
 	snapshot := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/snapshot", cookie, nil)
+	response, err = http.DefaultClient.Do(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unactivated snapshot = %s", response.Status)
+	}
+
+	probe := browserRequest(t, http.MethodGet, running.baseURL+"/browser-session", cookie, nil)
+	response, err = http.DefaultClient.Do(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeData, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || !bytes.Contains(probeData, []byte(`"activation_required":true`)) || bytes.Contains(probeData, []byte("csrf")) {
+		t.Fatalf("probe = %s %q", response.Status, probeData)
+	}
+
+	csrf := activateTestBrowser(t, running, cookie)
+	// Activating again (a reload) keeps the run's token and opens no room session.
+	if again := activateTestBrowser(t, running, cookie); again != csrf || fixture.bootstraps.Load() != 0 {
+		t.Fatalf("reactivation token changed = %t, bootstraps = %d", again != csrf, fixture.bootstraps.Load())
+	}
+
+	snapshot = browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/snapshot", cookie, nil)
 	response, err = http.DefaultClient.Do(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	snapshotData, _ := io.ReadAll(response.Body)
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || bytes.Contains(snapshotData, []byte(testCoreHandle)) || bytes.Contains(snapshotData, []byte(fixture.socketPath)) {
-		t.Fatalf("snapshot status/body = %s %q", response.Status, snapshotData)
+	if response.StatusCode != http.StatusOK || bytes.Contains(snapshotData, []byte(testCoreHandle)) || bytes.Contains(snapshotData, []byte(fixture.socketPath)) || fixture.bootstraps.Load() != 1 {
+		t.Fatalf("snapshot status/body = %s %q, bootstraps = %d", response.Status, snapshotData, fixture.bootstraps.Load())
 	}
 
 	for _, privatePath := range []string{"/api/v1/sessions/operator", "/api/v1/session:heartbeat", "/api/v1/deliveries/del_x:start", "/api/v1/session/agent-status", "/api/v1/service-commands:claim", "/control/server"} {
@@ -453,7 +545,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 func TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	send := func() *http.Response {
 		t.Helper()
 		request := browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"one exact body"}`))
@@ -497,53 +589,47 @@ func TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure(t *testing.T)
 	}
 }
 
-// Concurrent sign-ins with the link all succeed and share one room session.
-func TestBootstrapSecretIsReusableUnderRace(t *testing.T) {
+// Concurrent activations of one client all succeed with one token and no
+// room session of their own.
+func TestConcurrentActivationsShareOneToken(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
+	cookie := pairTestBrowser(t, running, "Laptop")
 
 	const contenders = 12
-	statuses := make(chan int, contenders)
+	tokens := make(chan string, contenders)
 	var group sync.WaitGroup
 	for range contenders {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap",
-				strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
-			if err != nil {
-				statuses <- 0
+			response := activationRequest(t, running, cookie)
+			defer response.Body.Close()
+			var document struct {
+				CSRF string `json:"csrf_token"`
+			}
+			if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&document) != nil {
+				tokens <- ""
 				return
 			}
-			request.Header.Set("Origin", running.origin)
-			request.Header.Set("Content-Type", "application/json")
-			response, err := http.DefaultClient.Do(request)
-			if err != nil {
-				statuses <- 0
-				return
-			}
-			statuses <- response.StatusCode
-			_ = response.Body.Close()
+			tokens <- document.CSRF
 		}()
 	}
 	group.Wait()
-	close(statuses)
-	successes := 0
-	for status := range statuses {
-		if status != http.StatusOK {
-			t.Fatalf("race status = %d", status)
-		}
-		successes++
+	close(tokens)
+	seen := map[string]bool{}
+	for token := range tokens {
+		seen[token] = true
 	}
-	if successes != contenders || fixture.bootstraps.Load() != 1 {
-		t.Fatalf("successes = %d, operator bootstraps = %d", successes, fixture.bootstraps.Load())
+	if len(seen) != 1 || seen[""] || fixture.bootstraps.Load() != 0 {
+		t.Fatalf("tokens = %d (empty %t), operator bootstraps = %d", len(seen), seen[""], fixture.bootstraps.Load())
 	}
 }
 
 func TestCoreSSEFlushes(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, _ := bootstrapBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
 
 	type stream struct {
 		response *http.Response
@@ -581,7 +667,7 @@ func TestCoreSSEFlushes(t *testing.T) {
 func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, _ := bootstrapBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
 
 	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence", cookie, nil)
 	wrongOrigin.Header.Set("Origin", "http://127.0.0.1:1")
@@ -649,42 +735,36 @@ func TestLauncherNeverStopsOnItsOwn(t *testing.T) {
 	if fixture.bootstraps.Load() != 0 {
 		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
 	}
-	_, _ = bootstrapBrowser(t, running)
+	_, _ = signInBrowser(t, running)
 	stillRunning("after sign-in with no open stream")
 }
 
+// Two projects' servers on one host keep separate cookies: the names differ
+// by project and each is scoped to its own authenticated path.
 func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 	fixture := newCoreFixture(t)
-	first := startTestLauncher(t, fixture, Options{})
-	second := startTestLauncher(t, fixture, Options{})
+	first := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000001"), Options{})
+	second := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000002"), Options{})
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar}
-	bootstrap := func(running runningLauncher) {
-		body := strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret))
-		request, requestErr := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", body)
-		if requestErr != nil {
-			t.Fatal(requestErr)
-		}
-		request.Header.Set("Origin", running.origin)
-		request.Header.Set("Content-Type", "application/json")
-		response, requestErr := client.Do(request)
-		if requestErr != nil {
-			t.Fatal(requestErr)
-		}
-		defer response.Body.Close()
+	for _, running := range []runningLauncher{first, second} {
+		response := pairRequest(t, client, running, "Laptop", currentPairingCode(running))
+		_ = response.Body.Close()
 		if response.StatusCode != http.StatusOK {
-			t.Fatalf("bootstrap %s = %s", running.baseURL, response.Status)
+			t.Fatalf("pair %s = %s", running.entryURL, response.Status)
 		}
 	}
-	bootstrap(first)
-	bootstrap(second)
-	if first.instance.browserCookieName == second.instance.browserCookieName {
-		t.Fatalf("concurrent cookie names both = %q", first.instance.browserCookieName)
+	if first.instance.cookieName == second.instance.cookieName || first.instance.authenticatedPath == second.instance.authenticatedPath {
+		t.Fatalf("cookie names %q, paths %q", first.instance.cookieName, first.instance.authenticatedPath)
 	}
 	for _, running := range []runningLauncher{first, second} {
+		scope, _ := url.Parse(running.baseURL + "/")
+		if sent := jar.Cookies(scope); len(sent) != 1 || sent[0].Name != running.instance.cookieName {
+			t.Fatalf("cookies sent to %s = %#v", running.baseURL, sent)
+		}
 		response, requestErr := client.Get(running.baseURL + "/browser-session")
 		if requestErr != nil {
 			t.Fatal(requestErr)
@@ -699,7 +779,7 @@ func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 func TestHeartbeatRunsUntilShutdown(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond})
-	_, _ = bootstrapBrowser(t, running)
+	_, _ = signInBrowser(t, running)
 	waitFor(t, time.Second, func() bool { return fixture.heartbeats.Load() >= 2 })
 	if err := running.instance.shutdown(); err != nil {
 		t.Fatal(err)
@@ -727,7 +807,7 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	}
 	openedURL := <-opened
 	parsed, err := url.Parse(openedURL)
-	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || len(parsed.Fragment) != 43 {
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Path != "/" || parsed.Fragment != "" || parsed.RawQuery != "" {
 		t.Fatalf("injected opener target = %q, %v", openedURL, err)
 	}
 	if fixture.bootstraps.Load() != 0 {
@@ -857,9 +937,9 @@ func TestBrowserSessionUseKeepsMutationChecks(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: http.NoBody}, nil
 			})
-			instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", signedIn: true}
+			instance, cookie, _ := activatedTestLauncher(core)
 			request := httptest.NewRequest(tc.method, origin+tc.route, nil)
-			request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
+			request.AddCookie(cookie)
 			request.Header.Set("Origin", tc.origin)
 			request.Header.Set("X-Teamup-CSRF", tc.csrf)
 			recorder := httptest.NewRecorder()
@@ -907,7 +987,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	})
 	const testOrigin = "http://127.0.0.1:12345"
-	instance := &launcher{core: core, stopped: context.Background(), browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", signedIn: true}
+	instance, cookie, _ := activatedTestLauncher(core)
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/snapshot", ""},
 		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
@@ -922,7 +1002,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 			body = strings.NewReader(tc.body)
 		}
 		request := httptest.NewRequest(tc.method, testOrigin+tc.path, body)
-		request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
+		request.AddCookie(cookie)
 		request.Header.Set("Origin", testOrigin)
 		request.Header.Set("X-Teamup-CSRF", "csrf")
 		recorder := httptest.NewRecorder()
@@ -1070,8 +1150,8 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 	text := output.String()
-	link := regexp.MustCompile(`Sign-in link: (http://127\.0\.0\.1:(\d+)/\S+#\S{43})`).FindStringSubmatch(text)
-	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil ||
+	link := regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:(\d+)/) · pairing code [0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4} \(until \d\d:\d\d:\d\d\)\n`).FindStringSubmatch(text)
+	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil || strings.Contains(text, "\x1b") ||
 		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") {
 		t.Fatalf("startup output = %q", text)
 	}
@@ -1149,7 +1229,7 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 func TestLiveTabPulsesActivity(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 10 * time.Millisecond, ActivityInterval: 20 * time.Millisecond})
-	cookie, _ := bootstrapBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
 	time.Sleep(60 * time.Millisecond)
 	if fixture.activities.Load() != 0 {
 		t.Fatalf("activity sent with no tab connected: %d", fixture.activities.Load())
@@ -1225,11 +1305,11 @@ func TestWakeHonorsCallerCancellation(t *testing.T) {
 	}
 }
 
-// bootstrapStatus posts the sign-in secret to the launcher with an explicit
-// Host and Origin, as a browser on another name would.
-func bootstrapStatus(t *testing.T, running runningLauncher, host, origin string) int {
+// pairStatus pairs with the current code under an explicit Host and Origin,
+// as a browser on another name would.
+func pairStatus(t *testing.T, running runningLauncher, host, origin string) int {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+	request, err := http.NewRequest(http.MethodPost, running.entryURL+"/pair", strings.NewReader(fmt.Sprintf(`{"name":"x","code":%q}`, currentPairingCode(running))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1248,16 +1328,16 @@ func TestListenWildcardAcceptsAnyHostOnItsPort(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{Listen: "0.0.0.0:0"})
 	port := running.instance.port
-	if !running.instance.anyHost || !strings.HasPrefix(running.baseURL, "http://127.0.0.1:"+port+"/") {
-		t.Fatalf("wildcard launcher link = %s", running.baseURL)
+	if !running.instance.anyHost || running.instance.publicAddress != "http://127.0.0.1:"+port+"/" {
+		t.Fatalf("wildcard launcher address = %s", running.instance.publicAddress)
 	}
-	if status := bootstrapStatus(t, running, "other.example:1", "http://other.example:1"); status != http.StatusMisdirectedRequest {
+	if status := pairStatus(t, running, "other.example:1", "http://other.example:1"); status != http.StatusMisdirectedRequest {
 		t.Fatalf("wrong port status = %d", status)
 	}
-	if status := bootstrapStatus(t, running, "my-box.lan:"+port, "http://elsewhere.lan:"+port); status != http.StatusForbidden {
+	if status := pairStatus(t, running, "my-box.lan:"+port, "http://elsewhere.lan:"+port); status != http.StatusForbidden {
 		t.Fatalf("cross-origin status = %d", status)
 	}
-	if status := bootstrapStatus(t, running, "my-box.lan:"+port, "http://my-box.lan:"+port); status != http.StatusOK {
+	if status := pairStatus(t, running, "my-box.lan:"+port, "http://my-box.lan:"+port); status != http.StatusOK {
 		t.Fatalf("same-origin sign-in by host name = %d", status)
 	}
 }
@@ -1266,12 +1346,12 @@ func TestListenSpecificAddressAcceptsOnlyItself(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{Listen: "127.0.0.1:0"})
 	port := running.instance.port
-	if status := bootstrapStatus(t, running, "localhost:"+port, "http://localhost:"+port); status != http.StatusMisdirectedRequest {
+	if status := pairStatus(t, running, "localhost:"+port, "http://localhost:"+port); status != http.StatusMisdirectedRequest {
 		t.Fatalf("unrequested host name status = %d", status)
 	}
 	named := startTestLauncher(t, fixture, Options{Listen: "localhost:0"})
 	namedPort := named.instance.port
-	if status := bootstrapStatus(t, named, "localhost:"+namedPort, "http://localhost:"+namedPort); status != http.StatusOK {
+	if status := pairStatus(t, named, "localhost:"+namedPort, "http://localhost:"+namedPort); status != http.StatusOK {
 		t.Fatalf("requested host name status = %d", status)
 	}
 }
@@ -1282,7 +1362,7 @@ func TestListenRejectsMalformedAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := instance.start(); err == nil || !strings.Contains(err.Error(), "HOST:PORT") {
+	if _, err := instance.start(); err == nil || !strings.Contains(err.Error(), "HOST:PORT") {
 		t.Fatalf("malformed listen error = %v", err)
 	}
 }
@@ -1326,19 +1406,26 @@ func TestHostAndOriginNormalization(t *testing.T) {
 		if test.origin != "" {
 			request.Header.Set("Origin", test.origin)
 		}
-		if got := sameOrigin(request, test.absentOK); got != test.want {
+		if got := (&launcher{}).sameOrigin(request, test.absentOK); got != test.want {
 			t.Errorf("sameOrigin(host %q, origin %q, absentOK %t) = %t", test.host, test.origin, test.absentOK, got)
 		}
 	}
 }
 
-func TestStartupWarnsOnlyForNonLoopbackListen(t *testing.T) {
+func TestStartupWarnsOnlyForPlainHTTPBeyondLoopback(t *testing.T) {
 	fixture := newCoreFixture(t)
-	for listen, warn := range map[string]bool{"": false, "127.0.0.1:0": false, "0.0.0.0:0": true} {
+	for _, test := range []struct {
+		listen, publicURL string
+		warn              bool
+	}{
+		{"", "", false}, {"127.0.0.1:0", "", false}, {"0.0.0.0:0", "", true},
+		{"127.0.0.1:0", "https://example.com/teamup/", false}, {"127.0.0.1:0", "http://example.com/teamup/", true},
+	} {
+		listen, warn := test.listen, test.warn
 		ctx, cancel := context.WithCancel(context.Background())
 		var output safeBuffer
 		err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
-			Listen: listen, ShutdownTimeout: time.Second, Output: &output,
+			Listen: listen, PublicURL: test.publicURL, ShutdownTimeout: time.Second, Output: &output,
 			OpenBrowser: func(context.Context, string) error { cancel(); return nil },
 		})
 		cancel()
@@ -1346,7 +1433,7 @@ func TestStartupWarnsOnlyForNonLoopbackListen(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := strings.Contains(output.String(), "Warning:"); got != warn {
-			t.Errorf("listen %q warning = %t: %q", listen, got, output.String())
+			t.Errorf("listen %q public %q warning = %t: %q", listen, test.publicURL, got, output.String())
 		}
 	}
 }
@@ -1356,7 +1443,7 @@ func TestStartupWarnsOnlyForNonLoopbackListen(t *testing.T) {
 func TestShutdownEndsProxiedEventStreams(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{ShutdownTimeout: 10 * time.Second})
-	cookie, _ := bootstrapBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
 	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1377,5 +1464,194 @@ func TestShutdownEndsProxiedEventStreams(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("shutdown waited %v for an open event stream", elapsed)
+	}
+}
+
+func TestParsePublicURL(t *testing.T) {
+	for raw, want := range map[string]publicURL{
+		"https://Example.com/":            {scheme: "https", authority: "example.com:443", prefix: "/", text: "https://Example.com/"},
+		"https://example.com/teamup/":     {scheme: "https", authority: "example.com:443", prefix: "/teamup/", text: "https://example.com/teamup/"},
+		"http://box.lan:8080/a/b/":        {scheme: "http", authority: "box.lan:8080", prefix: "/a/b/", text: "http://box.lan:8080/a/b/"},
+		"https://[::1]:8443/x/":           {scheme: "https", authority: "[::1]:8443", prefix: "/x/", text: "https://[::1]:8443/x/"},
+		"https://example.com:443/teamup/": {scheme: "https", authority: "example.com:443", prefix: "/teamup/", text: "https://example.com:443/teamup/"},
+	} {
+		got, err := parsePublicURL(raw)
+		if err != nil || got != want {
+			t.Errorf("parsePublicURL(%q) = %+v, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		"", "/teamup/", "example.com/teamup/", "ftp://example.com/", "https://example.com", "https://example.com/teamup",
+		"https://user@example.com/", "https://example.com/?a=1", "https://example.com/?", "https://example.com/#x",
+		"https://example.com/a%2Fb/", "https://example.com/%7Eme/", "https://example.com/a/../", "https://example.com/./",
+		"https://example.com//", "https://example.com/a//b/", "https://example.com:/", "https://:443/", "https://example.com/a\\b/",
+	} {
+		if got, err := parsePublicURL(raw); err == nil {
+			t.Errorf("parsePublicURL(%q) accepted: %+v", raw, got)
+		}
+	}
+	if _, err := newLauncher(testBootstrap(t, "unused"), Options{PublicURL: "https://example.com/x"}); err == nil || !strings.Contains(err.Error(), "--public-url") {
+		t.Fatalf("newLauncher with a bad public URL = %v", err)
+	}
+}
+
+// Two projects behind one HTTPS path proxy: each sees only its public origin
+// and prefix, its cookie is Secure and scoped to its own authenticated path,
+// and neither project's credential or locator opens the other.
+func TestTwoProjectsBehindHTTPSPathProxy(t *testing.T) {
+	fixture := newCoreFixture(t)
+	backends := map[string]*url.URL{}
+	proxy := httptest.NewUnstartedServer(nil)
+	proxy.Config.Handler = &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+		for prefix, target := range backends {
+			if strings.HasPrefix(request.In.URL.Path, prefix) {
+				request.SetURL(target)
+			}
+		}
+		request.Out.Host = request.In.Host // the proxy preserves Host and the whole path
+	}}
+	proxy.StartTLS()
+	defer proxy.Close()
+	publicOrigin := proxy.URL
+
+	projects := map[string]runningLauncher{}
+	for index, prefix := range []string{"/alpha/", "/beta/"} {
+		bootstrap := testBootstrapFor(t, fixture.socketPath, fmt.Sprintf("prj_0000000000000000000000000%d", index+1))
+		running := startTestLauncherFor(t, bootstrap, Options{Listen: "127.0.0.1:0", PublicURL: publicOrigin + prefix})
+		backends[prefix] = &url.URL{Scheme: "http", Host: running.instance.listen}
+		projects[prefix] = running
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := proxy.Client()
+	client.Jar = jar
+	do := func(method, target, origin, csrf, body string) (*http.Response, []byte) {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		request, err := http.NewRequest(method, target, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		if csrf != "" {
+			request.Header.Set("X-Teamup-CSRF", csrf)
+		}
+		if body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		return response, data
+	}
+
+	tokens := map[string]string{}
+	for prefix, running := range projects {
+		if running.instance.publicAddress != publicOrigin+prefix || running.origin != publicOrigin {
+			t.Fatalf("public address = %s", running.instance.publicAddress)
+		}
+		// Direct backend access under its own Host is refused.
+		direct, err := http.Get("http://" + running.instance.listen + prefix + "entry")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = direct.Body.Close()
+		if direct.StatusCode != http.StatusMisdirectedRequest {
+			t.Fatalf("direct backend entry = %s", direct.Status)
+		}
+		response, data := do(http.MethodGet, publicOrigin+prefix+"entry", "", "", "")
+		if response.StatusCode != http.StatusOK || !strings.Contains(string(data), `"public_prefix":"`+prefix+`"`) {
+			t.Fatalf("entry %s = %s %s", prefix, response.Status, data)
+		}
+		pair := fmt.Sprintf(`{"name":"Laptop","code":%q}`, currentPairingCode(running))
+		if response, _ := do(http.MethodPost, publicOrigin+prefix+"pair", strings.Replace(publicOrigin, "https:", "http:", 1), "", pair); response.StatusCode != http.StatusForbidden {
+			t.Fatalf("pair from the http origin = %s", response.Status)
+		}
+		response, data = do(http.MethodPost, publicOrigin+prefix+"pair", publicOrigin, "", pair)
+		cookies := response.Cookies()
+		if response.StatusCode != http.StatusOK || len(cookies) != 1 || !cookies[0].Secure || cookies[0].Path != running.instance.authenticatedPath ||
+			!strings.HasPrefix(cookies[0].Path, prefix+"c/") || !strings.Contains(string(data), running.instance.authenticatedPath) {
+			t.Fatalf("pair %s = %s %s %#v", prefix, response.Status, data, cookies)
+		}
+		authenticated := publicOrigin + running.instance.authenticatedPath
+		response, data = do(http.MethodPost, authenticated+"browser-session:activate", publicOrigin, "", `{}`)
+		var activation struct {
+			CSRF string `json:"csrf_token"`
+		}
+		if response.StatusCode != http.StatusOK || json.Unmarshal(data, &activation) != nil || activation.CSRF == "" {
+			t.Fatalf("activate %s = %s %s", prefix, response.Status, data)
+		}
+		tokens[prefix] = activation.CSRF
+		if response, _ := do(http.MethodGet, authenticated+"app.js", "", "", ""); response.StatusCode != http.StatusOK {
+			t.Fatalf("authenticated asset %s = %s", prefix, response.Status)
+		}
+		if response, data := do(http.MethodGet, authenticated+"api/v1/snapshot", "", "", ""); response.StatusCode != http.StatusOK {
+			t.Fatalf("snapshot %s = %s %s", prefix, response.Status, data)
+		}
+		if response, _ := do(http.MethodPost, authenticated+"api/v1/session:use", publicOrigin, "", ""); response.StatusCode != http.StatusForbidden {
+			t.Fatalf("write without CSRF %s = %s", prefix, response.Status)
+		}
+		if response, data := do(http.MethodPost, authenticated+"api/v1/session:use", publicOrigin, activation.CSRF, ""); response.StatusCode != http.StatusNoContent {
+			t.Fatalf("write %s = %s %s", prefix, response.Status, data)
+		}
+
+		// The core event stream flows through the proxy.
+		request, err := http.NewRequest(http.MethodGet, authenticated+"api/v1/events?after_sequence=0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Origin", publicOrigin)
+		stream, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(stream.Body).ReadString('\n')
+		_ = stream.Body.Close()
+		if err != nil || line != "event: live.snapshot\n" {
+			t.Fatalf("events %s = %q, %v", prefix, line, err)
+		}
+	}
+
+	alpha, beta := projects["/alpha/"], projects["/beta/"]
+	for prefix, running := range projects {
+		scope, _ := url.Parse(publicOrigin + running.instance.authenticatedPath)
+		if sent := jar.Cookies(scope); len(sent) != 1 || sent[0].Name != running.instance.cookieName {
+			t.Fatalf("cookies for %s = %#v", prefix, sent)
+		}
+	}
+	// No credential reaches an entry, the other project's entry, or a
+	// short entry on another port of the same host. (Cookies ignore ports:
+	// that port is kept away from A only because it does not know N.)
+	for _, outside := range []string{publicOrigin + "/", publicOrigin + "/alpha/", publicOrigin + "/beta/pair", "http://127.0.0.1:1/", "https://127.0.0.1:1/alpha/"} {
+		scope, _ := url.Parse(outside)
+		if sent := jar.Cookies(scope); len(sent) != 0 {
+			t.Fatalf("cookies sent to %s = %#v", outside, sent)
+		}
+	}
+	// Alpha's cookie, presented at beta's path, authenticates nothing.
+	alphaScope, _ := url.Parse(publicOrigin + alpha.instance.authenticatedPath)
+	alphaCookie := jar.Cookies(alphaScope)[0]
+	request := browserRequest(t, http.MethodGet, publicOrigin+beta.instance.authenticatedPath+"browser-session", &http.Cookie{Name: beta.instance.cookieName, Value: alphaCookie.Value}, nil)
+	response, err := proxy.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("alpha credential at beta = %s", response.Status)
+	}
+	// Alpha's CSRF token does not authorize beta writes.
+	if response, _ := do(http.MethodPost, publicOrigin+beta.instance.authenticatedPath+"api/v1/session:use", publicOrigin, tokens["/alpha/"], ""); response.StatusCode != http.StatusForbidden {
+		t.Fatalf("alpha CSRF at beta = %s", response.Status)
 	}
 }

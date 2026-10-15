@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	listen, err := parseArguments(os.Args[1:])
+	arguments, err := parseArguments(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -25,30 +25,51 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := webui.Run(ctx, bootstrap, webui.Options{Output: os.Stdout, Listen: listen, Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}); err != nil {
+	options := webui.Options{Output: os.Stdout, Terminal: isTerminal(os.Stdout), Listen: arguments.listen, PublicURL: arguments.publicURL,
+		Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}
+	if err := webui.Run(ctx, bootstrap, options); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-// parseArguments accepts only an optional --listen HOST:PORT.
-func parseArguments(args []string) (string, error) {
-	const usage = "usage: teamup-webui [--listen HOST:PORT]"
-	switch {
-	case len(args) == 0:
-		return "", nil
-	case len(args) == 1 && strings.HasPrefix(args[0], "--listen="):
-		return nonEmpty(strings.TrimPrefix(args[0], "--listen="), usage)
-	case len(args) == 2 && args[0] == "--listen":
-		return nonEmpty(args[1], usage)
-	default:
-		return "", errors.New(usage)
+type arguments struct{ listen, publicURL string }
+
+// parseArguments accepts an optional --listen HOST:PORT and an optional
+// --public-url URL, each at most once, as "--flag value" or "--flag=value".
+// The Web UI validates both values when it starts.
+func parseArguments(args []string) (arguments, error) {
+	usage := errors.New("usage: teamup-webui [--listen HOST:PORT] [--public-url URL]")
+	var result arguments
+	seen := map[string]bool{}
+	for index := 0; index < len(args); index++ {
+		name, value, inline := strings.Cut(args[index], "=")
+		if !inline {
+			if index+1 >= len(args) {
+				return arguments{}, usage
+			}
+			index++
+			value = args[index]
+		}
+		if value == "" || seen[name] {
+			return arguments{}, usage
+		}
+		seen[name] = true
+		switch name {
+		case "--listen":
+			result.listen = value
+		case "--public-url":
+			result.publicURL = value
+		default:
+			return arguments{}, usage
+		}
 	}
+	return result, nil
 }
 
-func nonEmpty(value, usage string) (string, error) {
-	if value == "" {
-		return "", errors.New(usage)
-	}
-	return value, nil
+// isTerminal reports whether file is a character device, so the pairing
+// status can be one updated line rather than a line per change.
+func isTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }

@@ -13,7 +13,7 @@ import (
 func TestLauncherPassesAnEscapeHeavyMaximumSearch(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, _ := bootstrapBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
 	q := strings.Repeat("\"&é", 8192/4)
 	if len(q) > 8192 {
 		t.Fatalf("query is %d bytes", len(q))

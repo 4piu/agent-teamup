@@ -173,7 +173,7 @@ effectful operations require confirmation unless --yes is supplied.
 	case "worker":
 		return resolveCommandGroupHelp("worker", "The session manager owns managed worker bindings and native conversation identity. Pause, resume, and stop-task use a fresh binding revision and require confirmation.", workerHelp, args[1:])
 	case "webui":
-		return simpleHelp(args, "teamup webui [--listen HOST:PORT]", "Start the selected Teamup Web UI as a foreground client. It listens on an unguessable IPv4 loopback port unless --listen names the address.")
+		return simpleHelp(args, "teamup webui [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. It listens on an unguessable IPv4 loopback port unless --listen names the address; --public-url names the HTTPS or HTTP address and path prefix a reverse proxy serves it at. A new browser pairs with the code the server prints; paired browsers return without one.")
 	case "diagnostics":
 		return simpleHelp(args, "teamup diagnostics [--json]", "Report bounded, redacted, read-only build, project, connector, and plugin diagnostics.")
 	case "version":

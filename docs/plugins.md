@@ -90,24 +90,41 @@ The Web UI is a foreground client, not an enabled service:
 ./scripts/dev.sh teamup webui
 ```
 
-At startup it prints its address and a sign-in link, and tries to open your
-browser. The link works for as long as this Web UI runs, so you can open it
-again in another tab or browser. It keeps running until you press `Ctrl-C`,
-even if no browser opens or you close the tab; reloading a signed-in tab keeps
-working.
+One Web UI server runs per project; a second one for the same project
+refuses to start. At startup it prints its address and the current pairing
+code (`XXXX-XXXX`), and tries to open your browser. A new browser enters the
+code and a name for itself once; after that it is a trusted browser and
+returns to the same address without a code, across restarts, until it is
+revoked. The code changes every ten minutes and after each use; ten wrong
+codes lock pairing until the next code. Settings → Trusted browsers shows the
+current code, lists paired browsers with when they were added and last used,
+renames or revokes them (including the one you are using), and can turn on
+expiry for a browser not opened for a chosen number of days. Trust has no
+expiry by default. Revoking a browser ends its open pages at once.
+The server keeps running until you press `Ctrl-C`, even if no browser opens
+or you close the tab.
 While a tab is connected, you are using the project, so the Web UI keeps an
 on-demand server awake (for any idle timeout setting) and starts it again if
 it has stopped; with no tab connected, the server can stop as usual.
 On a remote machine (SSH, VS Code Remote), forward the printed port and open
-the link as `127.0.0.1:<port>`; with the default binding, other host names are
-refused.
-By default its listener is an unguessable per-launch IPv4 loopback URL.
+`127.0.0.1:<port>`; with the default binding, other host names are refused.
+By default its listener is an unguessable per-launch IPv4 loopback port, so a
+paired browser can return only while that server runs.
 `teamup webui --listen HOST:PORT` binds that address instead, for example a
-fixed `127.0.0.1:7326` you forward once. A specific address accepts only
-itself (and the name you gave) as the host; a wildcard such as `0.0.0.0:7326`
-accepts any host name on that port. For a non-loopback address it prints a
-warning: anyone who can reach the port can open the UI over plain HTTP, and
-the sign-in link is its only protection. Each person's ⋯ menu holds their
+fixed `127.0.0.1:7326` you forward once, which paired browsers can return to
+after a restart. A specific address accepts only itself (and the name you
+gave) as the host; a wildcard such as `0.0.0.0:7326` accepts any host name on
+that port. For a non-loopback address it prints a warning: plain HTTP is not
+confidential, so anyone on the network path can read or alter traffic,
+including pairing codes and browser credentials.
+Behind a reverse proxy that serves the Web UI under a path, add
+`--public-url https://host/prefix/`: it is then the only accepted address,
+and its path prefix is kept on every request. The proxy must pass the
+original `Host` and the whole path through unchanged; the Web UI does not read
+`Forwarded` headers. Changing the public address or prefix may require
+pairing again. Each project behind one proxy keeps its own browser trust.
+The earlier sign-in link (an address ending in `#secret`) no longer works.
+Each person's ⋯ menu holds their
 actions (message, pause, rename, remove from room); "Add agent" is the ＋ in
 the People header; plugins are under Settings. Worker controls appear only
 when the session-manager service is installed, enabled, and ready. The Web UI displays

@@ -35,7 +35,7 @@ func projectRequest(t *testing.T, running runningLauncher, cookie *http.Cookie, 
 
 func TestProjectAliasPersistsAndClearsWithExactComparison(t *testing.T) {
 	running := startTestLauncher(t, newCoreFixture(t), Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	path := running.instance.projectPath()
 	status, document := projectRequest(t, running, cookie, csrf, http.MethodGet, "")
 	if status != http.StatusOK || !reflect.DeepEqual(document, map[string]any{"revision": float64(0), "alias": nil}) {
@@ -82,7 +82,7 @@ func TestProjectAliasPersistsAndClearsWithExactComparison(t *testing.T) {
 
 func TestProjectAliasValidation(t *testing.T) {
 	running := startTestLauncher(t, newCoreFixture(t), Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	for _, body := range []string{
 		`{}`, `null`, `[]`, `{"alias":"Name"}`, `{"expected_alias":null}`,
 		`{"expected_alias":7,"alias":"Name"}`, `{"expected_alias":null,"alias":7}`,
@@ -114,7 +114,7 @@ func TestProjectAliasValidation(t *testing.T) {
 
 func TestProjectAliasUsesBrowserSessionAndMutationRules(t *testing.T) {
 	running := startTestLauncher(t, newCoreFixture(t), Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	body := `{"expected_alias":null,"alias":"Name"}`
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		if status, _ := projectRequest(t, running, nil, csrf, method, body); status != http.StatusUnauthorized {
@@ -149,7 +149,7 @@ func TestProjectAliasUsesBrowserSessionAndMutationRules(t *testing.T) {
 
 func TestProjectAliasCorruptFilesAreReportedAndKept(t *testing.T) {
 	running := startTestLauncher(t, newCoreFixture(t), Options{})
-	cookie, csrf := bootstrapBrowser(t, running)
+	cookie, csrf := signInBrowser(t, running)
 	path := running.instance.projectPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)

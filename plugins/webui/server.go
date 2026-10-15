@@ -26,13 +26,13 @@ import (
 const minimumIdleTimeout = 10 * time.Second
 
 const (
-	browserCookieNamePrefix = "teamup_webui_session_"
+	browserCookieNamePrefix = "teamup_webui_"
 	bootstrapSecretBytes    = 32
 	maximumBrowserBodyBytes = 8 << 20
 )
 
-// Options configure one Web UI client. The client never stops on its own:
-// it runs until its context ends (Ctrl-C) or an explicit stop.
+// Options configure one Web UI server. It never stops on its own: it runs
+// until its context ends (Ctrl-C) or an explicit stop.
 type Options struct {
 	HeartbeatInterval time.Duration
 	// ActivityInterval paces the use pulses sent while a tab is connected.
@@ -43,13 +43,23 @@ type Options struct {
 	// Wake starts the on-demand project server when a human using the Web UI
 	// finds it stopped; nil never wakes it.
 	Wake func(context.Context) error
-	// Output receives the startup information (address and sign-in link)
-	// and notices; nil discards them.
-	Output io.Writer
+	// Output receives the address, pairing code and notices; nil discards
+	// them. Terminal says Output is a terminal: one status line is updated in
+	// place rather than printing a line per change.
+	Output   io.Writer
+	Terminal bool
 	// Listen is the HOST:PORT to bind. Empty binds an unguessable port on
 	// IPv4 loopback. A wildcard host (0.0.0.0, [::]) accepts any host name on
 	// that port; any other address accepts only itself as the Host.
 	Listen string
+	// PublicURL is the address a path-based reverse proxy serves this Web UI
+	// at. When set, its origin is the only accepted Host and Origin, and its
+	// path is the prefix of every route; the listener stays as given.
+	PublicURL string
+	// Now and PairingWindow exist for tests; they default to the wall clock
+	// and the fixed ten-minute window.
+	Now           func() time.Time
+	PairingWindow time.Duration
 }
 
 func (options *Options) defaults() {
@@ -65,6 +75,41 @@ func (options *Options) defaults() {
 	if options.Entropy == nil {
 		options.Entropy = rand.Reader
 	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	if options.PairingWindow <= 0 {
+		options.PairingWindow = pairingWindow
+	}
+}
+
+// publicURL is a validated --public-url: the scheme, the authority with an
+// explicit port, and the path prefix ending in "/".
+type publicURL struct {
+	scheme, authority, prefix, text string
+}
+
+// parsePublicURL accepts an absolute HTTP(S) URL with a host and a canonical
+// path prefix ending in "/". Userinfo, query, fragment, encoded characters
+// and dot segments are refused rather than interpreted.
+func parsePublicURL(raw string) (publicURL, error) {
+	invalid := fmt.Errorf("--public-url %q must be an http(s) URL with a host and a path ending in /, without userinfo, query, fragment, encoded characters or dot segments", raw)
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
+		parsed.Opaque != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.ContainsAny(raw, "#%\\") ||
+		parsed.RawPath != "" || !strings.HasSuffix(parsed.Path, "/") || strings.Contains(parsed.Path, "//") ||
+		(parsed.Path != "/" && path.Clean(parsed.Path)+"/" != parsed.Path) || strings.HasSuffix(parsed.Host, ":") {
+		return publicURL{}, invalid
+	}
+	defaultPort := "80"
+	if parsed.Scheme == "https" {
+		defaultPort = "443"
+	}
+	authority := normalAuthorityFor(parsed.Host, defaultPort)
+	if host, _, err := net.SplitHostPort(authority); err != nil || host == "" {
+		return publicURL{}, invalid
+	}
+	return publicURL{scheme: parsed.Scheme, authority: authority, prefix: parsed.Path, text: parsed.Scheme + "://" + parsed.Host + parsed.Path}, nil
 }
 
 type launcher struct {
@@ -74,23 +119,24 @@ type launcher struct {
 
 	server   *http.Server
 	listener net.Listener
-	host     string // host:port used in the printed link
+	host     string // host:port of the direct address
 	listen   string // the bound address as the listener reports it
 	port     string
 	anyHost  bool
 	loopback bool
 	aliases  map[string]bool
+	// public is set for --public-url; entryPath is P and authenticatedPath A.
+	public            *publicURL
+	entryPath         string
+	authenticatedPath string
+	publicAddress     string
+	cookieName        string
+	secureCookie      bool
+	releaseLock       func()
+	releaseOnce       sync.Once
 
-	mu                sync.Mutex
-	configMu          sync.Mutex
-	launchSecret      string
-	browserPath       string
-	browserCookieName string
-	browserCookie     string
-	csrfToken         string
-	// signedIn is set by the first sign-in, which opens the room session;
-	// the sign-in link stays valid until the launcher stops.
-	signedIn       bool
+	mu             sync.Mutex
+	configMu       sync.Mutex
 	liveTabs       int
 	activityCancel context.CancelFunc
 	tabConnected   chan struct{}
@@ -101,33 +147,49 @@ type launcher struct {
 	// event stream) are bound to it so shutdown does not wait them out.
 	stopped         context.Context
 	stopCancel      context.CancelFunc
+	heartbeatOnce   sync.Once
 	heartbeatCancel context.CancelFunc
+
+	// authMu guards browser trust: the cached trust document, this run's
+	// activations and their CSRF tokens, use times, the request registry and
+	// pairing. No core request runs while it is held.
+	authMu    sync.Mutex
+	trust     trustDocument
+	activated map[string]string
+	lastUsed  map[string]time.Time
+	registry  map[string]map[*registration]bool
+	pairing   pairingState
+	realClock bool
+
+	output      io.Writer
+	outputMu    sync.Mutex
+	statusShown bool
+	statusEnded bool
+	lastStatus  string
 }
 
 func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) {
+	realClock := options.Now == nil
 	options.defaults()
-	launchSecret, err := randomToken(options.Entropy)
-	if err != nil {
-		return nil, fmt.Errorf("create browser launch secret: %w", err)
+	var public *publicURL
+	if options.PublicURL != "" {
+		parsed, err := parsePublicURL(options.PublicURL)
+		if err != nil {
+			return nil, err
+		}
+		public = &parsed
 	}
-	browserCookie, err := randomToken(options.Entropy)
-	if err != nil {
-		return nil, fmt.Errorf("create browser session: %w", err)
-	}
-	csrfToken, err := randomToken(options.Entropy)
-	if err != nil {
-		return nil, fmt.Errorf("create CSRF token: %w", err)
-	}
-	browserNamespace, err := randomToken(options.Entropy)
-	if err != nil {
-		return nil, fmt.Errorf("create browser path namespace: %w", err)
+	output := options.Output
+	if output == nil {
+		output = io.Discard
 	}
 	stopped, stopCancel := context.WithCancel(context.Background())
 	return &launcher{
-		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake),
-		launchSecret: launchSecret, browserPath: "/" + browserNamespace, browserCookie: browserCookie, csrfToken: csrfToken,
-		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1),
-		stopped: stopped, stopCancel: stopCancel,
+		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake), public: public,
+		cookieName: browserCookieNamePrefix + bootstrap.ProjectID, secureCookie: public != nil && public.scheme == "https",
+		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
+		activated: map[string]string{}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{},
+		realClock: realClock, output: output,
 	}, nil
 }
 
@@ -139,10 +201,26 @@ func randomToken(entropy io.Reader) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buffer), nil
 }
 
-func (launcher *launcher) start() (string, <-chan error, error) {
+// start takes the project's server lock before publishing an address or
+// generating pairing state, then reads trust, binds and serves. A failure
+// releases what it took.
+func (launcher *launcher) start() (<-chan error, error) {
+	release, err := acquireServerLock(*launcher.bootstrap.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
+	if err := launcher.loadTrust(); err != nil {
+		return nil, err
+	}
 	listener, err := launcher.bind()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	tcpAddress := listener.Addr().(*net.TCPAddr)
 	launcher.listener = listener
@@ -158,7 +236,14 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		// The name the user asked for (for example localhost) is also its host.
 		launcher.aliases[normalAuthority(net.JoinHostPort(requested, launcher.port))] = true
 	}
-	launcher.browserCookieName = browserCookieNamePrefix + fmt.Sprint(tcpAddress.Port)
+	launcher.entryPath, launcher.publicAddress = "/", "http://"+launcher.host+"/"
+	if launcher.public != nil {
+		launcher.entryPath, launcher.publicAddress = launcher.public.prefix, launcher.public.text
+	}
+	launcher.authenticatedPath = launcher.entryPath + "c/" + launcher.trust.Namespace + "/"
+	launcher.authMu.Lock()
+	launcher.startPairingLocked(launcher.options.Now())
+	launcher.authMu.Unlock()
 	launcher.server = &http.Server{
 		Handler:           launcher,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -170,6 +255,9 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 	launcher.activityCancel = activityCancel
 	launcher.mu.Unlock()
 	go launcher.activityLoop(activityContext)
+	if launcher.realClock {
+		go launcher.pairingLoop()
+	}
 	serveErrors := make(chan error, 1)
 	go func() {
 		err := launcher.server.Serve(listener)
@@ -178,11 +266,14 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		}
 		serveErrors <- err
 	}()
-	return "http://" + launcher.host + launcher.browserPath + "/#" + launcher.launchSecret, serveErrors, nil
+	launcher.releaseLock = release
+	started = true
+	return serveErrors, nil
 }
 
 // bind opens the listener: by default an unguessable port on exact IPv4
-// loopback, otherwise exactly the address the user asked for.
+// loopback, otherwise exactly the address the user asked for. A port in use
+// by anything else stays a bind error; no other address is chosen.
 func (launcher *launcher) bind() (net.Listener, error) {
 	if launcher.options.Listen == "" {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -205,9 +296,13 @@ func (launcher *launcher) bind() (net.Listener, error) {
 	return listener, nil
 }
 
-// acceptsHost reports whether a request's Host names this listener. The
-// browser's Origin must then be the same host (see sameOrigin).
+// acceptsHost reports whether a request's Host names this server: the public
+// authority behind a proxy, else the listener. The browser's Origin must
+// then match (see sameOrigin).
 func (launcher *launcher) acceptsHost(host string) bool {
+	if launcher.public != nil {
+		return normalAuthorityFor(host, launcher.publicDefaultPort()) == launcher.public.authority
+	}
 	normal := normalAuthority(host)
 	if launcher.anyHost {
 		_, port, err := net.SplitHostPort(normal)
@@ -216,17 +311,26 @@ func (launcher *launcher) acceptsHost(host string) bool {
 	return launcher.aliases[normal]
 }
 
+func (launcher *launcher) publicDefaultPort() string {
+	if launcher.public != nil && launcher.public.scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
 // normalAuthority puts an HTTP authority in the form browsers send: host
 // names are case-insensitive and the default port 80 may be omitted, so it
 // lowercases the host and makes the port explicit. Malformed input is
 // returned unchanged and then matches nothing.
-func normalAuthority(authority string) string {
+func normalAuthority(authority string) string { return normalAuthorityFor(authority, "80") }
+
+func normalAuthorityFor(authority, defaultPort string) string {
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		if strings.Contains(authority, ":") && !strings.HasPrefix(authority, "[") {
 			return authority
 		}
-		host, port = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]"), "80"
+		host, port = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]"), defaultPort
 	}
 	if host == "" {
 		return authority
@@ -234,49 +338,84 @@ func normalAuthority(authority string) string {
 	return net.JoinHostPort(strings.ToLower(host), port)
 }
 
-// sameOrigin reports whether the request's Origin is this request's own Host
-// over http, compared as browsers serialize it. allowAbsent accepts a request
-// without an Origin header.
-func sameOrigin(request *http.Request, allowAbsent bool) bool {
+// sameOrigin reports whether the request's Origin is this server's origin:
+// the public origin behind a proxy, else this request's own Host over http.
+// allowAbsent accepts a request without an Origin header.
+func (launcher *launcher) sameOrigin(request *http.Request, allowAbsent bool) bool {
 	value := request.Header.Get("Origin")
 	if value == "" {
 		return allowAbsent
 	}
 	parsed, err := url.Parse(value)
-	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" {
+	if err != nil || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" {
 		return false
 	}
-	return normalAuthority(parsed.Host) == normalAuthority(request.Host)
+	if launcher.public != nil {
+		return parsed.Scheme == launcher.public.scheme && normalAuthorityFor(parsed.Host, launcher.publicDefaultPort()) == launcher.public.authority
+	}
+	return parsed.Scheme == "http" && normalAuthority(parsed.Host) == normalAuthority(request.Host)
 }
 
+// ServeHTTP routes the ordinary entry P and the authenticated path A
+// (P + "c/" + namespace + "/"). P serves only the entry shell and pairing; it
+// never reveals A.
 func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	setBrowserSecurityHeaders(writer.Header())
 	if !launcher.acceptsHost(request.Host) {
 		http.Error(writer, "invalid request host", http.StatusMisdirectedRequest)
 		return
 	}
-	prefix := launcher.browserPath + "/"
-	if !strings.HasPrefix(request.URL.Path, prefix) {
+	requestPath := request.URL.Path
+	if request.URL.RawPath != "" || !strings.HasPrefix(requestPath, launcher.entryPath) {
 		http.NotFound(writer, request)
 		return
 	}
-	localPath := "/" + strings.TrimPrefix(request.URL.Path, prefix)
+	if strings.HasPrefix(requestPath, launcher.authenticatedPath) {
+		launcher.serveAuthenticated(writer, request, "/"+strings.TrimPrefix(requestPath, launcher.authenticatedPath))
+		return
+	}
+	localPath := "/" + strings.TrimPrefix(requestPath, launcher.entryPath)
+	query := request.URL.RawQuery == ""
 	switch {
-	case request.Method == http.MethodGet && localPath == "/" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/" && query:
 		launcher.serveAsset(writer, "assets/index.html", "text/html; charset=utf-8")
-	case request.Method == http.MethodGet && localPath == "/app.js" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/app.js" && query:
 		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
-	case request.Method == http.MethodGet && localPath == "/app.css" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/app.css" && query:
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
-	case request.Method == http.MethodPost && localPath == "/bootstrap" && request.URL.RawQuery == "":
-		launcher.browserBootstrap(writer, request)
-	case request.Method == http.MethodGet && localPath == "/browser-session" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/entry" && query:
+		writeBrowserJSON(writer, map[string]string{"project_id": launcher.bootstrap.ProjectID, "public_prefix": launcher.entryPath})
+	case request.Method == http.MethodPost && localPath == "/pair" && query:
+		launcher.pairBrowser(writer, request)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request *http.Request, localPath string) {
+	query := request.URL.RawQuery == ""
+	switch {
+	case request.Method == http.MethodGet && localPath == "/" && query:
+		launcher.serveAsset(writer, "assets/index.html", "text/html; charset=utf-8")
+	case request.Method == http.MethodGet && localPath == "/app.js" && query:
+		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
+	case request.Method == http.MethodGet && localPath == "/app.css" && query:
+		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
+	case request.Method == http.MethodGet && localPath == "/browser-session" && query:
 		launcher.browserSession(writer, request)
-	case request.Method == http.MethodGet && localPath == "/browser-presence" && request.URL.RawQuery == "":
+	case request.Method == http.MethodPost && localPath == "/browser-session:activate" && query:
+		launcher.activateBrowser(writer, request)
+	case request.Method == http.MethodGet && localPath == "/browser-presence" && query:
 		launcher.browserPresence(writer, request)
-	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/avatars" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/trusted-clients" && query:
+		launcher.serveTrustedClients(writer, request)
+	case request.Method == http.MethodGet && localPath == "/pairing-code" && query:
+		launcher.servePairingCode(writer, request)
+	case strings.HasPrefix(localPath, "/trusted-clients/") && query:
+		launcher.trustedClientRoute(writer, request, strings.TrimPrefix(localPath, "/trusted-clients/"))
+	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/avatars" && query:
 		launcher.serveAvatars(writer, request)
-	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/project" && request.URL.RawQuery == "":
+	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/project" && query:
 		launcher.serveProject(writer, request)
 	case strings.HasPrefix(localPath, "/api/"):
 		launcher.proxyAPI(writer, request, localPath)
@@ -306,72 +445,37 @@ func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentTy
 	_, _ = writer.Write(data)
 }
 
-func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *http.Request) {
-	if !sameOrigin(request, false) || !isJSON(request.Header.Get("Content-Type")) {
-		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
-		return
-	}
-	request.Body = http.MaxBytesReader(writer, request.Body, 2048)
-	var document struct {
-		Secret string `json:"secret"`
-	}
-	decoder := json.NewDecoder(request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&document); err != nil || requireJSONEOF(decoder) != nil {
-		http.Error(writer, "invalid bootstrap request", http.StatusBadRequest)
-		return
-	}
-
-	launcher.mu.Lock()
-	defer launcher.mu.Unlock()
-	if launcher.stopping || !sameToken(document.Secret, launcher.launchSecret) {
-		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
-		return
-	}
-	// The link can be opened again (another tab, another browser); only the
-	// first sign-in opens the room session that all tabs share.
-	if !launcher.signedIn {
-		bootstrapContext, cancel := context.WithTimeout(request.Context(), 5*time.Second)
-		err := launcher.core.bootstrapOperator(bootstrapContext)
-		cancel()
-		if err != nil {
-			http.Error(writer, "project room unavailable", http.StatusBadGateway)
+// startHeartbeat keeps the operator session alive once a browser has
+// activated. The session itself opens on the first room request.
+func (launcher *launcher) startHeartbeat() {
+	launcher.heartbeatOnce.Do(func() {
+		heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
+		launcher.mu.Lock()
+		if launcher.stopping {
+			launcher.mu.Unlock()
+			heartbeatCancel()
 			return
 		}
-		launcher.signedIn = true
-		heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
 		launcher.heartbeatCancel = heartbeatCancel
+		launcher.mu.Unlock()
 		go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
-	}
-
-	http.SetCookie(writer, &http.Cookie{
-		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: launcher.browserPath + "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
-	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
-}
-
-func (launcher *launcher) browserSession(writer http.ResponseWriter, request *http.Request) {
-	if !launcher.authenticatedBrowser(request) {
-		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
-		return
-	}
-	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
 }
 
 // browserPresence is a launcher-local stream that tells an open tab the
 // client is still running. It deliberately does not depend on the core Unix
 // server, so a tab can tell "client gone" from "room temporarily unavailable".
-// It no longer keeps the client alive: the client never stops on its own.
+// It ends at revocation of its client.
 func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *http.Request) {
-	if !launcher.authenticatedBrowser(request) {
-		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
-		return
-	}
-	if !sameOrigin(request, true) {
+	if !launcher.sameOrigin(request, true) {
 		http.Error(writer, "invalid browser presence origin", http.StatusForbidden)
 		return
 	}
+	grant, ok := launcher.authorizeBrowser(writer, request, false, true)
+	if !ok {
+		return
+	}
+	defer grant.done()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
 		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
@@ -385,7 +489,7 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 	_, _ = io.WriteString(writer, "event: browser.presence\ndata: {}\n\n")
 	flusher.Flush()
 	select {
-	case <-request.Context().Done():
+	case <-grant.ctx.Done():
 	case <-launcher.stop:
 	}
 }
@@ -405,26 +509,13 @@ func sameToken(left, right string) bool {
 	return len(left) == len(right) && subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
 }
 
-func (launcher *launcher) authenticatedBrowser(request *http.Request) bool {
-	var value string
-	count := 0
-	for _, cookie := range request.Cookies() {
-		if cookie.Name == launcher.browserCookieName {
-			value = cookie.Value
-			count++
-		}
-	}
-	launcher.mu.Lock()
-	ready := launcher.signedIn && !launcher.stopping
-	launcher.mu.Unlock()
-	return ready && count == 1 && sameToken(value, launcher.browserCookie)
-}
-
 func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Request, localPath string) {
-	if !launcher.authenticatedBrowser(request) {
-		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
+	write := request.Method != http.MethodGet && request.Method != http.MethodHead
+	grant, ok := launcher.authorizeBrowser(writer, request, write, true)
+	if !ok {
 		return
 	}
+	defer grant.done()
 	corePath := strings.TrimPrefix(localPath, "/api")
 	isSSE, allowed := browserRouteAllowed(request.Method, corePath, request.URL.RawPath)
 	if !allowed {
@@ -439,13 +530,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if corePath == "/v1/session:use" {
 		corePath = "/v1/activity"
 	}
-	if request.Method != http.MethodGet && request.Method != http.MethodHead {
-		if !sameOrigin(request, false) || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
-			http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
-			return
-		}
-	}
-	if isSSE && !sameOrigin(request, true) {
+	if isSSE && !launcher.sameOrigin(request, true) {
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}
@@ -481,10 +566,10 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if request.ContentLength == 0 {
 		body = nil
 	}
-	upstreamContext, cancelUpstream := context.WithCancel(request.Context())
+	// The grant's context ends with the request, the launcher and this
+	// client's revocation, so a revoked client's streams close at once.
+	upstreamContext, cancelUpstream := context.WithCancel(grant.ctx)
 	defer cancelUpstream()
-	stopUpstream := context.AfterFunc(launcher.stopped, cancelUpstream)
-	defer stopUpstream()
 	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, body, headers, intent)
 	if err != nil {
 		var requestError *coreRequestError
@@ -643,7 +728,22 @@ func (launcher *launcher) shutdown() error {
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close Teamup operator session: %w", closeErr)
 	}
-	return errors.Join(shutdownErr, closeErr)
+	// Orderly shutdown records the latest use times; a crash may keep older
+	// ones, which never extends an inactivity lifetime.
+	// It happens once, before the server lock is released: afterwards
+	// another server may own the trust store.
+	var trustErr error
+	launcher.releaseOnce.Do(func() {
+		launcher.authMu.Lock()
+		if len(launcher.lastUsed) > 0 {
+			trustErr = launcher.trustTransaction(nil)
+		}
+		launcher.authMu.Unlock()
+		if launcher.releaseLock != nil {
+			launcher.releaseLock()
+		}
+	})
+	return errors.Join(shutdownErr, closeErr, trustErr)
 }
 
 // passiveBrowserWrite reports the browser writes that are not a use: the

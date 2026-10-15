@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -40,9 +42,9 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	webUIBinary := filepath.Join(pluginDirectory, "teamup-webui")
 	installRootlessArtifact(t, stagedBinary, webUIBinary, 0o700)
 
-	// The launcher deliberately invokes a fixed argv without a shell. This
-	// same-name test fixture records the URL using only an already-allowed XDG
-	// directory, then exits as a normal desktop opener would.
+	// The launcher invokes a fixed argv without a shell. This same-name
+	// fixture stands in for the desktop opener so no real browser starts; it
+	// records the address it was given.
 	opener := filepath.Join(binDirectory, "xdg-open")
 	openerScript := "#!/bin/sh\nset -eu\numask 077\nprintf '%s' \"$1\" > \"$XDG_RUNTIME_DIR/teamup-webui-url\"\n"
 	if err := os.WriteFile(opener, []byte(openerScript), 0o700); err != nil {
@@ -56,7 +58,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	harness.installBundle(t, project, manifestPath)
 	command := exec.Command(harness.executableFor(project), "webui")
 	command.Dir, command.Env = project, harness.env
-	var commandOutput bytes.Buffer
+	var commandOutput syncedOutput
 	command.Stdout, command.Stderr = &commandOutput, &commandOutput
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
@@ -78,16 +80,21 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		}
 	})
 
-	launchURL := waitWebUILaunchURL(t, filepath.Join(environmentValue(harness.env, "XDG_RUNTIME_DIR"), "teamup-webui-url"))
-	parsed, err := url.Parse(launchURL)
+	// Redirected output carries the address and pairing code as plain lines.
+	address, code := waitWebUIPairingStatus(t, &commandOutput)
+	parsed, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.RawQuery != "" || len(parsed.Fragment) < 40 {
-		t.Fatalf("unexpected Web UI launch URL %q", launchURL)
+	if parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.Path != "/" || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		strings.Contains(commandOutput.String(), "\x1b") {
+		t.Fatalf("unexpected Web UI address %q, output %q", address, commandOutput.String())
+	}
+	if opened := waitWebUILaunchURL(t, filepath.Join(environmentValue(harness.env, "XDG_RUNTIME_DIR"), "teamup-webui-url")); opened != address {
+		t.Fatalf("browser opened %q, printed %q", opened, address)
 	}
 	origin := parsed.Scheme + "://" + parsed.Host
-	baseURL := origin + strings.TrimSuffix(parsed.Path, "/")
+	entryURL := strings.TrimSuffix(address, "/")
 	assertNotListeningOnNonLoopback(t, parsed.Port())
 
 	jar, err := cookiejar.New(nil)
@@ -95,13 +102,13 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar, Timeout: 3 * time.Second}
-	indexResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/", "", nil, nil)
+	indexResponse := webUIRequest(t, client, http.MethodGet, entryURL+"/", "", nil, nil)
 	indexBody := readWebUIBody(t, indexResponse)
-	if indexResponse.StatusCode != http.StatusOK || bytes.Contains(indexBody, []byte(parsed.Fragment)) || bytes.Contains(indexBody, []byte("session_handle")) {
+	if indexResponse.StatusCode != http.StatusOK || bytes.Contains(indexBody, []byte(code)) || bytes.Contains(indexBody, []byte("session_handle")) {
 		t.Fatalf("unsafe Web UI index status=%d body=%q", indexResponse.StatusCode, indexBody)
 	}
 
-	badHostRequest, err := http.NewRequest(http.MethodGet, baseURL+"/", nil)
+	badHostRequest, err := http.NewRequest(http.MethodGet, entryURL+"/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,53 +122,63 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("invalid Host status=%d body=%q", badHostResponse.StatusCode, badHostBody)
 	}
 
-	bootstrapPayload := []byte(`{"secret":` + strconv.Quote(parsed.Fragment) + `}`)
-	bootstrapHeaders := map[string]string{"Content-Type": "application/json", "Origin": origin}
-	bootstrapResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
-	bootstrapBody := readWebUIBody(t, bootstrapResponse)
-	if bootstrapResponse.StatusCode != http.StatusOK {
-		t.Fatalf("browser bootstrap status=%d body=%q", bootstrapResponse.StatusCode, bootstrapBody)
+	jsonHeaders := map[string]string{"Content-Type": "application/json", "Origin": origin}
+	plainClient := &http.Client{Timeout: 3 * time.Second}
+	// The fragment sign-in entry is gone, with no fallback.
+	removedResponse := webUIRequest(t, plainClient, http.MethodPost, entryURL+"/bootstrap", "", []byte(`{"secret":"`+strings.Repeat("A", 43)+`"}`), jsonHeaders)
+	removedBody := readWebUIBody(t, removedResponse)
+	if removedResponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed bootstrap entry status=%d body=%q", removedResponse.StatusCode, removedBody)
 	}
-	var bootstrapDocument struct {
-		CSRFToken string `json:"csrf_token"`
+	entryResponse := webUIRequest(t, plainClient, http.MethodGet, entryURL+"/entry", "", nil, nil)
+	entryBody := readWebUIBody(t, entryResponse)
+	if entryResponse.StatusCode != http.StatusOK || !bytes.Contains(entryBody, []byte(`"public_prefix":"/"`)) || bytes.Contains(entryBody, []byte("/c/")) {
+		t.Fatalf("public entry status=%d body=%q", entryResponse.StatusCode, entryBody)
 	}
-	if err := json.Unmarshal(bootstrapBody, &bootstrapDocument); err != nil || len(bootstrapDocument.CSRFToken) < 40 {
-		t.Fatalf("invalid browser bootstrap body=%q err=%v", bootstrapBody, err)
+	wrongResponse := webUIRequest(t, plainClient, http.MethodPost, entryURL+"/pair", "", []byte(`{"name":"Wrong","code":"0000-0000"}`), jsonHeaders)
+	wrongBody := readWebUIBody(t, wrongResponse)
+	if wrongResponse.StatusCode != http.StatusForbidden || !bytes.Contains(wrongBody, []byte("pairing_code_invalid")) {
+		t.Fatalf("wrong pairing code status=%d body=%q", wrongResponse.StatusCode, wrongBody)
 	}
-	if bytes.Contains(bootstrapBody, []byte("session_handle")) || bytes.Contains(bootstrapBody, []byte("socket_path")) {
-		t.Fatalf("browser bootstrap leaked core authority: %s", bootstrapBody)
+	pairPayload := []byte(`{"name":"Conformance browser","code":` + strconv.Quote(strings.ToLower(code)) + `}`)
+	pairResponse := webUIRequest(t, client, http.MethodPost, entryURL+"/pair", "", pairPayload, jsonHeaders)
+	pairBody := readWebUIBody(t, pairResponse)
+	var paired struct {
+		ClientID          string `json:"client_id"`
+		AuthenticatedPath string `json:"authenticated_path"`
+	}
+	if pairResponse.StatusCode != http.StatusOK || json.Unmarshal(pairBody, &paired) != nil || !strings.HasPrefix(paired.AuthenticatedPath, "/c/") || paired.ClientID == "" {
+		t.Fatalf("pair status=%d body=%q", pairResponse.StatusCode, pairBody)
+	}
+	// The used code is consumed.
+	reusedResponse := webUIRequest(t, plainClient, http.MethodPost, entryURL+"/pair", "", pairPayload, jsonHeaders)
+	if reusedBody := readWebUIBody(t, reusedResponse); reusedResponse.StatusCode != http.StatusForbidden {
+		t.Fatalf("reused pairing code status=%d body=%q", reusedResponse.StatusCode, reusedBody)
+	}
+	baseURL := origin + strings.TrimSuffix(paired.AuthenticatedPath, "/")
+	if entryScope, _ := url.Parse(address); len(jar.Cookies(entryScope)) != 0 {
+		t.Fatal("the browser credential reaches the public entry")
 	}
 
-	plainClient := &http.Client{Timeout: 3 * time.Second}
-	// The sign-in link is reusable until the launcher stops (owner,
-	// 2026-10-13): a second sign-in joins the same browser session; a wrong
-	// secret is still refused.
-	reuseResponse := webUIRequest(t, plainClient, http.MethodPost, baseURL+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
-	reuseBody := readWebUIBody(t, reuseResponse)
-	if reuseResponse.StatusCode != http.StatusOK || !bytes.Contains(reuseBody, []byte(bootstrapDocument.CSRFToken)) {
-		t.Fatalf("reused launch secret status=%d body=%q", reuseResponse.StatusCode, reuseBody)
-	}
-	wrongPayload := []byte(`{"secret":` + strconv.Quote(strings.Repeat("A", len(parsed.Fragment))) + `}`)
-	wrongResponse := webUIRequest(t, plainClient, http.MethodPost, baseURL+"/bootstrap", "", wrongPayload, bootstrapHeaders)
-	wrongBody := readWebUIBody(t, wrongResponse)
-	if wrongResponse.StatusCode != http.StatusForbidden {
-		t.Fatalf("wrong launch secret status=%d body=%q", wrongResponse.StatusCode, wrongBody)
-	}
 	sessionResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/browser-session", "", nil, nil)
 	sessionBody := readWebUIBody(t, sessionResponse)
-	if sessionResponse.StatusCode != http.StatusOK || !bytes.Contains(sessionBody, []byte(bootstrapDocument.CSRFToken)) {
-		t.Fatalf("second-tab browser session status=%d body=%q", sessionResponse.StatusCode, sessionBody)
+	if sessionResponse.StatusCode != http.StatusOK || !bytes.Contains(sessionBody, []byte(`"activation_required":true`)) {
+		t.Fatalf("locator probe status=%d body=%q", sessionResponse.StatusCode, sessionBody)
+	}
+	csrfToken := activateWebUIBrowser(t, client, baseURL, origin)
+	if bytes.Contains([]byte(commandOutput.String()), []byte(csrfToken)) {
+		t.Fatal("the CSRF token reached the terminal")
 	}
 
 	deniedResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/sessions/operator", "", []byte(`{"attach_human":true}`), map[string]string{
-		"Content-Type": "application/json", "Origin": origin, "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
+		"Content-Type": "application/json", "Origin": origin, "X-Teamup-CSRF": csrfToken,
 	})
 	deniedBody := readWebUIBody(t, deniedResponse)
 	if deniedResponse.StatusCode != http.StatusNotFound {
 		t.Fatalf("privileged route status=%d body=%q", deniedResponse.StatusCode, deniedBody)
 	}
 	wrongOriginResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"blocked"}`), map[string]string{
-		"Content-Type": "application/json", "Origin": "http://localhost:" + parsed.Port(), "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
+		"Content-Type": "application/json", "Origin": "http://localhost:" + parsed.Port(), "X-Teamup-CSRF": csrfToken,
 	})
 	wrongOriginBody := readWebUIBody(t, wrongOriginResponse)
 	if wrongOriginResponse.StatusCode != http.StatusForbidden {
@@ -169,7 +186,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	createResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"webui-proof"}`), map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
-		"Content-Type":  "application/json", "Origin": origin, "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
+		"Content-Type":  "application/json", "Origin": origin, "X-Teamup-CSRF": csrfToken,
 		"Idempotency-Key": "r7b-webui-create-proof",
 	})
 	createBody := readWebUIBody(t, createResponse)
@@ -253,7 +270,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	terminated := exec.Command(harness.executableFor(project), "webui")
 	terminated.Dir, terminated.Env = project, harness.env
-	var terminatedOutput bytes.Buffer
+	var terminatedOutput syncedOutput
 	terminated.Stdout, terminated.Stderr = &terminatedOutput, &terminatedOutput
 	if err := terminated.Start(); err != nil {
 		t.Fatal(err)
@@ -267,23 +284,17 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 			<-terminatedDone
 		}
 	})
-	secondURL, err := url.Parse(waitWebUILaunchURL(t, launchRecord))
+	secondAddress, _ := waitWebUIPairingStatus(t, &terminatedOutput)
+	secondURL, err := url.Parse(secondAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondOrigin := secondURL.Scheme + "://" + secondURL.Host
-	secondBase := secondOrigin + strings.TrimSuffix(secondURL.Path, "/")
-	secondJar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondClient := &http.Client{Jar: secondJar, Timeout: 3 * time.Second}
-	secondBootstrap := webUIRequest(t, secondClient, http.MethodPost, secondBase+"/bootstrap", "",
-		[]byte(`{"secret":`+strconv.Quote(secondURL.Fragment)+`}`), map[string]string{"Content-Type": "application/json", "Origin": secondOrigin})
-	if secondBootstrap.StatusCode != http.StatusOK {
-		t.Fatalf("second bootstrap status=%d body=%q", secondBootstrap.StatusCode, readWebUIBody(t, secondBootstrap))
-	}
-	_ = readWebUIBody(t, secondBootstrap)
+	secondBase := secondOrigin + strings.TrimSuffix(paired.AuthenticatedPath, "/")
+	// The browser paired with the first launch returns without a code: its
+	// trust and locator persist, and cookies ignore the new port.
+	secondClient := client
+	_ = activateWebUIBrowser(t, secondClient, secondBase, secondOrigin)
 	secondSnapshotResponse := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot", "", nil, nil)
 	secondSnapshotBody := readWebUIBody(t, secondSnapshotResponse)
 	var secondSnapshot struct {
@@ -335,6 +346,55 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 			t.Fatalf("SIGTERM Web UI human remained online: %#v", member)
 		}
 	}
+}
+
+// syncedOutput collects a process's output for concurrent reading.
+type syncedOutput struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (output *syncedOutput) Write(data []byte) (int, error) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return output.buffer.Write(data)
+}
+
+func (output *syncedOutput) String() string {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return output.buffer.String()
+}
+
+var webUIPairingStatus = regexp.MustCompile(`Teamup Web UI: (http://\S+/) · pairing code ([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}) \(until \d\d:\d\d:\d\d\)\n`)
+
+// waitWebUIPairingStatus reads the printed address and pairing code.
+func waitWebUIPairingStatus(t *testing.T, output *syncedOutput) (string, string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if match := webUIPairingStatus.FindStringSubmatch(output.String()); match != nil {
+			return match[1], match[2]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("Web UI printed no address and pairing code: %q", output.String())
+	return "", ""
+}
+
+// activateWebUIBrowser activates a trusted browser and returns its CSRF token.
+func activateWebUIBrowser(t *testing.T, client *http.Client, baseURL, origin string) string {
+	t.Helper()
+	response := webUIRequest(t, client, http.MethodPost, baseURL+"/browser-session:activate", "", []byte(`{}`), map[string]string{"Content-Type": "application/json", "Origin": origin})
+	body := readWebUIBody(t, response)
+	var activation struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &activation) != nil || len(activation.CSRFToken) < 40 ||
+		bytes.Contains(body, []byte("session_handle")) || bytes.Contains(body, []byte("socket_path")) {
+		t.Fatalf("activation status=%d body=%q", response.StatusCode, body)
+	}
+	return activation.CSRFToken
 }
 
 func waitWebUILaunchURL(t *testing.T, path string) string {
