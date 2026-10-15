@@ -52,11 +52,7 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			continue
 		}
 		if err := target.Wake(ctx, text); err != nil {
-			failure := wakeFailure(err)
-			traceWake(wake, "wake_failed", failure)
-			if diagnostics != nil && ctx.Err() == nil {
-				_, _ = fmt.Fprintf(diagnostics, "teamup: a Claude wake-up was not queued (%s); the mail stays unread\n", failure)
-			}
+			reportWakeFailure(ctx, wake, err, diagnostics)
 			continue
 		}
 		traceWake(wake, "wake_queued", "")
@@ -69,6 +65,32 @@ func traceWake(wake connectorchat.MailboxWake, stage, outcome string) {
 	waketrace.Emit(waketrace.Record{Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
 		Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
 		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
+}
+
+// reportWakeFailure records a wake-up Claude did not confirm, once. Only a
+// definite refusal claims the wake-up was not queued; a lost answer may have
+// queued it, so it is reported as uncertain and says nothing about the mail.
+func reportWakeFailure(ctx context.Context, wake connectorchat.MailboxWake, err error, diagnostics io.Writer) {
+	failure := wakeFailure(err)
+	stage, line := "wake_uncertain", "teamup: a Claude wake-up may not have been queued (outcome unknown: %s)\n"
+	if definiteWakeFailure(err) {
+		stage, line = "wake_failed", "teamup: a Claude wake-up was not queued (%s); the mail stays unread\n"
+	}
+	traceWake(wake, stage, failure)
+	if diagnostics != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintf(diagnostics, line, failure)
+	}
+}
+
+// definiteWakeFailure reports whether the wake-up certainly did not reach
+// Claude: the driver refused it, or the request failed before any effect.
+func definiteWakeFailure(err error) bool {
+	var refused *wakeRefusedError
+	if errors.As(err, &refused) {
+		return refused.outcome == "failed"
+	}
+	var driver *DriverError
+	return errors.As(err, &driver) && driver.DefiniteNoEffect
 }
 
 // wakeFailure names a failed wake-up by its driver code or failed operation.

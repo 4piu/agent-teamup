@@ -273,10 +273,11 @@ func TestDriverWakeReportsARefusedWakeUp(t *testing.T) {
 	}
 }
 
-// refusingWakeTarget refuses every wake-up, as a failed native controller does.
+// refusingWakeTarget fails every wake-up with one error.
 type refusingWakeTarget struct {
 	mu    sync.Mutex
 	calls int
+	err   error
 	tried chan struct{}
 }
 
@@ -285,35 +286,60 @@ func (target *refusingWakeTarget) Wake(context.Context, string) error {
 	target.calls++
 	target.mu.Unlock()
 	target.tried <- struct{}{}
-	return &wakeRefusedError{outcome: "failed", code: "native_not_executed"}
+	return target.err
 }
 
-// Each refused wake-up is tried once and reported once; nothing retries it.
-func TestRefusedWakeUpIsReportedOnceAndNotRetried(t *testing.T) {
-	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	target := &refusingWakeTarget{tried: make(chan struct{}, 4)}
-	var diagnostics lockedBuffer
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); runWakes(ctx, room, target, &diagnostics) }()
-	for range 2 {
-		room.wakes <- testWake(1, 1)
-		select {
-		case <-target.tried:
-		case <-time.After(5 * time.Second):
-			t.Fatal("wake-up was not tried")
-		}
-	}
-	select {
-	case <-target.tried:
-		t.Fatal("a refused wake-up was retried")
-	case <-time.After(200 * time.Millisecond):
-	}
-	cancel()
-	<-done
-	want := "teamup: a Claude wake-up was not queued (failed:native_not_executed); the mail stays unread\n"
-	if got := diagnostics.String(); got != want+want || target.calls != 2 {
-		t.Fatalf("diagnostics = %q after %d attempts", got, target.calls)
+// Each failed wake-up is tried once and reported once; nothing retries it.
+// Only a definite refusal says the wake-up was not queued; a lost answer is
+// reported as uncertain, because Claude may have queued it.
+func TestFailedWakeUpIsReportedOnceAndNotRetried(t *testing.T) {
+	for name, test := range map[string]struct {
+		err  error
+		want string
+	}{
+		"refused": {
+			err:  &wakeRefusedError{outcome: "failed", code: "native_not_executed"},
+			want: "teamup: a Claude wake-up was not queued (failed:native_not_executed); the mail stays unread\n",
+		},
+		"driver unreachable": {
+			err:  &DriverError{Operation: "connect", DefiniteNoEffect: true},
+			want: "teamup: a Claude wake-up was not queued (driver_error:connect); the mail stays unread\n",
+		},
+		"outcome unknown": {
+			err:  &wakeRefusedError{outcome: "outcome_unknown", code: "native_outcome_unknown"},
+			want: "teamup: a Claude wake-up may not have been queued (outcome unknown: outcome_unknown:native_outcome_unknown)\n",
+		},
+		"answer lost": {
+			err:  &DriverError{Operation: "read", OutcomeUnknown: true},
+			want: "teamup: a Claude wake-up may not have been queued (outcome unknown: driver_error:read)\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			room := newDeliveryRoomFor(testSessionID, "mem_claude")
+			target := &refusingWakeTarget{err: test.err, tried: make(chan struct{}, 4)}
+			var diagnostics lockedBuffer
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); runWakes(ctx, room, target, &diagnostics) }()
+			for range 2 {
+				room.wakes <- testWake(1, 1)
+				select {
+				case <-target.tried:
+				case <-time.After(5 * time.Second):
+					t.Fatal("wake-up was not tried")
+				}
+			}
+			select {
+			case <-target.tried:
+				t.Fatal("a failed wake-up was retried")
+			case <-time.After(200 * time.Millisecond):
+			}
+			cancel()
+			<-done
+			if got := diagnostics.String(); got != test.want+test.want || target.calls != 2 {
+				t.Fatalf("diagnostics = %q after %d attempts", got, target.calls)
+			}
+		})
 	}
 }
 
