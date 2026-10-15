@@ -266,6 +266,9 @@ type SendMessageRequest struct {
 	// QuestionBatch, when set, is admitted with the message as its open
 	// Q&A batch.
 	QuestionBatch *QuestionBatchSpec
+	// Mentions annotate spans of ContentText, sorted and non-overlapping;
+	// nil or empty when there are none.
+	Mentions []MentionSpan
 }
 
 // BridgeMessageActor is derived from a current service session. SendBridgeMessage
@@ -312,6 +315,9 @@ type Message struct {
 	Reactions MessageReactions
 	// QuestionBatch is the message's Q&A batch, nil when it has none.
 	QuestionBatch *QuestionBatchState
+	// Mentions are the message's annotations in text order, never nil once
+	// loaded.
+	Mentions []Mention
 }
 
 // SendMessageResult is the admitted message. Its ReadState holds one unread
@@ -336,6 +342,8 @@ type MessageFilter struct {
 	// member's message. Other filters still apply to the matching message.
 	InvolvingMemberID string
 	ReplyToMessageID  string
+	// MentionsMemberID lists only messages that @-mention this member.
+	MentionsMemberID string
 	// Viewer is the reading member, for each message's reactions; empty
 	// reads them as no one's.
 	Viewer string

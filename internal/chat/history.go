@@ -63,7 +63,8 @@ func (r *Repository) ListMessages(ctx context.Context, filter MessageFilter) (Me
 		}
 		for index := range page.Messages {
 			message := &page.Messages[index]
-			if message.SearchExcerpt, err = searchExcerpt(ctx, tx, expression, message.AcceptedSequence, message.ContentText, int(r.settings.ExcerptBytes)); err != nil {
+			if message.SearchExcerpt, err = searchExcerpt(ctx, tx, expression, message.AcceptedSequence, message.ContentText,
+				mentionRuneSpans(message.Mentions), int(r.settings.ExcerptBytes)); err != nil {
 				return MessagePage{}, err
 			}
 		}
@@ -104,6 +105,9 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 	if err := validateOptionalID(filter.ReplyToMessageID, "msg"); err != nil {
+		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	if err := validateOptionalID(filter.MentionsMemberID, "mem"); err != nil {
 		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 	if filter.Priority != "" {
@@ -154,6 +158,12 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 	if filter.ReplyToMessageID != "" {
 		query += " AND m.reply_to_message_id = ?"
 		args = append(args, filter.ReplyToMessageID)
+	}
+	// EXISTS lists a message once however often it mentions the member.
+	if filter.MentionsMemberID != "" {
+		query += ` AND EXISTS (SELECT 1 FROM message_mentions mm
+WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.message_id = m.message_id)`
+		args = append(args, filter.MentionsMemberID)
 	}
 	// One OR group preserves global sequence paging and returns each message
 	// once even when several relationships match. Merging separate lists would
@@ -228,6 +238,9 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 			return MessagePage{}, err
 		}
 		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
+		if messages[index].Mentions, err = loadMessageMentions(ctx, database, messages[index].ID); err != nil {
 			return MessagePage{}, err
 		}
 	}
@@ -306,7 +319,10 @@ func loadMessage(ctx context.Context, database queryer, viewer, messageID string
 	if message.Reactions, err = loadMessageReactions(ctx, database, messageID, viewer); err != nil {
 		return Message{}, err
 	}
-	message.QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messageID)
+	if message.QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messageID); err != nil {
+		return Message{}, err
+	}
+	message.Mentions, err = loadMessageMentions(ctx, database, messageID)
 	return message, err
 }
 

@@ -39,7 +39,10 @@ type preparedMessageRequest struct {
 	// questionBatch is the canonical batch JSON, nil without a batch. It is
 	// stored, digested and counted against max_message_bytes with the text.
 	questionBatch json.RawMessage
-	digest        [sha256.Size]byte
+	// mentions is the canonical mentions JSON, nil without mentions. It is
+	// digested and counted against max_message_bytes with the text.
+	mentions json.RawMessage
+	digest   [sha256.Size]byte
 }
 
 type canonicalMessageRequest struct {
@@ -55,6 +58,8 @@ type canonicalMessageRequest struct {
 	Attachments []canonicalAttachment `json:"attachments,omitempty"`
 	// Absent for a send without a question batch, likewise.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
+	// Absent for a send without mentions, likewise.
+	Mentions json.RawMessage `json:"mentions,omitempty"`
 }
 
 type canonicalAttachment struct {
@@ -201,6 +206,9 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	} else if channelStatus != "active" {
 		return SendMessageResult{}, ErrChannelArchived
 	}
+	if err := validateMentionTargetsTx(ctx, tx, request.Mentions); err != nil {
+		return SendMessageResult{}, err
+	}
 	if request.ReplyToMessageID != "" {
 		var exists int
 		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM messages WHERE message_id = ?", request.ReplyToMessageID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
@@ -265,6 +273,9 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			return SendMessageResult{}, err
 		}
 	}
+	if err := insertMentionsTx(ctx, tx, messageID, request.Mentions, "author", nil, now.UnixMicro()); err != nil {
+		return SendMessageResult{}, err
+	}
 	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
@@ -289,6 +300,7 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 	}
 	// A batch's receipt is measured with its largest fixed terminal metadata,
 	// so it still fits once the batch closes; answers are budgeted at submit.
+	// Mentions are measured with their current names, as loaded.
 	measured := result.Message.Document()
 	if measured.QuestionBatch != nil {
 		terminal := messagewire.TerminalQuestionBatchForMeasure(*measured.QuestionBatch, messageID)
@@ -358,9 +370,15 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 			return preparedMessageRequest{}, errors.New("the question batch answerer must be a recipient")
 		}
 	}
-	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 ||
-		admittedContentBytes(request.ContentText, questionBatch) > maxMessageContentBytes {
-		return preparedMessageRequest{}, errors.New("message content is empty, invalid, or too large")
+	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 {
+		return preparedMessageRequest{}, errors.New("message content is empty or invalid")
+	}
+	mentions, err := canonicalMentions(request.ContentText, request.Mentions)
+	if err != nil {
+		return preparedMessageRequest{}, err
+	}
+	if admittedContentBytes(request.ContentText, questionBatch, mentions) > maxMessageContentBytes {
+		return preparedMessageRequest{}, errors.New("message content is too large")
 	}
 	var attachments []canonicalAttachment
 	for _, item := range request.Attachments {
@@ -405,7 +423,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
 		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
-		QuestionBatch: questionBatch,
+		QuestionBatch: questionBatch, Mentions: mentions,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -413,7 +431,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	}
 	return preparedMessageRequest{
 		request: request, recipients: recipients,
-		canonicalSelector: selector, questionBatch: questionBatch, digest: sha256.Sum256(encoded),
+		canonicalSelector: selector, questionBatch: questionBatch, mentions: mentions, digest: sha256.Sum256(encoded),
 	}, nil
 }
 
@@ -772,11 +790,12 @@ func (e *ErrMessageTooLarge) Unwrap() error { return ErrInvalidRequest }
 
 // contentBytes is everything this message admits against max_message_bytes.
 func (prepared preparedMessageRequest) contentBytes() int64 {
-	return admittedContentBytes(prepared.request.ContentText, prepared.questionBatch)
+	return admittedContentBytes(prepared.request.ContentText, prepared.questionBatch, prepared.mentions)
 }
 
 // admittedContentBytes sums a message's admitted content: its text and the
-// canonical JSON of any structured content it carries (a question batch).
+// canonical JSON of any structured content it carries (a question batch,
+// mentions); absent structured content adds nothing.
 // One sum keeps one budget, max_message_bytes, for all of it.
 func admittedContentBytes(text string, structured ...json.RawMessage) int64 {
 	size := int64(len(text))

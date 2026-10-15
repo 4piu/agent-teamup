@@ -483,6 +483,8 @@ type messageCreateRequest struct {
 	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
+	// Mentions is decoded strictly by chat.ParseMentions.
+	Mentions json.RawMessage `json:"mentions,omitempty"`
 }
 
 type externalActorRequest struct {
@@ -529,11 +531,16 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		writeError(writer, invalidRequest(err))
 		return
 	}
+	mentions, err := chat.ParseMentions(body.Mentions)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
 	result, err := server.repository.SendMessage(request.Context(), actor, chat.SendMessageRequest{
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
-		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch,
+		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch, Mentions: mentions,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -643,7 +650,7 @@ func writeMessagePage(writer http.ResponseWriter, page chat.MessagePage, backwar
 }
 
 func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error) {
-	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "involving_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before", "q"); err != nil {
+	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "involving_member_id", "reply_to_message_id", "mentions_member_id", "priority", "created_at_or_after", "created_before", "q"); err != nil {
 		return chat.MessageFilter{}, err
 	}
 	filter, err := paginationFilter(request)
@@ -656,6 +663,7 @@ func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error)
 	filter.RecipientMemberID = query.Get("recipient_member_id")
 	filter.InvolvingMemberID = query.Get("involving_member_id")
 	filter.ReplyToMessageID = query.Get("reply_to_message_id")
+	filter.MentionsMemberID = query.Get("mentions_member_id")
 	filter.Priority = query.Get("priority")
 	if values, present := query["q"]; present {
 		// The raw text is bounded before anything trims or splits it.

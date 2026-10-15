@@ -36,7 +36,7 @@ func (value Message) Document() messagewire.Message {
 	var excerpt *messagewire.SearchExcerpt
 	if value.SearchExcerpt != nil {
 		excerpt = &messagewire.SearchExcerpt{Text: value.SearchExcerpt.Text, Ranges: value.SearchExcerpt.Ranges,
-			CutBefore: value.SearchExcerpt.CutBefore, CutAfter: value.SearchExcerpt.CutAfter}
+			TextStart: value.SearchExcerpt.TextStart, CutBefore: value.SearchExcerpt.CutBefore, CutAfter: value.SearchExcerpt.CutAfter}
 	}
 	attachments := make([]messagewire.Attachment, 0, len(value.Attachments))
 	for _, item := range value.Attachments {
@@ -57,6 +57,7 @@ func (value Message) Document() messagewire.Message {
 		batch = value.QuestionBatch.Document()
 	}
 	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, QuestionBatch: batch,
+		Mentions:         mentionDocuments(value.Mentions),
 		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,

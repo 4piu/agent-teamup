@@ -20,8 +20,10 @@ const MaxSearchQueryBytes = 8 << 10
 // SearchExcerpt is where a message matched: a piece of its text with the
 // matched spans as half-open code-point ranges within Text.
 type SearchExcerpt struct {
-	Text      string
-	Ranges    [][2]int
+	Text   string
+	Ranges [][2]int
+	// TextStart is the excerpt's code-point offset into the message text.
+	TextStart int
 	CutBefore bool
 	CutAfter  bool
 }
@@ -122,8 +124,8 @@ func searchMarkers(text string) (rune, rune, bool) {
 
 // searchExcerpt asks FTS5 to mark the matches in one message, removes
 // exactly the markers it inserted, and cuts a piece of at most limit bytes
-// around the first match.
-func searchExcerpt(ctx context.Context, database queryer, expression string, sequence int64, text string, limit int) (*SearchExcerpt, error) {
+// around the first match. Mention spans are never cut in two (cutExcerpt).
+func searchExcerpt(ctx context.Context, database queryer, expression string, sequence int64, text string, mentions [][2]int, limit int) (*SearchExcerpt, error) {
 	open, close, ok := searchMarkers(text)
 	if !ok {
 		return nil, errors.New("no free search markers")
@@ -159,16 +161,21 @@ WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expressi
 		}
 	}
 	if string(stripped) != text {
-		return cutExcerpt(plain, nil, limit), nil
+		return cutExcerpt(plain, nil, mentions, limit), nil
 	}
-	return cutExcerpt(plain, ranges, limit), nil
+	return cutExcerpt(plain, ranges, mentions, limit), nil
 }
 
 // cutExcerpt keeps at most limit bytes of plain: at most a quarter of the
 // budget before the first match, then the match and what follows, cut at
 // code-point boundaries. Unused budget is not refilled with earlier text, so
 // the excerpt stays on the match. Ranges are clipped to the piece.
-func cutExcerpt(plain []rune, ranges [][2]int, limit int) *SearchExcerpt {
+//
+// A cut never splits a mention span, so no part of an old name shows: each
+// end shrinks to exclude a span it would split, and widens to include it
+// only when the first match lies inside that span. That is the one case an
+// excerpt exceeds limit, by at most the span.
+func cutExcerpt(plain []rune, ranges [][2]int, mentions [][2]int, limit int) *SearchExcerpt {
 	focus := 0
 	if len(ranges) > 0 {
 		focus = ranges[0][0]
@@ -193,7 +200,24 @@ func cutExcerpt(plain []rune, ranges [][2]int, limit int) *SearchExcerpt {
 		size += utf8.RuneLen(plain[end])
 		end++
 	}
-	excerpt := &SearchExcerpt{Text: string(plain[begin:end]), Ranges: [][2]int{}, CutBefore: begin > 0, CutAfter: end < len(plain)}
+	for _, span := range mentions {
+		if span[0] < begin && begin < span[1] {
+			if focus < span[1] {
+				begin = span[0]
+			} else {
+				begin = span[1]
+			}
+		}
+		if span[0] < end && end < span[1] {
+			if span[0] <= focus {
+				end = span[1]
+			} else {
+				end = span[0]
+			}
+		}
+	}
+	excerpt := &SearchExcerpt{Text: string(plain[begin:end]), Ranges: [][2]int{}, TextStart: begin,
+		CutBefore: begin > 0, CutAfter: end < len(plain)}
 	for _, span := range ranges {
 		from, to := max(span[0], begin), min(span[1], end)
 		if from < to {

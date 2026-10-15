@@ -69,6 +69,9 @@ type Message struct {
 	Reactions Reactions `json:"reactions"`
 	// QuestionBatch is the message's Q&A batch, or null when it has none.
 	QuestionBatch *QuestionBatch `json:"question_batch"`
+	// Mentions annotate spans of the text with the member or channel they
+	// name, each with its current name; empty when there are none.
+	Mentions []Mention `json:"mentions"`
 	// SearchExcerpt is present only in search results.
 	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
 }
@@ -162,10 +165,27 @@ func TerminalQuestionBatchForMeasure(batch QuestionBatch, messageID string) Ques
 // non-overlapping, half-open [start, end) positions in Unicode code points
 // within Text.
 type SearchExcerpt struct {
-	Text      string   `json:"text"`
-	Ranges    [][2]int `json:"ranges"`
-	CutBefore bool     `json:"cut_before"`
-	CutAfter  bool     `json:"cut_after"`
+	Text   string   `json:"text"`
+	Ranges [][2]int `json:"ranges"`
+	// TextStart is the excerpt's code-point offset into the message text, so
+	// mention spans can be placed in it.
+	TextStart int  `json:"text_start"`
+	CutBefore bool `json:"cut_before"`
+	CutAfter  bool `json:"cut_after"`
+}
+
+// Mention is one annotated span of a message's text: start and length in
+// code points, the member or channel it names, and that target's current (or
+// last known) name. A deleted channel has state "deleted" and a null name;
+// readers then show the stored span text.
+type Mention struct {
+	Start  int     `json:"start"`
+	Length int     `json:"length"`
+	Kind   string  `json:"kind"`
+	ID     string  `json:"id"`
+	Name   *string `json:"name"`
+	State  string  `json:"state"`
+	Source string  `json:"source"`
 }
 
 // SendReceiptBytes bounds the complete new-send receipt in every first-party
