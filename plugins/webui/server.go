@@ -657,6 +657,13 @@ func passiveBrowserWrite(method, route string) bool {
 		strings.Count(route, "/") == 4
 }
 
+// messageReactionsRoute is /v1/messages/{message_id}/reactions, which the
+// browser reads (GET), adds to (POST) and removes from (DELETE with a JSON
+// body).
+func messageReactionsRoute(segments []string) bool {
+	return len(segments) == 3 && segments[0] == "messages" && segments[1] != "" && segments[2] == "reactions"
+}
+
 func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	if rawPath != "" || !strings.HasPrefix(route, "/v1/") || path.Clean(route) != route || strings.Contains(route, "//") {
 		return false, false
@@ -683,12 +690,14 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
-		case "messages", "plugins", "services", "service-commands", "attachments":
+		case "messages":
+			return false, len(segments) == 1 || len(segments) == 2 || messageReactionsRoute(segments)
+		case "plugins", "services", "service-commands", "attachments":
 			return false, len(segments) == 1 || len(segments) == 2
 		}
 	}
 	if method == http.MethodDelete {
-		return false, len(segments) == 2 && segments[0] == "attachments" && segments[1] != ""
+		return false, len(segments) == 2 && segments[0] == "attachments" && segments[1] != "" || messageReactionsRoute(segments)
 	}
 	if method == http.MethodPatch {
 		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
@@ -703,6 +712,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return false, true
 		}
 		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
+			return false, true
+		}
+		if messageReactionsRoute(segments) {
 			return false, true
 		}
 		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:acknowledge" {

@@ -1,6 +1,7 @@
 package messagewire
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -54,5 +55,47 @@ func TestWorstAttachmentUsesCostliestCharacters(t *testing.T) {
 		if got := cost(value); got > worstName {
 			t.Fatalf("%U encodes %d bytes, more than the chosen worst %d", r, got, worstName)
 		}
+	}
+}
+
+// Admission measures a new message with the empty reactions object: its
+// fixed overhead is in every receipt bound, and reactions added later never
+// change what a new send may contain.
+func TestReceiptBoundsCountAnEmptyReactionsObject(t *testing.T) {
+	encoded, err := json.Marshal(Message{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const empty = `"reactions":{"sequence":0,"items":[],"more_emoji":0,"next_cursor":null}`
+	if !strings.Contains(string(encoded), empty) {
+		t.Fatalf("a new message's reactions encode as %s", encoded)
+	}
+	without, err := SendReceiptBytes(Message{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reacted := Message{Reactions: Reactions{Sequence: 1, Items: []ReactionSummary{{Emoji: "x", Count: 1, MemberIDs: []string{"mem"}}}}}
+	with, err := SendReceiptBytes(reacted, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if with <= without {
+		t.Fatal("reactions are not part of the measured receipt")
+	}
+	minimum, ok := MinimumSendReceiptBytes(0, 0)
+	if !ok {
+		t.Fatal("minimum overflowed")
+	}
+	id := strings.Repeat("0", 26)
+	reply := "msg_" + id
+	direct, err := SendReceiptBytes(Message{ID: reply, AcceptedSequence: math.MaxInt64,
+		SenderMemberID: "mem_" + id, ChannelID: "chn_" + id,
+		RecipientMemberIDs: []string{"mem_" + id}, Content: Content{Format: "text/markdown"},
+		Priority: "priority", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
+		ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}}, Attachments: []Attachment{},
+		Reactions: Reactions{Items: []ReactionSummary{}},
+	}, strings.Repeat("x", 128))
+	if err != nil || direct != minimum {
+		t.Fatalf("minimum %d, direct with empty reactions %d, %v", minimum, direct, err)
 	}
 }

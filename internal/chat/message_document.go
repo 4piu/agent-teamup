@@ -43,7 +43,16 @@ func (value Message) Document() messagewire.Message {
 		attachments = append(attachments, messagewire.Attachment{ID: item.ID, FileName: item.FileName,
 			MediaType: item.MediaType, SizeBytes: item.SizeBytes, SHA256: item.SHA256Hex(), Removed: item.Removed})
 	}
-	return messagewire.Message{ID: value.ID, Attachments: attachments, AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
+	reactions := messagewire.Reactions{Sequence: value.Reactions.Sequence, MoreEmoji: value.Reactions.MoreEmoji,
+		Items: make([]messagewire.ReactionSummary, 0, len(value.Reactions.Items))}
+	for _, item := range value.Reactions.Items {
+		reactions.Items = append(reactions.Items, item.Document())
+	}
+	if value.Reactions.NextCursor != "" {
+		cursor := value.Reactions.NextCursor
+		reactions.NextCursor = &cursor
+	}
+	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,
 		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,
@@ -56,4 +65,10 @@ func documentTime(value *time.Time) *string {
 	}
 	formatted := value.UTC().Format(time.RFC3339Nano)
 	return &formatted
+}
+
+// Document is the wire form of one emoji summary.
+func (value ReactionSummary) Document() messagewire.ReactionSummary {
+	return messagewire.ReactionSummary{Emoji: value.Emoji, Count: value.Count, ReactedByCaller: value.ReactedByCaller,
+		MemberIDs: append([]string{}, value.MemberIDs...), MoreMembers: value.MoreMembers}
 }

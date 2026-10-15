@@ -102,6 +102,10 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "native_deletion_unsupported", Message: "native conversation deletion is not supported; remove retains it"}
 	case errors.Is(err, chat.ErrServerStopping):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
+	case errors.Is(err, chat.ErrInvalidEmoji):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_emoji", Message: err.Error()}
+	case errors.Is(err, chat.ErrReactionsChanged):
+		return apiError{Status: http.StatusConflict, Code: "reactions_changed", Message: "the message's reactions changed; restart the listing from its first page"}
 	case errors.Is(err, chat.ErrInvalidRequest):
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
 	case errors.Is(err, session.ErrInvalidAuthorization), errors.Is(err, session.ErrUnauthenticated),

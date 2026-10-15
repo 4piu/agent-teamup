@@ -162,3 +162,34 @@ func TestEncodedSizeRefusalDoesNotChargeCreateRate(t *testing.T) {
 	request.ContentText = "short"
 	mustSend(t, room, request)
 }
+
+// Admission measures the new message with the empty reactions object only.
+// Reactions on other messages, or later on this one, never change what a new
+// send may contain, and a replay is spared like any later read.
+func TestSendAdmissionCountsOnlyAnEmptyReactionsObject(t *testing.T) {
+	room := newRoomFixture(t)
+	target := reactionMessage(t, room, "reacted-target")
+	for index, value := range emoticons(t, 20) {
+		react(t, room, room.actor, ReactionAdd, target, value, fmt.Sprintf("admission-%d", index))
+	}
+	request := basicMessageRequest(room, "reply-boundary", []string{room.boot.Human.ID})
+	request.ReplyToMessageID = target
+	first := mustSend(t, room, request)
+	if document := first.Message.Document(); document.Reactions.Sequence != 0 || len(document.Reactions.Items) != 0 || document.Reactions.NextCursor != nil {
+		t.Fatalf("new message reactions = %+v", document.Reactions)
+	}
+	size, err := messagewire.SendReceiptBytes(first.Message.Document(), request.IdempotencyKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.repo.settings.MaxToolResultBytes = size
+	request.IdempotencyKey = "reply-boundar2" // same length, exact size
+	second := mustSend(t, room, request)
+	for index, value := range emoticons(t, 10) {
+		react(t, room, room.actor, ReactionAdd, second.Message.ID, value, fmt.Sprintf("after-%d", index))
+	}
+	replayed, err := room.repo.SendMessage(room.ctx, room.actor, request)
+	if err != nil || !replayed.Replayed || len(replayed.Message.Reactions.Items) != 10 {
+		t.Fatalf("replay after reactions = %+v, %v", replayed.Message.Reactions, err)
+	}
+}

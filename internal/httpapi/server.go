@@ -258,6 +258,9 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
+	mux.HandleFunc("POST /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.addReaction))
+	mux.HandleFunc("DELETE /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.removeReaction))
+	mux.HandleFunc("GET /v1/messages/{message_id}/reactions", server.roomReadAuthenticated(server.listReactions))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox/summary", server.authenticatedNoQuery(server.getInboxSummary))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:acknowledge", server.authenticatedFinishNoQuery(server.acknowledgeInbox))
@@ -294,7 +297,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
-		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
+		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/delivery-fence", "/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",

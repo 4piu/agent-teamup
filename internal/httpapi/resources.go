@@ -597,8 +597,8 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
 }
 
-func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	value, err := server.repository.GetMessage(request.Context(), request.PathValue("message_id"))
+func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	value, err := server.repository.GetMessageFor(request.Context(), actor.MemberID, request.PathValue("message_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -606,12 +606,13 @@ func (server *Server) getMessage(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, http.StatusOK, messageToDocument(value))
 }
 
-func (server *Server) listMessages(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+func (server *Server) listMessages(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
 	filter, err := messageFilterFromRequest(request)
 	if err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
+	filter.Viewer = actor.MemberID
 	page, err := server.repository.ListMessages(request.Context(), filter)
 	if err != nil {
 		writeError(writer, mapError(err))

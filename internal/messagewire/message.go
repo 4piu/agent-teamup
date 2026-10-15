@@ -65,8 +65,42 @@ type Message struct {
 	ReadState          []ReadState     `json:"read_state"`
 	// Attachments are the message's files in send order; empty when none.
 	Attachments []Attachment `json:"attachments"`
+	// Reactions is always present; a missing field means an older server.
+	Reactions Reactions `json:"reactions"`
 	// SearchExcerpt is present only in search results.
 	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
+}
+
+// Reactions is the first page of a message's emoji summaries, in emoji
+// order. MoreEmoji counts the rest; NextCursor continues to them and is null
+// when none remain. A client keeps the copy with the higher Sequence: equal
+// sequences mean equal reaction state, apart from ReactedByCaller, which
+// belongs to the reader and must not be shared across readers.
+type Reactions struct {
+	Sequence   int64             `json:"sequence"`
+	Items      []ReactionSummary `json:"items"`
+	MoreEmoji  int64             `json:"more_emoji"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+// MarshalJSON writes nil Items as an empty array, so the zero value is the
+// empty reactions object that every new message carries.
+func (value Reactions) MarshalJSON() ([]byte, error) {
+	type plain Reactions
+	if value.Items == nil {
+		value.Items = []ReactionSummary{}
+	}
+	return json.Marshal(plain(value))
+}
+
+// ReactionSummary is one emoji on a message: its count, whether the reader
+// reacted with it, and its first reactors in reactor order.
+type ReactionSummary struct {
+	Emoji           string   `json:"emoji"`
+	Count           int64    `json:"count"`
+	ReactedByCaller bool     `json:"reacted_by_caller"`
+	MemberIDs       []string `json:"member_ids"`
+	MoreMembers     int64    `json:"more_members"`
 }
 
 // SearchExcerpt is where a search result matched. Ranges are sorted,
