@@ -269,7 +269,8 @@ createServer(async (request, response) => {
   // Scripted session-manager outcomes (dialog results): each step answers
   // the next command for its operation once. Setting a script releases any
   // held admissions. Finish moves a dispatched command to a terminal state.
-  if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); return json(response, {ok: true}); }
+  if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); managerPosts = []; return json(response, {ok: true}); }
+  if (url.pathname === "/test/manager-posts") return json(response, {posts: managerPosts});
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
   if (url.pathname === "/test/held-commands") return json(response, {held: heldCommands.length});
   if (url.pathname === "/test/finish-command" && request.method === "POST") {
@@ -428,8 +429,11 @@ createServer(async (request, response) => {
     const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
     return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
   }
-  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services && managerScript.length > 0) {
+  // Every manager command POST is recorded with its idempotency key, so a
+  // browser's own resend is visible; unscripted ones answer as before.
+  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
     const input = await body(request);
+    managerPosts.push({operation_id: input.operation_id, idempotency_key: request.headers["idempotency-key"] ?? null});
     const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
     if (index < 0) return json(response, {command: serviceCommand(input)}, 201);
     const [step] = managerScript.splice(index, 1);
@@ -440,8 +444,14 @@ createServer(async (request, response) => {
       Object.assign(command, {state: step.state, result: undefined, terminal_at: terminal ? now : undefined, revision: terminal ? 2 : 1,
         terminal_code: step.terminal_code, terminal_summary: step.terminal_summary});
     }
-    // A lost response: the command exists, but its reply never arrives.
-    if (step.lose) { request.socket.destroy(); return; }
+    // A lost response: the command exists, and its reply starts but never
+    // completes. A started response cannot be resent by the browser, which
+    // would retry a request whose connection closed before any reply byte.
+    if (step.lose) {
+      response.writeHead(201, {...securityHeaders, "Content-Type": "application/json"});
+      response.write('{"command":', () => response.socket.destroy());
+      return;
+    }
     return json(response, {command}, 201);
   }
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
@@ -589,6 +599,7 @@ function serviceCommand(input) {
   return command;
 }
 let managerScript = [];
+let managerPosts = [];
 const heldCommands = [];
 let queueNextList = false;
 let candidatePages;

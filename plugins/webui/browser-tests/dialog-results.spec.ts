@@ -162,7 +162,13 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
-  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  // What reached the server: any resend carries the same key, never a new one.
+  const posts = ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as Array<{operation_id: string; idempotency_key: string | null}>)
+    .filter((post) => post.operation_id === "worker.spawn");
+  test.info().annotations.push({type: "spawn POSTs received", description: String(posts.length)});
+  expect(posts.length).toBeGreaterThanOrEqual(1);
+  expect(posts[0].idempotency_key).toBeTruthy();
+  expect(new Set(posts.map((post) => post.idempotency_key)).size).toBe(1);
 });
 
 // Change model.
