@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -160,8 +161,8 @@ func TestRenderMessageShowsTheQuestionBatchWithIDs(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Questions for you (open, sequence 7):",
-		"[q1] Which default?  (single choice)\n  [a] last_state (recommended)\n  [b] off\n",
-		"[q2] Anything else?  (text answer)\n",
+		`["q1"] Which default?  (single choice)` + "\n" + `  ["a"] last_state (recommended)` + "\n" + `  ["b"] off` + "\n",
+		`["q2"] Anything else?  (text answer)` + "\n",
 	} {
 		if !strings.Contains(rendered.Text, want) {
 			t.Fatalf("missing %q in\n%s", want, rendered.Text)
@@ -174,7 +175,7 @@ func TestRenderMessageShowsTheQuestionBatchWithIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"  Answer: [a]\n", "  Answer text:\nLine one\nLine two\n", "Answered by you at 2026-10-15 10:00 UTC; reply msg_reply."} {
+	for _, want := range []string{`  Answer: ["a"]` + "\n", "  Answer text:\nLine one\nLine two\n", "Answered by you at 2026-10-15 10:00 UTC; reply msg_reply."} {
 		if !strings.Contains(answered.Text, want) {
 			t.Fatalf("missing %q in\n%s", want, answered.Text)
 		}
@@ -183,7 +184,7 @@ func TestRenderMessageShowsTheQuestionBatchWithIDs(t *testing.T) {
 	tight := renderTestPresentation()
 	tight.MaxBytes = 200
 	whole, err := RenderFullMessage(questionMessage("msg_q", 7, "open"), tight)
-	if err != nil || !whole.Oversized || !strings.Contains(whole.Text, "[b] off") {
+	if err != nil || !whole.Oversized || !strings.Contains(whole.Text, `["b"] off`) {
 		t.Fatalf("tight render = %+v, %v", whole, err)
 	}
 }
@@ -213,5 +214,110 @@ func TestRenderQuestionBatchPageContinuesAfterThePresentedItem(t *testing.T) {
 		QuestionBatchesRequest{State: "answered", AfterSequence: 30}, renderTestPresentation())
 	if err != nil || !strings.Contains(empty.Text, "No answered question batches in this page.") || !strings.Contains(empty.Text, "0 answered question batches") {
 		t.Fatalf("empty page = %q, %v", empty.Text, err)
+	}
+}
+
+// Explicit null is refused on every agent path (the shared validators and a
+// typed decode, as the MCP SDK does) while absent fields keep their defaults.
+func TestQuestionBatchAgentInputRefusesExplicitNull(t *testing.T) {
+	send := func(question string) string {
+		return fmt.Sprintf(`{"idempotency_key":"null-check","channel_id":"chn_00000000000000000000000000","recipient_member_ids":["mem_00000000000000000000000001"],"text":"Ask","question_batch":{"answerer_member_id":"mem_00000000000000000000000001","questions":[%s]}}`, question)
+	}
+	submit := func(answer string) string {
+		return fmt.Sprintf(`{"message_id":"msg_00000000000000000000000000","idempotency_key":"null-check","answers":[%s]}`, answer)
+	}
+	for name, raw := range map[string]string{
+		"choices":        send(`{"id":"q","prompt":"p","choices":null}`),
+		"multi_select":   send(`{"id":"q","prompt":"p","multi_select":null}`),
+		"recommended":    send(`{"id":"q","prompt":"p","choices":[{"id":"a","label":"A","recommended":null}]}`),
+		"question id":    send(`{"id":null,"prompt":"p"}`),
+		"choice label":   send(`{"id":"q","prompt":"p","choices":[{"id":"a","label":null}]}`),
+		"null question":  send(`null`),
+		"unknown field":  send(`{"id":"q","prompt":"p","due":"now"}`),
+		"answer text":    submit(`{"question_id":"q","choice_ids":["a"],"text":null}`),
+		"answer choices": submit(`{"question_id":"q","choice_ids":null,"text":"custom"}`),
+		"null answer":    submit(`null`),
+		"answer unknown": submit(`{"question_id":"q","text":"t","note":"x"}`),
+	} {
+		method := ToolQuestionBatchSubmit
+		var typed any = &QuestionBatchSubmitInput{}
+		if strings.HasPrefix(raw, `{"idempotency_key"`) {
+			method, typed = "send", &SendRequest{}
+		}
+		if err := validateOneCallInput(method, []byte(raw)); err == nil {
+			t.Errorf("%s: the shared validator accepted %s", name, raw)
+		}
+		if err := json.Unmarshal([]byte(raw), typed); err == nil {
+			t.Errorf("%s: a typed decode accepted %s", name, raw)
+		}
+	}
+	for _, raw := range []string{
+		send(`{"id":"q","prompt":"p"}`),
+		send(`{"id":"q","prompt":"p","choices":[{"id":"a","label":"A"}],"multi_select":true}`),
+		submit(`{"question_id":"q","choice_ids":["a"]}`),
+		submit(`{"question_id":"q","text":"custom"}`),
+	} {
+		method := ToolQuestionBatchSubmit
+		if strings.HasPrefix(raw, `{"idempotency_key"`) {
+			method = "send"
+		}
+		if err := validateOneCallInput(method, []byte(raw)); err != nil {
+			t.Errorf("absent fields refused: %s: %v", raw, err)
+		}
+	}
+}
+
+// Scoped IDs are arbitrary UTF-8, so each is rendered as a JSON string that
+// decodes back to the exact ID, and no two batches render alike.
+func TestQuestionBatchIDsRenderAsExactJSONStrings(t *testing.T) {
+	render := func(batch map[string]any) string {
+		data, _ := json.Marshal(batch)
+		var decoded renderQuestionBatch
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		writeRenderedQuestionBatch(&out, &renderMessage{QuestionBatch: &decoded}, map[string]string{"mem_reader": "Reader"}, "mem_reader")
+		return out.String()
+	}
+	batch := func(questionID string, choices []map[string]any) map[string]any {
+		return map[string]any{"answerer_member_id": "mem_reader", "state": "open", "sequence": 1,
+			"questions": []map[string]any{{"id": questionID, "prompt": "Pick", "choices": choices, "multi_select": true}}}
+	}
+	first := render(batch("q", []map[string]any{{"id": "a] b", "label": "c"}}))
+	second := render(batch("q", []map[string]any{{"id": "a", "label": "b] c"}}))
+	if first == second {
+		t.Fatalf("different choice IDs render identically:\n%s", first)
+	}
+	ids := []string{"a] b", `say "hi"`, "line\nbreak", "two words", "café ✅", `back\slash`, "<tag>&", "nul\x00", "bell\a", "del\x7f"}
+	choices := make([]map[string]any, len(ids))
+	for index, id := range ids {
+		choices[index] = map[string]any{"id": id, "label": "label"}
+	}
+	questionID := "q]\n\"1"
+	answered := batch(questionID, choices)
+	answered["state"], answered["closed_by_member_id"], answered["reply_status"], answered["reply_message_id"] = "answered", "mem_reader", "sent", "msg_reply"
+	answered["answers"] = []map[string]any{{"question_id": questionID, "choice_ids": ids[:3], "text": ""}}
+	lines := strings.Split(render(answered), "\n")
+	decodeToken := func(line string) string {
+		var id string
+		if err := json.NewDecoder(strings.NewReader(strings.TrimPrefix(strings.TrimLeft(line, " "), "["))).Decode(&id); err != nil {
+			t.Fatalf("line %q: %v", line, err)
+		}
+		return id
+	}
+	if got := decodeToken(lines[1]); got != questionID {
+		t.Fatalf("question ID decoded %q from %q", got, lines[1])
+	}
+	for index, id := range ids {
+		if got := decodeToken(lines[2+index]); got != id {
+			t.Fatalf("choice ID decoded %q, want %q, from %q", got, id, lines[2+index])
+		}
+	}
+	answer := lines[2+len(ids)]
+	var submitted []string
+	if !strings.HasPrefix(answer, "  Answer: ") || json.Unmarshal([]byte(strings.TrimPrefix(answer, "  Answer: ")), &submitted) != nil ||
+		strings.Join(submitted, "\x00") != strings.Join(ids[:3], "\x00") {
+		t.Fatalf("submitted choices line %q decoded %q", answer, submitted)
 	}
 }

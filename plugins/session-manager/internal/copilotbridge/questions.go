@@ -41,7 +41,7 @@ type questionBatchesInput struct {
 }
 
 func (bridge *Bridge) registerQuestionBatchTools(server *mcp.Server) {
-	addTool[questionSubmitInput](bridge, server, "question_batch_submit", "Answer a Teamup question batch addressed to you, all at once: one answer per question, each with the chosen choice IDs and/or custom text, using the [IDs] shown with the questions. This saves your answers, closes the batch as answered and sends the asker one ordinary reply. It cannot be changed afterwards. Reuse the exact idempotency_key and answers after an uncertain response.")
+	addTool[questionSubmitInput](bridge, server, "question_batch_submit", "Answer a Teamup question batch addressed to you, all at once: one answer per question, each with the chosen choice IDs and/or custom text, using the IDs shown with the questions; each is a JSON string in brackets, like [\"q1\"], so pass \"q1\". This saves your answers, closes the batch as answered and sends the asker one ordinary reply. It cannot be changed afterwards. Reuse the exact idempotency_key and answers after an uncertain response.")
 	addTool[questionWithdrawInput](bridge, server, "question_batch_withdraw", "Withdraw a question batch you asked that is still open. Nothing is sent. It cannot be reopened; ask again with a new message. Reuse the exact idempotency_key after an uncertain response.")
 	addTool[questionBatchesInput](bridge, server, "question_batches", "List the question batches waiting for your answer, oldest first (state open by default; answered and withdrawn are for reference). Follow the returned after_sequence for more. Answer with question_batch_submit.")
 }

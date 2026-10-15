@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,7 @@ const (
 var QuestionBatchTools = []string{ToolQuestionBatchSubmit, ToolQuestionBatchWithdraw, ToolQuestionBatches}
 
 var questionBatchDescriptions = map[string]string{
-	ToolQuestionBatchSubmit:   "Answer a Teamup question batch addressed to you, all at once: one answer per question, each with the chosen choice IDs and/or custom text, using the [IDs] shown with the questions. This saves your answers, closes the batch as answered and sends the asker one ordinary reply. It cannot be changed afterwards. Reuse the exact idempotency_key and answers after an uncertain response.",
+	ToolQuestionBatchSubmit:   "Answer a Teamup question batch addressed to you, all at once: one answer per question, each with the chosen choice IDs and/or custom text, using the IDs shown with the questions; each is a JSON string in brackets, like [\"q1\"], so pass \"q1\". This saves your answers, closes the batch as answered and sends the asker one ordinary reply. It cannot be changed afterwards. Reuse the exact idempotency_key and answers after an uncertain response.",
 	ToolQuestionBatchWithdraw: "Withdraw a question batch you asked that is still open. Nothing is sent. It cannot be reopened; ask again with a new message. Reuse the exact idempotency_key after an uncertain response.",
 	ToolQuestionBatches:       "List the question batches waiting for your answer, oldest first (state open by default; answered and withdrawn are for reference). Follow the returned after_sequence for more. Answer with question_batch_submit.",
 }
@@ -56,6 +57,56 @@ type QuestionAnswerInput struct {
 	QuestionID string   `json:"question_id"`
 	ChoiceIDs  []string `json:"choice_ids,omitempty" jsonschema:"the chosen choice IDs; at most one unless the question allows several"`
 	Text       string   `json:"text,omitempty" jsonschema:"custom answer text, kept exactly as written"`
+}
+
+// The batch and answer objects refuse an explicit JSON null in any field, as
+// the core does; an absent field takes its default. Decoding into these types
+// is the shared check for every agent path, schema-gated or not.
+func (input *QuestionInput) UnmarshalJSON(data []byte) error {
+	type plain QuestionInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+func (input *QuestionChoiceInput) UnmarshalJSON(data []byte) error {
+	type plain QuestionChoiceInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+func (input *QuestionAnswerInput) UnmarshalJSON(data []byte) error {
+	type plain QuestionAnswerInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+// quotedQuestionID renders a scoped question or choice ID as a JSON string.
+// IDs are arbitrary UTF-8, so a bare ID could run into the text after it;
+// the quoted token always ends unambiguously.
+func quotedQuestionID(id string) string {
+	array := quotedQuestionIDs([]string{id})
+	return array[1 : len(array)-1]
+}
+
+// quotedQuestionIDs renders IDs as one JSON array of strings, unescaped HTML.
+func quotedQuestionIDs(ids []string) string {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(ids)
+	return strings.TrimSuffix(encoded.String(), "\n")
+}
+
+func decodeQuestionObject(data []byte, target any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return errors.New("each question, choice and answer must be a JSON object")
+	}
+	for name, value := range fields {
+		if string(bytes.TrimSpace(value)) == "null" {
+			return fmt.Errorf("%s must not be null; omit it for its default", name)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
 }
 
 type QuestionBatchSubmitInput struct {
@@ -335,9 +386,9 @@ func writeRenderedQuestionBatch(text *strings.Builder, message *renderMessage, l
 		case len(question.Choices) > 0:
 			kind = "single choice"
 		}
-		fmt.Fprintf(text, "[%s] %s  (%s)\n", question.ID, question.Prompt, kind)
+		fmt.Fprintf(text, "[%s] %s  (%s)\n", quotedQuestionID(question.ID), question.Prompt, kind)
 		for _, choice := range question.Choices {
-			fmt.Fprintf(text, "  [%s] %s", choice.ID, choice.Label)
+			fmt.Fprintf(text, "  [%s] %s", quotedQuestionID(choice.ID), choice.Label)
 			if choice.Recommended {
 				text.WriteString(" (recommended)")
 			}
@@ -346,7 +397,7 @@ func writeRenderedQuestionBatch(text *strings.Builder, message *renderMessage, l
 		if index, answered := answers[question.ID]; answered {
 			answer := batch.Answers[index]
 			if len(answer.ChoiceIDs) > 0 {
-				fmt.Fprintf(text, "  Answer: [%s]\n", strings.Join(answer.ChoiceIDs, "], ["))
+				fmt.Fprintf(text, "  Answer: %s\n", quotedQuestionIDs(answer.ChoiceIDs))
 			}
 			if answer.Text != "" {
 				fmt.Fprintf(text, "  Answer text:\n%s\n", answer.Text)
