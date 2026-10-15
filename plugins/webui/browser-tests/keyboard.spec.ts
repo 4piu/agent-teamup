@@ -50,6 +50,156 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 20
   throw new Error(`not reached with ${bound} Tab presses: ${target}`);
 }
 
+test("native Tab focus yields unread overlay before deferred scroll-handler delivery", async ({page}, info) => {
+  await page.setViewportSize({width: 833, height: 700});
+  await loadDemo(page);
+  const banner = page.getByRole("button", {name: /^Jump to first unread:/});
+  await expect(banner).toBeVisible();
+  const count = await banner.textContent();
+  const scroller = page.locator("#message-scroller");
+  await scroller.focus();
+  expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  let olderReads = 0;
+  await page.route("**/api/v1/messages?*", route => {
+    if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
+    return route.continue();
+  });
+  await page.evaluate(() => {
+    const host = window as unknown as {__deferFocusScroll: boolean; __nativeFocusScrolls: number; __deliverFocusScroll: () => void};
+    host.__deferFocusScroll = true; host.__nativeFocusScrolls = 0;
+    window.addEventListener("scroll", event => {
+      if (host.__deferFocusScroll && (event.target as Element).id === "message-scroller") {
+        if (event.isTrusted) host.__nativeFocusScrolls++;
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    host.__deliverFocusScroll = () => {
+      host.__deferFocusScroll = false;
+      document.querySelector("#message-scroller")!.dispatchEvent(new Event("scroll", {bubbles: false}));
+    };
+  });
+  await page.keyboard.press("Tab");
+  const older = page.getByRole("button", {name: "Load older messages", exact: true});
+  await expect(older).toBeFocused();
+  await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeFocusScrolls: number}).__nativeFocusScrolls)).toBeGreaterThan(0);
+  // Focus dispatch has completed; only native scroll-handler delivery is held.
+  const centerHit = () => older.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return {control: Boolean(hit && element.contains(hit)), hit: hit?.tagName + "." + hit?.className,
+      button: box.toJSON(), paging: element.parentElement!.getBoundingClientRect().toJSON()};
+  });
+  const hit = await centerHit();
+  const stop = await focusedStop(page);
+  await info.attach("post-focus-hit.json", {body: JSON.stringify({stop, hit}), contentType: "application/json"});
+  expect(hit.control).toBe(true);
+  expect(stop).toMatchObject({visible: true, covered: false, indicator: true});
+  const anchor = page.locator("#message-scroller [data-message-id] article").first();
+  const y = (await anchor.boundingBox())!.y;
+  const relative = y - (await scroller.boundingBox())!.y;
+  await page.evaluate(() => (window as unknown as {__deliverFocusScroll: () => void}).__deliverFocusScroll());
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await expect(older).toBeFocused();
+  expect(await focusedStop(page)).toMatchObject({visible: true, covered: false});
+  expect((await centerHit()).control).toBe(true);
+  expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThan(4);
+  expect(Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
+  expect(olderReads).toBe(0);
+  await scroller.evaluate(element => { element.scrollTop = 220; });
+  await expect(banner).toHaveCount(0);
+  await page.getByRole("textbox", {name: "Message", exact: true}).focus();
+  await expect(banner).toBeVisible(); await expect(banner).toHaveText(count!);
+  expect(olderReads).toBe(0);
+});
+
+test("landscape focus yields and restores the captured unread action even after the live badge clears", async ({page, request}, info) => {
+  await page.setViewportSize({width: 640, height: 360});
+  const inbox = await (await request.get(`${mock}/test-launch/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
+  const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
+  await loadDemo(page);
+  const banner = page.getByRole("button", {name: /^Jump to first unread:/});
+  await expect(banner).toBeVisible(); const count = await banner.textContent();
+  const target = page.locator(`#message-scroller li[data-message-id="${earliest.id}"]`);
+  await expect(target).toHaveCount(1);
+  await expect(target.locator("article")).not.toBeInViewport();
+  const divider = target.getByText("New messages", {exact: true});
+  await expect(divider).toHaveCount(1);
+  // A separate passive refresh clears the live projection, not the entry episode.
+  await page.route("**/inbox?*", route => route.fulfill({json: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}));
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/append-message`, {data: {id: "focus_badge_zero", accepted_sequence: snapshot.through_sequence + 1,
+    sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: "Passive refresh completed"},
+    priority: "normal", reply_to_message_id: null, created_at: "2026-10-13T12:00:00Z", read_state: []}});
+  await expect(page.locator('#message-scroller li[data-message-id="focus_badge_zero"]')).toHaveCount(1);
+  await expect(page.locator('.channel-unread-action[aria-label^="Jump to first unread in # global:"]')).toHaveCount(0);
+  await expect(banner).toHaveText(count!);
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.fill("Landscape draft stays intact");
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  let olderReads = 0, exactReads = 0, acknowledgments = 0;
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("inbox:acknowledge")) acknowledgments++;
+    if (url.pathname.endsWith(`/messages/${earliest.id}`)) exactReads++;
+    if (url.pathname.endsWith("/messages") && Number(url.searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
+  });
+  const scroller = page.locator("#message-scroller");
+  const outside = page.getByRole("button", {name: "Edit channel", exact: true});
+  await outside.focus(); await page.keyboard.press("Tab"); await expect(scroller).toBeFocused();
+  expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
+  await expect(banner).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab"); await expect(outside).toBeFocused(); await expect(banner).toHaveText(count!);
+  await page.keyboard.press("Tab"); await expect(scroller).toBeFocused(); await expect(banner).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = window as unknown as {__bannerFlashes: number}; host.__bannerFlashes = 0;
+    new MutationObserver(records => { for (const record of records) for (const node of record.addedNodes) {
+      if (node instanceof Element && (node.matches(".unread-navigation-banner") || node.querySelector(".unread-navigation-banner"))) host.__bannerFlashes++;
+    }}).observe(document.querySelector(".message-pane")!, {subtree: true, childList: true});
+  });
+  const quote = page.locator("#message-scroller .reply-quote button").first();
+  await tabTo(page, quote);
+  const quoteHit = await quote.evaluate(element => { const box = element.getBoundingClientRect(); const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return {control: Boolean(hit && element.contains(hit)), box: box.toJSON(), hit: hit?.className}; });
+  await info.attach("landscape-quote-hit.json", {body: JSON.stringify(quoteHit), contentType: "application/json"});
+  expect(quoteHit.control).toBe(true); expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
+  await page.keyboard.press("Tab"); await expect(banner).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab"); await expect(quote).toBeFocused(); await expect(banner).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as {__bannerFlashes: number}).__bannerFlashes)).toBe(0);
+  const before = (await quote.boundingBox())!.y, relative = before - (await scroller.boundingBox())!.y;
+  await draft.focus(); await expect(banner).toHaveText(count!);
+  expect(Math.abs((await quote.boundingBox())!.y - before)).toBeLessThan(4);
+  expect(Math.abs((await quote.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
+  expect({olderReads, exactReads, acknowledgments}).toEqual({olderReads: 0, exactReads: 0, acknowledgments: 0});
+  await expect(divider).toHaveCount(1); await expect(target).toHaveCount(1);
+  await banner.focus(); await page.keyboard.press("Enter");
+  await expect(target.locator("article")).toBeFocused(); await expect(target.locator("article")).toBeInViewport();
+  await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
+  await expect(draft).toHaveValue("Landscape draft stays intact");
+  expect(exactReads).toBe(1); expect(olderReads).toBe(0);
+});
+
+test("reading focus does not survive For you remount or channel navigation", async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 360});
+  await loadDemo(page);
+  const banner = page.getByRole("button", {name: /^Jump to first unread:/});
+  const scroller = page.locator("#message-scroller");
+  await expect(banner).toBeVisible();
+  await scroller.focus(); await expect(banner).toHaveCount(0);
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
+  await expect(scroller).toHaveCount(0);
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  expect(await scroller.evaluate(element => element.contains(document.activeElement))).toBe(false);
+  await expect(banner).toBeVisible();
+  await scroller.focus(); await expect(banner).toHaveCount(0);
+  await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  expect(await scroller.evaluate(element => element.contains(document.activeElement))).toBe(false);
+  await expect(banner).toBeVisible();
+});
+
 for (const size of sizes) {
   test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);

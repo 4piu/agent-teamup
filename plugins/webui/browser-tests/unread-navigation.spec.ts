@@ -314,8 +314,11 @@ for (const theme of ["light", "dark"]) {
     await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThan(4);
     // Actual pointer click reproduces the original overlay regression.
     await retry.click(); await expect(close).toBeVisible();
+    await retry.focus(); await expect(retry).toBeFocused();
     await page.screenshot({path: info.outputPath("history-retry-clear.png"), animations: "disabled"});
     await scroller.evaluate(element => { element.scrollTop = 220; });
+    await expect(banner(page)).toHaveCount(0);
+    await page.getByRole("textbox", {name: "Message", exact: true}).focus();
     await expect(banner(page)).toBeVisible();
     const restoredY = (await anchor.boundingBox())!.y;
     await page.setViewportSize({...page.viewportSize()!, width: page.viewportSize()!.width + 1}); await paint(page);

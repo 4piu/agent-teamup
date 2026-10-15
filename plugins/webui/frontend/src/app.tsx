@@ -149,6 +149,7 @@ export function App({controller}: AppProps) {
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, forYou ? undefined : selected?.id);
   const [topControls, setTopControls] = useState({paging: false, pagingBottom: 0, noticeHeight: 0});
+  const [readingFocused, setReadingFocused] = useState(false);
   const measureTopControls = () => {
     const scroller = scroll.scrollerRef.current;
     if (!scroller || forYou) return;
@@ -499,6 +500,10 @@ export function App({controller}: AppProps) {
       {disconnectedNotice(room) && <div className="floating-notice" style={{top: noticeTop}} role="status" title={room.error}>
         <p>{disconnectedNotice(room)} Run <code>teamup server up</code>.</p></div>}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
+        onFocusCapture={() => { setReadingFocused(true); measureTopControls(); }}
+        onBlurCapture={event => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setReadingFocused(false);
+        }}
         ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); checkUnreadBoundary(); measureTopControls(); }} tabIndex={0}>
         {room.hasMore && <div className="history-paging"><button className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
@@ -557,7 +562,7 @@ export function App({controller}: AppProps) {
             requestAnimationFrame(() => { if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
           }} />}
         </div>
-        : !room.unreadEntry.reached && !topControls.paging && <IconButton className="unread-floating unread-navigation-banner" style={{top: unreadTop}} icon="down"
+        : !room.unreadEntry.reached && !topControls.paging && !readingFocused && <IconButton className="unread-floating unread-navigation-banner" style={{top: unreadTop}} icon="down"
           label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
           title="Unread at channel entry" text={`${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
           onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />)}
