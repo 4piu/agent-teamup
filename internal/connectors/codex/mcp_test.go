@@ -157,7 +157,7 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 18 {
+	if listErr != nil || len(listed.Tools) != 21 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)
@@ -515,4 +515,16 @@ func (room *fakeRoom) React(context.Context, bool, string, string, string) (map[
 
 func (room *fakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *fakeRoom) SubmitQuestionBatch(_ context.Context, messageID string, _ []connectorchat.QuestionAnswerInput, _ string) (map[string]any, error) {
+	return map[string]any{"message_id": messageID, "state": "answered", "sequence": 9, "reply_status": "sent", "reply_message_id": "msg_reply"}, nil
+}
+
+func (room *fakeRoom) WithdrawQuestionBatch(_ context.Context, messageID, _ string) (map[string]any, error) {
+	return map[string]any{"message_id": messageID, "state": "withdrawn", "sequence": 9}, nil
+}
+
+func (room *fakeRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
+	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
 }

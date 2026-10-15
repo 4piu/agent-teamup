@@ -138,3 +138,15 @@ func (r *entryToolRoom) React(context.Context, bool, string, string, string) (ma
 func (r *entryToolRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
 }
+
+func (r *entryToolRoom) SubmitQuestionBatch(context.Context, string, []QuestionAnswerInput, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (r *entryToolRoom) WithdrawQuestionBatch(context.Context, string, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (r *entryToolRoom) QuestionBatches(context.Context, QuestionBatchesRequest) (map[string]any, error) {
+	return nil, nil
+}

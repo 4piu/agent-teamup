@@ -13,6 +13,7 @@ type RenderedToolRoom interface {
 	MailboxHistoryRoom
 	MailboxInstructionsRoom
 	MailboxReactionsRoom
+	MailboxQuestionBatchRoom
 }
 
 // RenderedToolMethod reports the tools whose results are rendered text.
@@ -21,7 +22,7 @@ func RenderedToolMethod(method string) bool {
 	case "inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions":
 		return true
 	}
-	return ReactionTool(method)
+	return ReactionTool(method) || QuestionBatchTool(method)
 }
 
 // ValidateRenderedTool checks a rendered tool's input before any acquisition.
@@ -37,6 +38,8 @@ func ValidateRenderedTool(method string, raw []byte) error {
 		return ValidateMailboxEntryTool(method, raw)
 	case ToolReactAdd, ToolReactRemove, ToolReactions:
 		return ValidateReactionTool(method, raw)
+	case ToolQuestionBatchSubmit, ToolQuestionBatchWithdraw, ToolQuestionBatches:
+		return ValidateQuestionBatchTool(method, raw)
 	}
 	return ErrUnsupportedToolMethod
 }
@@ -57,6 +60,8 @@ func ExecuteRenderedTool(ctx context.Context, room RenderedToolRoom, method stri
 		return ExecuteMailboxEntryTool(ctx, room, method, raw, p)
 	case ToolReactAdd, ToolReactRemove, ToolReactions:
 		return ExecuteReactionTool(ctx, room, method, raw, p)
+	case ToolQuestionBatchSubmit, ToolQuestionBatchWithdraw, ToolQuestionBatches:
+		return ExecuteQuestionBatchTool(ctx, room, method, raw, p)
 	}
 	return RenderedMailbox{}, ErrUnsupportedToolMethod
 }

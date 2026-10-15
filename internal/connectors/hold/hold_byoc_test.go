@@ -35,6 +35,8 @@ type holdFakeRoom struct {
 	closes       int
 	generation   uint64
 	onSend       func()
+	sends        []connectorchat.SendRequest
+	questions    []string
 }
 
 func (r *holdFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -80,7 +82,10 @@ func (r *holdFakeRoom) Snapshot(context.Context) (map[string]any, error) {
 func (r *holdFakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
 	return map[string]any{"messages": []any{}}, nil
 }
-func (r *holdFakeRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
+func (r *holdFakeRoom) Send(_ context.Context, input connectorchat.SendRequest) (map[string]any, error) {
+	r.mu.Lock()
+	r.sends = append(r.sends, input)
+	r.mu.Unlock()
 	if r.onSend != nil {
 		r.onSend()
 	}
@@ -724,4 +729,25 @@ func (room *holdFakeRoom) React(context.Context, bool, string, string, string) (
 
 func (room *holdFakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *holdFakeRoom) SubmitQuestionBatch(_ context.Context, messageID string, _ []connectorchat.QuestionAnswerInput, _ string) (map[string]any, error) {
+	room.mu.Lock()
+	room.questions = append(room.questions, "submit "+messageID)
+	room.mu.Unlock()
+	return map[string]any{"message_id": messageID, "state": "answered", "sequence": 9, "reply_status": "sent", "reply_message_id": "msg_reply"}, nil
+}
+
+func (room *holdFakeRoom) WithdrawQuestionBatch(_ context.Context, messageID, _ string) (map[string]any, error) {
+	room.mu.Lock()
+	room.questions = append(room.questions, "withdraw "+messageID)
+	room.mu.Unlock()
+	return map[string]any{"message_id": messageID, "state": "withdrawn", "sequence": 9}, nil
+}
+
+func (room *holdFakeRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
+	room.mu.Lock()
+	room.questions = append(room.questions, "queue")
+	room.mu.Unlock()
+	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
 }

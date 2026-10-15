@@ -120,3 +120,15 @@ func TestReactionToolsRefuseAndReportHonestly(t *testing.T) {
 		t.Fatalf("changed = %v", err)
 	}
 }
+
+func (room *reactionsRoom) SubmitQuestionBatch(context.Context, string, []QuestionAnswerInput, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room *reactionsRoom) WithdrawQuestionBatch(context.Context, string, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room *reactionsRoom) QuestionBatches(context.Context, QuestionBatchesRequest) (map[string]any, error) {
+	return nil, nil
+}

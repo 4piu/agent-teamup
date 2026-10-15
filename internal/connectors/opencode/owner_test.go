@@ -826,3 +826,15 @@ func (room *ownerRoom) React(context.Context, bool, string, string, string) (map
 func (room *ownerRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
 }
+
+func (room *ownerRoom) SubmitQuestionBatch(context.Context, string, []connectorchat.QuestionAnswerInput, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room *ownerRoom) WithdrawQuestionBatch(context.Context, string, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room *ownerRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
+	return nil, nil
+}

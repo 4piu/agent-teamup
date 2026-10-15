@@ -707,7 +707,8 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
 		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave,
-		ReactAdd: router.reactAdd, ReactRemove: router.reactRemove, Reactions: router.reactions})
+		ReactAdd: router.reactAdd, ReactRemove: router.reactRemove, Reactions: router.reactions,
+		QuestionSubmit: router.questionSubmit, QuestionWithdraw: router.questionWithdraw, QuestionBatches: router.questionBatches})
 	connectorchat.AddRoomAdminTools(server, router.roomAdmin)
 	return server
 }
@@ -996,4 +997,16 @@ func (router *byocRouter) reactRemove(ctx context.Context, request *mcp.CallTool
 
 func (router *byocRouter) reactions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactionsRequest) (*mcp.CallToolResult, any, error) {
 	return router.mailboxEntry(ctx, request, connectorchat.ToolReactions, input)
+}
+
+func (router *byocRouter) questionSubmit(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchSubmitInput) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatchSubmit, input)
+}
+
+func (router *byocRouter) questionWithdraw(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchWithdrawInput) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatchWithdraw, input)
+}
+
+func (router *byocRouter) questionBatches(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchesRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatches, input)
 }

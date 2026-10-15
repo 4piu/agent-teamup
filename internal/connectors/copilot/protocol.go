@@ -507,7 +507,8 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		return map[string]any{"attached": err == nil, "connected": err == nil,
 			"attachment": map[string]any{"member_id": value.MemberID, "authority_epoch": value.AuthorityEpoch}}, err
 	case "chat.inbox", "chat.message", "chat.acknowledge", "chat.history", "chat.snapshot", "chat.instructions",
-		"chat.react_add", "chat.react_remove", "chat.reactions":
+		"chat.react_add", "chat.react_remove", "chat.reactions",
+		"chat." + connectorchat.ToolQuestionBatchSubmit, "chat." + connectorchat.ToolQuestionBatchWithdraw, "chat." + connectorchat.ToolQuestionBatches:
 		rendered, err := room.mailboxTool(requestCtx, renderedBridgeMethods[method], payload)
 		if err != nil {
 			return nil, err

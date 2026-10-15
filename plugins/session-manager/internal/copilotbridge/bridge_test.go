@@ -54,11 +54,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 17 {
+	if err != nil || len(listed.Tools) != 20 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
 	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel",
-		"react_add", "react_remove", "reactions")
+		"react_add", "react_remove", "reactions", "question_batch_submit", "question_batch_withdraw", "question_batches")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
@@ -69,11 +69,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 				Properties map[string]any
 				Required   []string
 			}
-			if json.Unmarshal(data, &schema) != nil || schema.Properties["reply_to_message_id"] == nil {
+			if json.Unmarshal(data, &schema) != nil || schema.Properties["reply_to_message_id"] == nil || schema.Properties["question_batch"] == nil {
 				t.Fatalf("send schema missing optional reply target: %s", data)
 			}
 			for _, required := range schema.Required {
-				if required == "reply_to_message_id" || required == "attachment_paths" {
+				if required == "reply_to_message_id" || required == "attachment_paths" || required == "question_batch" {
 					t.Fatalf("%s is required", required)
 				}
 			}
@@ -121,9 +121,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	if err != nil || evidence.SessionID != bridgeSessionID || evidence.MemberID != "mem_fixture" {
 		t.Fatalf("evidence = %#v, %v", evidence, err)
 	}
-	for _, target := range []string{"", "msg_parent"} {
+	for _, target := range []string{"", "msg_parent", "asking"} {
 		arguments := map[string]any{"idempotency_key": "bridge-send-" + target, "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "message"}
-		if target != "" {
+		if target == "asking" {
+			arguments["question_batch"] = map[string]any{"answerer_member_id": "mem_other", "questions": []any{map[string]any{"id": "q1", "prompt": "Which?", "choices": []any{map[string]any{"id": "a", "label": "A"}}}}}
+		} else if target != "" {
 			arguments["reply_to_message_id"] = target
 		}
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send", Arguments: arguments})
@@ -143,6 +145,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		"set_instruction":    {"channel_id": "chn_test", "expected_revision": 0, "text": ""},
 		"set_channel_agents": {"channel_id": "chn_test", "expected_revision": 1, "member_ids": []string{}},
 		"archive_channel":    {"channel_id": "chn_test", "expected_revision": 1},
+		// The Q&A tools forward like the admin tools.
+		"question_batch_submit":   {"message_id": "msg_source", "answers": []any{map[string]any{"question_id": "q1", "choice_ids": []any{"a"}}}, "idempotency_key": "answer-once"},
+		"question_batch_withdraw": {"message_id": "msg_source", "idempotency_key": "withdraw-once"},
+		"question_batches":        {},
 	}
 	for method, input := range adminInputs {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: method, Arguments: input})
@@ -155,6 +161,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var targets []string
+	var batches []bool
 	leaves := 0
 	adminCount := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -171,6 +178,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 				t.Fatal("invalid send input")
 			}
 			targets = append(targets, input.ReplyToMessageID)
+			batches = append(batches, input.QuestionBatch != nil)
 		}
 		if frame.Method == "leave" {
 			leaves++
@@ -191,8 +199,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			adminCount++
 		}
 	}
-	if len(targets) != 2 || targets[0] != "" || targets[1] != "msg_parent" {
+	if len(targets) != 3 || targets[0] != "" || targets[1] != "msg_parent" || targets[2] != "" {
 		t.Fatalf("forwarded targets=%v", targets)
+	}
+	if batches[0] || batches[1] || !batches[2] {
+		t.Fatalf("forwarded question batches=%v", batches)
 	}
 	if leaves != 1 {
 		t.Fatalf("leave forwarded %d times", leaves)

@@ -207,6 +207,9 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	for _, tool := range connectorchat.ReactionTools {
 		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
 	}
+	for _, tool := range connectorchat.QuestionBatchTools {
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
+	}
 	output.WriteString("]);\n")
 	output.WriteString("const authorizedToolUses = new Map();\n")
 	output.WriteString("let authorizedToolUseCount = 0;\n")
@@ -214,6 +217,8 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("const objectSchema = (properties, required = []) => ({ type: \"object\", properties, required, additionalProperties: false });\n")
 	output.WriteString("const integer = { type: \"integer\", minimum: 0 };\n")
 	output.WriteString("const sendProperties = { idempotency_key: { type: \"string\" }, channel_id: { type: \"string\" }, recipient_member_ids: { type: \"array\", minItems: 1, items: { type: \"string\" } }, text: { type: \"string\" }, format: { type: \"string\", enum: [\"text/plain\", \"text/markdown\"] }, priority: { type: \"string\", enum: [\"normal\", \"priority\"] }, reply_to_message_id: { type: \"string\" }, attachment_paths: { type: \"array\", items: { type: \"string\" }, description: \"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files.\" } };\n")
+	questionBatchSchema, _ := json.Marshal(connectorchat.QuestionBatchSendSchema())
+	output.WriteString("sendProperties.question_batch = " + string(questionBatchSchema) + ";\n")
 	output.WriteString("const historyProperties = { query: { type: \"string\", description: \"Search words, quoted phrases or trailing-star prefixes; all terms must match; at most 8192 UTF-8 bytes\" }, after_sequence: integer, at_or_before_sequence: integer, limit: { type: \"integer\", minimum: 1, maximum: 100 }, channel_id: { type: \"string\" }, sender_member_id: { type: \"string\" }, recipient_member_id: { type: \"string\" }, reply_to_message_id: { type: \"string\" }, priority: { type: \"string\" } };\n")
 	output.WriteString("const toolDefinitions = [\n")
 	output.WriteString("  [\"teamup_join\", \"Explicitly join this SDK-verified Copilot conversation to Teamup. Reuse the idempotency key only to retry the same join intent.\", objectSchema({ idempotency_key: { type: \"string\", pattern: \"^[A-Za-z0-9._~-]{1,128}$\" }, session_id: { type: [\"null\", \"string\"], description: \"Optional exact cross-check of the SDK-owned session ID; omit to auto-detect.\" } }, [\"idempotency_key\"])],\n")
@@ -233,6 +238,10 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	for _, tool := range connectorchat.ReactionTools {
 		schema, _ := json.Marshal(reactionSchema(tool))
 		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString(connectorchat.ReactionToolDescription(tool)) + ", " + string(schema) + "],\n")
+	}
+	for _, tool := range connectorchat.QuestionBatchTools {
+		schema, _ := json.Marshal(connectorchat.QuestionBatchToolSchema(tool))
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString(connectorchat.QuestionBatchToolDescription(tool)) + ", " + string(schema) + "],\n")
 	}
 	output.WriteString("].map(([name, description, parameters]) => ({ name, description, parameters, skipPermission: true, defer: \"never\", handler: (args, invocation) => invokeTeamupTool(name, args, invocation) }));\n\n")
 	output.WriteString("let session;\n")

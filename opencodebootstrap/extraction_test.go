@@ -53,8 +53,8 @@ func TestGeneratedPluginGoldenBytes(t *testing.T) {
 		name, executable, roomID, digest string
 		bytes                            int
 	}{
-		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "6f853ddf8f668d2267ae45906afe7e367d4e5bf502f59c5c7043f1961696842d", 33010},
-		{"managed", managedCoreExecutable, "", "efb866a4026a5e8e8ada276d09d3b28cd98c29a8f7ac72bbc2f744b61bdd3dbc", 32983},
+		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "2e08e972f4b92b3c74aa6844aa00776ff9edf275d95b917189bc02017f7fb597", 35846},
+		{"managed", managedCoreExecutable, "", "0bf1d45948e52cbd47aba86d173be9977ef2ca8ec15f55a4cfc96d7447a621c7", 35819},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := renderPlugin(test.executable, test.roomID)
@@ -80,6 +80,12 @@ func TestGeneratedPluginUsesSharedMailboxDescriptionsAndFrameBounds(t *testing.T
 		description := connectorchat.MailboxToolDescription(name)
 		quoted, _ := json.Marshal(description)
 		if description == "" || !bytes.Contains(data, []byte(fmt.Sprintf(`add(%q, %s,`, name, quoted))) {
+			t.Errorf("%s does not use the shared description", name)
+		}
+	}
+	for _, name := range connectorchat.QuestionBatchTools {
+		quoted, _ := json.Marshal(connectorchat.QuestionBatchToolDescription(name))
+		if !bytes.Contains(data, []byte(fmt.Sprintf(`add(%q, %s,`, name, quoted))) {
 			t.Errorf("%s does not use the shared description", name)
 		}
 	}

@@ -93,6 +93,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		History: connector.history, Inbox: connector.inbox, Message: connector.message,
 		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
 		ReactAdd: connector.reactAdd, ReactRemove: connector.reactRemove, Reactions: connector.reactions,
+		QuestionSubmit: connector.questionSubmit, QuestionWithdraw: connector.questionWithdraw, QuestionBatches: connector.questionBatches,
 	})
 	connectorchat.AddRoomAdminTools(server, connector.roomAdmin)
 	return server
@@ -248,6 +249,18 @@ func (connector *Connector) reactRemove(ctx context.Context, request *mcp.CallTo
 
 func (connector *Connector) reactions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactionsRequest) (*mcp.CallToolResult, any, error) {
 	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactions, input)
+}
+
+func (connector *Connector) questionSubmit(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchSubmitInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatchSubmit, input)
+}
+
+func (connector *Connector) questionWithdraw(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchWithdrawInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatchWithdraw, input)
+}
+
+func (connector *Connector) questionBatches(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchesRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatches, input)
 }
 
 func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIfMissing bool) (chatRoom, error) {

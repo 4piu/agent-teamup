@@ -14,7 +14,9 @@ func AssertToolSurface(t *testing.T, tools []*mcp.Tool, extras ...string) {
 		// Coordinator room administration, offered to every agent; the core refuses workers.
 		"create_channel": true, "update_channel": true, "set_instruction": true, "set_channel_agents": true, "archive_channel": true,
 		// Reactions, offered to every agent; they notify and wake no one.
-		"react_add": true, "react_remove": true, "reactions": true}
+		"react_add": true, "react_remove": true, "reactions": true,
+		// Q&A batches, offered to every agent.
+		"question_batch_submit": true, "question_batch_withdraw": true, "question_batches": true}
 	for _, extra := range extras {
 		want[extra] = true
 	}

@@ -50,7 +50,8 @@ func TestMailboxToolsExposePerEntryAckAndForwardInboxOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true}
+	want := map[string]bool{"room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true,
+		"question_batch_submit": true, "question_batch_withdraw": true, "question_batches": true}
 	for _, tool := range list.Tools {
 		if !want[tool.Name] {
 			t.Fatalf("unexpected tool %q", tool.Name)

@@ -458,6 +458,32 @@ type sessionReactionsInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.ReactionsRequest
 }
+type sessionQuestionSubmitInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.QuestionBatchSubmitInput
+}
+type sessionQuestionWithdrawInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.QuestionBatchWithdrawInput
+}
+type sessionQuestionBatchesInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.QuestionBatchesRequest
+}
+
+// addSessionMailboxTool routes one rendered tool to the conversation named by
+// session_id, without passing session_id on.
+func addSessionMailboxTool[Input any](server *mcp.Server, router *Router, name, description string, session func(Input) (string, any)) {
+	mcp.AddTool(server, &mcp.Tool{Name: name, Description: description},
+		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+			sessionID, inner := session(input)
+			connector, err := router.resolve(sessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.mailboxEntry(ctx, request, name, inner)
+		})
+}
 
 type sessionLeaveInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest Teamup session_id context line"`
@@ -578,6 +604,18 @@ func (router *Router) NewServer() *mcp.Server {
 				return nil, nil, err
 			}
 			return connector.reactions(ctx, request, input.ReactionsRequest)
+		})
+	addSessionMailboxTool(server, router, connectorchat.ToolQuestionBatchSubmit, connectorchat.QuestionBatchToolDescription(connectorchat.ToolQuestionBatchSubmit),
+		func(input sessionQuestionSubmitInput) (string, any) {
+			return input.SessionID, input.QuestionBatchSubmitInput
+		})
+	addSessionMailboxTool(server, router, connectorchat.ToolQuestionBatchWithdraw, connectorchat.QuestionBatchToolDescription(connectorchat.ToolQuestionBatchWithdraw),
+		func(input sessionQuestionWithdrawInput) (string, any) {
+			return input.SessionID, input.QuestionBatchWithdrawInput
+		})
+	addSessionMailboxTool(server, router, connectorchat.ToolQuestionBatches, connectorchat.QuestionBatchToolDescription(connectorchat.ToolQuestionBatches),
+		func(input sessionQuestionBatchesInput) (string, any) {
+			return input.SessionID, input.QuestionBatchesRequest
 		})
 	addSessionRoomAdminTool(server, router, connectorchat.ToolCreateChannel, func(input sessionCreateChannelInput) (string, any) { return input.SessionID, input.CreateChannelInput })
 	addSessionRoomAdminTool(server, router, connectorchat.ToolUpdateChannel, func(input sessionUpdateChannelInput) (string, any) { return input.SessionID, input.UpdateChannelInput })

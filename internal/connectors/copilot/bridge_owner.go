@@ -426,7 +426,8 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	}
 	switch method {
 	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.acknowledge", "chat.leave",
-		"chat.react_add", "chat.react_remove", "chat.reactions":
+		"chat.react_add", "chat.react_remove", "chat.reactions",
+		"chat." + connectorchat.ToolQuestionBatchSubmit, "chat." + connectorchat.ToolQuestionBatchWithdraw, "chat." + connectorchat.ToolQuestionBatches:
 	default:
 		if !connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat.")) || !strings.HasPrefix(method, "chat.") {
 			return nil, connectorchat.ErrUnsupportedToolMethod

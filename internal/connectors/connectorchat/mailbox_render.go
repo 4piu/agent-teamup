@@ -71,6 +71,7 @@ type renderMessage struct {
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
 	Attachments   []renderAttachment   `json:"attachments"`
 	Reactions     renderReactions      `json:"reactions"`
+	QuestionBatch *renderQuestionBatch `json:"question_batch"`
 }
 
 type renderAttachment struct {
@@ -163,7 +164,7 @@ func renderMailbox(page MailboxPage, query MailboxRequest, p MailboxPresentation
 	}
 	if found {
 		return fitReactions(entries[:selected], best, p.MaxBytes, func(plan reactionPlan) (RenderedMailbox, error) {
-			return renderMessagePrefix(entries[:selected], query, p, full, page.HasMore || selected < len(entries), false, nil, plan)
+			return renderMessagePrefix(entries[:selected], query, p, full, page.HasMore || selected < len(entries), false, nil, plan, nil)
 		})
 	}
 	count := 1
@@ -230,10 +231,10 @@ func decodeRenderDocument(document map[string]any, target any) error {
 }
 
 func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool) (RenderedMailbox, error) {
-	return renderMessagePrefix(entries, query, p, full, more, oversized, nil, nil)
+	return renderMessagePrefix(entries, query, p, full, more, oversized, nil, nil, nil)
 }
 
-func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest, reactions reactionPlan) (RenderedMailbox, error) {
+func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest, reactions reactionPlan, queue *questionQueue) (RenderedMailbox, error) {
 	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized}
 	labels, ids := mailboxLabels(entries, p)
 	var text strings.Builder
@@ -305,6 +306,8 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			if excerpt {
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
 			}
+			// The batch is part of the item, presented whole like its identity.
+			writeRenderedQuestionBatch(&text, message, labels, p.SelfMemberID)
 			writeRenderedAttachments(&text, message, p.AttachmentsDir)
 			writeRenderedReactions(&text, message, reactions[message.ID], labels, p.Members)
 			writeRenderedReadState(&text, message, labels)
@@ -330,14 +333,20 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 		result.NextAfterSequence = entry.sequence
 		result.PresentedIDs = append(result.PresentedIDs, entry.id)
 	}
-	if len(entries) == 0 {
+	if queue != nil {
+		if err := queue.footer(&text, entries, more); err != nil {
+			return RenderedMailbox{}, err
+		}
+	} else if len(entries) == 0 {
 		if history != nil {
 			text.WriteString("No messages in this history page.\n")
 		} else {
 			text.WriteString("No unread entries in this page.\n")
 		}
 	}
-	if history != nil {
+	if queue != nil {
+		// The queue's continuation is written by its footer.
+	} else if history != nil {
 		if more && len(entries) > 0 {
 			next := *history
 			if history.AfterSequence != nil {
@@ -364,7 +373,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 		}
 		text.WriteString(".\n")
 	}
-	if history == nil {
+	if history == nil && queue == nil {
 		text.WriteString("Acknowledge only the IDs you have handled.")
 	}
 	result.Text = text.String()

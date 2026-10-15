@@ -1244,7 +1244,7 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true}
-	for _, name := range slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools) {
+	for _, name := range slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools, connectorchat.QuestionBatchTools) {
 		want[name] = true
 	}
 	if len(list.Tools) != len(want) {
@@ -1431,4 +1431,16 @@ func (room *routerTestRoom) React(context.Context, bool, string, string, string)
 
 func (room *routerTestRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *routerTestRoom) SubmitQuestionBatch(_ context.Context, messageID string, _ []connectorchat.QuestionAnswerInput, _ string) (map[string]any, error) {
+	return map[string]any{"message_id": messageID, "state": "answered", "sequence": 9, "reply_status": "sent", "reply_message_id": "msg_reply"}, nil
+}
+
+func (room *routerTestRoom) WithdrawQuestionBatch(_ context.Context, messageID, _ string) (map[string]any, error) {
+	return map[string]any{"message_id": messageID, "state": "withdrawn", "sequence": 9}, nil
+}
+
+func (room *routerTestRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
+	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
 }

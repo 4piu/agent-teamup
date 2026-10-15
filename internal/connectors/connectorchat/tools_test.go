@@ -51,7 +51,8 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]bool{"room_snapshot": true, "read_instructions": true, "message": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true}
+	expected := map[string]bool{"room_snapshot": true, "read_instructions": true, "message": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true,
+		"question_batch_submit": true, "question_batch_withdraw": true, "question_batches": true}
 	if len(listed.Tools) != len(expected) {
 		t.Fatalf("tool count = %d", len(listed.Tools))
 	}

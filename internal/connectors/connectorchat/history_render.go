@@ -59,7 +59,7 @@ func RenderHistoryPage(page HistoryPage, query HistoryRequest, p MailboxPresenta
 	}
 	selected := 0
 	for count := start; count <= len(entries); count++ {
-		candidate, err := renderMessagePrefix(selectEntries(count), MailboxRequest{}, p, false, page.HasMore || count < len(entries), false, &query, nil)
+		candidate, err := renderMessagePrefix(selectEntries(count), MailboxRequest{}, p, false, page.HasMore || count < len(entries), false, &query, nil, nil)
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
@@ -69,14 +69,14 @@ func RenderHistoryPage(page HistoryPage, query HistoryRequest, p MailboxPresenta
 	}
 	if found {
 		return fitReactions(selectEntries(selected), best, p.MaxBytes, func(plan reactionPlan) (RenderedMailbox, error) {
-			return renderMessagePrefix(selectEntries(selected), MailboxRequest{}, p, false, page.HasMore || selected < len(entries), false, &query, plan)
+			return renderMessagePrefix(selectEntries(selected), MailboxRequest{}, p, false, page.HasMore || selected < len(entries), false, &query, plan, nil)
 		})
 	}
 	count := 1
 	if len(entries) == 0 {
 		count = 0
 	}
-	return renderMessagePrefix(selectEntries(count), MailboxRequest{}, p, false, page.HasMore || count < len(entries), true, &query, nil)
+	return renderMessagePrefix(selectEntries(count), MailboxRequest{}, p, false, page.HasMore || count < len(entries), true, &query, nil, nil)
 }
 
 func encodeHistoryContinuation(query HistoryRequest) (string, error) {

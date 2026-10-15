@@ -96,6 +96,13 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
 	}
+	if input.QuestionBatch != nil {
+		// The core validates the batch; only its presence is checked here.
+		if len(input.QuestionBatch.Questions) == 0 {
+			return nil, "", errors.New("question_batch needs at least one question")
+		}
+		request["question_batch"] = input.QuestionBatch
+	}
 	body, err := json.Marshal(request)
 	return body, input.IdempotencyKey, err
 }

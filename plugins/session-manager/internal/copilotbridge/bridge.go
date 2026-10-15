@@ -162,14 +162,15 @@ type messageInput struct {
 	ID string `json:"id" jsonschema:"full msg_ or private ntc_ ID; read this one item whole, including its read state"`
 }
 type sendInput struct {
-	IdempotencyKey     string   `json:"idempotency_key"`
-	ChannelID          string   `json:"channel_id"`
-	RecipientMemberIDs []string `json:"recipient_member_ids"`
-	Text               string   `json:"text"`
-	Format             string   `json:"format,omitempty"`
-	Priority           string   `json:"priority,omitempty"`
-	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty"`
-	AttachmentPaths    []string `json:"attachment_paths,omitempty" jsonschema:"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files."`
+	IdempotencyKey     string              `json:"idempotency_key"`
+	ChannelID          string              `json:"channel_id"`
+	RecipientMemberIDs []string            `json:"recipient_member_ids"`
+	Text               string              `json:"text"`
+	Format             string              `json:"format,omitempty"`
+	Priority           string              `json:"priority,omitempty"`
+	ReplyToMessageID   string              `json:"reply_to_message_id,omitempty"`
+	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files."`
+	QuestionBatch      *questionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
 }
 type acknowledgeInput struct {
 	IDs []string `json:"ids" jsonschema:"1 to 100 msg_ or ntc_ IDs actually handled; never a page cursor or a sequence range"`
@@ -722,11 +723,12 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history. Reading history never acknowledges an inbox entry.")
 	addTool[inboxInput](bridge, server, "inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.")
 	addTool[messageInput](bridge, server, "message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.")
-	addTool[sendInput](bridge, server, "send", "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.")
+	addTool[sendInput](bridge, server, "send", "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice. Optional question_batch asks one recipient questions to answer with question_batch_submit; its answers come back to you as an ordinary reply.")
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.")
 	addTool[leaveInput](bridge, server, "leave", leaveDescription)
 	bridge.registerRoomAdminTools(server)
 	bridge.registerReactionTools(server)
+	bridge.registerQuestionBatchTools(server)
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {

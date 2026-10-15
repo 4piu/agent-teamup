@@ -63,3 +63,15 @@ func (room failingRenderedRoom) React(context.Context, bool, string, string, str
 func (room failingRenderedRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
 }
+
+func (room failingRenderedRoom) SubmitQuestionBatch(context.Context, string, []QuestionAnswerInput, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room failingRenderedRoom) WithdrawQuestionBatch(context.Context, string, string) (map[string]any, error) {
+	return nil, nil
+}
+
+func (room failingRenderedRoom) QuestionBatches(context.Context, QuestionBatchesRequest) (map[string]any, error) {
+	return nil, nil
+}

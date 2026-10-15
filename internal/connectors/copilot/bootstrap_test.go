@@ -260,7 +260,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	fakeSDK := strings.Join([]string{
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 18 || Object.keys(options.hooks ?? {}).length !== 3) {",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 21 || Object.keys(options.hooks ?? {}).length !== 3) {",
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
 		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave','create_channel','update_channel','set_instruction','set_channel_agents','archive_channel','react_add','react_remove','reactions']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
@@ -420,11 +420,11 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 18) throw new Error('missing Teamup tools');",
+		"  if (options.tools.length !== 21) throw new Error('missing Teamup tools');",
 		"  if (options.tools.some(tool => tool.name === 'teamup_reply')) throw new Error('retired reply tool advertised');",
 		"  const send = options.tools.find(tool => tool.name === 'teamup_send');",
 		"  if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes('reply_to_message_id')) throw new Error('optional reply target missing');",
-		"  if (Object.keys(send.parameters.properties).sort().join(',') !== 'attachment_paths,channel_id,format,idempotency_key,priority,recipient_member_ids,reply_to_message_id,text' || send.parameters.additionalProperties !== false || send.parameters.properties.attachment_paths.type !== 'array' || send.parameters.required.includes('attachment_paths')) throw new Error('send schema changed: ' + JSON.stringify(send.parameters));",
+		"  if (Object.keys(send.parameters.properties).sort().join(',') !== 'attachment_paths,channel_id,format,idempotency_key,priority,question_batch,recipient_member_ids,reply_to_message_id,text' || send.parameters.additionalProperties !== false || send.parameters.properties.attachment_paths.type !== 'array' || send.parameters.required.includes('attachment_paths')) throw new Error('send schema changed: ' + JSON.stringify(send.parameters));",
 		"  const listeners = new Map();",
 		"  const session = { sessionId: '" + testCopilotSession + "', log: async () => {}, on: (name, callback) => { listeners.set(name, callback); return () => {}; } };",
 		"  setTimeout(async () => {",
@@ -828,7 +828,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { appendFileSync } from \"node:fs\";",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 18) throw new Error(\"C2 tools missing\");",
+		"  if (options.tools.length !== 21) throw new Error(\"C2 tools missing\");",
 		"  return {",
 		"    sessionId: \"" + testCopilotSession + "\",",
 		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",
