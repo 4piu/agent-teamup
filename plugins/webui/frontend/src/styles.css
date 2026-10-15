@@ -120,7 +120,11 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .message-row .message-actions[hidden] { display: none; }
 .message-row .message-actions button { padding: .25rem .6rem; font-size: .85rem; }
 .day-separator { margin: .9rem 0 .3rem; color: var(--muted); font-size: .75rem; font-weight: 700; text-align: center; }
-.fold-toggle { border: 1px solid var(--line); border-radius: 2rem; background: var(--panel); color: var(--accent-ink); padding: 0 .55rem; font-size: .75rem; font-weight: 650; cursor: pointer; }
+/* Decision: quiet text continuation before attachments, like a chat fold.
+   Serves: UI rule 9; evidence: previous attachment-first order separated the
+   control from its text. Alternative: keep pill/order; cost: one lighter rule. */
+.fold-toggle { border: 0; border-radius: .2rem; background: transparent; color: var(--muted); padding: .1rem 0; font-size: .75rem; font-weight: 400; cursor: pointer; }
+.fold-toggle:hover { color: var(--accent-ink); text-decoration: underline; }
 .message-body { position: relative; }
 .fold-edge { position: absolute; inset: auto 0 0 0; height: 4.5em; cursor: pointer; }
 .markdown p, .markdown ul, .markdown ol, .markdown blockquote, .markdown pre { margin: .25rem 0; }

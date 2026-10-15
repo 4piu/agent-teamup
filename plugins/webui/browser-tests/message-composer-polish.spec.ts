@@ -1,0 +1,156 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {clearDefaultRecipients} from "./composer-helpers";
+const mock = "http://127.0.0.1:4179";
+const payload = '  λ & <tag> "quoted" \\path\t\n\n';
+const markdown = `Prose before.\n\n\`\`\`txt\n${payload}\`\`\`\n\nOther prose.\n\n\`\`\`js\nsecond();\n\`\`\`\n\n    indented & code\n`;
+async function append(request: APIRequestContext, text = markdown) {
+  await request.post(`${mock}/test/append-message`, {data: {id: "polish_message", accepted_sequence: 201, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T01:00:00Z", read_state: []}});
+}
+async function load(page: Page) {
+  await page.goto("./#test-secret");
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+}
+const row = (page: Page) => page.locator('[data-message-id="polish_message"]');
+test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);});
+test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
+
+test("each code block copies only its exact payload through the real clipboard", async ({page, context, request}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await append(request); await load(page);
+  const message = row(page), buttons = message.getByRole("button", {name: "Copy code", exact: true});
+  await expect(buttons).toHaveCount(3);
+  for (const [index, text] of [payload, "second();\n", "indented & code\n"].entries()) {
+    await buttons.nth(index).focus(); await page.keyboard.press("Enter");
+    await expect(message.locator(".code-copy-status").nth(index)).toHaveText("Code copied.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+    await expect(buttons.nth(index)).toBeFocused();
+  }
+  const original = await buttons.first().elementHandle();
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill("draft rerender");
+  expect(await original!.evaluate(element => element.isConnected)).toBe(true);
+});
+
+test("denied code copy is compact, explicit and never retries itself (recording stub)", async ({page, request}) => {
+  await page.addInitScript(() => {Object.defineProperty(navigator, "clipboard", {value: {writeText: async (text: string) => {const state = window as unknown as {copyCalls: string[]}; (state.copyCalls ??= []).push(text); throw new DOMException("Denied", "NotAllowedError");}}});});
+  await append(request); await load(page);
+  const snippet = row(page).locator(".code-snippet").first(), button = snippet.getByRole("button", {name: "Copy code"});
+  await button.focus(); await page.keyboard.press("Enter");
+  await expect(snippet.getByRole("status")).toHaveText("Copy failed.");
+  expect(await page.evaluate(() => (window as unknown as {copyCalls:string[]}).copyCalls)).toEqual([payload]);
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill("unrelated rerender");
+  expect(await page.evaluate(() => (window as unknown as {copyCalls:string[]}).copyCalls)).toEqual([payload]);
+  await button.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as {copyCalls:string[]}).copyCalls.length)).toBe(2);
+});
+
+test("native plus supports real keyboard selection, dismissal and stable composer geometry", async ({page}, info) => {
+  test.skip(info.project.name !== "desktop", "desktop native popup keyboard sequence; touch uses platform picker");
+  await load(page); await clearDefaultRecipients(page);
+  const picker = page.getByRole("combobox", {name: "Add recipient"});
+  await expect(picker.locator("option").first()).toHaveText("+");
+  const before = await page.locator(".composer").boundingBox();
+  await picker.focus(); await page.keyboard.press("Alt+ArrowDown"); await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  const after = await page.locator(".composer").boundingBox(); expect(after).toEqual(before);
+  // Open first: closed-select type-ahead commits immediately and an extra Enter reopens it.
+  await page.keyboard.press("Alt+ArrowDown");
+  expect(await picker.evaluate(element => element.matches(":open"))).toBe(true);
+  await page.keyboard.press("r"); await page.keyboard.press("Enter");
+  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);
+  await expect(picker).toBeFocused();
+  await page.keyboard.press("Tab"); await expect(page.getByRole("checkbox", {name: "Priority"})).toBeFocused();
+  await page.keyboard.press("Shift+Tab"); await expect(picker).toBeFocused();
+  await picker.click(); await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await picker.click(); await page.getByRole("textbox", {name:"Message",exact:true}).click();
+  await expect(page.getByRole("textbox", {name:"Message",exact:true})).toBeFocused();
+  await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);
+});
+
+test("touch opens and dismisses the native plus without resizing the composer", async ({page}, info) => {
+  test.skip(info.project.name !== "phone", "touch project native picker interaction");
+  await load(page); await clearDefaultRecipients(page);
+  const picker = page.getByRole("combobox", {name: "Add recipient"});
+  const before = await page.locator(".composer").boundingBox();
+  await picker.tap();
+  expect(await picker.evaluate(element => element.matches(":open"))).toBe(true);
+  expect(await page.locator(".composer").boundingBox()).toEqual(before);
+  await page.keyboard.press("Escape");
+  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  await expect(picker).toBeFocused();
+  await picker.tap();
+  await page.getByRole("textbox", {name: "Message", exact: true}).tap();
+  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toBeFocused();
+  await expect(page.locator(".recipient-chips li")).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`320px ${theme}: long and many name pills, plus and code controls stay bounded`, async ({page, request}, info) => {
+    await page.setViewportSize({width:320,height:700});
+    await page.addInitScript(value => localStorage.setItem("teamup.webui.theme", value), theme);
+    const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+    const longName = "LongRecipient".repeat(12);
+    for (const members of [snapshot.members, snapshot.live.members]) members.find(member => member.id === "mem_codex").display_name = longName;
+    for(let i=0;i<8;i++) {
+      const member = {...snapshot.members.find(member => member.id === "human_peer"), id:`extra_${i}`,display_name:`Person ${i}`};
+      snapshot.members.push(member); snapshot.live.members.push({...member});
+    }
+    await request.post(`${mock}/test/snapshot`,{data:snapshot});
+    await append(request); await load(page); await clearDefaultRecipients(page);
+    const picker = page.getByRole("combobox",{name:"Add recipient"});
+    await picker.selectOption("mem_codex");
+    for(let i=0;i<6;i++)await picker.selectOption(`extra_${i}`);
+    await expect(page.locator(".recipient-chips li")).toHaveCount(7);
+    await expect(picker.locator('option[value="mem_codex"]')).toHaveCount(0);
+    await expect(page.getByRole("button",{name:`Remove ${longName}`,exact:true})).toBeVisible();
+    const box = (await picker.boundingBox())!;expect(box.width).toBeGreaterThanOrEqual(24);expect(box.width).toBeLessThanOrEqual(36);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for(const chip of await page.locator(".recipient-chips li").all()) {const b=(await chip.boundingBox())!;expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(320);}
+    await page.getByRole("button",{name:`Remove ${longName}`,exact:true}).click();
+    await expect(picker.locator('option[value="mem_codex"]')).toHaveCount(1);
+    const code = row(page).getByRole("button",{name:"Copy code"}).first();await code.focus();
+    await expect(code).toBeFocused();await expect(code).toBeInViewport();
+    const violations = (await new AxeBuilder({page}).include(".composer").include('[data-message-id="polish_message"]').analyze()).violations;
+    expect(violations).toEqual([]);
+    await page.screenshot({path:info.outputPath(`polish-${theme}-320.png`),fullPage:true});
+  });
+}
+
+test("overflowing code scrolls with the keyboard inside its named group", async ({page, request}) => {
+  await page.setViewportSize({width:320,height:700});
+  await append(request, "```txt\n" + "wide_code_".repeat(50) + "\n```\n");
+  await load(page);
+  const code = row(page).getByRole("group", {name: "Code block", exact: true});
+  await code.focus(); await expect(code).toBeFocused();
+  const before = await code.evaluate(element => ({left:element.scrollLeft,width:element.clientWidth,content:element.scrollWidth}));
+  expect(before.content).toBeGreaterThan(before.width);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => code.evaluate(element => element.scrollLeft)).toBeGreaterThan(before.left);
+  await expect(code).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("fold continuation is before attachments and receipts and preserves the reading anchor", async ({page, request}) => {
+  const text = Array.from({length:30},(_,i)=>`Paragraph ${i} with full text.`).join("\n\n");
+  await append(request,text);await load(page);
+  // Send a real mock attachment so the received row uses the existing file component.
+  await page.getByRole("textbox",{name:"Message",exact:true}).fill(text);
+  await page.getByLabel("Choose attachments",{exact:true}).setInputFiles({name:"fold.log",mimeType:"text/plain",buffer:Buffer.from("fold attachment")});
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  const message=page.locator('[data-message-id="msg_upload_1"]');
+  await expect(message).toBeVisible();await message.evaluate(element=>element.scrollIntoView({block:"start"}));
+  const toggle=message.getByRole("button",{name:"Show more",exact:true});
+  const order=await toggle.evaluate(element=>({bodyBefore:Boolean(element.previousElementSibling?.classList.contains("message-body")),attachmentAfter:Boolean(element.compareDocumentPosition(element.parentElement!.querySelector(".attachment-item")!)&Node.DOCUMENT_POSITION_FOLLOWING)}));
+  expect(order).toEqual({bodyBefore:true,attachmentAfter:true});
+  const top=(await message.locator("header").boundingBox())!.y;
+  await toggle.focus();await page.keyboard.press("Enter");
+  await expect(message.locator("article")).toBeFocused();
+  await expect(message.locator(".message-content")).toHaveText(text);
+  expect(Math.abs((await message.locator("header").boundingBox())!.y-top)).toBeLessThan(2);
+  await expect(message.getByRole("link",{name:"fold.log",exact:true})).toBeVisible();
+  const less=message.getByRole("button",{name:"Show less",exact:true});await less.focus();await page.keyboard.press("Enter");
+  await expect(message.getByRole("button",{name:"Show more",exact:true})).toBeFocused();
+});

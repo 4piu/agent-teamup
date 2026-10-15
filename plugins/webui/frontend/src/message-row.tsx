@@ -91,7 +91,6 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} />
-    {attachments}
     {/* Below the body, where the folded text continues. */}
     {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
@@ -105,6 +104,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         else requestAnimationFrame(() => toggle.scrollIntoView({block: "nearest"}));
       }}>
       {expanded ? "Show less" : "Show more"}</button>}
+    {attachments}
     {receipts && <footer>{receipts}</footer>}
     </div>
   </article>;
