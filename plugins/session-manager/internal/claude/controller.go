@@ -520,19 +520,33 @@ func (c *Controller) readLoop(reader io.Reader) {
 	for scanner.Scan() {
 		var event streamEnvelope
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil || event.Type == "" {
-			c.fail(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "malformed stream event", Cause: err})
+			c.violate(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "malformed stream event", Cause: err})
 			return
 		}
 		if err := c.accept(event); err != nil {
-			c.fail(err)
+			c.violate(err)
 			return
 		}
 	}
 	err := scanner.Err()
+	if errors.Is(err, bufio.ErrTooLong) {
+		c.violate(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "oversized stream event", Cause: err})
+		return
+	}
+	// The stream ended: the process exited or closed its output. Its group
+	// is left as Close leaves it.
 	if err == nil {
 		err = io.EOF
 	}
 	c.fail(err)
+}
+
+// violate fails the stream for something Claude sent, and ends the process
+// that sent it.
+func (c *Controller) violate(err error) {
+	if c.fail(err) {
+		go c.terminate()
+	}
 }
 
 func (c *Controller) accept(event streamEnvelope) error {
@@ -693,7 +707,9 @@ func (c *Controller) signalLocked() {
 	c.notify = make(chan struct{})
 }
 
-func (c *Controller) fail(err error) {
+// fail records the stream's terminal error once and reports whether this call
+// recorded it.
+func (c *Controller) fail(err error) bool {
 	c.mu.Lock()
 	first := c.terminalErr == nil
 	var controls map[string]chan controlOutcome
@@ -708,26 +724,28 @@ func (c *Controller) fail(err error) {
 	for _, pending := range controls {
 		pending <- controlOutcome{err: err}
 	}
-	if first {
-		go c.terminate()
-	}
+	return first
 }
 
-// terminate ends the native process after the stream failed.
+// terminate ends the native process after its stream violated the protocol.
 //
-// Decision: a failed stream ends its process. Serves: "recover, not
-// unknown": Done fires when the leader is reaped, which enables the manager's
-// existing unexpected-exit recovery instead of keeping a live process that
-// refuses every input. That recovery still runs only after its captured
-// process-group absence checks pass; a group member that survives keeps
-// cleanup and recovery blocked. Evidence: a stream failure left managed
-// Claude alive, attached and deaf (2026-10-14). Alternative: a separate
-// health signal for the manager, which is more surface for the same effect.
-// Cost: a stream violation now costs the native process, as a crash would.
-// It runs once, off c.mu and off the read loop: cmd.Wait waits for the
-// reader, so waiting here inside it would deadlock. It stops once the leader
-// has exited, as Close does. Outcomes stay as they were: an exit does not
-// prove that Claude had no effect.
+// Decision: a stream violation (a malformed, oversized or rejected event)
+// ends its process; a stream that simply ends does not, so an exit leaves its
+// process group as Close leaves it. Limit: end of stream does not prove an
+// exit. A child that closes stdout and stays alive is still the existing
+// "stream ended, process alive" case, outside this decision; only violations
+// lead to recovery here. Serves: "recover, not unknown": Done fires when the
+// leader is reaped, which enables the manager's existing unexpected-exit
+// recovery instead of keeping a live process that refuses every input. That
+// recovery still runs only after its captured process-group absence checks
+// pass; a group member that survives keeps cleanup and recovery blocked.
+// Evidence: a stream failure left managed Claude alive, attached and deaf
+// (2026-10-14). Alternative: a separate health signal for the manager, which
+// is more surface for the same effect. Cost: a violation now costs the native
+// process and its group, as a crash would. It runs once, off c.mu and off the
+// read loop: cmd.Wait waits for the reader, so waiting here inside it would
+// deadlock. It stops once Done shows the leader was reaped. Outcomes stay as
+// they were: an exit does not prove that Claude had no effect.
 func (c *Controller) terminate() {
 	if c.cmd == nil || c.cmd.Process == nil {
 		return
