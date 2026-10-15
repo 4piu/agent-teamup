@@ -48,6 +48,9 @@ type Controller struct {
 	capabilities map[string]bool
 	initialized  bool
 	nativeTurn   bool
+	// configuring is set while SetModel's switch and readback run, so
+	// Submit refuses new native input until they end (configuration.go).
+	configuring bool
 	// nativeCommands holds the command UUIDs Claude opened itself (a cron
 	// or ScheduleWakeup turn) that have not yet ended.
 	nativeCommands map[string]bool
@@ -123,6 +126,10 @@ func (field *messageIDField) UnmarshalJSON(data []byte) error {
 type controlOutcome struct {
 	subtype string
 	message string
+	// code is the native error_code of an error answer, when it has a
+	// valid one; payload is the response object of a success answer.
+	code    string
+	payload json.RawMessage
 	err     error
 }
 
@@ -208,6 +215,10 @@ func (c *Controller) Submit(ctx context.Context, messageID, text string) (Receip
 		err := c.terminalErr
 		c.mu.Unlock()
 		return Receipt{}, &ControllerError{Kind: ErrorTransport, Operation: "submit", Message: "transport is closed", DefiniteNoEffect: true, Cause: err}
+	}
+	if c.configuring {
+		c.mu.Unlock()
+		return Receipt{}, &ControllerError{Kind: ErrorProtocol, Operation: "submit", Message: "a model change is in progress", DefiniteNoEffect: true}
 	}
 	c.deliveries[messageID] = &delivery{}
 	c.mu.Unlock()
@@ -673,9 +684,11 @@ func (c *Controller) accept(event streamEnvelope) error {
 		c.observeResultLocked(event, time.Now().UTC())
 	case "control_response":
 		var response struct {
-			Subtype   string `json:"subtype"`
-			RequestID string `json:"request_id"`
-			Error     string `json:"error"`
+			Subtype   string          `json:"subtype"`
+			RequestID string          `json:"request_id"`
+			Error     string          `json:"error"`
+			ErrorCode string          `json:"error_code"`
+			Response  json.RawMessage `json:"response"`
 		}
 		if len(event.Response) == 0 || json.Unmarshal(event.Response, &response) != nil || response.RequestID == "" || len(response.RequestID) > 128 || len(response.Error) > 1024 || (response.Subtype != "success" && response.Subtype != "error") {
 			return protocolError("invalid control response", true)
@@ -685,7 +698,13 @@ func (c *Controller) accept(event streamEnvelope) error {
 		// A response may race caller-side timeout after its pending entry was
 		// removed. Ignore that valid late response without poisoning the stream.
 		if pending != nil {
-			pending <- controlOutcome{subtype: response.Subtype, message: response.Error}
+			outcome := controlOutcome{subtype: response.Subtype, message: response.Error}
+			if response.Subtype == "success" {
+				outcome.payload = response.Response
+			} else if controlErrorCode.MatchString(response.ErrorCode) {
+				outcome.code = response.ErrorCode
+			}
+			pending <- outcome
 		}
 	case "control_request", "control_cancel_request":
 		return protocolError("unexpected host control request", true)

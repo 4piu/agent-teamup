@@ -1,0 +1,432 @@
+package claude
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"sync"
+	"testing"
+	"time"
+)
+
+const scriptedSession = "90252046-e2fd-42f8-acb1-8e7c9b99a3a6"
+
+// scriptedClaude is a controller on pipes: the test reads each frame the
+// controller writes and answers with stream lines, as Claude would.
+type scriptedClaude struct {
+	*Controller
+	sent    chan map[string]any
+	answers io.WriteCloser
+	input   *gatedWriter
+}
+
+// gatedWriter is the controller's stdin. While closed by pause, a write
+// blocks before any byte reaches Claude, as on a full pipe.
+type gatedWriter struct {
+	gate sync.Mutex
+	open chan struct{}
+	to   io.Writer
+}
+
+func (w *gatedWriter) Write(data []byte) (int, error) {
+	w.gate.Lock()
+	open := w.open
+	w.gate.Unlock()
+	<-open
+	return w.to.Write(data)
+}
+
+func (w *gatedWriter) Close() error { return nil }
+
+// newScriptedClaude starts a controller whose session is initialized and
+// idle.
+func newScriptedClaude(t *testing.T) *scriptedClaude {
+	t.Helper()
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	input := &gatedWriter{open: make(chan struct{}), to: inputWriter}
+	close(input.open)
+	controller := &Controller{
+		stdin: input, deliveries: make(map[string]*delivery), controls: make(map[string]chan controlOutcome),
+		capabilities: make(map[string]bool), notify: make(chan struct{}), done: make(chan struct{}), closeGrace: time.Second,
+	}
+	scripted := &scriptedClaude{Controller: controller, sent: make(chan map[string]any, 16), answers: outputWriter, input: input}
+	go controller.readLoop(outputReader)
+	go func() {
+		scanner := bufio.NewScanner(inputReader)
+		scanner.Buffer(make([]byte, 4096), maximumLine)
+		for scanner.Scan() {
+			var frame map[string]any
+			if json.Unmarshal(scanner.Bytes(), &frame) == nil {
+				scripted.sent <- frame
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = outputWriter.Close()
+		_ = inputReader.Close()
+	})
+	scripted.answer(t, `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`","model":"claude-haiku-4-5-20251001"}`)
+	waitFor(t, func() bool { return controller.Activity() == ActivityIdle })
+	return scripted
+}
+
+// pause holds every later write of the controller until resume.
+func (s *scriptedClaude) pause() {
+	s.input.gate.Lock()
+	s.input.open = make(chan struct{})
+	s.input.gate.Unlock()
+}
+
+func (s *scriptedClaude) resume() {
+	s.input.gate.Lock()
+	close(s.input.open)
+	s.input.gate.Unlock()
+}
+
+func (s *scriptedClaude) answer(t *testing.T, lines ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if _, err := s.answers.Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// next returns the next control request the controller wrote, with its ID.
+func (s *scriptedClaude) next(t *testing.T) (string, map[string]any) {
+	t.Helper()
+	select {
+	case frame := <-s.sent:
+		request, _ := frame["request"].(map[string]any)
+		id, _ := frame["request_id"].(string)
+		if frame["type"] != "control_request" || id == "" {
+			t.Fatalf("unexpected frame %v", frame)
+		}
+		return id, request
+	case <-time.After(5 * time.Second):
+		t.Fatal("no control request was written")
+		return "", nil
+	}
+}
+
+func (s *scriptedClaude) none(t *testing.T) {
+	t.Helper()
+	select {
+	case frame := <-s.sent:
+		t.Fatalf("unexpected frame %v", frame)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func success(id, response string) string {
+	return `{"type":"control_response","response":{"subtype":"success","request_id":"` + id + `","response":` + response + `}}`
+}
+
+// Recorded answers (E/in-session-switch/stream-switch.jsonl): set_model's
+// empty success, get_settings' applied pair, and catalog_unknown.
+const (
+	recordedSettingsSonnet = `{"effective":{},"sources":[],"applied":{"model":"claude-sonnet-5-5","effort":"low","advisor":null,"ultracode":false,"ultracodeRequested":false,"ultracodeAvailable":true}}`
+	recordedSettingsHaiku  = `{"effective":{},"sources":[],"applied":{"model":"claude-haiku-4-5-20251001","effort":null,"advisor":null,"ultracode":false,"ultracodeRequested":false,"ultracodeAvailable":false}}`
+)
+
+func emptySuccess(id string) string {
+	return `{"type":"control_response","response":{"subtype":"success","request_id":"` + id + `"}}`
+}
+
+func catalogUnknown(id string) string {
+	return `{"type":"control_response","response":{"subtype":"error","request_id":"` + id + `","error":"Model 'claude-nonexistent-9' not found","error_code":"catalog_unknown"}}`
+}
+
+func waitFor(t *testing.T, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+type setResult struct {
+	applied AppliedSettings
+	err     error
+}
+
+func startSetModel(ctx context.Context, s *scriptedClaude, model string) chan setResult {
+	done := make(chan setResult, 1)
+	go func() {
+		applied, err := s.SetModel(ctx, model)
+		done <- setResult{applied, err}
+	}()
+	return done
+}
+
+// A switch writes set_model once, then reads the applied settings back
+// with a fresh request; the readback is returned for the session that
+// answered. No initialize request is needed.
+func TestSetModelWritesOnceAndReadsBack(t *testing.T) {
+	s := newScriptedClaude(t)
+	done := startSetModel(testContext(t), s, "claude-sonnet-5-5")
+	setID, request := s.next(t)
+	if request["subtype"] != "set_model" || request["model"] != "claude-sonnet-5-5" || len(request) != 2 {
+		t.Fatalf("set_model request=%v", request)
+	}
+	s.answer(t, `{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `+"`claude-sonnet-5-5`"+`</local-command-stdout>"},"session_id":"`+scriptedSession+`"}`, emptySuccess(setID))
+	readID, read := s.next(t)
+	if read["subtype"] != "get_settings" || readID == setID {
+		t.Fatalf("readback request=%v id=%s", read, readID)
+	}
+	s.answer(t, success(readID, recordedSettingsSonnet))
+	result := <-done
+	if result.err != nil || result.applied.SessionID != scriptedSession || result.applied.Model == nil || *result.applied.Model != "claude-sonnet-5-5" ||
+		result.applied.Effort == nil || *result.applied.Effort != "low" || result.applied.ObservedAt.IsZero() {
+		t.Fatalf("result=%+v", result)
+	}
+	s.none(t)
+}
+
+// Claude's error answer carries its code, and the controller reads the
+// applied settings after it for the caller to judge.
+func TestSetModelRefusalCarriesCodeAndReadback(t *testing.T) {
+	s := newScriptedClaude(t)
+	done := startSetModel(testContext(t), s, "claude-nonexistent-9")
+	setID, _ := s.next(t)
+	s.answer(t, catalogUnknown(setID))
+	readID, _ := s.next(t)
+	s.answer(t, success(readID, recordedSettingsHaiku))
+	result := <-done
+	var refusal *ModelRefusal
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect || !errors.As(result.err, &refusal) || refusal.Code != "catalog_unknown" ||
+		refusal.Message != "Model 'claude-nonexistent-9' not found" || refusal.Applied == nil || *refusal.Applied.Model != "claude-haiku-4-5-20251001" {
+		t.Fatalf("result=%+v refusal=%+v", result, refusal)
+	}
+}
+
+// A delivery Submit has registered but not yet written makes the session
+// not idle: the switch is refused before any native input.
+func TestSetModelRefusesARegisteredButUnwrittenSubmit(t *testing.T) {
+	s := newScriptedClaude(t)
+	s.pause()
+	submitted := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		_, err := s.Submit(ctx, "11111111-1111-4111-8111-111111111111", "prompt")
+		submitted <- err
+	}()
+	waitFor(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.deliveries) == 1
+	})
+	// Without the idle check, SetModel would block writing behind the held
+	// prompt; fail within a bound instead of hanging the run.
+	done := startSetModel(testContext(t), s, "claude-sonnet-5-5")
+	var result setResult
+	select {
+	case result = <-done:
+	case <-time.After(2 * time.Second):
+		s.resume()
+		t.Fatal("set_model was admitted while a delivery was registered")
+	}
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.DefiniteNoEffect || !errors.Is(result.err, ErrNotIdle) {
+		t.Fatalf("set_model while a delivery is registered: %v", result.err)
+	}
+	s.resume()
+	frame := <-s.sent
+	if frame["type"] != "user" {
+		t.Fatalf("the submitted prompt was not written first: %v", frame)
+	}
+	s.none(t)
+	<-submitted
+}
+
+// A turn Claude started itself also makes the session not idle.
+func TestSetModelRefusesWhileClaudeRunsItsOwnTurn(t *testing.T) {
+	s := newScriptedClaude(t)
+	s.answer(t, `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`"}`)
+	waitFor(t, func() bool { return s.Activity() == ActivityBusy })
+	if _, err := s.SetModel(testContext(t), "claude-sonnet-5-5"); !errors.Is(err, ErrNotIdle) {
+		t.Fatalf("set_model during a native turn: %v", err)
+	}
+	s.none(t)
+}
+
+// While the switch and its readback run, Submit refuses before registering
+// or writing; once the switch ends, input is admitted again.
+func TestSubmitIsRefusedDuringTheSwitchAndAdmittedAfter(t *testing.T) {
+	s := newScriptedClaude(t)
+	done := startSetModel(testContext(t), s, "claude-sonnet-5-5")
+	setID, _ := s.next(t)
+	_, err := s.Submit(testContext(t), "11111111-1111-4111-8111-111111111111", "prompt")
+	native, ok := AsControllerError(err)
+	if !ok || !native.DefiniteNoEffect {
+		t.Fatalf("submit during the switch: %v", err)
+	}
+	s.mu.Lock()
+	registered := len(s.deliveries)
+	s.mu.Unlock()
+	if registered != 0 {
+		t.Fatal("a refused submit registered a delivery")
+	}
+	s.answer(t, emptySuccess(setID))
+	readID, _ := s.next(t)
+	if _, err = s.Submit(testContext(t), "22222222-2222-4222-8222-222222222222", "prompt"); err == nil {
+		t.Fatal("submit during the readback was admitted")
+	}
+	s.answer(t, success(readID, recordedSettingsSonnet))
+	if result := <-done; result.err != nil {
+		t.Fatal(result.err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, _ = s.Submit(ctx, "33333333-3333-4333-8333-333333333333", "prompt")
+	if frame := <-s.sent; frame["type"] != "user" {
+		t.Fatalf("submit after the switch was not written: %v", frame)
+	}
+}
+
+// Every way the switch ends releases the guard: a cancelled wait, a lost
+// stream answer and Claude's own refusal.
+func TestSetModelReleasesTheGuardOnEveryEnd(t *testing.T) {
+	t.Run("cancelled", func(t *testing.T) {
+		s := newScriptedClaude(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := startSetModel(ctx, s, "claude-sonnet-5-5")
+		s.next(t)
+		cancel()
+		result := <-done
+		if native, ok := AsControllerError(result.err); !ok || !native.OutcomeUnknown {
+			t.Fatalf("cancelled after the write: %v", result.err)
+		}
+		s.mu.Lock()
+		configuring := s.configuring
+		s.mu.Unlock()
+		if configuring {
+			t.Fatal("the guard was left set")
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		s := newScriptedClaude(t)
+		done := startSetModel(testContext(t), s, "claude-nonexistent-9")
+		setID, _ := s.next(t)
+		s.answer(t, catalogUnknown(setID))
+		readID, _ := s.next(t)
+		s.answer(t, success(readID, recordedSettingsHaiku))
+		<-done
+		s.mu.Lock()
+		configuring := s.configuring
+		s.mu.Unlock()
+		if configuring {
+			t.Fatal("the guard was left set")
+		}
+	})
+}
+
+// A stream that ends after the write, even after Claude started a turn of
+// its own, is outcome-unknown, never a definite no-effect, and set_model is
+// written once.
+func TestSetModelLossAfterTheWriteIsUnknown(t *testing.T) {
+	s := newScriptedClaude(t)
+	done := startSetModel(testContext(t), s, "claude-sonnet-5-5")
+	s.next(t)
+	s.answer(t, `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`"}`)
+	_ = s.answers.Close()
+	result := <-done
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("loss after the write: %v", result.err)
+	}
+	s.none(t)
+}
+
+// Answers correlate by request ID: two reads answered out of order each get
+// their own, and a late or duplicate answer is ignored without failing the
+// stream.
+func TestControlAnswersCorrelateOutOfOrder(t *testing.T) {
+	s := newScriptedClaude(t)
+	first, second := make(chan setResult, 1), make(chan setResult, 1)
+	go func() { applied, err := s.GetAppliedSettings(testContext(t)); first <- setResult{applied, err} }()
+	firstID, _ := s.next(t)
+	go func() { applied, err := s.GetAppliedSettings(testContext(t)); second <- setResult{applied, err} }()
+	secondID, _ := s.next(t)
+	s.answer(t, success(secondID, recordedSettingsSonnet), success(firstID, recordedSettingsHaiku), success(firstID, recordedSettingsSonnet))
+	one, two := <-first, <-second
+	if one.err != nil || two.err != nil || *one.applied.Model != "claude-haiku-4-5-20251001" || *two.applied.Model != "claude-sonnet-5-5" {
+		t.Fatalf("first=%+v second=%+v", one, two)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if s.Activity() != ActivityIdle {
+		t.Fatal("a duplicate answer failed the stream")
+	}
+}
+
+// applied.model and applied.effort are each a string or null; a missing
+// key, an empty string, another type or a missing applied object is
+// malformed, never read as null.
+func TestAppliedSettingsNullVersusMalformed(t *testing.T) {
+	for name, payload := range map[string]string{
+		"null pair": `{"applied":{"model":null,"effort":null}}`,
+		"recorded":  recordedSettingsHaiku,
+	} {
+		applied, err := appliedFrom(controlOutcome{subtype: "success", payload: json.RawMessage(payload)}, scriptedSession)
+		if err != nil || applied.Effort != nil || (name == "null pair") != (applied.Model == nil) {
+			t.Fatalf("%s: %+v %v", name, applied, err)
+		}
+	}
+	for _, payload := range []string{
+		`{"applied":{"effort":null}}`, `{"applied":{"model":null}}`, `{"applied":{"model":"","effort":null}}`,
+		`{"applied":{"model":7,"effort":null}}`, `{"applied":null}`, `{"effective":{"model":"x"}}`, ``, `[]`,
+	} {
+		if _, err := appliedFrom(controlOutcome{subtype: "success", payload: json.RawMessage(payload)}, scriptedSession); err == nil {
+			t.Fatalf("malformed %s was accepted", payload)
+		}
+	}
+}
+
+// The recorded list decodes row by row; a row missing a field is refused.
+func TestListModelsDecodesRowsAndRefusesMalformedOnes(t *testing.T) {
+	s := newScriptedClaude(t)
+	type listed struct {
+		models []ModelOption
+		err    error
+	}
+	list := func(answer string) listed {
+		done := make(chan listed, 1)
+		go func() { models, err := s.ListModels(testContext(t)); done <- listed{models, err} }()
+		id, _ := s.next(t)
+		s.answer(t, success(id, answer))
+		return <-done
+	}
+	got := list(`{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"d","supportsEffort":true},{"value":"haiku","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku","description":"d"}]}`)
+	if got.err != nil || len(got.models) != 2 || got.models[0] != (ModelOption{Value: "default", ResolvedModel: "claude-opus-5-5", DisplayName: "Default (recommended)"}) {
+		t.Fatalf("models=%+v err=%v", got.models, got.err)
+	}
+	if got = list(`{"models":[{"value":"haiku","displayName":"Haiku"}]}`); got.err == nil {
+		t.Fatal("a row without resolvedModel was accepted")
+	}
+}
+
+// Reading the applied settings never changes the runtime the stream
+// reported for actual turns.
+func TestAppliedSettingsLeaveTheRuntimeUnchanged(t *testing.T) {
+	s := newScriptedClaude(t)
+	before := s.Runtime()
+	done := make(chan error, 1)
+	go func() { _, err := s.GetAppliedSettings(testContext(t)); done <- err }()
+	id, _ := s.next(t)
+	s.answer(t, success(id, recordedSettingsSonnet))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	after := s.Runtime()
+	if before.Model == nil || after.Model == nil || after.Model.Value != before.Model.Value || after.Model.Value != "claude-haiku-4-5-20251001" {
+		t.Fatalf("runtime before=%+v after=%+v", before.Model, after.Model)
+	}
+}

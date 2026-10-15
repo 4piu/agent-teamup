@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
@@ -22,6 +23,9 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	}
 	if binding.AdapterID == managedopencode.AdapterID {
 		return manager.configureOpenCodeOptions(ctx, binding)
+	}
+	if binding.AdapterID == claude.AdapterID {
+		return manager.configureClaudeOptions(ctx, binding)
 	}
 	if binding.AdapterID != codex.AdapterID {
 		return failure("unsupported_operation", "live model and effort discovery is not supported by this adapter")
@@ -104,6 +108,9 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	}
 	if current.AdapterID == managedopencode.AdapterID {
 		return manager.configureOpenCode(ctx, request, current)
+	}
+	if current.AdapterID == claude.AdapterID {
+		return manager.configureClaude(ctx, request, current)
 	}
 	if current.AdapterID != codex.AdapterID {
 		return failure("unsupported_operation", "live model and effort changes are not supported by this adapter")
