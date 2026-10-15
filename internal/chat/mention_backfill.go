@@ -253,8 +253,9 @@ func scanBackfillMessage(id string, sequence int64, created time.Time, text stri
 			at = end - 1
 			continue
 		}
-		// Only more than one target is ambiguous (§6). Matches naming one
-		// member take the longest span, from the first rule that matched it.
+		// ambiguous: the token resolves to more than one distinct target.
+		// Matches naming one member take the longest span, from the first
+		// rule that matched it.
 		longest, chosen := 0, 0
 		agreed := true
 		for index, match := range matches {
