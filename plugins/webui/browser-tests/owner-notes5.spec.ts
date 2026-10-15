@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {openProjectRename} from "./preference-controls";
 
 // Decision: assert browser-observable results, including CAS race cuts and
@@ -46,7 +46,7 @@ test("new global drafts address everyone with one inline To chip and send exact 
   await load(page);
   const chips = page.locator(".recipient-chips li");
   await expect(chips).toHaveText(["Everyone in # global"]);
-  await expect(page.getByRole("combobox", {name: "Add recipient"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Add recipient", exact: true})).toHaveCount(0);
   const label = (await page.locator(".to-label").boundingBox())!;
   const chip = (await chips.boundingBox())!;
   expect(Math.abs(label.y + label.height / 2 - (chip.y + chip.height / 2))).toBeLessThan(3);
@@ -69,13 +69,13 @@ test("the add picker expands the channel audience, not unrelated agents", async 
   await selectChannel(page, "webui");
   await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # webui"]);
   await clearDefaultRecipients(page);
-  const picker = page.getByRole("combobox", {name: "Add recipient"});
-  await expect(picker.locator("option").first()).toHaveText("+");
-  await picker.selectOption("*");
+  const picker = page.getByRole("button", {name: "Add recipient", exact: true});
+  await expect(picker).toHaveAttribute("aria-haspopup", "dialog");
+  await chooseRecipient(page, "*");
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Cohort plus people");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.recipient_member_ids).toEqual(["human_peer", "mem_codex"]);
-  await expect(picker.locator('option[value="*"]')).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
 });
 
 test("last-used recipients are per channel, remembered after reload and restored after send", async ({page, request}) => {
@@ -84,7 +84,7 @@ test("last-used recipients are per channel, remembered after reload and restored
   await panel.getByRole("radio", {name: "The people I last wrote to in that channel", exact: true}).check();
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption("mem_codex");
+  await chooseRecipient(page, "mem_codex");
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Remember Codex here");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -92,7 +92,7 @@ test("last-used recipients are per channel, remembered after reload and restored
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await selectChannel(page, "webui");
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption("human_peer");
+  await chooseRecipient(page, "human_peer");
   await input.fill("Remember Reviewer there");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect(input).toHaveValue("");

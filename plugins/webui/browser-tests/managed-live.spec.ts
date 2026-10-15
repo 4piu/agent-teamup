@@ -1,6 +1,6 @@
 import {pairFromTerminal} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -302,7 +302,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   }, {timeout: 60_000}).toMatchObject({id: memberID, status: "idle", delivery_paused: false, control_mode: "managed"});
   recordPhase("startup-idle-confirmed", `member=${memberID}`);
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await chooseRecipient(page, {label: recipient!.display_name});
   await page.getByRole("checkbox", {name: "Priority", exact: true}).uncheck();
   const taskText = `Acknowledge this Teamup message with the acknowledge tool, then reply with READY only. Teamup live gate ${bindingID}.`;
   await page.getByRole("textbox", {name: "Message"}).fill(taskText);
@@ -353,7 +353,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     "Do not shorten, replace, or background the command."
   ].join("\n");
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await chooseRecipient(page, {label: recipient!.display_name});
   await page.getByRole("textbox", {name: "Message"}).fill(longTaskText);
   const longAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();
@@ -389,7 +389,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await panel.getByRole("button", {name: "Close"}).click();
   const deferredText = `This must remain deferred while Pause releases ${bindingID}.`;
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: recipient!.display_name});
+  await chooseRecipient(page, {label: recipient!.display_name});
   await page.getByRole("textbox", {name: "Message"}).fill(deferredText);
   const deferredAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();

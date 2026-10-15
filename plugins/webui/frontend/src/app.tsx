@@ -1,3 +1,4 @@
+import {RecipientPicker} from "./recipient-picker";
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
@@ -72,7 +73,9 @@ export function App({controller, browserAccess}: AppProps) {
   const [composeError, setComposeError] = useState<string>();
   // Counts send attempts without a recipient; each restarts the shake.
   const [recipientError, setRecipientError] = useState(0);
-  const recipientPickerRef = useRef<HTMLSelectElement>(null);
+  const recipientPickerRef = useRef<HTMLButtonElement>(null);
+  const [recipientPickerOpen, setRecipientPickerOpen] = useState(false);
+  const recipientPickerID = useId();
   // Choosing a recipient corrects the draft: the mark goes, and a later
   // empty draft (after a send) starts unmarked.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
@@ -592,13 +595,6 @@ export function App({controller, browserAccess}: AppProps) {
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
-        {/* Decision: native + select with existing removable name pills (email To).
-            Serves: compact addressing, UI rules 2/3/6/12/14/28. Evidence: the
-            existing select owns no addressing state and already floats natively.
-            Alternatives: unchanged text misses +; custom popup adds focus/portal
-            machinery. Cost: OS popup appearance; native consumers stay intact. */}
-        {/* Recipients as removable chips plus one picker, so the line stays
-            short however many members the room has (owner, 2026-10-13). */}
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
           {/* A legend cannot share a line in every browser (Safari), so the
@@ -608,27 +604,19 @@ export function App({controller, browserAccess}: AppProps) {
           {everyone ? <ul className="recipient-chips"><li title={recipients.map((id) => memberName(memberByID, id)).join(", ")}><span>Everyone in # {selected.name}</span>
               <IconButton icon="close" label={`Remove everyone in # ${selected.name}`} onClick={() => { markDraft(); setRecipients([]); }} /></li></ul>
             : recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
-            <li key={id}><span>{memberName(memberByID, id)}</span>
+            <li key={id}><span title={memberName(memberByID, id)}>{memberName(memberByID, id)}</span>
               <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
-          {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select ref={recipientPickerRef} className="add-recipient" aria-label="Add recipient" title="Add recipient" value=""
+          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient"
+            aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
             aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (!value) return;
-              markDraft();
-              setRecipients(value === "*" ? [...recipients, ...channelAudience.filter((id) => !recipients.includes(id))] : [...recipients, value]);
-            }}>
-            <option value="">+</option>
-            {channelAudience.some((id) => !recipients.includes(id)) && <option value="*">Everyone in # {selected.name} ({channelAudience.length})</option>}
-            {(["agent", "human"] as const).map((kind) => {
-              const remaining = activeRecipientMembers.filter((member) => member.kind === kind && !recipients.includes(member.id));
-              return remaining.length > 0 && <optgroup key={kind} label={kind === "agent" ? "Agents" : "People"}>
-                {remaining.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</optgroup>;
-            })}
-          </select>}
+            onClick={() => setRecipientPickerOpen(value => !value)} />}
           {/* A balloon pointing at the picker: it floats, so nothing moves. */}
           {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">Choose who this message is for.</p>}
         </fieldset>
+        <RecipientPicker open={recipientPickerOpen} onClose={() => setRecipientPickerOpen(false)} id={recipientPickerID}
+          channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
+          recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
+          onSelect={ids => {markDraft();setRecipientError(0);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
         {/* Priority is on or off, so a checkbox; what it does is its tooltip. */}
         <label className="priority-field" data-tooltip={priorityExplanation}>
           <input type="checkbox" disabled={composeLocked} checked={priority === "priority"} aria-describedby="priority-explanation"

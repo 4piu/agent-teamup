@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {cycleTheme} from "./preference-controls";
 
 // The owner's third round of notes (2026-10-13): thinner bars, aligned
@@ -61,9 +61,9 @@ test("sending without a recipient marks the To field instead of doing nothing", 
   await page.keyboard.press("Control+Enter");
   await expect(page.getByRole("alert").filter({hasText: "Choose who this message is for."})).toBeVisible();
   await expect(page.locator(".recipients-field")).toHaveAttribute("data-invalid", "true");
-  await expect(page.getByRole("combobox", {name: "Add recipient"})).toBeFocused();
+  await expect(page.getByRole("button", {name: "Add recipient", exact: true})).toBeFocused();
   expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+  await chooseRecipient(page, {label: "Codex 01a0b89d"});
   await expect(page.getByText("Choose who this message is for.")).toHaveCount(0);
 });
 
@@ -74,7 +74,7 @@ test("a corrected send leaves the next empty draft unmarked", async ({page}) => 
   await text.fill("First try");
   await page.keyboard.press("Control+Enter");
   await expect(page.getByText("Choose who this message is for.")).toBeVisible();
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+  await chooseRecipient(page, {label: "Codex 01a0b89d"});
   await text.focus();
   await page.keyboard.press("Control+Enter");
   await expect(text).toHaveValue("");

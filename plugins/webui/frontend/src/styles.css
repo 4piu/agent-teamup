@@ -419,7 +419,9 @@ button.danger:disabled { opacity: .6; }
 .recipient-chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-chips .icon-button { flex: none; min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
 .recipient-chips .icon { width: .8rem; height: .8rem; }
-.add-recipient { appearance: none; flex: none; width: 2rem !important; height: 2rem; padding: 0 !important; text-align: center; text-align-last: center; font-size: 1.2rem; cursor: pointer; }
+.recipients-field { --recipient-height: calc(1.5rem + 2px); }
+.recipient-chips li { height: var(--recipient-height); }
+.add-recipient.icon-button { flex: none; width: var(--recipient-height); height: var(--recipient-height); min-width: 24px; min-height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 50%; }
 .composer .priority-field input { width: auto; margin: 0; }
 
 .runtime-glance { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--muted); font-size: .78rem; }
@@ -438,7 +440,7 @@ button.danger:disabled { opacity: .6; }
 .dialog-actions .primary { background: var(--accent); color: var(--panel); border: 1px solid var(--accent); border-radius: .4rem; padding: .35rem .8rem; }
 .secondary { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .8rem; cursor: pointer; }
 .composer .priority-field { font-weight: 500; }
-.add-recipient { max-width: 10rem; }
+
 .person-head .member-actions { margin-left: auto; position: relative; }
 /* The open row is a top-layer popover placed by useFloatingRow. */
 .member-action-row:popover-open { position: fixed; inset: auto; margin: 0; padding: .2rem; color: var(--ink);
@@ -770,3 +772,16 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .pairing-form :focus-visible,.trusted-settings :focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 
 .trusted-browser-name {font-size:.875rem;}
+
+/* Decision: recipient-local top layer and bounded choice scrolling. Serves:
+   compact searchable addressing without moving the composer. Evidence: native
+   select cannot supply the chosen presentation. Alternative: a shared popup
+   refactor widens scope. Cost: local viewport/anchor measurements. */
+.recipient-picker {position:fixed;inset:auto;margin:0;padding:.5rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink);box-shadow:0 .3rem 1.2rem #0003;display:flex;flex-direction:column;gap:.35rem;overflow:hidden;box-sizing:border-box;}
+.recipient-picker[hidden] {display:none;}
+.recipient-picker input {flex:none;width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.3rem;padding:.4rem;}
+.recipient-choices {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
+.recipient-choices button {display:block;width:100%;min-width:0;min-height:1.8rem;padding:.3rem .4rem;text-align:left;font:inherit;color:var(--ink);background:transparent;border:0;border-radius:.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.recipient-choices button:hover {background:var(--row-hover);}
+.recipient-choices p {font-size:.8rem;color:var(--muted);margin:.3rem .4rem;}
+.recipient-picker :focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}

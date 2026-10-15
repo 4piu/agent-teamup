@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 
 async function loadRoom(page: Page) {
   await openPaired(page);
@@ -44,7 +44,7 @@ test("proxy response loss after admission keeps the exact browser send", async (
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Only one admission");
   await request.post("http://127.0.0.1:4179/test/lose-next-message-response");
   await page.getByRole("button", {name: "Send message"}).click();
@@ -68,7 +68,7 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await loadRoom(page);
   await page.locator(".channel-button").filter({hasText: "# build"}).click();
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 2,
@@ -217,8 +217,8 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
 
   // The recipient picker works from the keyboard: focus it and choose.
   await clearDefaultRecipients(page);
-  const recipient = page.getByRole("combobox", {name: "Add recipient"});
-  await recipient.focus(); await recipient.selectOption({label: "Remote Boss"});
+  const recipient = page.getByRole("button", {name: "Add recipient", exact: true});
+  await recipient.focus(); await chooseRecipient(page, {label: "Remote Boss"}, true);
   await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
   const message = page.getByRole("textbox", {name: "Message"});
   await message.focus(); await page.keyboard.type("Browser keyboard proof");
@@ -378,7 +378,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(offline.locator(".presence")).toContainText("Offline · last online");
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await clearDefaultRecipients(page);
-  for(const name of ["Busy worker","Offline worker","Quota worker"]) await page.getByRole("combobox",{name:"Add recipient"}).selectOption({label:name});
+  for(const name of ["Busy worker","Offline worker","Quota worker"]) await chooseRecipient(page, {label:name});
   await expect(page.getByLabel("Delivery method",{exact:true})).toHaveCount(0);
   await expect(page.getByLabel("Importance",{exact:true})).toHaveCount(0);
   await expect(page.getByRole("checkbox",{name:"Address as inbox history only"})).toHaveCount(0);
@@ -485,7 +485,7 @@ test("late send receipt stays in its original channel and preserves a newer draf
   });
   await loadRoom(page);
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Remote Boss"});
+  await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox",{name:"Message"}).fill("Original delayed send");
   await page.getByRole("button",{name:"Send message"}).click();
   await expect.poll(()=>entered).toBe(true);

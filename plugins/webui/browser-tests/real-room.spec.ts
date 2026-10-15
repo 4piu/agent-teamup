@@ -1,6 +1,6 @@
 import {pairFromTerminal} from "./auth-helpers";
 import {expect, test} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -221,7 +221,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
+  await chooseRecipient(page, {label: "Disposable Worker"});
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
   const log = Buffer.from("attachment integration log\nsecond line\n");
   const html = Buffer.from("<h1>Download only</h1>");
@@ -332,7 +332,7 @@ test("real core preserves exact browser admission and shows live read state", as
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
+  await chooseRecipient(page, {label: "Disposable Worker"});
   const text = `real-core-retry-${Date.now()}`;
   await page.getByRole("textbox", {name: "Message"}).fill(text);
   const attempts: Array<{key: string | undefined; body: string | null}> = [];
@@ -381,7 +381,8 @@ test("real core preserves exact browser admission and shows live read state", as
       native_support: {start: true, queue: false, steer: true, interrupt: false}
     }, handle);
     expect(published.status).toBe(200);
-    await expect(page.locator(".add-recipient option", {hasText: "Protocol Worker"})).toHaveCount(1);
+    await page.getByRole("button",{name:"Add recipient",exact:true}).click();
+    await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).getByRole("button",{name:"Protocol Worker",exact:true})).toHaveCount(1);await page.keyboard.press("Escape");
     const person = page.locator("#roster-panel .person").filter({hasText: "Protocol Worker"});
     await expect(person.getByText("Busy", {exact: true})).toBeVisible();
     const proxyURL = (path: string) => new URL(`api${path}`, page.url()).href;
@@ -398,7 +399,7 @@ test("real core preserves exact browser admission and shows live read state", as
     for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
     await clearDefaultRecipients(page);
-    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Protocol Worker"});
+    await chooseRecipient(page, {label: "Protocol Worker"});
     const readText = "Read state updates live after the agent acknowledges";
     await page.getByRole("textbox", {name: "Message"}).fill(readText);
     const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));

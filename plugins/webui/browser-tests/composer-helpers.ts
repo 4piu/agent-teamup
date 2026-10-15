@@ -10,3 +10,12 @@ export async function clearDefaultRecipients(page: Page) {
     while (await buttons.count()) await buttons.first().click();
   }
 }
+
+export async function chooseRecipient(page: Page, choice: string | {label: string}, keyboard = false) {
+  const trigger = page.getByRole("button", {name: "Add recipient", exact: true});
+  if (keyboard) await trigger.press("Enter"); else await trigger.click();
+  const dialog = page.getByRole("dialog", {name: "Add recipient", exact: true});
+  const button = typeof choice === "string" ? dialog.locator(`[data-recipient-id="${choice}"]`)
+    : dialog.getByRole("button", {name: choice.label, exact: true});
+  if (keyboard) {await button.focus();await button.press("Enter");} else await button.click();
+}

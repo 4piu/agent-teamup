@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
@@ -83,15 +83,15 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
 test("recipients are chips plus one picker; Priority is a checkbox; the text box is plain", async ({page, request}) => {
   await loadDemo(page);
   await clearDefaultRecipients(page);
-  const picker = page.getByRole("combobox", {name: "Add recipient"});
-  await picker.selectOption({label: "Codex 01a0b89d"});
-  await picker.selectOption({label: "Reviewer"});
+  const picker = page.getByRole("button", {name: "Add recipient", exact: true});
+  await chooseRecipient(page, {label: "Codex 01a0b89d"});
+  await chooseRecipient(page, {label: "Reviewer"});
   const chips = page.locator(".recipient-chips li");
   await expect(chips).toHaveText(["Codex 01a0b89d", "Reviewer"]);
   await page.getByRole("button", {name: "Remove Reviewer"}).click();
   await expect(chips).toHaveText(["Codex 01a0b89d"]);
   // Agents and people are grouped; already-added members are not offered again.
-  await expect(picker.locator("optgroup[label='Agents'] option", {hasText: "Codex 01a0b89d"})).toHaveCount(0);
+  await picker.click();await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).getByRole("button",{name:"Codex 01a0b89d",exact:true})).toHaveCount(0);await page.keyboard.press("Escape");
   await expect(page.locator(".recipient-conditions")).toHaveCount(0);
   const text = page.getByRole("textbox", {name: "Message"});
   expect(await text.evaluate((element) => getComputedStyle(element).fontWeight)).toBe("400");
@@ -105,9 +105,9 @@ test("recipients are chips plus one picker; Priority is a checkbox; the text box
 test("Everyone adds every other member in one step", async ({page}) => {
   await loadDemo(page);
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Everyone in # global (5)"});
+  await chooseRecipient(page, {label: "Everyone in # global (5)"});
   await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # global"]);
-  await expect(page.getByRole("combobox", {name: "Add recipient"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Add recipient", exact: true})).toHaveCount(0);
 });
 
 test("message actions open beside their button as icons", async ({page}) => {
@@ -232,7 +232,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
     await clearDefaultRecipients(page);
-    await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Codex 01a0b89d"});
+    await chooseRecipient(page, {label: "Codex 01a0b89d"});
     const message = row(page, "msg_079");
     await message.hover();
     await message.getByRole("button", {name: "Message actions"}).click();

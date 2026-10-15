@@ -214,7 +214,7 @@ test("the missing-recipient balloon sits below the picker without moving the com
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Choose a recipient first");
   const before = await input.boundingBox();
-  const picker = page.getByRole("combobox", {name: "Add recipient"});
+  const picker = page.getByRole("button", {name: "Add recipient", exact: true});
   const pickerBefore = await picker.boundingBox();
   await page.keyboard.press("Control+Enter");
   const balloon = page.locator("#recipient-error.error-balloon");

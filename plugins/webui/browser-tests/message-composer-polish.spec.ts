@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 const mock = "http://127.0.0.1:4179";
 const payload = '  λ & <tag> "quoted" \\path\t\n\n';
 const markdown = `Prose before.\n\n\`\`\`txt\n${payload}\`\`\`\n\nOther prose.\n\n\`\`\`js\nsecond();\n\`\`\`\n\n    indented & code\n`;
@@ -121,20 +121,21 @@ for (const success of [true, false]) {
   });
 }
 
-test("native plus supports real keyboard selection, dismissal and stable composer geometry", async ({page}, info) => {
-  test.skip(info.project.name !== "desktop", "desktop native popup keyboard sequence; touch uses platform picker");
+test("styled plus supports real keyboard selection, dismissal and stable composer geometry", async ({page}, info) => {
+  test.skip(info.project.name !== "desktop", "desktop keyboard sequence; touch checked separately");
   await load(page); await clearDefaultRecipients(page);
-  const picker = page.getByRole("combobox", {name: "Add recipient"});
-  await expect(picker.locator("option").first()).toHaveText("+");
+  const picker = page.getByRole("button", {name: "Add recipient", exact: true});
+  await expect(picker).toHaveAttribute("aria-haspopup", "dialog");
   const before = await page.locator(".composer").boundingBox();
-  await picker.focus(); await page.keyboard.press("Alt+ArrowDown"); await page.keyboard.press("Escape");
+  await picker.focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Escape");
   await expect(picker).toBeFocused();
   const after = await page.locator(".composer").boundingBox(); expect(after).toEqual(before);
-  // Open first: closed-select type-ahead commits immediately and an extra Enter reopens it.
-  await page.keyboard.press("Alt+ArrowDown");
-  expect(await picker.evaluate(element => element.matches(":open"))).toBe(true);
-  await page.keyboard.press("r"); await page.keyboard.press("Enter");
-  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  // Search explicitly, then choose the actual button with the keyboard.
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toBeVisible();
+  await page.getByRole("textbox", {name:"Find recipient",exact:true}).fill("Reviewer");
+  await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toHaveCount(0);
   await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);
   await expect(picker).toBeFocused();
   await page.keyboard.press("Tab"); await expect(page.getByRole("checkbox", {name: "Priority"})).toBeFocused();
@@ -146,20 +147,20 @@ test("native plus supports real keyboard selection, dismissal and stable compose
   await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);
 });
 
-test("touch opens and dismisses the native plus without resizing the composer", async ({page}, info) => {
-  test.skip(info.project.name !== "phone", "touch project native picker interaction");
+test("touch opens and dismisses the styled plus without resizing the composer", async ({page}, info) => {
+  test.skip(info.project.name !== "phone", "touch project picker interaction");
   await load(page); await clearDefaultRecipients(page);
-  const picker = page.getByRole("combobox", {name: "Add recipient"});
+  const picker = page.getByRole("button", {name: "Add recipient", exact: true});
   const before = await page.locator(".composer").boundingBox();
   await picker.tap();
-  expect(await picker.evaluate(element => element.matches(":open"))).toBe(true);
+  await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toBeVisible();
   expect(await page.locator(".composer").boundingBox()).toEqual(before);
   await page.keyboard.press("Escape");
-  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toHaveCount(0);
   await expect(picker).toBeFocused();
   await picker.tap();
   await page.getByRole("textbox", {name: "Message", exact: true}).tap();
-  expect(await picker.evaluate(element => element.matches(":open"))).toBe(false);
+  await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toHaveCount(0);
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toBeFocused();
   await expect(page.locator(".recipient-chips li")).toHaveCount(0);
 });
@@ -177,17 +178,17 @@ for (const theme of ["light", "dark"] as const) {
     }
     await request.post(`${mock}/test/snapshot`,{data:snapshot});
     await append(request); await load(page); await clearDefaultRecipients(page);
-    const picker = page.getByRole("combobox",{name:"Add recipient"});
-    await picker.selectOption("mem_codex");
-    for(let i=0;i<6;i++)await picker.selectOption(`extra_${i}`);
+    const picker = page.getByRole("button",{name:"Add recipient",exact:true});
+    await chooseRecipient(page, "mem_codex");
+    for(let i=0;i<6;i++)await chooseRecipient(page, `extra_${i}`);
     await expect(page.locator(".recipient-chips li")).toHaveCount(7);
-    await expect(picker.locator('option[value="mem_codex"]')).toHaveCount(0);
+    await picker.click();await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).locator('[data-recipient-id="mem_codex"]')).toHaveCount(0);await page.keyboard.press("Escape");
     await expect(page.getByRole("button",{name:`Remove ${longName}`,exact:true})).toBeVisible();
     const box = (await picker.boundingBox())!;expect(box.width).toBeGreaterThanOrEqual(24);expect(box.width).toBeLessThanOrEqual(36);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for(const chip of await page.locator(".recipient-chips li").all()) {const b=(await chip.boundingBox())!;expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(320);}
     await page.getByRole("button",{name:`Remove ${longName}`,exact:true}).click();
-    await expect(picker.locator('option[value="mem_codex"]')).toHaveCount(1);
+    await picker.click();await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).locator('[data-recipient-id="mem_codex"]')).toHaveCount(1);await page.keyboard.press("Escape");
     const code = row(page).getByRole("button",{name:"Copy code"}).first();await code.focus();
     await expect(code).toBeFocused();await expect(code).toBeInViewport();
     const violations = (await new AxeBuilder({page}).include(".composer").include('[data-message-id="polish_message"]').analyze()).violations;

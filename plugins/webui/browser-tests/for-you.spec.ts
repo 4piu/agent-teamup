@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
-import {clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 
 const mock = "http://127.0.0.1:4179";
 function message(index: number, patch: Record<string, unknown> = {}) {
@@ -63,7 +63,7 @@ test("For you is a distinct navigation view, globally newest first with complete
 test("opening an item jumps to its channel and exact message while preserving a separate draft", async ({page}) => {
   await load(page);
   await clearDefaultRecipients(page);
-  await page.getByRole("combobox", {name: "Add recipient"}).selectOption("mem_codex");
+  await chooseRecipient(page, "mem_codex");
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Keep my global draft");
   const recipients = await page.locator(".recipient-chips").innerText();
