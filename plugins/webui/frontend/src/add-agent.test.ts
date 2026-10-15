@@ -38,36 +38,36 @@ const admitted: AddAdmission = {state: "admitted", commandID: "cmd_add"};
 it("an add freezes its entry from Submit, before any command exists", () => {
   expect(addAgentEntry({state: "idle"}, undefined)).toEqual({locked: false, addAnother: false});
   expect(addAgentEntry({state: "sending"}, undefined)).toMatchObject({locked: true, addAnother: false});
-  for (const state of ["accepted", "dispatched"] as const) expect(addAgentEntry(admitted, command(state))).toMatchObject({locked: true, addAnother: false, result: {text: "Adding…"}});
+  for (const state of ["accepted", "dispatched"] as const) expect(addAgentEntry(admitted, command(state))).toMatchObject({locked: true, addAnother: false, result: {role: "status", text: "Adding…"}});
 });
 
 it("a successful add is styled as success and offers Add another", () => {
   expect(addAgentEntry(admitted, command("succeeded"))).toEqual({locked: true, addAnother: true,
-    result: {className: "result-success", text: "Added. It appears in People when it joins the room."}});
+    result: {role: "status", className: "result-success", text: "Added. It appears in People when it joins the room."}});
 });
 
 it("a failed add is styled as failure and unlocks the entry for a new command", () => {
   expect(addAgentEntry(admitted, command("failed", {terminal_code: "spawn_failed", terminal_summary: "Claude Code is not installed"}))).toEqual({locked: false, addAnother: false,
-    result: {className: "result-failure", text: "Could not add it: Claude Code is not installed."}});
+    result: {role: "alert", className: "result-failure", text: "Could not add it: Claude Code is not installed."}});
 });
 
 it("a cancelled add unlocks, naming why it ended before dispatch when known", () => {
   // Cancelled happens only before dispatch: nothing ran.
   expect(addAgentEntry(admitted, command("cancelled"))).toEqual({locked: false, addAnother: false,
-    result: {className: "result-failure", text: "Could not add it: it was cancelled before it started."}});
+    result: {role: "alert", className: "result-failure", text: "Could not add it: it was cancelled before it started."}});
   expect(addAgentEntry(admitted, command("cancelled", {terminal_code: "session_lost", terminal_summary: "the session manager restarted before it started"}))).toEqual({locked: false, addAnother: false,
-    result: {className: "result-failure", text: "Could not add it: the session manager restarted before it started."}});
+    result: {role: "alert", className: "result-failure", text: "Could not add it: the session manager restarted before it started."}});
 });
 
 it("an unknown outcome keeps the entry frozen with a warning and no Add another", () => {
   expect(addAgentEntry(admitted, command("outcome_unknown"))).toEqual({locked: true, addAnother: false,
-    result: {className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}});
+    result: {role: "alert", className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}});
 });
 
 it("a lost admission stays frozen; a definite refusal unlocks", () => {
   const lost = admissionAfterError(new TransportResponseLostError());
   expect(lost).toEqual({state: "uncertain"});
-  expect(addAgentEntry(lost, undefined)).toMatchObject({locked: true, addAnother: false, result: {className: "result-unknown"}});
+  expect(addAgentEntry(lost, undefined)).toMatchObject({locked: true, addAnother: false, result: {role: "alert", className: "result-unknown"}});
   const refused = admissionAfterError(new HTTPError(400, {error: {message: "display_name is taken"}}));
   expect(refused).toEqual({state: "idle"});
   expect(addAgentEntry(refused, undefined)).toEqual({locked: false, addAnother: false});

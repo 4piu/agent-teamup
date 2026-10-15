@@ -53,7 +53,10 @@ export interface AddEntry {
   locked: boolean;
   /** The add succeeded: the primary action starts a fresh entry. */
   addAnother: boolean;
-  result?: {className?: string; text: string};
+  /** A failed, unknown or lost add needs attention and stays on screen as an
+   *  alert (owner review of 4309ed13: submit errors stay); success and
+   *  "Adding…" are status. */
+  result?: {role: "alert" | "status"; className?: string; text: string};
 }
 
 /**
@@ -71,18 +74,18 @@ export interface AddEntry {
 export function addAgentEntry(admission: AddAdmission, command: ServiceCommand | undefined): AddEntry {
   if (admission.state === "idle") return {locked: false, addAnother: false};
   if (admission.state === "uncertain") return {locked: true, addAnother: false,
-    result: {className: "result-unknown", text: "The add may have started; check People and Settings › Diagnostics before trying again."}};
+    result: {role: "alert", className: "result-unknown", text: "The add may have started; check People and Settings › Diagnostics before trying again."}};
   switch (admission.state === "admitted" ? command?.state : undefined) {
-    case "succeeded": return {locked: true, addAnother: true, result: {className: "result-success", text: "Added. It appears in People when it joins the room."}};
+    case "succeeded": return {locked: true, addAnother: true, result: {role: "status", className: "result-success", text: "Added. It appears in People when it joins the room."}};
     case "failed": return {locked: false, addAnother: false,
-      result: {className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
+      result: {role: "alert", className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
     // Cancelled happens only before dispatch, so nothing ran; its summary
     // tells a requested cancel from a session lost before dispatch.
     case "cancelled": return {locked: false, addAnother: false,
-      result: {className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
+      result: {role: "alert", className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
     case "outcome_unknown": return {locked: true, addAnother: false,
-      result: {className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
-    default: return {locked: true, addAnother: false, result: {text: "Adding…"}};
+      result: {role: "alert", className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
+    default: return {locked: true, addAnother: false, result: {role: "status", text: "Adding…"}};
   }
 }
 
@@ -227,10 +230,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <label>Name (optional)<input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
       <label>Description (optional)<input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       </fieldset>
-      {/* A failed, unknown or lost add needs attention and stays on screen as
-          an alert (owner review of 4309ed13: submit errors stay); success and
-          "Adding…" are status. */}
-      {entry.result && <p role={entry.result.className === "result-failure" || entry.result.className === "result-unknown" ? "alert" : "status"}
+      {entry.result && <p role={entry.result.role}
         className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}

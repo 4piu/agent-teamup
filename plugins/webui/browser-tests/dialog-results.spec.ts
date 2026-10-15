@@ -61,6 +61,15 @@ async function tryToChange(page: Page, dialog: Locator) {
   await expect(dialog.getByRole("button", {name: "Start new", exact: true})).toHaveAttribute("aria-pressed", "true");
 }
 
+/** The one result line, found the same way in every phase, with its role. */
+async function expectResult(dialog: Locator, role: "alert" | "status", text: string, kind?: RegExp) {
+  const line = dialog.locator(".dialog-result");
+  await expect(line).toHaveText(text);
+  await expect(line).toHaveAttribute("role", role);
+  if (kind) await expect(line).toHaveClass(kind);
+}
+const added = "Added. It appears in People when it joins the room.";
+
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
@@ -77,7 +86,7 @@ test("a delayed admission freezes every control from Submit and sends one comman
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await request.post(`${mock}/test/release-held-command`);
-  await expect(dialog.getByRole("status")).toHaveText("Added. It appears in People when it joins the room.");
+  await expectResult(dialog, "status", added, /result-success/);
   const spawns = await commands(request, "worker.spawn");
   expect(spawns).toHaveLength(1);
   expect(spawns[0].arguments).toMatchObject({harness_id: "claude", display_name: "first agent"});
@@ -87,12 +96,11 @@ test("a success stays frozen until Add another, which sends nothing and starts a
   await load(page);
   const dialog = await addAgent(page);
   await start(dialog, "one");
-  const result = dialog.getByRole("status");
-  await expect(result).toHaveText("Added. It appears in People when it joins the room.");
-  await expect(result).toHaveClass(/result-success/);
+  await expectResult(dialog, "status", added, /result-success/);
   for (const control of entry(dialog)) await expect(control).toBeDisabled();
   await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeEnabled();
   await dialog.getByRole("button", {name: "Add another", exact: true}).click();
+  await expect(dialog.locator(".dialog-result")).toHaveCount(0);
   const name = dialog.getByRole("textbox", {name: "Name (optional)"});
   await expect(name).toBeFocused();
   await expect(name).toHaveValue("");
@@ -103,7 +111,7 @@ test("a success stays frozen until Add another, which sends nothing and starts a
   await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toBeVisible();
   await name.fill("two");
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect(result).toHaveText("Added. It appears in People when it joins the room.");
+  await expectResult(dialog, "status", added, /result-success/);
   const spawns = await commands(request, "worker.spawn");
   expect(spawns.map((command) => command.arguments.display_name)).toEqual(["one", "two"]);
 });
@@ -113,15 +121,13 @@ test("a failure is red, unlocks the entry, and the next Start sends exactly one 
   await load(page);
   const dialog = await addAgent(page);
   await start(dialog, "first");
-  const result = dialog.getByRole("alert");
-  await expect(result).toHaveText("Could not add it: Claude Code is not installed.");
-  await expect(result).toHaveClass(/result-failure/);
+  await expectResult(dialog, "alert", "Could not add it: Claude Code is not installed.", /result-failure/);
   for (const control of [dialog.getByRole("combobox", {name: "App"}), dialog.getByRole("textbox", {name: "Name (optional)"}),
     dialog.getByRole("button", {name: "Start new", exact: true})]) await expect(control).toBeEnabled();
   await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeVisible();
   await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("second");
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
-  await expect(dialog.getByRole("status")).toHaveText("Added. It appears in People when it joins the room.");
+  await expectResult(dialog, "status", added, /result-success/);
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   expect((await commands(request, "worker.spawn")).map((command) => command.arguments.display_name)).toEqual(["first", "second"]);
 });
@@ -131,12 +137,12 @@ test("a pending add stays frozen until it ends, with no duplicate", async ({page
   await load(page);
   const dialog = await addAgent(page);
   await start(dialog, "pending");
-  await expect(dialog.getByRole("status")).toHaveText("Adding…");
+  await expectResult(dialog, "status", "Adding…");
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   const [spawn] = await commands(request, "worker.spawn");
   await request.post(`${mock}/test/finish-command`, {data: {command_id: spawn.command_id, state: "succeeded", result: {}}});
-  await expect(dialog.getByRole("status")).toHaveText("Added. It appears in People when it joins the room.");
+  await expectResult(dialog, "status", added, /result-success/);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
 });
 
@@ -145,9 +151,7 @@ test("an unknown outcome stays frozen in amber, with no Add another and no dupli
   await load(page);
   const dialog = await addAgent(page);
   await start(dialog, "unknown");
-  const result = dialog.getByRole("alert");
-  await expect(result).toHaveText("The result is unknown; check People and Settings › Diagnostics before trying again.");
-  await expect(result).toHaveClass(/result-unknown/);
+  await expectResult(dialog, "alert", "The result is unknown; check People and Settings › Diagnostics before trying again.", /result-unknown/);
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
@@ -162,7 +166,7 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
   page.on("requestfailed", (failure) => { if (failure.url().endsWith("/services/svc_manager/commands")) failed.push(failure.failure()?.errorText ?? "failed"); });
   const dialog = await addAgent(page);
   await start(dialog, "lost");
-  await expect(dialog.getByRole("alert")).toHaveText("The add may have started; check People and Settings › Diagnostics before trying again.");
+  await expectResult(dialog, "alert", "The add may have started; check People and Settings › Diagnostics before trying again.", /result-unknown/);
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
@@ -240,15 +244,15 @@ for (const colorScheme of ["light", "dark"] as const) {
       await load(page);
       let dialog = await addAgent(page);
       await start(dialog, "A long agent name that needs to fit inside the dialog without overflowing");
-      await expect(dialog.getByRole("alert")).toHaveClass(/result-failure/);
+      await expectResult(dialog, "alert", "Could not add it: Claude Code is not installed.", /result-failure/);
       await shoot(dialog, "add-failed");
       await dialog.getByRole("button", {name: "Start", exact: true}).click();
-      await expect(dialog.getByRole("alert")).toHaveClass(/result-unknown/);
+      await expectResult(dialog, "alert", "The result is unknown; check People and Settings › Diagnostics before trying again.", /result-unknown/);
       await shoot(dialog, "add-unknown");
       await dialog.getByRole("button", {name: "Close", exact: true}).click();
       dialog = await addAgent(page);
       await start(dialog, "Reviewer");
-      await expect(dialog.getByRole("status")).toHaveClass(/result-success/);
+      await expectResult(dialog, "status", added, /result-success/);
       await shoot(dialog, "add-succeeded");
       await dialog.getByRole("button", {name: "Close", exact: true}).click();
       if (page.viewportSize()!.width < 600 && !(await page.locator("#roster-panel").isVisible())) await page.getByRole("button", {name: "Members", exact: true}).click();
