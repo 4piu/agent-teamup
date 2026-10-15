@@ -142,6 +142,9 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 	room := testSharedCodexRoom(t, wire, driver)
 	room.refreshNativeActivity(context.Background())
 	before := room.SessionGeneration()
+	beforePuts := wire.Count("room", "PUT", "/v1/session/agent-status")
+	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: http.StatusCreated,
+		Body: `{"session_handle":"ses_reconnected","session":{"id":"ses_reconnected"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
 	// Expiring the logical session does not replace the immutable native driver.
 	wire.Set("room", "GET", "/v1/project", roomtest.Reply{Status: http.StatusUnauthorized, Body: `{}`})
 	// Managed observation is passive: hand loss to the dormant Probe path,
@@ -150,6 +153,27 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 		t.Fatal("expired session unexpectedly succeeded")
 	}
 	waitCodex(t, func() bool { return room.SessionGeneration() > before }, "passive fixture did not reattach")
+	// Use the existing status/heartbeat publication path without reading the
+	// native runtime again. Require a new request after the committed attachment.
+	afterAttachPuts := wire.Count("room", "PUT", "/v1/session/agent-status")
+	if afterAttachPuts < beforePuts {
+		t.Fatal("status history regressed")
+	}
+	if err := room.UpdateStatus(connectorchat.Passive(context.Background()), nativeActivity{Status: "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Count("room", "PUT", "/v1/session/agent-status") <= afterAttachPuts {
+		t.Fatal("no new status publication after reattachment")
+	}
+	var authentication string
+	for _, request := range wire.Requests() {
+		if request.Path == "/v1/session/agent-status" {
+			authentication = request.Authorization
+		}
+	}
+	if authentication != "TeamupSession ses_reconnected" {
+		t.Fatalf("status used previous attachment authentication: %q", authentication)
+	}
 	_, patch := latestManagedRuntimeStatus(t, wire)
 	if patch.Plan == nil || patch.Plan.ObservedAt.Format(time.RFC3339Nano) != managedRuntimeAt {
 		t.Fatal("reattachment redated or dropped native observation")
