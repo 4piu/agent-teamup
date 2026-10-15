@@ -45,7 +45,7 @@ describe("activation transport boundary", () => {
     }
     vi.stubGlobal("XMLHttpRequest", XHR);
     try {
-      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:()=>wait,refused:()=>{},checkStream:async()=>{},track:()=>()=>{}});
+      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>{await wait;return ()=>{};},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}});
       const read = transport.fetchJSON("/api/v1/snapshot");
       const form = new FormData();form.append("file",new Blob(["data"]),"a.txt");
       const upload = transport.fetchJSON("/api/v1/attachments",{method:"POST",body:form});

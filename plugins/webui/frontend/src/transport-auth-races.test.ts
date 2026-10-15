@@ -1,0 +1,36 @@
+import {afterEach,it,expect,vi} from "vitest";
+import {BrowserAccess} from "./browser-session";
+import {createBrowserTransport,HTTPError} from "./transport";
+const entry={projectID:"p",publicPrefix:"/p/"},path=`/p/c/${"n".repeat(43)}/`;
+const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"a".repeat(32)}`,csrf_token:"csrf"}));
+const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>resolve=done);return{resolve,promise};};
+afterEach(()=>vi.unstubAllGlobals());
+async function held(kind:string){
+ const activation=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=new BrowserAccess(entry,path,activation);await access.start();const transport=createBrowserTransport(access);const entered=deferred<void>();let release!:()=>void;
+ if(kind==="fetch"){
+  const response=deferred<Response>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise;}));release=()=>response.resolve(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate this browser first."}}),{status:401}));
+ }else{
+  class XHR{upload={};status=401;responseText=JSON.stringify({error:{code:"activation_required",message:"Activate this browser first."}});onload?:()=>void;open(){}setRequestHeader(){}getResponseHeader(){return null;}send(){release=()=>this.onload?.();entered.resolve();}}
+  vi.stubGlobal("XMLHttpRequest",XHR);
+ }
+ const body=new FormData();body.append("text","retained upload");
+ const result=transport.fetchJSON(kind==="fetch"?"/api/v1/snapshot":"/api/v1/messages",kind==="fetch"?undefined:{method:"POST",body}).then(()=>undefined,error=>error);
+ await entered.promise;return{access,activation,result,release};
+}
+for(const kind of ["fetch","multipart"]){
+ it(`${kind}: old activation_required cannot deny a newer successfully activated generation`,async()=>{
+  const x=await held(kind);x.access.visibility(false);x.access.visibility(true);await x.access.wait();expect(x.access.state).toBe("ready");expect(x.activation).toHaveBeenCalledTimes(2);
+  x.release();expect(await x.result).toBeInstanceOf(HTTPError);expect(x.access.state).toBe("ready");
+ });
+ it(`${kind}: current-generation genuine activation_required remains terminal`,async()=>{
+  const x=await held(kind);x.release();expect(await x.result).toBeInstanceOf(HTTPError);expect(x.access.state).toBe("denied");await expect(x.access.wait()).rejects.toThrow();expect(x.activation).toHaveBeenCalledTimes(1);
+ });
+}
+it("a waiter spanning activation captures the ready generation actually selected, not its initial generation",async()=>{
+ const retired=deferred<Response>(),current=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(retired.promise).mockReturnValueOnce(current.promise);
+ const access=new BrowserAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
+ const response=deferred<Response>(),entered=deferred<void>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise}));
+ const result=createBrowserTransport(access).fetchJSON("/api/v1/snapshot").catch(error=>error);
+ access.visibility(false);access.visibility(true);retired.resolve(success());current.resolve(success());await entered.promise;
+ response.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));expect(await result).toBeInstanceOf(HTTPError);expect(access.state).toBe("denied");expect(activation).toHaveBeenCalledTimes(3);
+});

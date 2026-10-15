@@ -15,11 +15,10 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   const [off, setOff] = useState(true);
   const [editingPolicy, setEditingPolicy] = useState(false);
   const [error, setError] = useState<Notice | null>(null);
-  const [readError, setReadError] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   useEffect(() => {
-    const unsubscribe = store.subscribe(() => {update(value => value + 1);setReadError(store.error ? {message: store.error} : null);});
+    const unsubscribe = store.subscribe(() => update(value => value + 1));
     void store.load();void store.loadCode();
     const refresh = () => {if (document.visibilityState === "visible") {void store.load();void store.loadCode();}};
     const timer = window.setInterval(refresh, 10_000);
@@ -39,7 +38,7 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
       {code && <time dateTime={code.locked ? code.reset_at : code.expires_at}>{code.locked ? "Reopens" : "Expires"} {new Date(code.locked ? code.reset_at : code.expires_at).toLocaleTimeString()}</time>}
     </div>
     <h3>Trusted browsers</h3>
-    {<ErrorNotice error={readError} dismiss={expected => setReadError(current => current === expected ? null : current)} retry={() => {void store.load();void store.loadCode();}} />}
+    {Object.values(store.errors).map(error => <ErrorNotice key={error.origin} error={error} dismiss={() => store.dismissError(error)} retry={() => {if (error.origin === "list") void store.load();else void store.loadCode();}} />)}
     {store.value && store.value.clients.length === 0 && <p>No trusted browsers.</p>}
     <ul className="trusted-browser-list">{store.value?.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}</ul>
     <form className="inactivity-row" onSubmit={event => {event.preventDefault();void save();}}>

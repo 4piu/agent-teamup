@@ -23,7 +23,7 @@ export class BrowserAccess implements BrowserSession {
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
-  start(): Promise<void> {if (this.generation === 0) this.activate(); return this.wait();}
+  async start(): Promise<void> {if (this.generation === 0) this.activate(); await this.wait();}
   visibility(visible: boolean): void {
     if (this.visible === visible || this.stopped) return;
     this.visible = visible;
@@ -49,14 +49,18 @@ export class BrowserAccess implements BrowserSession {
     })();
     this.gate = task; void task.catch(() => {}); this.publish();
   }
-  async wait(): Promise<void> {
+  async wait(): Promise<(error: unknown) => void> {
     for (;;) {
       if (this.stopped) throw new Error("Open the project address to pair this browser again.");
       const gate = this.gate, generation = this.generation;
       await gate;
       if (generation !== this.generation || gate !== this.gate) continue;
       if (this.state !== "ready") throw new Error(this.error || "Browser activation is pending.");
-      return;
+      // Bind refusal to this exact ready gate, before resolving its waiter.
+      // Serves: old fetch/XHR denials cannot retire a newer activation.
+      // Evidence: held401 ordering repro. Alternative: capture after await races.
+      // Cost: one closure per request; no new wire state or replay.
+      return error => {if (!this.stopped && generation === this.generation && gate === this.gate) this.refused(error);};
     }
   }
   refused(error: unknown): void {if (authDenied(error)) this.deny(error);}

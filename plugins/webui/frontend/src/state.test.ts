@@ -579,7 +579,7 @@ describe("room administration synchronization", () => {
 });
 
 describe("browser transport", () => {
-  const activatedSession = () => ({csrfToken: "memory-only-token", state:"ready", wait:async()=>{}, refused:()=>{}, checkStream:async()=>{}, track:()=>()=>{}});
+  const activatedSession = () => ({csrfToken: "memory-only-token", state:"ready", wait:async()=>()=>{}, refused:()=>{}, checkStream:async()=>{}, track:()=>()=>{}});
   it("retains CSRF only in memory and injects it only for mutations", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(`{"ok":true}`, {
       status: 200, headers: {"Content-Type": "application/json"}

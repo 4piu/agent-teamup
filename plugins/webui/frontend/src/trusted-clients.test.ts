@@ -19,3 +19,12 @@ describe("trusted browser settings",()=>{
 it("browser names use the server Unicode whitespace/code-point rule, including allowed FEFF",async()=>{
  const {normalizedBrowserName}=await import("./trusted-clients");expect(normalizedBrowserName("\u00a0Laptop\u2003")).toBe("Laptop");expect(normalizedBrowserName("\ufeffLaptop\ufeff")).toBe("\ufeffLaptop\ufeff");expect(normalizedBrowserName("🙂".repeat(128))).toBe("🙂".repeat(128));expect(()=>normalizedBrowserName("🙂".repeat(129))).toThrow();expect(()=>normalizedBrowserName("a\u0000b")).toThrow();
 });
+
+it("read errors clear only their own origin and dismiss only the exact notice",async()=>{
+ const fetchJSON=vi.fn().mockRejectedValueOnce(new Error("code failed")).mockResolvedValueOnce(initial).mockResolvedValueOnce({code:"123456"}).mockRejectedValueOnce(new Error("list failed"));
+ const store=new TrustedClientsStore({fetchJSON}as unknown as RoomTransport,()=>{});await store.loadCode();const codeError=store.errors.code!;await store.load();expect(store.errors.code).toBe(codeError);await store.loadCode();expect(store.errors.code).toBeUndefined();await store.load();const listError=store.errors.list!;store.dismissError(codeError);expect(store.errors.list).toBe(listError);store.dismissError(listError);expect(store.errors.list).toBeUndefined();expect(fetchJSON).toHaveBeenCalledTimes(4);expect(store.value).toEqual(initial);
+});
+it("late older reads cannot clear or replace a newer same-origin failure",async()=>{
+ let release!:(value:unknown)=>void;const older=new Promise(done=>release=done);const fetchJSON=vi.fn().mockReturnValueOnce(older).mockRejectedValueOnce(new Error("new failure")).mockRejectedValueOnce(new Error("newer failure"));const store=new TrustedClientsStore({fetchJSON}as unknown as RoomTransport,()=>{});
+ const first=store.loadCode();await store.loadCode();const prior=store.errors.code!;release({code:"older"});await first;expect(store.errors.code).toBe(prior);await store.loadCode();const latest=store.errors.code!;store.dismissError(prior);expect(store.errors.code).toBe(latest);store.dismissError(latest);expect(store.errors.code).toBeUndefined();
+});

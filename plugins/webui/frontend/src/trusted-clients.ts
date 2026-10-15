@@ -40,23 +40,35 @@ export function normalizedBrowserName(name: string): string {
   if (!name || [...name].length > 128 || /\p{Cc}/u.test(name)) throw new Error("Browser name must be 1–128 characters without control characters.");
   return name;
 }
+export type TrustRead = "list" | "code";
+export type TrustReadError = {origin: TrustRead; message: string};
 export class TrustedClientsStore {
   value?: TrustedClients;
   code?: PairingCode;
-  error = "";
+  readonly errors: Partial<Record<TrustRead, TrustReadError>> = {};
+  private reads = {list: 0, code: 0};
+  dismissError(error: TrustReadError): void {
+    if (this.errors[error.origin] === error) {delete this.errors[error.origin];this.publish();}
+  }
   private listeners = new Set<() => void>();
   constructor(private readonly transport: RoomTransport, private readonly selfRevoked: () => void) {}
   subscribe = (listener: () => void) => {this.listeners.add(listener);return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
   private apply(value: TrustedClients) {if (!this.value || BigInt(value.revision) >= BigInt(this.value.revision)) this.value = value;}
+  // Decision: read errors retain origin and attempt identity.
+  // Serves: dismiss/recovery cannot erase unrelated or newer failures (rule23).
+  // Evidence: shared string cleared code errors on list success. Alternative:
+  // component shadow loses origin. Cost: two counters and identity notices.
   async load(): Promise<void> {
-    try {this.apply(projection(await this.transport.fetchJSON("/trusted-clients", {decodeJSON: exactTrustJSON})));this.error = "";}
-    catch (reason) {this.error = reason instanceof Error ? reason.message : "Could not read trusted browsers.";}
+    const attempt = ++this.reads.list;
+    try {this.apply(projection(await this.transport.fetchJSON("/trusted-clients", {decodeJSON: exactTrustJSON})));if (attempt === this.reads.list) delete this.errors.list;}
+    catch (reason) {if (attempt === this.reads.list) this.errors.list = {origin: "list", message: reason instanceof Error ? reason.message : "Could not read trusted browsers."};}
     this.publish();
   }
   async loadCode(): Promise<void> {
-    try {this.code = await this.transport.fetchJSON<PairingCode>("/pairing-code");}
-    catch (reason) {this.error = reason instanceof Error ? reason.message : "Could not read the pairing code.";}
+    const attempt = ++this.reads.code;
+    try {const code = await this.transport.fetchJSON<PairingCode>("/pairing-code");if (attempt === this.reads.code) {this.code = code;delete this.errors.code;}}
+    catch (reason) {if (attempt === this.reads.code) this.errors.code = {origin: "code", message: reason instanceof Error ? reason.message : "Could not read the pairing code."};}
     this.publish();
   }
   private async write<T>(path: string, method: string, fields: string): Promise<T> {

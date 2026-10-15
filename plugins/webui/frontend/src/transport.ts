@@ -1,6 +1,6 @@
 export interface BrowserSession {
   csrfToken: string;
-  wait: () => Promise<void>;
+  wait: () => Promise<(error: unknown) => void>;
   refused: (error: unknown) => void;
   checkStream: () => Promise<void>;
   track: (stream: EventSourceLike) => () => void;
@@ -43,13 +43,13 @@ export function browserURL(path: string): string {
 export function createBrowserTransport(session: BrowserSession): RoomTransport {
   return {
     async fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T> {
-      await session.wait();
+      const refused = await session.wait();
       const method = (init?.method ?? "GET").toUpperCase();
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
       if (init?.body instanceof FormData) {
         try {return await uploadJSON<T>(browserURL(path), init, headers);}
-        catch (error) {session.refused(error);throw error;}
+        catch (error) {refused(error);throw error;}
       }
       let response: Response;
       try { response = await fetch(browserURL(path), {...init, method, headers, credentials: "same-origin"}); }
@@ -65,7 +65,7 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
           throw new TransportResponseLostError(new HTTPError(response.status, document));
         }
         const error = new HTTPError(response.status, document);
-        session.refused(error);
+        refused(error);
         throw error;
       }
       if (response.status === 204) return undefined as T;
