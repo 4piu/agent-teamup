@@ -232,7 +232,9 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" onClick={onClose}>{entry.addAnother ? "Close" : "Cancel"}</button>
+        {/* Closing never cancels a sent operation, so once one has left
+            the dismiss reads Close (Codex-PM's review of 5ff1c686). */}
+        <button type="button" onClick={onClose}>{admission.state === "idle" ? "Cancel" : "Close"}</button>
         {/* Add another sends nothing: it starts a fresh entry. Keyed apart
             from the submit, so the click never becomes a submit. */}
         {entry.addAnother ? <button key="add-another" className="primary" type="button" onClick={addAnother}>Add another</button>

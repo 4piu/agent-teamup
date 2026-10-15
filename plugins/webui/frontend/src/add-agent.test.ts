@@ -115,3 +115,12 @@ it("the entry is editable again only after a refusal, a failure or Add another",
     for (const [name, control] of entryControls) expect(disabled(markup, control), `${name} when ${state}`).toBe(false);
   }
 });
+
+it("the dismiss reads Close once an add has been sent, since closing cancels nothing", () => {
+  expect(formMarkup({state: "idle"})).toContain('<button type="button">Cancel</button>');
+  for (const [state, admission, commands] of [...frozen, ...open.slice(1)]) {
+    const markup = formMarkup(admission, commands);
+    expect(markup, state).toContain('<button type="button">Close</button>');
+    expect(markup, state).not.toContain(">Cancel</button>");
+  }
+});
