@@ -664,6 +664,13 @@ func messageReactionsRoute(segments []string) bool {
 	return len(segments) == 3 && segments[0] == "messages" && segments[1] != "" && segments[2] == "reactions"
 }
 
+// questionBatchActionRoute is /v1/messages/{message_id}/question-batch:submit
+// or :withdraw, which the browser posts to answer or withdraw a Q&A batch.
+func questionBatchActionRoute(segments []string) bool {
+	return len(segments) == 3 && segments[0] == "messages" && segments[1] != "" &&
+		(segments[2] == "question-batch:submit" || segments[2] == "question-batch:withdraw")
+}
+
 func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	if rawPath != "" || !strings.HasPrefix(route, "/v1/") || path.Clean(route) != route || strings.Contains(route, "//") {
 		return false, false
@@ -685,7 +692,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return len(segments) == 1, len(segments) == 1
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal")) ||
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal" || segments[2] == "question-batches")) ||
 				(len(segments) == 4 && ((segments[2] == "inbox" && segments[3] == "summary") || (segments[2] == "notices" && segments[3] != "")))
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
@@ -714,7 +721,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
 			return false, true
 		}
-		if messageReactionsRoute(segments) {
+		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
 			return false, true
 		}
 		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:acknowledge" {
