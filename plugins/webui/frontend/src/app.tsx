@@ -590,6 +590,11 @@ export function App({controller}: AppProps) {
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
+        {/* Decision: native + select with existing removable name pills (email To).
+            Serves: compact addressing, UI rules 2/3/6/12/14/28. Evidence: the
+            existing select owns no addressing state and already floats natively.
+            Alternatives: unchanged text misses +; custom popup adds focus/portal
+            machinery. Cost: OS popup appearance; native consumers stay intact. */}
         {/* Recipients as removable chips plus one picker, so the line stays
             short however many members the room has (owner, 2026-10-13). */}
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
@@ -603,7 +608,7 @@ export function App({controller}: AppProps) {
             : recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
             <li key={id}><span>{memberName(memberByID, id)}</span>
               <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
-          {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select ref={recipientPickerRef} className="add-recipient" aria-label="Add recipient" value=""
+          {activeRecipientMembers.some((member) => !recipients.includes(member.id)) && <select ref={recipientPickerRef} className="add-recipient" aria-label="Add recipient" title="Add recipient" value=""
             aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
             onChange={(event) => {
               const value = event.target.value;
@@ -611,7 +616,7 @@ export function App({controller}: AppProps) {
               markDraft();
               setRecipients(value === "*" ? [...recipients, ...channelAudience.filter((id) => !recipients.includes(id))] : [...recipients, value]);
             }}>
-            <option value="">add</option>
+            <option value="">+</option>
             {channelAudience.some((id) => !recipients.includes(id)) && <option value="*">Everyone in # {selected.name} ({channelAudience.length})</option>}
             {(["agent", "human"] as const).map((kind) => {
               const remaining = activeRecipientMembers.filter((member) => member.kind === kind && !recipients.includes(member.id));

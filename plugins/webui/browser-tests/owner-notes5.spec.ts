@@ -69,7 +69,7 @@ test("the add picker expands the channel audience, not unrelated agents", async 
   await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # webui"]);
   await clearDefaultRecipients(page);
   const picker = page.getByRole("combobox", {name: "Add recipient"});
-  await expect(picker.locator("option").first()).toHaveText("add");
+  await expect(picker.locator("option").first()).toHaveText("+");
   await picker.selectOption("*");
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Cohort plus people");
   await page.getByRole("button", {name: "Send message", exact: true}).click();

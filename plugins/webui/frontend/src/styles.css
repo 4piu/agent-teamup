@@ -411,10 +411,11 @@ button.danger:disabled { opacity: .6; }
 .recipients-field { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .4rem; border: 0 !important; padding: 0 !important; margin: 0; }
 .recipients-field .to-label { margin-right: .2rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .recipient-chips { display: contents; list-style: none; }
-.recipient-chips li { display: inline-flex; align-items: center; gap: .1rem; padding: 0 .1rem 0 .55rem; border: 1px solid var(--line); border-radius: 2rem; font-size: .85rem; }
-.recipient-chips .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
+.recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: .1rem; padding: 0 .1rem 0 .55rem; border: 1px solid var(--line); border-radius: 2rem; font-size: .85rem; }
+.recipient-chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recipient-chips .icon-button { flex: none; min-width: 1.5rem; min-height: 1.5rem; padding: .1rem; }
 .recipient-chips .icon { width: .8rem; height: .8rem; }
-.add-recipient { width: auto !important; max-width: 14rem; padding: .3rem .5rem !important; font-size: .85rem; }
+.add-recipient { appearance: none; flex: none; width: 2rem !important; height: 2rem; padding: 0 !important; text-align: center; text-align-last: center; font-size: 1.2rem; cursor: pointer; }
 .composer .priority-field input { width: auto; margin: 0; }
 
 .runtime-glance { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--muted); font-size: .78rem; }
@@ -712,3 +713,9 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .code-copy-status { position: absolute; top: .35rem; right: 2.3rem; font-size: .75rem; color: var(--muted); }
 .markdown .code-snippet pre { margin: 0; }
 
+/* Decision: reset intrinsic minima only on the recipient row and fieldset.
+   Serves: readable/removable long-name pills at 320px (UI rules 6/12).
+   Evidence: parent-only bounds the page but leaves the fieldset 1131px;
+   both yield 296px with every pill/+ contained. Alternative: fieldset-only
+   leaves the parent oversized; overflow hiding loses controls. Cost: two minima. */
+.composer-meta, .recipients-field { min-inline-size: 0; }
