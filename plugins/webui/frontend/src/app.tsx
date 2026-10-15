@@ -150,6 +150,11 @@ export function App({controller}: AppProps) {
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, forYou ? undefined : selected?.id);
   const [topControls, setTopControls] = useState({paging: false, pagingBottom: 0, noticeHeight: 0});
   const [readingFocused, setReadingFocused] = useState(false);
+  useLayoutEffect(() => {
+    // Removing a focused descendant need not dispatch blur.
+    const actual = Boolean(scroll.scrollerRef.current?.contains(document.activeElement));
+    if (actual !== readingFocused) setReadingFocused(actual);
+  });
   const measureTopControls = () => {
     const scroller = scroll.scrollerRef.current;
     if (!scroller || forYou) return;

@@ -200,6 +200,53 @@ test("reading focus does not survive For you remount or channel navigation", asy
   await expect(banner).toBeVisible();
 });
 
+test("remote removal of focused channel content restores the captured unread action", async ({page, request}, info) => {
+  await page.setViewportSize({width: 640, height: 360});
+  const history = (await (await request.get(`${mock}/test-launch/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
+  expect(history).toHaveLength(80);
+  const original = {...history[0], id: "ops_original", channel_id: "chn_ops", accepted_sequence: 100,
+    recipient_member_ids: [], read_state: [], content: {format: "text/plain", text: "Original ops message"}};
+  const reply = {...original, id: "ops_reply", accepted_sequence: 101, reply_to_message_id: original.id,
+    content: {format: "text/plain", text: "A reply in ops"}};
+  const unread = {...history[0], read_state: [{member_id: "human_self", state: "unread"}]};
+  const inbox = {messages: [unread], notices: [], has_more: false, next_after_sequence: 1, unread_total: 1, unread_priority: 0, unread_notices: 0};
+  await request.post(`${mock}/test/mailbox`, {data: {history: [...history, original, reply], inbox}});
+  await loadDemo(page);
+  const banner = page.getByRole("button", {name: /^Jump to first unread:/});
+  await expect(banner).toContainText("1 unread message");
+  await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  const quote = page.locator('#message-scroller li[data-message-id="ops_reply"] .reply-quote button');
+  await quote.focus(); await expect(quote).toBeFocused();
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  snapshot.channels = snapshot.channels.filter(channel => channel.id !== "chn_ops");
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox}});
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await request.post(`${mock}/test/append-message`, {data: {...history[0], id: "remote_channel_removed", accepted_sequence: 201,
+    recipient_member_ids: [], read_state: [], reply_to_message_id: null, content: {format: "text/plain", text: "Ops channel was removed"}}});
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  await expect(quote).toHaveCount(0);
+  await expect(page.locator('#message-scroller li[data-message-id="remote_channel_removed"]')).toHaveCount(1);
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.focus(); await expect(draft).toBeFocused();
+  const geometry = await page.locator("#message-scroller").evaluate(scroller => {
+    const box = scroller.getBoundingClientRect(), paging = scroller.querySelector(".history-paging")?.getBoundingClientRect();
+    return {readingHasFocus: scroller.contains(document.activeElement), pagingVisible: Boolean(paging && paging.bottom > box.top && paging.top < box.bottom), scrollTop: scroller.scrollTop};
+  });
+  await info.attach("removed-focus-geometry.json", {body: JSON.stringify(geometry), contentType: "application/json"});
+  expect(geometry).toMatchObject({readingHasFocus: false, pagingVisible: false});
+  await expect(banner).toBeVisible(); await expect(banner).toContainText("1 unread message");
+  // Restoring presentation must not transfer focus, scroll, or reveal by itself.
+  await expect(draft).toBeFocused();
+  expect(await page.locator("#message-scroller").evaluate(element => element.scrollTop)).toBe(geometry.scrollTop);
+  await expect(page.locator(`#message-scroller li[data-message-id="${unread.id}"]`)).toHaveCount(0);
+  await banner.click();
+  const target = page.locator(`#message-scroller li[data-message-id="${unread.id}"]`);
+  await expect(target.locator("article")).toBeFocused(); await expect(target.locator("article")).toBeInViewport();
+  await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
+});
+
 for (const size of sizes) {
   test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
