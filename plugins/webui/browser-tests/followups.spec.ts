@@ -10,6 +10,18 @@ async function channels(page: Page) {
   if (test.info().project.name === "phone") {
     await page.getByRole("button", {name: "Channels", exact: true}).click();
     await expect.poll(async () => (await footer(page).boundingBox())!.x).toBeGreaterThanOrEqual(0);
+    const drawer = page.locator("#channel-panel");
+    await expect(drawer).toHaveAttribute("data-open", "true");
+    // Decision: measure the status interaction only after drawer entry settles.
+    // Serves: exact footer-box invariance. Evidence: x>=0 admits entry motion.
+    // Alternative: a delay or looser equality masks it. Cost: observable readiness.
+    await expect.poll(() => drawer.evaluate(element => {
+      const transform = getComputedStyle(element).transform;
+      return {identity: transform === "none" || new DOMMatrixReadOnly(transform).isIdentity,
+        moving: element.getAnimations().some(animation =>
+          animation instanceof CSSTransition && animation.transitionProperty === "transform" &&
+          (animation.pending || animation.playState === "running"))};
+    })).toEqual({identity: true, moving: false});
   }
 }
 test.beforeEach(async ({page, request}) => {
