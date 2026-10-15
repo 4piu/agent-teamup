@@ -449,11 +449,12 @@ createServer(async (request, response) => {
         terminal_code: step.terminal_code, terminal_summary: step.terminal_summary});
     }
     // A lost response: the command exists, and its reply starts but never
-    // completes. A started response cannot be resent by the browser, which
-    // would retry a request whose connection closed before any reply byte.
+    // completes. Closing only after part of the reply was handed off is
+    // meant to stop a browser resend of a request whose connection closed
+    // before any reply byte; the test checks what actually arrived.
     if (step.lose) {
       response.writeHead(201, {...securityHeaders, "Content-Type": "application/json"});
-      response.write('{"command":', () => { entry.reply = "truncated"; response.socket.destroy(); });
+      response.write('{"command":', () => { entry.reply = "truncated"; response.destroy(); });
       return;
     }
     entry.reply = "complete";
