@@ -120,3 +120,45 @@ func TestQuestionBatchHTTPWithdrawAndSendRefusals(t *testing.T) {
 		t.Fatalf("plain send = %d %s", r.Code, r.Body.String())
 	}
 }
+
+// Explicit null is refused everywhere the contract gives a default, and a
+// refused request commits nothing; absent fields still take their defaults.
+func TestQuestionBatchHTTPRefusesExplicitNull(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	sent := askBatchHTTP(t, f, "qa-null-ask", qaBatchJSON(f))
+	post := func(action, body, key, handle string) (int, string) {
+		r := f.api.request(http.MethodPost, "/v1/messages/"+sent.Message.ID+"/question-batch:"+action, body, handle, map[string]string{"Idempotency-Key": key})
+		return r.Code, r.Body.String()
+	}
+	for index, body := range []string{`null`, `[]`, `{"x":1}`, `"{}"`} {
+		if code, text := post("withdraw", body, fmt.Sprintf("w-bad-%d", index), f.agentHandle); code != http.StatusBadRequest {
+			t.Fatalf("withdraw body %s = %d %s", body, code, text)
+		}
+	}
+	for name, answer := range map[string]string{
+		"text":       `{"question_id":"q2","text":null}`,
+		"choice_ids": `{"question_id":"q2","choice_ids":null,"text":"custom"}`,
+	} {
+		body := `{"answers":[{"question_id":"q1","choice_ids":["a"]},` + answer + `]}`
+		if code, text := post("submit", body, "s-null-"+strings.ReplaceAll(name, "_", "-"), f.operator); code != http.StatusBadRequest {
+			t.Fatalf("submit null %s = %d %s", name, code, text)
+		}
+	}
+	for name, question := range map[string]string{
+		"multi_select": `{"id":"q","prompt":"p","multi_select":null}`,
+		"recommended":  `{"id":"q","prompt":"p","choices":[{"id":"a","label":"A","recommended":null}]}`,
+	} {
+		body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"content":{"format":"text/plain","text":"x"},"question_batch":{"answerer_member_id":%q,"questions":[%s]}}`,
+			f.channelID, f.humanID, f.humanID, question)
+		r := f.api.request(http.MethodPost, "/v1/messages", body, f.agentHandle, map[string]string{"Idempotency-Key": "null-" + strings.ReplaceAll(name, "_", "-")})
+		if r.Code != http.StatusBadRequest {
+			t.Fatalf("send null %s = %d %s", name, r.Code, r.Body.String())
+		}
+	}
+	// Nothing above committed: the batch is still open, and an answer with
+	// absent choice_ids and text closes it.
+	code, text := post("submit", `{"answers":[{"question_id":"q2","text":"kept"},{"question_id":"q1","choice_ids":["b"]}]}`, "s-absent", f.operator)
+	if code != http.StatusOK || !strings.Contains(text, `"state":"answered"`) {
+		t.Fatalf("submit with absent fields = %d %s", code, text)
+	}
+}

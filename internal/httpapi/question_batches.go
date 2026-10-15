@@ -53,9 +53,14 @@ func (server *Server) withdrawQuestionBatch(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	var body struct{}
+	// The body is exactly {}: a pointer tells null apart from an object.
+	var body *struct{}
 	if err := decodeStrictLimit(request, &body, maxRequestBodyBytes); err != nil {
 		writeError(writer, invalidRequest(err))
+		return
+	}
+	if body == nil {
+		writeError(writer, invalidRequest(errors.New("withdraw body must be {}")))
 		return
 	}
 	result, err := server.repository.WithdrawQuestionBatch(request.Context(), actor, request.PathValue("message_id"), key)
