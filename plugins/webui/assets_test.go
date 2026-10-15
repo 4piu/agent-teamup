@@ -33,7 +33,13 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	if bytes.Contains(index, []byte("<script>")) || bytes.Contains(index, []byte("javascript:")) {
 		t.Fatalf("index contains inline executable content: %s", index)
 	}
-	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
+	// The presence stream lives under the browser's authenticated path, which
+	// always ends in "/" (P + "c/" + N + "/"), so the bundle appends the bare
+	// suffix to it rather than carrying a leading-slash literal.
+	if presence := []byte("authenticatedPath}browser-presence"); !bytes.Contains(script, presence) {
+		t.Fatalf("room shell omitted the authenticated presence stream %q", presence)
+	}
+	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}
