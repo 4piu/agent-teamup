@@ -248,7 +248,42 @@ export interface Message {
   attachments?: Attachment[];
   /** Present only in search results. */
   search_excerpt?: SearchExcerpt;
+  /** The message's structured questions for one answerer, or null. */
+  question_batch?: QuestionBatch | null;
 }
+
+/** One choice; recommended only labels it and is never selected by itself. */
+export interface QuestionChoice { id: string; label: string; recommended: boolean }
+/** One immutable question; custom text is always allowed. */
+export interface Question { id: string; prompt: string; choices: QuestionChoice[]; multi_select: boolean }
+/** A submitted answer: chosen choice IDs in choice order, and the custom text ("" when none). */
+export interface QuestionAnswer { question_id: string; choice_ids: string[]; text: string }
+export type QuestionBatchState = "open" | "answered" | "withdrawn";
+/**
+ * A message's questions and their state. Sequence is the event sequence of
+ * the batch's last change: of two copies, the higher one is current.
+ */
+export interface QuestionBatch {
+  answerer_member_id: string;
+  state: QuestionBatchState;
+  sequence: number;
+  questions: Question[];
+  answers: QuestionAnswer[] | null;
+  closed_by_member_id: string | null;
+  closed_at: string | null;
+  reply_status: "sent" | "asker_unavailable" | null;
+  reply_message_id: string | null;
+}
+/** A submit or withdraw result; reply fields only for answered. */
+export interface QuestionBatchResult {
+  message_id: string;
+  state: "answered" | "withdrawn";
+  sequence: number;
+  reply_status?: "sent" | "asker_unavailable";
+  reply_message_id?: string | null;
+}
+/** One page of the caller's own answerer queue, oldest first. */
+export interface QuestionBatchPage { items: Message[]; next_after_sequence: number; has_more: boolean; total: number }
 
 export interface Attachment {
   id: string;
@@ -392,4 +427,8 @@ export interface RoomView {
   loadingOlder: boolean;
   submission?: {state: "sending" | "uncertain"; message: string; progress?: {loaded: number; total?: number}};
   messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  /** Open question batches waiting for the human's answer; undefined until read. */
+  questionCount?: number;
+  /** Bumped whenever a question batch copy changes, so views re-read their lists. */
+  questionRevision?: number;
 }

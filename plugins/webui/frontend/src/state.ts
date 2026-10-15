@@ -4,7 +4,8 @@ import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
-import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState} from "./types";
+import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
+import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -104,6 +105,12 @@ export class RoomController {
   private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
   private readonly preparingMembers = new Set<string>();
   private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
+  // The current copy of each question batch seen from any source (history,
+  // explicit reads, the queue, mutation results); see newerBatch.
+  private readonly questionBatchCopies = new Map<string, QuestionBatch>();
+  private readonly goneQuestions = new Set<string>();
+  private questionCountRead?: Promise<void>;
+  private questionCountStale = false;
 
   readonly runtime: RuntimeController;
   readonly avatars: AvatarStore;
@@ -209,7 +216,7 @@ export class RoomController {
   async message(messageID: string): Promise<Message | undefined> {
     try {
       const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-      return typeof message === "object" && message !== null && message.id === messageID ? message : undefined;
+      return typeof message === "object" && message !== null && message.id === messageID ? this.noteRead([message])[0] : undefined;
     } catch (error) {
       if (error instanceof HTTPError && error.status === 404) return undefined;
       throw error;
@@ -524,13 +531,15 @@ export class RoomController {
     const before = input.before ?? this.state.snapshot?.through_sequence ?? 0;
     const query = new URLSearchParams({q: input.q, at_or_before_sequence: String(before), limit: String(input.limit ?? 20)});
     if (input.channelID) query.set("channel_id", input.channelID);
-    return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+    const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+    return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
 
   /** One globally paged union: sent by, addressed to, or directly replying to this member. */
   async involvingMessages(memberID: string, before = this.state.snapshot?.through_sequence ?? 0): Promise<MessagePage> {
     const query = new URLSearchParams({involving_member_id: memberID, at_or_before_sequence: String(before), limit: "20"});
-    return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+    const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+    return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
 
   async attachmentLimits(): Promise<AttachmentLimits> {
@@ -772,6 +781,93 @@ export class RoomController {
     if (!found || (memberID && found.recipient_member_ids.includes(memberID))) void this.refreshInbox();
   }
 
+  /**
+   * One page of the human's own questions as answerer, oldest first, by the
+   * source message's acceptance sequence. Server-filtered: no client scan of
+   * history builds this list.
+   */
+  async questionBatches(input: {state: "open" | "answered"; after?: number; limit?: number}): Promise<QuestionBatchPage> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID) throw new Error("Only a room member has questions to answer.");
+    const query = new URLSearchParams({state: input.state, after_sequence: String(input.after ?? 0), limit: String(input.limit ?? 50)});
+    const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
+    if (typeof page !== "object" || page === null || !Array.isArray(page.items) || !Number.isSafeInteger(page.next_after_sequence) ||
+      typeof page.has_more !== "boolean" || !Number.isSafeInteger(page.total)) throw new Error("The room returned an invalid question list.");
+    return {...page, items: this.noteRead(page.items)};
+  }
+
+  /** Open batches waiting for the human's answer (passive). Overlapping calls coalesce into one more read. */
+  refreshQuestionCount(): Promise<void> {
+    if (!this.state.snapshot?.caller.member_id || this.stopped) return Promise.resolve();
+    if (this.questionCountRead) { this.questionCountStale = true; return this.questionCountRead; }
+    const reading = (async () => {
+      try {
+        do {
+          this.questionCountStale = false;
+          const page = await this.questionBatches({state: "open", limit: 1});
+          if (this.stopped) return;
+          this.patch({questionCount: page.total});
+        } while (this.questionCountStale);
+      } catch {
+        // The badge keeps its last answer; the next refresh reads again.
+      }
+    })();
+    this.questionCountRead = reading;
+    void reading.finally(() => { if (this.questionCountRead === reading) this.questionCountRead = undefined; });
+    return reading;
+  }
+
+  /** Submits one frozen answer body under its own key. A lost or unreadable response is uncertain. */
+  async submitQuestionBatch(messageID: string, key: string, payload: AnswersPayload): Promise<QuestionBatchResult> {
+    const result = await this.transport.fetchJSON<QuestionBatchResult>(`/api/v1/messages/${encodeURIComponent(messageID)}/question-batch:submit`, {
+      method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": key}, body: JSON.stringify(payload)});
+    return questionResult(result, messageID, "answered");
+  }
+
+  /** Withdraws the asker's open batch under its own key. A lost or unreadable response is uncertain. */
+  async withdrawQuestionBatch(messageID: string, key: string): Promise<QuestionBatchResult> {
+    const result = await this.transport.fetchJSON<QuestionBatchResult>(`/api/v1/messages/${encodeURIComponent(messageID)}/question-batch:withdraw`, {
+      method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": key}, body: "{}"});
+    return questionResult(result, messageID, "withdrawn");
+  }
+
+  /**
+   * A submit or withdraw result: the batch is terminal at that sequence. The
+   * result carries no questions, so the known copy takes its terminal fields
+   * (and the submitted answers) until the message is read again.
+   */
+  recordQuestionResult(messageID: string, result: QuestionBatchResult, answers?: QuestionAnswer[]): void {
+    const known = this.questionBatchCopies.get(messageID) ?? this.state.messages.find((message) => message.id === messageID)?.question_batch ?? undefined;
+    if (known && result.sequence > known.sequence) {
+      this.questionBatchCopies.set(messageID, {...known, state: result.state, sequence: result.sequence,
+        answers: result.state === "answered" ? answers ?? null : null, closed_by_member_id: this.state.snapshot?.caller.member_id ?? null,
+        closed_at: new Date().toISOString(), reply_status: result.reply_status ?? null, reply_message_id: result.reply_message_id ?? null});
+      this.patch({messages: this.state.messages, questionRevision: (this.state.questionRevision ?? 0) + 1});
+    }
+    void this.refreshQuestionCount();
+    void this.refreshQuestionMessage(messageID).catch(() => undefined);
+  }
+
+  /** Reads one source message again for its current batch; undefined when it is gone. */
+  async refreshQuestionMessage(messageID: string): Promise<Message | undefined> {
+    const message = await this.message(messageID);
+    if (!message && !this.goneQuestions.has(messageID)) {
+      this.goneQuestions.add(messageID);
+      this.questionBatchCopies.delete(messageID);
+      this.patch({messages: this.state.messages.filter((item) => item.id !== messageID), questionRevision: (this.state.questionRevision ?? 0) + 1});
+    }
+    return message;
+  }
+
+  /** Whether a source message was found gone (purged with its channel). */
+  questionGone(messageID: string): boolean { return this.goneQuestions.has(messageID); }
+
+  /** The message with the current copy of its batch, as far as this view has seen. */
+  currentQuestion(message: Message): Message {
+    const batch = newerBatch(this.questionBatchCopies.get(message.id), message.question_batch);
+    return batch === message.question_batch || batch === undefined ? message : {...message, question_batch: batch};
+  }
+
   /** Reads the human's unread mailbox (passive). Overlapping calls coalesce into one more read. */
   refreshInbox(): Promise<void> {
     const memberID = this.state.snapshot?.caller.member_id;
@@ -894,12 +990,49 @@ export class RoomController {
     return {reason, serial: ++this.messageChangeSerial};
   }
 
+  /**
+   * Server copies merged forward-only into the known batches. Changed is true
+   * when a batch's state or sequence moved, not when a copy repeats it.
+   */
+  private currentBatches(messages: Message[]): {messages: Message[]; changed: boolean} {
+    let changed = false;
+    const current = messages.map((message) => {
+      const known = this.questionBatchCopies.get(message.id);
+      const batch = newerBatch(known, message.question_batch);
+      if (!batch) return message;
+      if (!known || batch.sequence !== known.sequence || batch.state !== known.state) changed = true;
+      this.questionBatchCopies.set(message.id, batch);
+      return batch === message.question_batch ? message : {...message, question_batch: batch};
+    });
+    return {messages: current, changed};
+  }
+
+  /** A server copy read outside the loaded history; the loaded copy follows a newer batch. */
+  private noteRead(messages: Message[]): Message[] {
+    const {messages: current, changed} = this.currentBatches(messages);
+    if (changed) this.patch({messages: this.state.messages, questionRevision: (this.state.questionRevision ?? 0) + 1});
+    return current;
+  }
+
   private patch(patch: Partial<RoomView>): void {
+    if (patch.messages) {
+      const {messages, changed} = this.currentBatches(patch.messages);
+      patch = {...patch, messages, ...(changed && patch.questionRevision === undefined ? {questionRevision: (this.state.questionRevision ?? 0) + 1} : {})};
+    }
     this.state = {...this.state, ...patch};
     this.state.submission = this.messageSubmission(this.state.selectedChannelID);
     this.state.messageSubmissions = Object.fromEntries([...this.pendingMessages.keys()].map((channelID) => [channelID,this.messageSubmission(channelID)!]));
     for (const listener of this.listeners) listener(this.state);
   }
+}
+
+function questionResult(result: QuestionBatchResult, messageID: string, state: QuestionBatchResult["state"]): QuestionBatchResult {
+  // An unreadable success may still have committed: it is uncertain, like a lost response.
+  if (typeof result !== "object" || result === null || result.message_id !== messageID || result.state !== state || !Number.isSafeInteger(result.sequence) ||
+    (state === "answered" && result.reply_status !== "sent" && result.reply_status !== "asker_unavailable")) {
+    throw new TransportResponseLostError(new Error("The room returned an invalid question result."));
+  }
+  return result;
 }
 
 function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" | "olderCursor" | "loadingOlder"> {
