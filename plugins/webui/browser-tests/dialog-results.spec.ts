@@ -49,7 +49,11 @@ async function expectFrozen(dialog: Locator) {
   for (const primary of ["Start", "Adopt"]) await expect(dialog.getByRole("button", {name: primary, exact: true})).toHaveCount(0);
 }
 /** Tries to change the frozen entry the way a person would; nothing may move. */
-async function tryToChange(page: Page, dialog: Locator) {
+const spawnPosts = async (request: APIRequestContext) =>
+  ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as Array<{operation_id: string}>).filter((post) => post.operation_id === "worker.spawn").length;
+async function tryToChange(page: Page, dialog: Locator, request: APIRequestContext) {
+  const counts = async () => ({posts: await spawnPosts(request), commands: (await commands(request, "worker.spawn")).length});
+  const sentBefore = await counts();
   const controls = {app: dialog.getByRole("combobox", {name: "App"}), model: dialog.getByRole("combobox", {name: "Model"}),
     effort: dialog.getByRole("combobox", {name: "Effort"}), name: dialog.getByRole("textbox", {name: "Name (optional)"}),
     description: dialog.getByRole("textbox", {name: "Description (optional)"})};
@@ -72,17 +76,22 @@ async function tryToChange(page: Page, dialog: Locator) {
     expect(await field.evaluate((input: HTMLInputElement) => { input.focus(); return document.activeElement === input; })).toBe(false);
   }
   // The React guard: a programmatic submit of the frozen form sends nothing.
+  // (Not a field-Enter path: a frozen field cannot take focus at all.)
   await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await page.waitForTimeout(300);
   expect(await values()).toEqual(before);
   expect(before.mode).toBe("true");
+  expect(await counts()).toEqual(sentBefore);
 }
 /** The keyboard route a person has: Enter on Close closes the dialog and admits nothing. */
 async function closeWithEnter(page: Page, dialog: Locator, request: APIRequestContext, spawns: number) {
+  const posts = await spawnPosts(request);
   await dialog.getByRole("button", {name: "Close", exact: true}).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
   await page.waitForTimeout(300);
   expect(await commands(request, "worker.spawn")).toHaveLength(spawns);
+  expect(await spawnPosts(request)).toBe(posts);
 }
 
 /** The one result line, found the same way in every phase, with its role. */
@@ -108,7 +117,7 @@ test("a delayed admission freezes every control from Submit and sends one comman
   await start(dialog, "first agent");
   await expect.poll(async () => (await (await request.get(`${mock}/test/held-commands`)).json()).held).toBe(1);
   await expectFrozen(dialog);
-  await tryToChange(page, dialog);
+  await tryToChange(page, dialog, request);
   await request.post(`${mock}/test/release-held-command`);
   await expectResult(dialog, "status", added, /result-success/);
   const spawns = await commands(request, "worker.spawn");
@@ -168,9 +177,8 @@ test("dismissing a failure sends nothing and keeps the entry; the next Start sen
   await expect(dialog.locator(".dialog-result")).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
-  const posts = ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as Array<{operation_id: string}>)
-    .filter((post) => post.operation_id === "worker.spawn");
-  expect(posts).toHaveLength(1);
+  // No spawn POST between the dismiss and the next explicit Start.
+  expect(await spawnPosts(request)).toBe(1);
   const name = dialog.getByRole("textbox", {name: "Name (optional)"});
   await expect(name).toBeEnabled();
   await expect(name).toHaveValue("kept name");
@@ -179,6 +187,7 @@ test("dismissing a failure sends nothing and keeps the entry; the next Start sen
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
   await expectResult(dialog, "status", added, /result-success/);
   expect((await commands(request, "worker.spawn")).map((command) => command.arguments.display_name)).toEqual(["kept name", "kept name"]);
+  expect(await spawnPosts(request)).toBe(2);
 });
 
 test("a pending add stays frozen until it ends, with no duplicate", async ({page, request}) => {
@@ -188,7 +197,7 @@ test("a pending add stays frozen until it ends, with no duplicate", async ({page
   await start(dialog, "pending");
   await expectResult(dialog, "status", "Adding…");
   await expectFrozen(dialog);
-  await tryToChange(page, dialog);
+  await tryToChange(page, dialog, request);
   const [spawn] = await commands(request, "worker.spawn");
   await request.post(`${mock}/test/finish-command`, {data: {command_id: spawn.command_id, state: "succeeded", result: {}}});
   await expectResult(dialog, "status", added, /result-success/);
@@ -205,7 +214,7 @@ test("an unknown outcome stays frozen in amber, with no Add another and no dupli
   // The only reason the form is frozen cannot be dismissed (contract D5).
   await expect(dialog.getByRole("button", {name: "Dismiss error", exact: true})).toHaveCount(0);
   await expectFrozen(dialog);
-  await tryToChange(page, dialog);
+  await tryToChange(page, dialog, request);
   await page.waitForTimeout(500);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
   await closeWithEnter(page, dialog, request, 1);
@@ -222,7 +231,7 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
   await expectResult(dialog, "alert", "The add may have started; check People and Settings › Diagnostics before trying again.", /result-unknown/);
   await expect(dialog.getByRole("button", {name: "Dismiss error", exact: true})).toHaveCount(0);
   await expectFrozen(dialog);
-  await tryToChange(page, dialog);
+  await tryToChange(page, dialog, request);
   await page.waitForTimeout(500);
   // What reached the server: exactly one spawn POST, whose reply was cut
   // off after it started, and exactly one command. A repeat fails here and
