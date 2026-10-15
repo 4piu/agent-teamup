@@ -123,3 +123,34 @@ test("untrusted authenticated bookmark offers ordinary repair without an HTTP su
 test("rename retains allowed FEFF characters and uses server whitespace semantics",async({page})=>{
  await pair(page);await settings(page);const name="\ufeffLaptop\ufeff";await page.getByRole("button",{name:"Rename My browser",exact:true}).click();await page.getByRole("textbox",{name:"Name for My browser",exact:true}).fill(name);await page.getByRole("button",{name:"Save",exact:true}).click();await expect(page.locator(".trusted-browser-name")).toHaveAttribute("title",name);expect((await fixture(page)).view.clients[0].name).toBe(name);
 });
+
+test("Settings rename exits retain focus and unchanged normalized Save avoids a write",async({page},info)=>{
+ await page.setViewportSize({width:info.project.name==="phone"?320:1280,height:800});await pair(page);await settings(page);
+ const region=page.getByRole("region",{name:"Trusted browsers",exact:true});
+ const rename=()=>region.getByRole("button",{name:"Rename My browser",exact:true});
+ await rename().click();await region.getByRole("button",{name:"Cancel",exact:true}).focus();await page.keyboard.press("Enter");await expect(rename()).toBeFocused();
+ const before=await fixture(page);let writes=0;page.on("request",request=>{if(request.method()==="PUT"&&new URL(request.url()).pathname.includes("/trusted-clients/"))writes++;});
+ await rename().click();await region.getByRole("textbox",{name:"Name for My browser",exact:true}).fill("\u2003My browser\u2003");await page.keyboard.press("Enter");await expect(rename()).toBeFocused();expect(writes).toBe(0);expect((await fixture(page)).view.revision).toBe(before.view.revision);
+ await rename().click();await region.getByRole("textbox",{name:"Name for My browser",exact:true}).fill("Renamed browser");await page.keyboard.press("Enter");await expect(region.getByRole("button",{name:"Rename Renamed browser",exact:true})).toBeFocused();expect(writes).toBe(1);
+ const revoke=region.getByRole("button",{name:"Revoke Renamed browser",exact:true});await revoke.click();await region.getByRole("group",{name:"Confirm revoke Renamed browser",exact:true}).getByRole("button",{name:"Cancel",exact:true}).focus();await page.keyboard.press("Enter");await expect(revoke).toBeFocused();expect((await fixture(page)).view.clients).toHaveLength(1);
+ await page.screenshot({path:info.outputPath("settings-focus-default.png")});
+});
+
+test("Settings errors dismiss by origin and recover without discarding edits or draft",async({page},info)=>{
+ await page.setViewportSize({width:info.project.name==="phone"?320:1280,height:800});await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Retained Settings draft");
+ let badList=true,badCode=true;
+ await page.route("**/trusted-clients",route=>route.request().method()==="GET"&&badList?route.fulfill({json:{invalid:true}}):route.continue());
+ await page.route("**/pairing-code",route=>badCode?route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}}):route.continue());
+ await settings(page);const region=page.getByRole("region",{name:"Trusted browsers",exact:true});
+ const listError=region.getByRole("alert").filter({hasText:"The trusted browser list is invalid."});const codeError=region.getByRole("alert").filter({hasText:"Pairing code read failed"});await expect(listError).toBeVisible();await expect(codeError).toBeVisible();
+ badList=false;await listError.getByRole("button",{name:"Try again",exact:true}).click();await expect(listError).toHaveCount(0);await expect(codeError).toBeVisible();await expect(region.getByRole("button",{name:"Rename My browser",exact:true})).toBeVisible();
+ let readCalls=0;page.on("request",request=>{if(request.method()==="GET"&&/\/(trusted-clients|pairing-code)$/.test(new URL(request.url()).pathname))readCalls++;});
+ const beforeClose=readCalls;await codeError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(codeError).toHaveCount(0);expect(readCalls).toBe(beforeClose);
+ // Reopen Settings explicitly to obtain the current failed-read notice, then
+ // retry only that read; successful code recovery must clear its own notice.
+ await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await settings(page);await expect(codeError).toBeVisible();badCode=false;await codeError.getByRole("button",{name:"Try again",exact:true}).click();await expect(codeError).toHaveCount(0);
+ await region.getByRole("button",{name:"Rename My browser",exact:true}).click();const input=region.getByRole("textbox",{name:"Name for My browser",exact:true});await input.fill("");await input.press("Enter");const rowError=region.getByRole("alert").filter({hasText:"Browser name must"});await expect(rowError).toBeVisible();await rowError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(rowError).toHaveCount(0);await expect(input).toHaveValue("");await input.press("Enter");await expect(rowError).toBeVisible();await region.getByRole("button",{name:"Cancel",exact:true}).click();await expect(rowError).toHaveCount(0);
+ await region.getByRole("combobox",{name:"Inactivity expiry",exact:true}).selectOption("days");const days=region.getByRole("textbox",{name:"Inactivity days",exact:true});await days.fill("0");await region.getByRole("button",{name:"Save",exact:true}).click();const policyError=region.getByRole("alert").filter({hasText:"Enter whole days"});await expect(policyError).toBeVisible();await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(days).toHaveValue("0");
+ for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath(`settings-errors-recovered-${colorScheme}.png`)});}
+ await region.getByRole("button",{name:"Cancel",exact:true}).click();await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(draft).toHaveValue("Retained Settings draft");
+});
