@@ -156,19 +156,26 @@ test("an unknown outcome stays frozen in amber, with no Add another and no dupli
 test("a lost admission response stays frozen and sends nothing more", async ({page, request}) => {
   await script(request, [{operation_id: "worker.spawn", lose: true}]);
   await load(page);
+  // Browser-side evidence that the injected reply was unusable.
+  const failed: string[] = [];
+  page.on("requestfailed", (failure) => { if (failure.url().endsWith("/services/svc_manager/commands")) failed.push(failure.failure()?.errorText ?? "failed"); });
   const dialog = await addAgent(page);
   await start(dialog, "lost");
   await expect(dialog.getByRole("status")).toHaveText("The add may have started; check People and Settings › Diagnostics before trying again.");
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
-  // What reached the server: any resend carries the same key, never a new one.
-  const posts = ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as Array<{operation_id: string; idempotency_key: string | null}>)
-    .filter((post) => post.operation_id === "worker.spawn");
-  test.info().annotations.push({type: "spawn POSTs received", description: String(posts.length)});
+  // What reached the server: the first spawn's reply was cut off after it
+  // started, and any resend carries the same key, never a new one.
+  const posts = ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as
+    Array<{operation_id: string; idempotency_key: string | null; command_id: string | null; reply: string | null}>).filter((post) => post.operation_id === "worker.spawn");
+  test.info().annotations.push({type: "spawn POSTs received", description: JSON.stringify(posts)}, {type: "browser request failures", description: JSON.stringify(failed)});
   expect(posts.length).toBeGreaterThanOrEqual(1);
+  expect(posts[0]).toMatchObject({reply: "truncated"});
   expect(posts[0].idempotency_key).toBeTruthy();
   expect(new Set(posts.map((post) => post.idempotency_key)).size).toBe(1);
+  expect(posts.every((post) => post.command_id)).toBe(true);
+  expect(failed.length).toBeGreaterThanOrEqual(1);
 });
 
 // Change model.

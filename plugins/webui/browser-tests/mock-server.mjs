@@ -429,16 +429,20 @@ createServer(async (request, response) => {
     const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
     return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
   }
-  // Every manager command POST is recorded with its idempotency key, so a
-  // browser's own resend is visible; unscripted ones answer as before.
+  // An ingress ledger: each manager command POST with its idempotency key,
+  // the command it created and how its reply ended, so a browser's own
+  // resend is told apart from an application retry. Unscripted POSTs answer
+  // as before.
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
     const input = await body(request);
-    managerPosts.push({operation_id: input.operation_id, idempotency_key: request.headers["idempotency-key"] ?? null});
+    const entry = {operation_id: input.operation_id, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
+    managerPosts.push(entry);
     const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
-    if (index < 0) return json(response, {command: serviceCommand(input)}, 201);
+    if (index < 0) { const command = serviceCommand(input); entry.command_id = command.command_id; entry.reply = "complete"; return json(response, {command}, 201); }
     const [step] = managerScript.splice(index, 1);
     if (step.hold) await new Promise((resolve) => heldCommands.push(resolve));
     const command = serviceCommand(input);
+    entry.command_id = command.command_id;
     if (step.state && step.state !== "succeeded") {
       const terminal = step.state !== "dispatched";
       Object.assign(command, {state: step.state, result: undefined, terminal_at: terminal ? now : undefined, revision: terminal ? 2 : 1,
@@ -449,9 +453,10 @@ createServer(async (request, response) => {
     // would retry a request whose connection closed before any reply byte.
     if (step.lose) {
       response.writeHead(201, {...securityHeaders, "Content-Type": "application/json"});
-      response.write('{"command":', () => response.socket.destroy());
+      response.write('{"command":', () => { entry.reply = "truncated"; response.socket.destroy(); });
       return;
     }
+    entry.reply = "complete";
     return json(response, {command}, 201);
   }
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
