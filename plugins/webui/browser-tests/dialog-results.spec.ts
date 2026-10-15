@@ -1,0 +1,245 @@
+import {openPaired} from "./auth-helpers";
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
+
+// Add agent and Change model show how a request ended (owner,
+// msg_54nzdjcnndjve552wzbkgbn2xw). Decision: drive the real dialogs against
+// a scripted session manager and count the commands it received. Serves:
+// proof that a sent operation cannot be changed or repeated, which unit
+// renders of each state cannot show. Evidence: Codex-PM's review of
+// 09f05835 found controls that still changed a pending entry. Alternative:
+// unit tests only, which prove the state, not the browser's actual inputs.
+// Cost: four test hooks in the mock manager; Chromium only.
+const mock = "http://127.0.0.1:4179";
+type Step = {operation_id: string; state?: string; terminal_code?: string; terminal_summary?: string; hold?: boolean; lose?: boolean};
+
+async function load(page: Page) {
+  await openPaired(page);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+}
+const script = (request: APIRequestContext, steps: Step[]) => request.post(`${mock}/test/manager-script`, {data: steps});
+const commands = async (request: APIRequestContext, operation: string) =>
+  ((await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{command_id: string; operation_id: string; arguments: Record<string, unknown>}>)
+    .filter((command) => command.operation_id === operation);
+
+async function addAgent(page: Page) {
+  await page.getByRole("button", {name: "Add agent", exact: true}).click();
+  const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
+  const app = dialog.getByRole("combobox", {name: "App"});
+  await expect(app.locator("option", {hasText: "Claude Code"})).toHaveCount(1);
+  return dialog;
+}
+async function start(dialog: Locator, name: string) {
+  await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Claude Code"});
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill(name);
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+}
+/** Every control that defines the operation; Close stays outside them. */
+const entry = (dialog: Locator) => [
+  dialog.getByRole("button", {name: "Start new", exact: true}), dialog.getByRole("button", {name: "Adopt existing", exact: true}),
+  dialog.getByRole("combobox", {name: "App"}), dialog.getByRole("combobox", {name: "Model"}), dialog.getByRole("combobox", {name: "Effort"}),
+  dialog.getByRole("textbox", {name: "Name (optional)"}), dialog.getByRole("textbox", {name: "Description (optional)"})];
+async function expectFrozen(dialog: Locator) {
+  for (const control of entry(dialog)) await expect(control).toBeDisabled();
+  await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeEnabled();
+  await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Add another", exact: true})).toHaveCount(0);
+}
+/** Tries to change the frozen entry the way a person would; nothing may move. */
+async function tryToChange(page: Page, dialog: Locator) {
+  const app = dialog.getByRole("combobox", {name: "App"});
+  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  const before = {app: await app.inputValue(), name: await name.inputValue()};
+  await dialog.getByRole("button", {name: "Adopt existing", exact: true}).click({force: true});
+  await app.click({force: true});
+  await name.click({force: true});
+  await page.keyboard.type("changed");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click({force: true});
+  await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  expect({app: await app.inputValue(), name: await name.inputValue()}).toEqual(before);
+  await expect(dialog.getByRole("button", {name: "Start new", exact: true})).toHaveAttribute("aria-pressed", "true");
+}
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await script(request, []);
+});
+test.afterAll(async ({request}) => { await script(request, []); await request.post(`${mock}/test/reset`); });
+
+test("a delayed admission freezes every control from Submit and sends one command", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", hold: true}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "first agent");
+  await expect.poll(async () => (await (await request.get(`${mock}/test/held-commands`)).json()).held).toBe(1);
+  await expectFrozen(dialog);
+  await tryToChange(page, dialog);
+  await request.post(`${mock}/test/release-held-command`);
+  await expect(dialog.getByRole("status")).toHaveText("Added. It appears in People when it joins the room.");
+  const spawns = await commands(request, "worker.spawn");
+  expect(spawns).toHaveLength(1);
+  expect(spawns[0].arguments).toMatchObject({harness_id: "claude", display_name: "first agent"});
+});
+
+test("a success stays frozen until Add another, which sends nothing and starts a fresh entry", async ({page, request}) => {
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "one");
+  const result = dialog.getByRole("status");
+  await expect(result).toHaveText("Added. It appears in People when it joins the room.");
+  await expect(result).toHaveClass(/result-success/);
+  for (const control of entry(dialog)) await expect(control).toBeDisabled();
+  await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeEnabled();
+  await dialog.getByRole("button", {name: "Add another", exact: true}).click();
+  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("");
+  await expect(dialog.getByRole("combobox", {name: "App"})).toHaveValue("claude");
+  for (const control of [dialog.getByRole("combobox", {name: "App"}), name, dialog.getByRole("button", {name: "Start new", exact: true})]) await expect(control).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toBeVisible();
+  await name.fill("two");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect(result).toHaveText("Added. It appears in People when it joins the room.");
+  const spawns = await commands(request, "worker.spawn");
+  expect(spawns.map((command) => command.arguments.display_name)).toEqual(["one", "two"]);
+});
+
+test("a failure is red, unlocks the entry, and the next Start sends exactly one new command", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", state: "failed", terminal_code: "spawn_failed", terminal_summary: "Claude Code is not installed"}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "first");
+  const result = dialog.getByRole("status");
+  await expect(result).toHaveText("Could not add it: Claude Code is not installed.");
+  await expect(result).toHaveClass(/result-failure/);
+  for (const control of [dialog.getByRole("combobox", {name: "App"}), dialog.getByRole("textbox", {name: "Name (optional)"}),
+    dialog.getByRole("button", {name: "Start new", exact: true})]) await expect(control).toBeEnabled();
+  await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeVisible();
+  await dialog.getByRole("textbox", {name: "Name (optional)"}).fill("second");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expect(result).toHaveText("Added. It appears in People when it joins the room.");
+  expect((await commands(request, "worker.spawn")).map((command) => command.arguments.display_name)).toEqual(["first", "second"]);
+});
+
+test("a pending add stays frozen until it ends, with no duplicate", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", state: "dispatched"}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "pending");
+  await expect(dialog.getByRole("status")).toHaveText("Adding…");
+  await expectFrozen(dialog);
+  await tryToChange(page, dialog);
+  const [spawn] = await commands(request, "worker.spawn");
+  await request.post(`${mock}/test/finish-command`, {data: {command_id: spawn.command_id, state: "succeeded", result: {}}});
+  await expect(dialog.getByRole("status")).toHaveText("Added. It appears in People when it joins the room.");
+  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+});
+
+test("an unknown outcome stays frozen in amber, with no Add another and no duplicate", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", state: "outcome_unknown"}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "unknown");
+  const result = dialog.getByRole("status");
+  await expect(result).toHaveText("The result is unknown; check People and Settings › Diagnostics before trying again.");
+  await expect(result).toHaveClass(/result-unknown/);
+  await expectFrozen(dialog);
+  await tryToChange(page, dialog);
+  await page.waitForTimeout(500);
+  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+});
+
+test("a lost admission response stays frozen and sends nothing more", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", lose: true}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "lost");
+  await expect(dialog.getByRole("status")).toHaveText("The add may have started; check People and Settings › Diagnostics before trying again.");
+  await expectFrozen(dialog);
+  await tryToChange(page, dialog);
+  await page.waitForTimeout(500);
+  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+});
+
+// Change model.
+const person = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
+async function changeModel(page: Page) {
+  await person(page, "opencode-worker a1b2c3").getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
+  await person(page, "opencode-worker a1b2c3").locator(".member-action-row").getByRole("button", {name: "Change model"}).click();
+  return page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
+}
+
+test("the newest model-list attempt decides, over an older success", async ({page, request}) => {
+  await load(page);
+  let dialog = await changeModel(page);
+  await expect(dialog.getByRole("combobox", {name: "Model"}).locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  const before = (await commands(request, "worker.configure-options")).length;
+  await script(request, [{operation_id: "worker.configure-options", state: "failed", terminal_code: "unsupported_operation", terminal_summary: "this worker's app cannot change models"}]);
+  dialog = await changeModel(page);
+  await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: this worker's app cannot change models");
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("textbox", {name: "Model"})).toHaveAttribute("placeholder", "Model ID");
+  expect(await commands(request, "worker.configure-options")).toHaveLength(before + 1);
+});
+
+test("Try again sends a new model-list request; dismissing sends nothing", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.configure-options", state: "outcome_unknown"}, {operation_id: "worker.configure-options", state: "failed", terminal_summary: "offline"}]);
+  await load(page);
+  const dialog = await changeModel(page);
+  await expect(dialog.getByRole("alert")).toContainText("The model list result is unknown.");
+  const reads = (await commands(request, "worker.configure-options")).length;
+  await dialog.getByRole("button", {name: "Try again", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: offline");
+  expect(await commands(request, "worker.configure-options")).toHaveLength(reads + 1);
+  await dialog.getByRole("button", {name: "Dismiss model list error", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.waitForTimeout(800);
+  expect(await commands(request, "worker.configure-options")).toHaveLength(reads + 1);
+  const model = dialog.getByRole("textbox", {name: "Model"});
+  await model.fill("opencode/other");
+  await expect(model).toHaveValue("opencode/other");
+});
+
+// Screenshots for the independent review: each result state in both
+// themes, at the project's width and at 320 px.
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [undefined, 320] as const) {
+    test(`result states in ${colorScheme}${width ? ` at ${width}px` : ""} pass axe and are captured`, async ({page, request}, testInfo) => {
+      test.skip(width === 320 && testInfo.project.name !== "phone", "320 px is captured once, in the phone project");
+      await page.emulateMedia({colorScheme});
+      if (width) await page.setViewportSize({width, height: 760});
+      const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+      const shoot = async (dialog: Locator, name: string) => {
+        expect((await new AxeBuilder({page}).include(".action-dialog").withTags(tags).analyze()).violations, name).toEqual([]);
+        await dialog.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width ?? testInfo.project.name}.png`)});
+      };
+      await script(request, [
+        {operation_id: "worker.spawn", state: "failed", terminal_summary: "Claude Code is not installed"},
+        {operation_id: "worker.spawn", state: "outcome_unknown"},
+        {operation_id: "worker.configure-options", state: "failed", terminal_summary: "this worker's app cannot change models"}]);
+      await load(page);
+      let dialog = await addAgent(page);
+      await start(dialog, "A long agent name that needs to fit inside the dialog without overflowing");
+      await expect(dialog.getByRole("status")).toHaveClass(/result-failure/);
+      await shoot(dialog, "add-failed");
+      await dialog.getByRole("button", {name: "Start", exact: true}).click();
+      await expect(dialog.getByRole("status")).toHaveClass(/result-unknown/);
+      await shoot(dialog, "add-unknown");
+      await dialog.getByRole("button", {name: "Close", exact: true}).click();
+      dialog = await addAgent(page);
+      await start(dialog, "Reviewer");
+      await expect(dialog.getByRole("status")).toHaveClass(/result-success/);
+      await shoot(dialog, "add-succeeded");
+      await dialog.getByRole("button", {name: "Close", exact: true}).click();
+      if (page.viewportSize()!.width < 600 && !(await page.locator("#roster-panel").isVisible())) await page.getByRole("button", {name: "Members", exact: true}).click();
+      dialog = await changeModel(page);
+      await expect(dialog.getByRole("alert")).toContainText("Could not load the model list");
+      await shoot(dialog, "model-failed");
+    });
+  }
+}

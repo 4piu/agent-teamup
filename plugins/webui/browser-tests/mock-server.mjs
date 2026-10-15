@@ -266,6 +266,19 @@ createServer(async (request, response) => {
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
+  // Scripted session-manager outcomes (dialog results): each step answers
+  // the next command for its operation once. Setting a script releases any
+  // held admissions. Finish moves a dispatched command to a terminal state.
+  if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); return json(response, {ok: true}); }
+  if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
+  if (url.pathname === "/test/held-commands") return json(response, {held: heldCommands.length});
+  if (url.pathname === "/test/finish-command" && request.method === "POST") {
+    const {command_id, ...terminal} = await body(request);
+    const command = services?.commands.find((item) => item.command_id === command_id);
+    if (!command) return json(response, {error: "unknown command"}, 404);
+    Object.assign(command, {revision: command.revision + 1, terminal_at: now, updated_at: now}, terminal);
+    return json(response, {command});
+  }
   if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/core-down" && request.method === "POST") { stopCore(); return json(response, {ok: true}); }
   if (url.pathname === "/test/core-stopping" && request.method === "POST") { stopCore("stopping"); return json(response, {ok: true}); }
@@ -415,6 +428,22 @@ createServer(async (request, response) => {
     const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
     return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
   }
+  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services && managerScript.length > 0) {
+    const input = await body(request);
+    const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
+    if (index < 0) return json(response, {command: serviceCommand(input)}, 201);
+    const [step] = managerScript.splice(index, 1);
+    if (step.hold) await new Promise((resolve) => heldCommands.push(resolve));
+    const command = serviceCommand(input);
+    if (step.state && step.state !== "succeeded") {
+      const terminal = step.state !== "dispatched";
+      Object.assign(command, {state: step.state, result: undefined, terminal_at: terminal ? now : undefined, revision: terminal ? 2 : 1,
+        terminal_code: step.terminal_code, terminal_summary: step.terminal_summary});
+    }
+    // A lost response: the command exists, but its reply never arrives.
+    if (step.lose) { request.socket.destroy(); return; }
+    return json(response, {command}, 201);
+  }
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
   if (request.method === "POST" && path === "/api/v1/messages") {
     let input, files = [];
@@ -559,6 +588,8 @@ function serviceCommand(input) {
   }
   return command;
 }
+let managerScript = [];
+const heldCommands = [];
 let queueNextList = false;
 let candidatePages;
 const defaultCandidatePages = {
