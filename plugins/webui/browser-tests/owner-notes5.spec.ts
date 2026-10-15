@@ -75,7 +75,11 @@ test("the add picker expands the channel audience, not unrelated agents", async 
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Cohort plus people");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.recipient_member_ids).toEqual(["human_peer", "mem_codex"]);
-  await expect(picker).toHaveCount(0);
+  await picker.click();
+  const choices = page.getByRole("dialog", {name: "Add recipient", exact: true});
+  await expect(choices.locator('[data-recipient-id="*"]')).toHaveCount(0);
+  await expect(choices.locator('[data-recipient-id="mem_claude"]')).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("last-used recipients are per channel, remembered after reload and restored after send", async ({page, request}) => {
