@@ -207,9 +207,8 @@ TEAMUP_WAKE_TRACE=1 teamup server up -d
 ```
 
 The server passes the setting to the session manager, and through it to the
-connectors of managed Claude workers, once they are next started. Managed
-Codex connectors do not receive it: Codex passes an MCP server only the
-variables its configuration lists. Records are JSON lines:
+connectors of managed Codex and Claude workers once they are next started.
+Records are JSON lines:
 
 | Process | Where the lines go |
 | --- | --- |

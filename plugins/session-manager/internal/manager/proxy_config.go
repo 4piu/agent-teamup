@@ -32,7 +32,13 @@ func CodexProxyConfig(managerExecutable, teamupExecutable, codexExecutable, work
 					codexproxy.BindingEnvironment:   bindingID,
 					codexproxy.LifecycleEnvironment: evidenceSocket,
 				},
-				"env_vars":                    []string{"CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"},
+				// Decision: TEAMUP_WAKE_TRACE is passed too. Serves: the lost-wake
+				// investigation can trace managed Codex connectors. Evidence:
+				// Codex 0.162.1 gives an MCP server only the variables listed
+				// here (measured 2026-10-14). Alternative: leave managed Codex
+				// connectors untraceable. Cost: one more inherited variable,
+				// read only by diagnostics.
+				"env_vars":                    []string{"CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TEAMUP_WAKE_TRACE"},
 				"default_tools_approval_mode": "approve",
 			},
 		},

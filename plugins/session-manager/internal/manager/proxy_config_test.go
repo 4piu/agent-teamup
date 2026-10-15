@@ -2,6 +2,7 @@ package manager
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,11 @@ func TestCodexProxyConfigIsBindingScopedAndContainsNoNativeIdentity(t *testing.T
 		if !strings.Contains(text, wanted) {
 			t.Fatalf("proxy config omits %q: %s", wanted, text)
 		}
+	}
+	servers := config["mcp_servers"].(map[string]any)
+	inherited := servers["teamup"].(map[string]any)["env_vars"].([]string)
+	if !slices.Contains(inherited, "TEAMUP_WAKE_TRACE") {
+		t.Fatalf("managed Codex connector cannot inherit the wake trace switch: %v", inherited)
 	}
 	if strings.Contains(text, "threadId") || strings.Contains(text, "native_subject") {
 		t.Fatalf("provisional config contains native identity: %s", text)
