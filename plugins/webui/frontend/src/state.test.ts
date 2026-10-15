@@ -585,7 +585,7 @@ describe("browser transport", () => {
       status: 200, headers: {"Content-Type": "application/json"}
     }));
     vi.stubGlobal("fetch", fetchMock);
-    const transport = createBrowserTransport(activatedSession());
+    const transport = createBrowserTransport(activatedSession(), `/test/c/${"n".repeat(43)}/`);
     await transport.fetchJSON("/api/v1/snapshot");
     await transport.fetchJSON("/api/v1/messages", {method: "POST", headers: {"Content-Type": "application/json"}});
 
@@ -598,7 +598,7 @@ describe("browser transport", () => {
 
   it("distinguishes transport response loss from a definite HTTP rejection", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network lost"); }));
-    const transport = createBrowserTransport(activatedSession());
+    const transport = createBrowserTransport(activatedSession(), `/test/c/${"n".repeat(43)}/`);
     await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toBeInstanceOf(TransportResponseLostError);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"invalid_request","message":"bad","details":{}}}`, {
       status: 400, headers: {"Content-Type": "application/json"}
@@ -608,7 +608,7 @@ describe("browser transport", () => {
   });
 
   it("keeps mutation identity on ambiguous 5xx but accepts an explicit pre-send proof", async () => {
-    const transport = createBrowserTransport(activatedSession());
+    const transport = createBrowserTransport(activatedSession(), `/test/c/${"n".repeat(43)}/`);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"upstream_unavailable"}}`, {
       status: 502, headers: {"X-Teamup-Proxy-Admission": "unknown"}
     })));
