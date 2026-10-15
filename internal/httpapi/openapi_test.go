@@ -79,6 +79,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/messages/{message_id}/question-batch:submit":   {"post"},
 		"/v1/messages/{message_id}/question-batch:withdraw": {"post"},
 		"/v1/members/{member_id}/question-batches":          {"get"},
+		"/v1/operator/mentions-backfill":                    {"post"},
 		"/v1/bridge/messages":                               {"post"},
 		"/v1/members/{member_id}/delivery-fence":            {"get"},
 		"/v1/members/{member_id}:fence-deliveries":          {"post"},

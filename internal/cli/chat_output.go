@@ -25,6 +25,8 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		return writeHumanAttachments(writer, object)
 	case "remove-attachment":
 		return writeHumanRemovedAttachments(writer, object)
+	case "mentions-backfill":
+		return writeMentionsBackfill(writer, object)
 	case "members":
 		return writeHumanMembers(writer, object["members"])
 	case "channels":

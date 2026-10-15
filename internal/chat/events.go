@@ -36,6 +36,7 @@ var publicEventResources = map[string]struct {
 	"message.read_state.updated":      {"message", "msg"},
 	"message.reactions.updated":       {"message", "msg"},
 	"message.question_batch.updated":  {"message", "msg"},
+	"message.mentions.updated":        {"message", "msg"},
 	"room.settings.updated":           {"room", "prj"},
 	"service.enablement.updated":      {"service", "svc"},
 	"service.command.accepted":        {"service_command", "cmd"},

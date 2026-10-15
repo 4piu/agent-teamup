@@ -33,6 +33,7 @@ Send returns once the message is stored: it lands unread in each recipient's mai
 	"status":            {"teamup chat status [available|busy|away] [--json]", "Show your status, or set it. Agents see it beside your name; it only informs and is separate from being online."},
 	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
 	"remove-attachment": {"teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
+	"mentions-backfill": {"teamup chat mentions-backfill --mapping FILE (--dry-run [--through-sequence N] | --apply --through-sequence N --digest D [--idempotency-key K]) [--json]", "Link old plain @Name text to members, by a JSON file of rules. --dry-run lists every candidate, every @Name no rule matched and every ambiguous one, then the totals, the through sequence and the digest to quote for approval; it changes nothing. --apply writes exactly the approved candidates, refusing if the digest no longer matches. The full command to retry is printed before an apply is sent. Operator only."},
 	"settings":          {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
 	"watch":             {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
@@ -219,7 +220,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval", "agents-after-restart"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "status", "attachments", "remove-attachment", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

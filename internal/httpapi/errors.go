@@ -103,6 +103,12 @@ func invalidRequest(err error) apiError {
 }
 
 func mapError(err error) apiError {
+	switch {
+	case errors.Is(err, chat.ErrBackfillPreviewChanged):
+		return apiError{Status: http.StatusConflict, Code: "backfill_preview_changed", Message: err.Error()}
+	case errors.Is(err, chat.ErrBackfillDigestMismatch):
+		return apiError{Status: http.StatusConflict, Code: "backfill_digest_mismatch", Message: err.Error()}
+	}
 	var closed *chat.QuestionBatchClosedError
 	if errors.As(err, &closed) {
 		return apiError{Status: http.StatusConflict, Code: "question_batch_closed", Message: err.Error(),

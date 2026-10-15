@@ -869,6 +869,7 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		{http.MethodPost, "/v1/messages//question-batch:submit", false},
 		{http.MethodGet, "/v1/members/mem_1/question-batches", true},
 		{http.MethodPost, "/v1/members/mem_1/question-batches", false},
+		{http.MethodPost, "/v1/operator/mentions-backfill", false},
 		{http.MethodGet, "/v1/members/mem_1/inbox", true},
 		{http.MethodGet, "/v1/members/mem_1/inbox/summary", true},
 		{http.MethodGet, "/v1/members/mem_1/notices/ntc_1", true},
