@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -11,7 +12,7 @@ async function drawer(page: Page) {
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });

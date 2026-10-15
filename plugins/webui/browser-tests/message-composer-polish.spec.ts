@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -8,7 +9,7 @@ async function append(request: APIRequestContext, text = markdown) {
   await request.post(`${mock}/test/append-message`, {data: {id: "polish_message", accepted_sequence: 201, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T01:00:00Z", read_state: []}});
 }
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 }
 const row = (page: Page) => page.locator('[data-message-id="polish_message"]');

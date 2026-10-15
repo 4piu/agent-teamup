@@ -16,28 +16,6 @@ const disconnectAfterAttempts = 3;
 const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 
-export async function establishBrowserSession(): Promise<BrowserSession> {
-  const secret = window.location.hash.slice(1);
-  window.history.replaceState(null, "", window.location.pathname);
-  const response = secret
-    ? await fetch(browserURL("/bootstrap"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({secret})
-      })
-    : await fetch(browserURL("/browser-session"), {credentials: "same-origin"});
-  if (!response.ok) {
-    throw new Error(secret
-      ? "The sign-in link is not valid for this Web UI. Use the link it printed when it started."
-      : "This tab is not connected to an active Teamup launch.");
-  }
-  const document = await response.json() as {csrf_token?: unknown};
-  if (typeof document.csrf_token !== "string" || document.csrf_token.length === 0) {
-    throw new Error("The browser session response is invalid.");
-  }
-  return {csrfToken: document.csrf_token};
-}
 
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
   return snapshot.channels.filter((channel) => channel.status !== "archived" && !channel.archived_at);
@@ -155,6 +133,8 @@ export class RoomController {
     if (!signal?.aborted && !this.stopped) void this.resynchronize("refresh");
     return result.human_status;
   }
+
+  async refreshAfterActivation(): Promise<void> {if (!this.stopped) await this.resynchronize("refresh");}
 
   async start(): Promise<void> {
     await this.resynchronize("connecting");

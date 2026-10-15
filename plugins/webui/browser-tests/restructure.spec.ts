@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -8,7 +9,7 @@ import {expect, test, type Page} from "@playwright/test";
 const mock = "http://127.0.0.1:4179";
 
 async function loadDemo(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
@@ -18,7 +19,7 @@ async function openMenu(page: Page, name: string) {
   return person(page, name).locator(".member-action-row");
 }
 const commands = async (request: import("@playwright/test").APIRequestContext) =>
-  (await (await request.get(`${mock}/test-launch/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;
+  (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;
 
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);

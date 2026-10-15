@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -33,7 +34,7 @@ test.beforeEach(async ({page, request}) => {
   history.push({...history[0], id: "msg_nonmatch", accepted_sequence: 26, content: {format: "text/plain", text: "cafeteria redeployment confirmed"}});
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], notices: [], has_more: false, unread_total: 0, unread_priority: 0, unread_notices: 0, next_after_sequence: 0}}});
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: 26}});
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });

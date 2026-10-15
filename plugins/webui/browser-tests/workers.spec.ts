@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -6,7 +7,7 @@ import {expect, test, type Page} from "@playwright/test";
 const mock = "http://127.0.0.1:4179";
 
 async function openWorkers(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   // Worker records live in Settings › Diagnostics.
   await page.getByRole("button", {name: "Settings"}).click();
@@ -72,7 +73,7 @@ test("a preloaded OpenCode card already knows Pause is unsupported", async ({pag
   const panel = await openWorkers(page);
   const working = card(panel, "opencode-worker a1b2c3");
   await expect.poll(async () => {
-    const document = await (await request.get(`${mock}/test-launch/api/v1/service-commands`)).json();
+    const document = await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json();
     return document.commands.some((command: {operation_id: string; state: string; arguments: {binding_id?: string}}) => command.operation_id === "worker.inspect" &&
       command.state === "succeeded" && command.arguments.binding_id === "bnd_01JWORKER1OPENCODE000000000");
   }).toBe(true);
@@ -103,7 +104,7 @@ test("a paused Claude worker resumes from its card with its exact binding and re
   await paused.getByRole("button", {name: "Resume worker"}).click();
   await expect(paused.locator(".runtime-chip").filter({hasText: "Pause:"})).toHaveText("Pause: none");
   await expect(paused.getByRole("button", {name: "Resume worker"})).toHaveCount(0);
-  const commands = (await (await request.get(`${mock}/test-launch/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: unknown}>;
+  const commands = (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: unknown}>;
   expect(commands.find((command) => command.operation_id === "controller.acquire")?.arguments).toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
 });
 

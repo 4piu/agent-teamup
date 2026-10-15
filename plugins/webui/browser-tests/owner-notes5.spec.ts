@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -10,7 +11,7 @@ import {openProjectRename} from "./preference-controls";
 // stand-in; this proves scheduling, not audible hardware output or Safari.
 const mock = "http://127.0.0.1:4179";
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 }
 async function selectChannel(page: Page, name: string) {
@@ -26,7 +27,7 @@ async function rename(page: Page) {
   return openProjectRename(page);
 }
 async function setAlias(request: APIRequestContext, expected_alias: string | null, alias: string | null) {
-  const response = await request.put(`${mock}/test-launch/project`, {data: {expected_alias, alias}});
+  const response = await request.put(`${mock}/test/room/project`, {data: {expected_alias, alias}});
   expect(response.ok()).toBe(true);
   return response.json();
 }
@@ -196,7 +197,7 @@ test("project rename is trimmed, shared across pages, retained on reload and cle
   await expect(page.getByRole("heading", {level: 1})).toHaveText("协作 🚀");
   await expect(page).toHaveTitle("协作 🚀 · Teamup");
   expect(writes).toEqual([{expected_alias: null, alias: "协作 🚀"}]);
-  expect(await (await request.get(`${mock}/test-launch/project`)).json()).toEqual({revision: 1, alias: "协作 🚀"});
+  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 1, alias: "协作 🚀"});
   const other = await context.newPage();
   await load(other);
   await expect(other.getByRole("heading", {level: 1})).toHaveText("协作 🚀");
@@ -227,7 +228,7 @@ test("a conflicting alias save preserves the draft and requires explicit rebasin
   await expect(input).toHaveValue("My draft");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog).toHaveCount(0);
-  expect(await (await request.get(`${mock}/test-launch/project`)).json()).toEqual({revision: 3, alias: "My draft"});
+  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 3, alias: "My draft"});
 });
 
 test("a project-name draft is not overwritten by a focus refresh and Cancel writes nothing", async ({page, request}) => {
@@ -241,7 +242,7 @@ test("a project-name draft is not overwritten by a focus refresh and Cancel writ
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Rename project", exact: true})).toBeFocused();
-  expect(await (await request.get(`${mock}/test-launch/project`)).json()).toEqual({revision: 1, alias: "New shared name"});
+  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 1, alias: "New shared name"});
 });
 
 test("a delayed older project read cannot roll back a committed rename", async ({page}) => {
@@ -250,7 +251,7 @@ test("a delayed older project read cannot roll back a committed rename", async (
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let intercepted!: () => void;
   const started = new Promise<void>((resolve) => { intercepted = resolve; });
-  await page.route("**/test-launch/project", async (route) => {
+  await page.route("**/c/*/project", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     intercepted(); await gate;
     return route.fulfill({contentType: "application/json", body: JSON.stringify({revision: 0, alias: null})});
@@ -270,7 +271,7 @@ test("a delayed older project read cannot roll back a committed rename", async (
 });
 
 test("a refused alias save shows the error and keeps the typed name", async ({page}) => {
-  await page.route("**/test-launch/project", (route) => route.request().method() === "PUT"
+  await page.route("**/c/*/project", (route) => route.request().method() === "PUT"
     ? route.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {code: "project_unwritable", message: "project.json is not writable"}})}) : route.continue());
   await load(page);
   const dialog = await rename(page);
@@ -315,7 +316,7 @@ test("overlong project names stay intact and explain the code-point limit before
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await expect(dialog).toContainText("129 characters; the limit is 128.");
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  expect(await (await request.get(`${mock}/test-launch/project`)).json()).toEqual({revision: 0, alias: null});
+  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 0, alias: null});
 });
 
 test("the owner's composed Markdown is admitted as Markdown and rendered with line breaks", async ({page, request}) => {
@@ -361,7 +362,7 @@ test("same-sender messages to different people show a fresh header; reordered id
 });
 
 test("an unreadable project file is visible instead of being presented as an absent alias", async ({page}) => {
-  await page.route("**/test-launch/project", (route) => route.fulfill({status: 500, contentType: "application/json",
+  await page.route("**/c/*/project", (route) => route.fulfill({status: 500, contentType: "application/json",
     body: JSON.stringify({error: {code: "project_unreadable", message: "project.json is not a valid project settings document; fix or remove it"}})}));
   await load(page);
   await rename(page);

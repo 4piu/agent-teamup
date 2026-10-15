@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 
@@ -6,7 +7,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const file = (name = "a.log", text = "log contents") => ({name, mimeType: "text/plain", buffer: Buffer.from(text)});
 const picker = (page: Page) => page.getByLabel("Choose attachments", {exact: true});
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await expect(page.getByRole("button", {name: "Attach files", exact: true})).toBeVisible();
 }
@@ -182,7 +183,7 @@ test("channel management scopes rows and totals, and removal is confirmed withou
   await confirmation.getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list.locator(".attachment-item")).toHaveCount(0);
   await expect(list).toContainText("0 files");
-  const message = await (await request.get(`${mock}/test-launch/api/v1/messages/msg_ops_files`)).json();
+  const message = await (await request.get(`${mock}/test/room/api/v1/messages/msg_ops_files`)).json();
   expect(message.content.text).toBe("Files in operations");
   expect(message.attachments[0].removed).toBe(true);
 });

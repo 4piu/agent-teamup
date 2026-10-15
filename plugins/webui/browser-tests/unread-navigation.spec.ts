@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 
@@ -30,7 +31,7 @@ test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await seed(request);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
   await expect(banner(page)).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -10,7 +11,7 @@ import {cycleTheme} from "./preference-controls";
 const mock = "http://127.0.0.1:4179";
 
 async function loadDemo(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
@@ -171,7 +172,7 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
 
 test("without the session manager, Add agent says it is not installed, in one steady dialog", async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   const opened = await page.evaluate(() => {

@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -9,7 +10,7 @@ import {togglePreference} from "./preference-controls";
 const mock = "http://127.0.0.1:4179";
 const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 async function loadDemo(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
@@ -37,14 +38,14 @@ async function editCodex(page: Page) {
 function pictureWrites(page: Page) {
   const writes: Array<{expected_seed: string | null; member_id: string; seed: string | null}> = [];
   page.on("request", (request: Request) => {
-    if (new URL(request.url()).pathname === "/test-launch/avatars" && request.method() === "PUT") writes.push(request.postDataJSON());
+    if (new URL(request.url()).pathname.endsWith("/avatars") && request.method() === "PUT") writes.push(request.postDataJSON());
   });
   return writes;
 }
 function channelWrites(page: Page) {
   const writes: Array<{method: string; path: string; body: unknown}> = [];
   page.on("request", (request: Request) => {
-    const path = new URL(request.url()).pathname.replace("/test-launch", "");
+    const path = new URL(request.url()).pathname.replace(/^\/test-launch\/c\/[^/]+/, "");
     if (path.startsWith("/api/v1/channels") && request.method() !== "GET") {
       writes.push({method: request.method(), path, body: request.postDataJSON()});
     }
@@ -341,7 +342,7 @@ test("editing only member metadata leaves its saved picture untouched", async ({
   expect(await (await request.get(`${mock}/test/last-member-mutation`)).json()).toMatchObject({method: "PATCH",
     body: {display_name: "Codex reviewer", expected_revision: 1}});
   expect(writes).toEqual([]);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual(saved);
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual(saved);
 });
 
 test("a stale picture save shows the conflict and keeps the selected draft", async ({page, request}) => {
@@ -359,14 +360,14 @@ test("a stale picture save shows the conflict and keeps the selected draft", asy
   await expect.poll(() => dialog.locator(".picture-field input:checked").evaluate((input, source) =>
     input.closest("label")!.querySelector("img")!.src === source, chosen)).toBe(true);
   expect(writes).toEqual([{expected_seed: null, member_id: "mem_codex", seed: expect.any(String)}]);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual({revision: 1, members: {mem_codex: {seed: "changed-elsewhere"}}});
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual({revision: 1, members: {mem_codex: {seed: "changed-elsewhere"}}});
 });
 
 test("Default picture sends null and restores the member-ID avatar", async ({page, request}) => {
   await loadDemo(page);
   const defaultSource = await page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar').getAttribute("src");
   await request.post(`${mock}/test/avatars`, {data: {revision: 1, members: {mem_codex: {seed: "chosen-picture"}}}});
-  const refresh = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
+  const refresh = page.waitForResponse((response) => response.url().endsWith("/avatars") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refresh;
   await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).not.toHaveAttribute("src", defaultSource!);
@@ -377,7 +378,7 @@ test("Default picture sends null and restores the member-ID avatar", async ({pag
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([{expected_seed: "chosen-picture", member_id: "mem_codex", seed: null}]);
   await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).toHaveAttribute("src", defaultSource!);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual({revision: 2, members: {}});
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual({revision: 2, members: {}});
 });
 
 test("an unchanged Edit details save does not undo a picture refreshed from another tab", async ({page, request}) => {
@@ -388,14 +389,14 @@ test("an unchanged Edit details save does not undo a picture refreshed from anot
   const original = await avatar.getAttribute("src");
   const changed = {revision: 1, members: {mem_codex: {seed: "another-tab"}}};
   await request.post(`${mock}/test/avatars`, {data: changed});
-  const refresh = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
+  const refresh = page.waitForResponse((response) => response.url().endsWith("/avatars") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refresh;
   await expect(avatar).not.toHaveAttribute("src", original!);
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([]);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual(changed);
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual(changed);
 });
 
 test("a dirty picture draft cannot silently overwrite a focus-refreshed choice", async ({page, request}) => {
@@ -407,7 +408,7 @@ test("a dirty picture draft cannot silently overwrite a focus-refreshed choice",
   const original = await avatar.getAttribute("src");
   const changed = {revision: 1, members: {mem_codex: {seed: "another-tab"}}};
   await request.post(`${mock}/test/avatars`, {data: changed});
-  const refresh = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
+  const refresh = page.waitForResponse((response) => response.url().endsWith("/avatars") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refresh;
   await expect(avatar).not.toHaveAttribute("src", original!);
@@ -415,13 +416,13 @@ test("a dirty picture draft cannot silently overwrite a focus-refreshed choice",
   await expect(dialog).toContainText("Someone changed this picture while you were editing. Your choice is kept.");
   await expect(save).toBeDisabled();
   expect(writes).toEqual([]);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual(changed);
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual(changed);
   await dialog.getByRole("button", {name: "Keep my choice over the current picture", exact: true}).click();
   await expect(save).toBeEnabled();
   await save.click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([{expected_seed: "another-tab", member_id: "mem_codex", seed: expect.any(String)}]);
-  expect(await (await request.get(`${mock}/test-launch/avatars`)).json()).toEqual({revision: 2,
+  expect(await (await request.get(`${mock}/test/room/avatars`)).json()).toEqual({revision: 2,
     members: {mem_codex: {seed: writes[0].seed}}});
 });
 
@@ -432,13 +433,13 @@ test("an old picture GET cannot roll back a successful newer save", async ({page
   const source = await picture.evaluate((input) => input.closest("label")!.querySelector("img")!.src);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/test-launch/avatars", async (route) => {
+  await page.route("**/c/*/avatars", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     await waiting;
     await route.fulfill({contentType: "application/json", body: JSON.stringify({revision: 0, members: {}})});
   });
   try {
-    const started = page.waitForRequest((request) => request.url().endsWith("/test-launch/avatars") && request.method() === "GET");
+    const started = page.waitForRequest((request) => request.url().endsWith("/avatars") && request.method() === "GET");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await started;
     await picture.check();
@@ -446,7 +447,7 @@ test("an old picture GET cannot roll back a successful newer save", async ({page
     await expect(dialog).toHaveCount(0);
     const avatar = page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');
     await expect(avatar).toHaveAttribute("src", source);
-    const finished = page.waitForResponse((response) => response.url().endsWith("/test-launch/avatars") && response.request().method() === "GET");
+    const finished = page.waitForResponse((response) => response.url().endsWith("/avatars") && response.request().method() === "GET");
     release();
     await (await finished).finished();
     // Cross two paint frames, so the delivered response has been applied.

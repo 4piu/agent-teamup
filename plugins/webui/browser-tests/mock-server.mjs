@@ -96,8 +96,87 @@ function publishSnapshot(value) {
   }
 }
 
+// The fixture uses the same public/locator/pair/activation seam as the launcher.
+// Test controls expose fixture state only under /test, never through public P.
+const trimAuthName = value => typeof value === "string" ? value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") : "";
+const authNamespace = "n".repeat(43);
+let authCounter = 0;
+let authCalls = [];
+let authProjects = new Map();
+function authProject(publicPrefix = "/test-launch/") {
+  if (!authProjects.has(publicPrefix)) authProjects.set(publicPrefix, {project_id: publicPrefix === "/test-launch/" ? "prj_browser_test" : "prj_" + Buffer.from(publicPrefix).toString("hex"), public_prefix: publicPrefix,
+    path: `${publicPrefix}c/${authNamespace}/`, clients: [], revision: 1, inactivity_days: null, failures: 0, code: "ABCD1234", expires_at: new Date(Date.now() + 600000).toISOString()});
+  return authProjects.get(publicPrefix);
+}
+function authView(project, id) {return {revision: project.revision, inactivity_days: project.inactivity_days, current_client_id: id, clients: project.clients.map(({credential, csrf, activated, streams, ...row}) => ({...row, state: "active"}))};}
+function authError(response, code, status = 401, extra = {}) {return json(response, {error: {code, message: code === "expired" ? "This browser was unused too long and must be paired again." : code === "activation_required" ? "Open the project page in this browser again." : "This browser is not trusted for this project.", ...extra}}, status);}
+function authDrop(project, client, except) {project.clients = project.clients.filter(row => row !== client);project.revision++;for (const stream of client.streams) if (stream !== except) stream.end();}
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
+  if (url.pathname === "/test/auth") {
+    const project = authProject(url.searchParams.get("prefix") ?? undefined);
+    if (request.method === "POST") {
+      const change = await body(request);
+      if (change.prefix) authProject(change.prefix);
+      if (change.restart) for (const client of project.clients) {client.activated = false;for (const stream of client.streams) stream.end();}
+      if (change.expire) {const client = project.clients.find(row => row.id === change.expire);if (client) client.last_activated_at = "2000-01-01T00:00:00Z";project.inactivity_days = 1;}
+    }
+    return json(response, {project_id: project.project_id, public_prefix: project.public_prefix, path: project.path, code: project.code, calls: authCalls, view: authView(project, "")});
+  }
+  if (url.pathname === "/test/reset" && request.method === "POST") {for (const project of authProjects.values()) for (const client of project.clients) for (const stream of client.streams) stream.end();authProjects = new Map();authCalls = [];authCounter = 0;}
+  let fixtureRoom = false;
+  if (url.pathname.startsWith("/test/room/")) {fixtureRoom = true;url.pathname = "/test-launch/" + url.pathname.slice("/test/room/".length);}
+  if (!url.pathname.startsWith("/test/") && url.pathname !== "/health" && !fixtureRoom) {
+    const project = [...authProjects.values(), authProject()].sort((a,b) => b.public_prefix.length - a.public_prefix.length).find(item => url.pathname.startsWith(item.public_prefix));
+    if (!project) {response.writeHead(404, securityHeaders);return response.end();}
+    const publicRoute = url.pathname.slice(project.public_prefix.length);
+    authCalls.push({method: request.method, path: url.pathname, time: new Date().toISOString()});
+    if (request.method === "GET" && publicRoute === "entry") return json(response, {project_id: project.project_id, public_prefix: project.public_prefix});
+    if (request.method === "GET" && ["", "app.js", "app.css"].includes(publicRoute)) return asset(response, publicRoute || "index.html", publicRoute === "app.js" ? "text/javascript; charset=utf-8" : publicRoute === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+    if (request.method === "POST" && publicRoute === "pair") {
+      if (request.headers.origin !== "http://127.0.0.1:4179" || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
+      const input = await body(request);
+      if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length > 128 || /\p{Cc}/u.test(input.name)) return json(response, {error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
+      if (project.failures >= 10) return authError(response,"pairing_locked",429,{reset_at:project.expires_at});
+      if (String(input.code).replace(/[ -]/g, "").toUpperCase() !== project.code) {project.failures++;return json(response,{error:{code:"pairing_code_invalid",message:"That pairing code is not correct."}},403);}
+      const n = ++authCounter, id = `wcl_${n.toString(16).padStart(32,"0")}`, credential = `fixture-credential-${n}`, stamp = new Date().toISOString();
+      project.clients.push({id,name:trimAuthName(input.name),credential,csrf:`csrf-${n}`,activated:false,streams:new Set(),created_at:stamp,last_activated_at:stamp,last_used_at:stamp});project.revision++;
+      project.code = String(n).padStart(8,"0");
+      return json(response,{client_id:id,authenticated_path:project.path},200,{"Set-Cookie":`teamup_fixture=${id}.${credential}; Path=${project.path}; HttpOnly; SameSite=Strict; Max-Age=34560000`});
+    }
+    if (!url.pathname.startsWith(project.path)) {response.writeHead(404,securityHeaders);return response.end();}
+    const local = url.pathname.slice(project.path.length);
+    if (request.method === "GET" && ["", "app.js", "app.css"].includes(local)) return asset(response, local || "index.html", local === "app.js" ? "text/javascript; charset=utf-8" : local === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+    if (local === "entry") {response.writeHead(404,securityHeaders);return response.end();}
+    const cookie = (request.headers.cookie ?? "").split(/;\s*/).find(value => value.startsWith("teamup_fixture="))?.slice("teamup_fixture=".length);
+    const client = project.clients.find(item => `${item.id}.${item.credential}` === cookie);
+    if (!client) return authError(response,"unauthenticated");
+    if (local === "browser-session" && request.method === "GET") return json(response,{project_id:project.project_id,client_id:client.id,activation_required:true});
+    if (local === "browser-session:activate" && request.method === "POST") {
+      if (request.headers.origin !== "http://127.0.0.1:4179" || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
+      if (project.inactivity_days !== null && Date.now() - Date.parse(client.last_activated_at) >= project.inactivity_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
+      client.activated = true;client.last_activated_at = new Date().toISOString();client.last_used_at = client.last_activated_at;
+      return json(response,{project_id:project.project_id,client_id:client.id,csrf_token:client.csrf});
+    }
+    if (!client.activated) return authError(response,"activation_required");
+    if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== "http://127.0.0.1:4179" || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
+    client.last_used_at = new Date().toISOString();
+    client.streams.add(response);request.on("close",()=>client.streams.delete(response));
+    if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
+    if (local === "trusted-clients") return json(response,authView(project,client.id));
+    if (local.startsWith("trusted-clients/")) {
+      const input = await body(request);
+      if (input.expected_revision !== project.revision) return json(response,{error:{code:"revision_conflict",message:"The trusted browsers changed elsewhere."},current:authView(project,client.id)},409);
+      const target = local.slice("trusted-clients/".length);
+      if (target === "policy") {project.inactivity_days = input.inactivity_days;project.revision++;return json(response,{revision:project.revision,inactivity_days:project.inactivity_days});}
+      const revoked = target.endsWith(":revoke"), targetID = revoked ? target.slice(0,-7) : target;
+      const row = project.clients.find(item=>item.id===targetID);if (!row) return json(response,{error:{code:"not_found",message:"That browser is not trusted."}},404);
+      if (revoked) {authDrop(project,row,response);return json(response,{client_id:row.id,state:"revoked",revision:project.revision});}
+      if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length>128 || /\p{Cc}/u.test(input.name))return json(response,{error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
+      row.name=trimAuthName(input.name);project.revision++;return json(response,{client:authView(project,client.id).clients.find(item=>item.id===row.id),revision:project.revision});
+    }
+    url.pathname = "/test-launch/" + local;
+  }
   if (url.pathname === "/test-launch/project" && request.method === "GET") return json(response, projectName);
   if (url.pathname === "/test-launch/project" && request.method === "PUT") {
     const invalid = () => json(response, {error: {code: "invalid_request", message: "The project name must contain 1–128 characters and no control characters, or null to clear it."}}, 400);
@@ -184,8 +263,6 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
   if (request.method === "GET" && path === "/app.js") return asset(response, "app.js", "text/javascript; charset=utf-8");
   if (request.method === "GET" && path === "/app.css") return asset(response, "app.css", "text/css; charset=utf-8");
-  if (request.method === "POST" && path === "/bootstrap") return json(response, {csrf_token: "browser-test-csrf"});
-  if (request.method === "GET" && path === "/browser-session") return json(response, {csrf_token: "browser-test-csrf"});
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
   if (coreDown && path.startsWith("/api/")) {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});

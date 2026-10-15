@@ -723,3 +723,50 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
    both yield 296px with every pill/+ contained. Alternative: fieldset-only
    leaves the parent oversized; overflow hiding loses controls. Cost: two minima. */
 .composer-meta, .recipients-field { min-inline-size: 0; }
+
+/* Remembered-browser list: visible actions and compact rows (UI rules 2/3/6).
+   Decision: local flex rows, not a new table/menu. Serves narrow Settings;
+   evidence: names/times/actions share a row. Alternative: cards add density.
+   Cost: scoped wrapping at narrow widths, with full names in tooltips. */
+.pairing-page {min-height:100dvh;display:grid;place-items:center;padding:1rem;}
+.pairing-form {width:min(100%,24rem);display:grid;gap:.65rem;}
+.pairing-form label,.pairing-form input {width:100%;min-width:0;}
+.pairing-form h1 {margin:0 0 .5rem;}
+.pairing-error {margin:0;overflow-wrap:anywhere;color:var(--error);}
+.auth-overlay {position:fixed;inset:0;z-index:1000;background:var(--bg);display:grid;place-items:center;padding:1rem;}
+.auth-overlay > div {max-width:28rem;display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;}
+.auth-overlay p {width:100%;}
+.trusted-settings {min-width:0;}
+.pairing-code-row,.trusted-browser-row,.trusted-browser-row form,.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap:.4rem;min-width:0;}
+.pairing-code-row {flex-wrap:wrap;}
+.pairing-code-row output {font-family:monospace;font-size:1.15em;white-space:nowrap;}
+.pairing-code-row time,.trusted-browser-times {font-size:.75rem;color:var(--muted);}
+.trusted-settings h3 {font-size:1rem;margin:.8rem 0 .3rem;}
+.trusted-browser-list {list-style:none;padding:0;margin:0;}
+.trusted-browser-list > li {padding:.3rem 0;border-bottom:1px solid var(--line);}
+.trusted-browser-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.trusted-browser-times {display:flex;flex-direction:column;white-space:nowrap;}
+.trusted-browser-row .icon-button {flex:none;}
+.trusted-browser-row form {width:100%;}
+.trusted-browser-row input {flex:1;min-width:0;}
+.trusted-revoke-confirm {flex-wrap:wrap;}
+.trusted-revoke-confirm span {min-width:0;overflow-wrap:anywhere;}
+.trusted-settings p[role=alert] {font-size:.85rem;color:var(--error);margin:.3rem 0;overflow-wrap:anywhere;}
+.inactivity-row {margin-top:.7rem;flex-wrap:wrap;}
+.inactivity-row label {flex-wrap:wrap;}
+.inactivity-row input {width:10rem;min-width:0;max-width:100%;}
+@media(max-width:400px) {.trusted-browser-times {max-width:5.5rem;overflow:hidden;}.trusted-browser-row {gap:.2rem;}}
+
+.trusted-browser-current {flex:none;font-size:.7rem;color:var(--muted);white-space:nowrap;}
+
+/* The existing metadata already makes each browser row two lines. Put the
+   current marker there too: preserves name width without increasing height. */
+.trusted-browser-identity {display:flex;flex:1;min-width:0;flex-direction:column;}
+.trusted-browser-current {line-height:1.25;}
+.pairing-form input,.pairing-form button,.trusted-settings input,.trusted-settings select,.trusted-settings button:not(.icon-button) {font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;padding:.35rem .5rem;}
+.pairing-form input {min-height:2.3rem;}
+.pairing-form button[type=submit] {background:var(--accent);color:var(--panel);border-color:var(--accent);min-height:2.3rem;font-weight:600;}
+.pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
+.pairing-form :focus-visible,.trusted-settings :focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+
+.trusted-browser-name {font-size:.875rem;}

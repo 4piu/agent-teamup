@@ -1,9 +1,10 @@
+import {openPaired} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
 const mock = "http://127.0.0.1:4179";
 const worker = "claude-live 6b4ffc41";
 const commands = async (request: APIRequestContext) =>
-  (await (await request.get(`${mock}/test-launch/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;
+  (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;
 const row = (page: Page) => page.locator("#roster-panel .person").filter({hasText: worker});
 
 test.beforeEach(async ({request}) => {
@@ -12,7 +13,7 @@ test.beforeEach(async ({request}) => {
 });
 
 test("visible Members prepares a worker before its first menu opens", async ({page, request}) => {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect" &&
@@ -32,7 +33,7 @@ test("a hidden phone Members pane does not preload until opened", async ({page, 
   test.skip(test.info().project.name !== "phone", "the desktop Members pane is always visible");
   let pluginReads = 0;
   page.on("request", (call) => { if (new URL(call.url()).pathname.endsWith("/api/v1/plugins")) pluginReads++; });
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await page.waitForTimeout(300);
   expect(await commands(request)).toEqual([]);
@@ -48,7 +49,7 @@ test("a hidden phone Members pane does not preload until opened", async ({page, 
 
 test("resizing from a closed phone pane to desktop starts preload without a menu", async ({page, request}) => {
   await page.setViewportSize({width: 390, height: 844});
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   expect(await commands(request)).toEqual([]);
   await page.setViewportSize({width: 1280, height: 900});
@@ -68,7 +69,7 @@ test("a hidden document releases preload and becoming visible refreshes it", asy
   });
   let pluginReads = 0;
   page.on("request", (call) => { if (new URL(call.url()).pathname.endsWith("/api/v1/plugins")) pluginReads++; });
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
@@ -109,7 +110,7 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
         operation_id: operation, state: "succeeded", revision: 2, result: {}});
       await route.fulfill({response, json: value});
     });
-    await page.goto("./#test-secret");
+    await openPaired(page);
     if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
     await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
     await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
@@ -138,7 +139,7 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
 for (const theme of ["light", "dark"]) for (const outcome of ["unchanged", "changed", "uncertain"]) {
   test(`warm Resume works through a slow ${outcome} refresh in ${theme}`, async ({page, request}) => {
     await page.emulateMedia({colorScheme: theme as "light" | "dark"});
-    await page.goto("./#test-secret");
+    await openPaired(page);
     if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
     await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
     let release!: () => void;
@@ -185,7 +186,7 @@ for (const theme of ["light", "dark"]) for (const outcome of ["unchanged", "chan
 }
 
 test("Resume waits for the terminal result of an already admitted list", async ({page, request}) => {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
   await request.post(`${mock}/test/queue-next-list`);
@@ -213,7 +214,7 @@ test("Resume waits for the terminal result of an already admitted list", async (
 
 test("a dialog stays explanatory if its refresh removes the worker", async ({page, request}) => {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("./#test-secret");
+  await openPaired(page);
   if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
   const firstList = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/services/svc_manager/commands") &&
@@ -238,7 +239,7 @@ test("a dialog stays explanatory if its refresh removes the worker", async ({pag
 
 for (const externalOperation of ["controller.acquire", "worker.remove"]) {
   test(`a waiting Resume never overtakes an external ${externalOperation} observed during its list`, async ({page, request}) => {
-    await page.goto("./#test-secret");
+    await openPaired(page);
     if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
     await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
     const mutations: unknown[] = [];
@@ -269,7 +270,7 @@ for (const externalOperation of ["controller.acquire", "worker.remove"]) {
       await expect.poll(() => lists).toBe(1);
       await row(page).getByRole("button", {name: "Resume", exact: true}).click();
       await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
-      const external = await request.post(`${mock}/test-launch/api/v1/services/svc_manager/commands`, {data: {operation_id: externalOperation, operation_version: 1,
+      const external = await request.post(`${mock}/test/room/api/v1/services/svc_manager/commands`, {data: {operation_id: externalOperation, operation_version: 1,
         arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});
       externalID = (await external.json()).command.command_id;
       await expect.poll(() => externalSeen).toBe(true);

@@ -23,3 +23,47 @@ describe("HTTPError", () => {
     expect(new HTTPError(400, "not json").message).toBe("Teamup request failed (400)");
   });
 });
+
+describe("activation transport boundary", () => {
+  it("makes no HTTP request or multipart encoder before activation succeeds", async () => {
+    const {vi} = await import("vitest");
+    const {createBrowserTransport} = await import("./transport");
+    let release!: () => void;
+    const wait = new Promise<void>(done => {release = done;});
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ok:true})));
+    vi.stubGlobal("fetch", fetcher);
+    let xhrCount = 0;
+    class XHR {
+      upload = {};
+      status = 200;
+      responseText = '{"ok":true}';
+      onload?: () => void;
+      constructor() {xhrCount++;}
+      open() {}
+      setRequestHeader() {}
+      send() {this.onload?.();}
+    }
+    vi.stubGlobal("XMLHttpRequest", XHR);
+    try {
+      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:()=>wait,refused:()=>{},checkStream:async()=>{},track:()=>()=>{}});
+      const read = transport.fetchJSON("/api/v1/snapshot");
+      const form = new FormData();form.append("file",new Blob(["data"]),"a.txt");
+      const upload = transport.fetchJSON("/api/v1/attachments",{method:"POST",body:form});
+      expect(fetcher).not.toHaveBeenCalled();expect(xhrCount).toBe(0);
+      release();await Promise.all([read,upload]);expect(fetcher).toHaveBeenCalledTimes(1);expect(xhrCount).toBe(1);
+    } finally {vi.unstubAllGlobals();}
+  });
+  it("presence reconnects passively after a positive auth check and stops when retired", async () => {
+    const {vi} = await import("vitest");const {sessionEvents} = await import("./transport");
+    vi.useFakeTimers();const sources: {onerror?:()=>void;close:()=>void}[]=[];
+    class Source {onerror?:()=>void;onopen?:()=>void;onmessage?:()=>void;close=vi.fn();addEventListener(){}constructor(){sources.push(this);}}
+    vi.stubGlobal("EventSource",Source);
+    const checkStream=vi.fn().mockResolvedValue(undefined),wait=vi.fn().mockResolvedValue(undefined);
+    try {
+      const stream=sessionEvents("/presence",{csrfToken:"token",wait,checkStream,state:"ready",refused:()=>{},track:()=>()=>{}},true);
+      await Promise.resolve();sources[0].onerror?.();await Promise.resolve();await Promise.resolve();expect(checkStream).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(250);expect(sources).toHaveLength(2);expect(wait).toHaveBeenCalledTimes(2);
+      sources[1].onerror?.();await Promise.resolve();await Promise.resolve();stream.close();await vi.advanceTimersByTimeAsync(1000);expect(sources).toHaveLength(2);
+    } finally {vi.useRealTimers();vi.unstubAllGlobals();}
+  });
+});

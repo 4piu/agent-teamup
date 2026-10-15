@@ -1,9 +1,10 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 
 async function loadRoom(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect.poll(() => page.url()).not.toContain("#test-secret");
 }
@@ -211,7 +212,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
 test("desktop supports secure bootstrap, keyboard composition, and modal focus", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
-  expect(new URL(page.url()).pathname).toBe("/test-launch/");
+  expect(new URL(page.url()).pathname).toBe(`/test-launch/c/${"n".repeat(43)}/`);
   await expectAccessible(page);
 
   // The recipient picker works from the keyboard: focus it and choose.

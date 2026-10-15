@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
@@ -13,7 +14,7 @@ async function profile(page: Page) {
 }
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
-  await page.clock.install(); await page.goto("#browser-secret");
+  await page.clock.install(); await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 });
 test("manual status records one use, persists, and is separate from presence", async ({page, request}, info) => {
@@ -77,7 +78,7 @@ test("another tab's input postpones this tab's idle timer", async ({page, contex
   await page.keyboard.press("Escape");
   // Playwright's clock is context-wide, so each advance affects both tabs.
   const other = await context.newPage();
-  await other.goto("#browser-secret"); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await openPaired(other); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
   await page.clock.fastForward(4 * 60000);
   await other.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await page.clock.fastForward(1 * 60000);

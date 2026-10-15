@@ -1,4 +1,11 @@
-export interface BrowserSession { csrfToken: string }
+export interface BrowserSession {
+  csrfToken: string;
+  wait: () => Promise<void>;
+  refused: (error: unknown) => void;
+  checkStream: () => Promise<void>;
+  track: (stream: EventSourceLike) => () => void;
+  state: string;
+}
 export interface EventSourceLike {
   close(): void;
   addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
@@ -12,7 +19,7 @@ export interface RoomTransport {
   later(callback: () => void, milliseconds: number): number;
   cancelLater(handle: number): void;
 }
-export type RoomRequestInit = RequestInit & {uploadProgress?: (loaded: number, total?: number) => void};
+export type RoomRequestInit = RequestInit & {uploadProgress?: (loaded: number, total?: number) => void; decodeJSON?: (text: string) => unknown};
 /**
  * A refused request. Its message is core's own one-line reason when the
  * response carries one ({error: {message}}), so a failure names its cause
@@ -36,16 +43,20 @@ export function browserURL(path: string): string {
 export function createBrowserTransport(session: BrowserSession): RoomTransport {
   return {
     async fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T> {
+      await session.wait();
       const method = (init?.method ?? "GET").toUpperCase();
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
-      if (init?.body instanceof FormData) return await uploadJSON<T>(browserURL(path), init, headers);
+      if (init?.body instanceof FormData) {
+        try {return await uploadJSON<T>(browserURL(path), init, headers);}
+        catch (error) {session.refused(error);throw error;}
+      }
       let response: Response;
       try { response = await fetch(browserURL(path), {...init, method, headers, credentials: "same-origin"}); }
       catch (error) { throw new TransportResponseLostError(error); }
       if (!response.ok) {
         let document: unknown;
-        try { document = await response.json(); } catch { /* status remains definitive */ }
+        try { document = init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json(); } catch { /* status remains definitive */ }
         // A proxy or core 5xx after a mutation is not proof that admission had
         // no effect. Only the proxy's explicit pre-send marker permits a new
         // request; otherwise callers retain their original body and key.
@@ -53,13 +64,15 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
           response.headers.get("X-Teamup-Proxy-Admission") !== "not-sent") {
           throw new TransportResponseLostError(new HTTPError(response.status, document));
         }
-        throw new HTTPError(response.status, document);
+        const error = new HTTPError(response.status, document);
+        session.refused(error);
+        throw error;
       }
       if (response.status === 204) return undefined as T;
-      try { return await response.json() as T; }
+      try { return (init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json()) as T; }
       catch (error) { throw new TransportResponseLostError(error); }
     },
-    events(path: string): EventSourceLike { return new EventSource(browserURL(path)) as EventSourceLike; },
+    events(path: string): EventSourceLike { return sessionEvents(browserURL(path), session); },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };
@@ -111,4 +124,41 @@ export function localAnswer(error: unknown): HTTPError | undefined {
   if (error instanceof HTTPError) return error;
   if (error instanceof TransportResponseLostError && error.cause instanceof HTTPError) return error.cause;
   return undefined;
+}
+
+// Defer stream construction behind the same gate as HTTP, and close a failed
+// native stream before its browser-owned reconnect can bypass denial checks.
+export function sessionEvents(path: string, session: BrowserSession, reconnect = false): EventSourceLike {
+  let native: EventSource | undefined;
+  let closed = false;
+  let retry = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const listeners: [string, (event: MessageEvent<string>) => void][] = [];
+  let untrack: (() => void) | undefined;
+  const stream: EventSourceLike = {
+    onopen: null, onerror: null, onmessage: null,
+    close() {closed = true; native?.close();if (timer !== undefined) clearTimeout(timer); untrack?.();},
+    addEventListener(type, listener) {listeners.push([type, listener]);native?.addEventListener(type, listener as EventListener);}
+  };
+  untrack = session.track(stream);
+  const open = async () => {
+    try {
+      await session.wait(); if (closed) return;
+      native = new EventSource(path);
+      for (const [type, listener] of listeners) native.addEventListener(type, listener as EventListener);
+      native.onopen = () => {retry = 0;stream.onopen?.();};
+      native.onmessage = () => stream.onmessage?.();
+      native.onerror = () => {
+        native?.close();
+        void (async () => {
+          await session.checkStream();
+          if (closed || session.state === "denied") return;
+          stream.onerror?.();
+          if (reconnect && !closed) timer = setTimeout(() => {timer = undefined;void open();}, Math.min(250 * 2 ** retry++, 10_000));
+        })();
+      };
+    } catch {if (!closed && session.state !== "denied") stream.onerror?.();}
+  };
+  void open();
+  return stream;
 }

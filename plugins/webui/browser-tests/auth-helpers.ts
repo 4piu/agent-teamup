@@ -1,0 +1,20 @@
+import {expect, type Page} from "@playwright/test";
+const mock = "http://127.0.0.1:4179";
+/** Existing room scenarios establish real new-seam fixture trust before loading. */
+export async function openPaired(page: Page): Promise<void> {
+  const fixture = await (await page.request.get(`${mock}/test/auth`)).json();
+  const paired = await page.request.post(`${mock}${fixture.public_prefix}pair`, {headers: {Origin: mock}, data: {name: "Test browser", code: fixture.code}});
+  expect(paired.ok()).toBe(true);
+  const result = await paired.json();
+  await page.goto(`${mock}${result.authenticated_path}`);
+}
+export async function pairFromTerminal(page: Page, entryURL: string, terminalOutput: () => string): Promise<void> {
+  await page.goto(entryURL);
+  if (await page.getByRole("textbox", {name: "Enter code", exact: true}).isVisible()) {
+    const codes = [...terminalOutput().matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
+    if (!codes.length) throw new Error("The disposable launcher did not print a pairing code.");
+    await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(codes.at(-1)![1]);
+    await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Disposable browser");
+    await page.getByRole("button",{name:"Pair",exact:true}).click();
+  }
+}

@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -5,7 +6,7 @@ const mock = "http://127.0.0.1:4179";
 const target = "msg_077";
 const quote = (page: Page) => page.locator(".composer-reply .reply-quote");
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 }
 async function reply(page: Page, id = target) {

@@ -1,3 +1,4 @@
+import {pairFromTerminal} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
@@ -255,7 +256,7 @@ test.afterAll(async () => {
 
 test("WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused", async ({page}) => {
   test.setTimeout(300_000);
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   recordPhase("webui-connected");
   await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();

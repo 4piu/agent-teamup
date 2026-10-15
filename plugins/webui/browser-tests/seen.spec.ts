@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test} from "@playwright/test";
 
@@ -18,7 +19,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 
 test("a seen message shows Seen by, then Read by once acknowledged, live", async ({page, request}) => {
   await request.post(`${mock}/test/append-message`, {data: message([{member_id: "mem_codex", state: "unread"}])});
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const row = page.locator('#message-scroller li[data-message-id="msg_seen"]');
   await expect(row).toBeVisible();
@@ -35,7 +36,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`a seen receipt has no axe violations in the ${colorScheme} theme`, async ({page, request}) => {
     await page.emulateMedia({colorScheme});
     await request.post(`${mock}/test/append-message`, {data: message([{member_id: "mem_codex", state: "unread", seen_at: at}])});
-    await page.goto("./#test-secret");
+    await openPaired(page);
     await expect(page.locator('#message-scroller li[data-message-id="msg_seen"]').getByLabel("Seen by Codex 01a0b89d")).toBeVisible();
     const results = await new AxeBuilder({page}).include("#message-scroller").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);

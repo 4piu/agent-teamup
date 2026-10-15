@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -32,7 +33,7 @@ test.beforeEach(async ({request, page}) => {
   });
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(rows(page)).toHaveCount(40);
 });
 

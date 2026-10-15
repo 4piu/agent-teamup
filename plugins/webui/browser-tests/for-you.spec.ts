@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -19,7 +20,7 @@ const history = () => [
 ];
 const rows = (page: Page) => page.locator("[data-for-you-id]");
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 }
 async function forYou(page: Page) {

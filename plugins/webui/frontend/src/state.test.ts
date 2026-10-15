@@ -579,12 +579,13 @@ describe("room administration synchronization", () => {
 });
 
 describe("browser transport", () => {
+  const activatedSession = () => ({csrfToken: "memory-only-token", state:"ready", wait:async()=>{}, refused:()=>{}, checkStream:async()=>{}, track:()=>()=>{}});
   it("retains CSRF only in memory and injects it only for mutations", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(`{"ok":true}`, {
       status: 200, headers: {"Content-Type": "application/json"}
     }));
     vi.stubGlobal("fetch", fetchMock);
-    const transport = createBrowserTransport({csrfToken: "memory-only-token"});
+    const transport = createBrowserTransport(activatedSession());
     await transport.fetchJSON("/api/v1/snapshot");
     await transport.fetchJSON("/api/v1/messages", {method: "POST", headers: {"Content-Type": "application/json"}});
 
@@ -597,7 +598,7 @@ describe("browser transport", () => {
 
   it("distinguishes transport response loss from a definite HTTP rejection", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network lost"); }));
-    const transport = createBrowserTransport({csrfToken: "memory-only-token"});
+    const transport = createBrowserTransport(activatedSession());
     await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toBeInstanceOf(TransportResponseLostError);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"invalid_request","message":"bad","details":{}}}`, {
       status: 400, headers: {"Content-Type": "application/json"}
@@ -607,7 +608,7 @@ describe("browser transport", () => {
   });
 
   it("keeps mutation identity on ambiguous 5xx but accepts an explicit pre-send proof", async () => {
-    const transport = createBrowserTransport({csrfToken: "memory-only-token"});
+    const transport = createBrowserTransport(activatedSession());
     vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"upstream_unavailable"}}`, {
       status: 502, headers: {"X-Teamup-Proxy-Admission": "unknown"}
     })));

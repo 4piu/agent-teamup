@@ -13,6 +13,8 @@ import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
+import type {BrowserAccess} from "./browser-session";
+import {TrustedClientSettings} from "./trusted-clients-settings";
 import {WebUISettings} from "./settings-webui";
 import {ProjectName, ProjectRenameAction} from "./project-name";
 import {SearchPanel} from "./search";
@@ -28,9 +30,9 @@ import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./styles.css";
 
-interface AppProps { controller: RoomController }
+interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
-export function App({controller}: AppProps) {
+export function App({controller, browserAccess}: AppProps) {
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   // Pictures chosen in Edit details; reread when the tab regains focus, so a
   // choice made in another browser shows up.
@@ -721,7 +723,7 @@ export function App({controller}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />} />}
+          webui={<WebUISettings theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} trustedClients={browserAccess && <TrustedClientSettings access={browserAccess} />} />} />}
   </div></AvatarContext.Provider>;
 }
 

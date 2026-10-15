@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
@@ -20,7 +21,7 @@ async function append(request: APIRequestContext, id: string, text: string, form
 }
 
 async function load(page: Page, id: string) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const message = page.locator(`#message-scroller [data-message-id="${id}"]`);
   await message.scrollIntoViewIfNeeded();

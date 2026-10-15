@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {openProjectRename} from "./preference-controls";
@@ -10,7 +11,7 @@ async function ownProfile(page: Page) {
 }
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 
@@ -41,7 +42,7 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
 test("unchanged rename closes without a request; the dialog has no redundant label or helper", async ({page, request}, info) => {
   let writes = 0; page.on("request", (req) => { if (req.url().endsWith("/project") && req.method() === "PUT") writes++; });
   for (const alias of [null, "Current name"]) {
-    if (alias) { await request.put(`${mock}/test-launch/project`, {data: {expected_alias: null, alias}}); await page.reload(); }
+    if (alias) { await request.put(`${mock}/test/room/project`, {data: {expected_alias: null, alias}}); await page.reload(); }
     const dialog = await openProjectRename(page);
     await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue(alias ?? "");
     await expect(dialog.locator("label, .field-note")).toHaveCount(0);

@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -7,7 +8,7 @@ const at = "2026-10-13T20:00:00Z";
 const id = "msg_receipt_preference";
 const row = (page: Page) => page.locator(`[data-message-id="${id}"]`);
 async function load(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 }
 async function settings(page: Page) {

@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -29,7 +30,7 @@ test.beforeEach(async ({page, request}) => {
   });
   await request.post("http://127.0.0.1:4179/test/reset");
   await request.post("http://127.0.0.1:4179/test/seed-demo");
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(input(page)).toBeVisible();
 });
 

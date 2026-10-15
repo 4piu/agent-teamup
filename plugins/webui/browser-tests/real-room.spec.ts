@@ -1,3 +1,4 @@
+import {pairFromTerminal} from "./auth-helpers";
 import {expect, test} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
@@ -135,7 +136,7 @@ test("real core BYOC Pause and Resume use the fence envelope and preserve its to
   expect(attached.status).toBe(201);
   const memberID = attached.body.member.id;
   try {
-    await page.goto(launchURL);
+    await pairFromTerminal(page, launchURL, () => browserOutput);
     await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     const person = page.locator("#roster-panel .person").filter({hasText: "Pause Probe"});
     await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
@@ -169,7 +170,7 @@ test("real core BYOC Pause and Resume use the fence envelope and preserve its to
 
 test("real core manual status remains usable with native browser timers", async ({page}) => {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   await chooseStatus(page, picker, "busy");
@@ -185,7 +186,7 @@ test("real core manual status works through session:use with activity URLs block
     blocked.push(route.request().url());
     return route.abort("blockedbyclient");
   });
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   const used = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/session:use"));
@@ -198,7 +199,7 @@ test("real core manual status works through session:use with activity URLs block
 });
 
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
-  await page.clock.install(); await page.goto(launchURL);
+  await page.clock.install(); await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   await chooseStatus(page, picker, "busy");
@@ -217,7 +218,7 @@ test("real core publishes manual status and browser automatic away independently
 });
 
 test("real core admits browser files once, serves exact bytes, and removes only the selected file", async ({page}) => {
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});
@@ -301,7 +302,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
 });
 
 test("real launcher shares a persisted project alias and clears it without changing room identity", async ({page, context}) => {
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const before = await page.request.get(new URL("api/v1/snapshot", page.url()).href);
   const projectIdentity = (await before.json()).project;
@@ -311,7 +312,7 @@ test("real launcher shares a persisted project alias and clears it without chang
   await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");
   const other = await context.newPage();
   try {
-    await other.goto(launchURL);
+    await pairFromTerminal(other, launchURL, () => browserOutput);
     await expect(other.getByRole("heading", {level: 1})).toHaveText("Disposable 协作 🚀");
     await other.reload();
     await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");
@@ -328,7 +329,7 @@ test("real launcher shares a persisted project alias and clears it without chang
 });
 
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {
-  await page.goto(launchURL);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await clearDefaultRecipients(page);
   await page.getByRole("combobox", {name: "Add recipient"}).selectOption({label: "Disposable Worker"});

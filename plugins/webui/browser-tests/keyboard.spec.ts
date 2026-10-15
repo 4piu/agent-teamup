@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 
 // Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
@@ -9,7 +10,7 @@ const mock = "http://127.0.0.1:4179";
 const sizes = [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}];
 
 async function loadDemo(page: Page) {
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
@@ -114,7 +115,7 @@ test("native Tab focus yields unread overlay before deferred scroll-handler deli
 
 test("landscape focus yields and restores the captured unread action even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
-  const inbox = await (await request.get(`${mock}/test-launch/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
+  const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
   const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
@@ -202,7 +203,7 @@ test("reading focus does not survive For you remount or channel navigation", asy
 
 test("remote removal of focused channel content restores the captured unread action", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
-  const history = (await (await request.get(`${mock}/test-launch/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
+  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
   expect(history).toHaveLength(80);
   const original = {...history[0], id: "ops_original", channel_id: "chn_ops", accepted_sequence: 100,
     recipient_member_ids: [], read_state: [], content: {format: "text/plain", text: "Original ops message"}};

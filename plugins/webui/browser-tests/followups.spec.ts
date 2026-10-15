@@ -1,3 +1,4 @@
+import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -14,7 +15,7 @@ async function channels(page: Page) {
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await page.goto("./#test-secret");
+  await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 

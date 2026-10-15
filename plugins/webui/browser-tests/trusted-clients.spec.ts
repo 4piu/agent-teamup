@@ -1,0 +1,125 @@
+import {expect, test, type Page} from "@playwright/test";
+const mock="http://127.0.0.1:4179", prefix="/test-launch/";
+async function fixture(page:Page,p=prefix){return (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(p)}`)).json();}
+async function pair(page:Page,name="My browser",p=prefix){
+ const state=await fixture(page,p);await page.goto(`${mock}${p}`);
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);
+ await page.getByRole("textbox",{name:"Browser name",exact:true}).fill(name);
+ await page.getByRole("button",{name:"Pair",exact:true}).click();
+ await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");return state;
+}
+async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
+async function visibility(page:Page,value:"hidden"|"visible"){await page.evaluate(value=>{Object.defineProperty(document,"visibilityState",{configurable:true,value});document.dispatchEvent(new Event("visibilitychange"));},value);}
+test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
+test("public entry pairs once and returns with only a locator, no legacy request or bearer storage",async({page})=>{
+ const paths:string[]=[];page.on("request",request=>paths.push(new URL(request.url()).pathname));
+ await page.goto(`${mock}${prefix}#old-secret`);await expect(page.getByRole("button",{name:"Pair",exact:true})).toBeVisible();
+ expect(paths.some(path=>path.includes("/api/")||path.endsWith("/bootstrap"))).toBe(false);expect(new URL(page.url()).hash).toBe("");
+ const state=await pair(page);const path=new URL(page.url()).pathname;
+ const storage=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},cookies:document.cookie}));
+ expect(Object.values(storage.local)).toContain(path);expect(JSON.stringify(storage)).not.toContain("fixture-credential");expect(storage.cookies).not.toContain("teamup_fixture");
+ const calls=(await fixture(page)).calls;const activation=calls.findIndex((call:{path:string})=>call.path.endsWith("browser-session:activate"));const firstRoom=calls.findIndex((call:{path:string})=>call.path.includes("/api/"));expect(activation).toBeGreaterThan(-1);expect(firstRoom).toBeGreaterThan(activation);
+ await page.goto(`${mock}${prefix}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(new URL(page.url()).pathname).toBe(state.path);
+ await settings(page);await expect(page.getByText("My browser",{exact:false}).first()).toBeVisible();
+});
+test("legal c-shaped public prefixes and nested authenticated paths remain distinct",async({page})=>{
+ const p=`/projects/c/${"a".repeat(43)}/`;await page.request.post(`${mock}/test/auth`,{data:{prefix:p}});await pair(page,"Prefixed browser",p);
+ expect(new URL(page.url()).pathname).toBe(`${p}c/${"n".repeat(43)}/`);await page.goto(`${mock}${p}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+});
+test("two browsers rename, conflict, revoke another browser and self-revoke",async({page,browser})=>{
+ await pair(page,"First browser");const context=await browser.newContext();const other=await context.newPage();await pair(other,"Second browser");
+ await settings(page);await settings(other);
+ await page.getByRole("button",{name:"Rename Second browser",exact:true}).click();await page.getByRole("textbox",{name:"Name for Second browser",exact:true}).fill("Renamed second");await page.getByRole("button",{name:"Save",exact:true}).click();await expect(page.getByRole("button",{name:"Rename Renamed second",exact:true})).toBeVisible();
+ await other.getByRole("button",{name:"Rename First browser",exact:true}).click();await other.getByRole("textbox",{name:"Name for First browser",exact:true}).fill("Conflicted edit");await other.getByRole("button",{name:"Save",exact:true}).click();await expect(other.getByRole("alert")).toContainText("changed elsewhere");
+ await page.getByRole("button",{name:"Revoke Renamed second",exact:true}).click();await page.getByRole("group",{name:"Confirm revoke Renamed second",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();await expect(other.getByRole("dialog",{name:"Browser connection",exact:true})).toBeVisible();
+ await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Revoke First browser",exact:true}).click();await page.getByRole("group",{name:"Confirm revoke First browser",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();await expect(page.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();await context.close();
+});
+test("uncertain pair does not resubmit and retains exact manual repair",async({page})=>{
+ await page.goto(`${mock}${prefix}`);const state=await fixture(page);let attempts=0;
+ await page.route("**/pair",async route=>{attempts++;await route.fetch();await route.abort("failed");});
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Ambiguous browser");await page.getByRole("button",{name:"Pair",exact:true}).click();
+ await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Pair",exact:true})).toBeEnabled();expect(attempts).toBe(1);
+});
+test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
+ await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");await visibility(page,"hidden");
+ const before=(await fixture(page)).calls.length;let release!:()=>void;const held=new Promise<void>(done=>{release=done;});let entered!:()=>void;const scheduled=new Promise<void>(done=>{entered=done;});
+ await page.route("**/browser-session:activate",async route=>{entered();await held;await route.continue();});await visibility(page,"visible");await scheduled;
+ const whileHeld=(await fixture(page)).calls.slice(before);expect(whileHeld.filter((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith("browser-presence"))).toEqual([]);
+ release();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Kept draft");const after=(await fixture(page)).calls.slice(before);expect(after[0].path).toMatch(/browser-session:activate$/);expect(after.some((call:{path:string})=>call.path.endsWith("api/v1/snapshot"))).toBe(true);
+});
+test("background use never renews activation; expired return stops foreground calls",async({page})=>{
+ const state=await pair(page);const first=(await fixture(page)).view.clients[0];await visibility(page,"hidden");
+ await page.evaluate(async()=>{await fetch("pairing-code");await fetch("browser-session");});const unchanged=(await fixture(page)).view.clients[0];expect(unchanged.last_activated_at).toBe(first.last_activated_at);
+ await page.request.post(`${mock}/test/auth`,{data:{expire:first.id}});const before=(await fixture(page)).calls.length;await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("unused too long");const calls=(await fixture(page)).calls.slice(before);expect(calls.some((call:{path:string})=>call.path.includes("/api/"))).toBe(false);expect(calls.filter((call:{path:string})=>call.path.endsWith("browser-session:activate"))).toHaveLength(1);expect(state.path).toContain("/c/");
+});
+test("launcher activation loss is terminal until explicit repair, not a reconnect activation loop",async({page})=>{
+ await pair(page);await page.request.post(`${mock}/test/auth`,{data:{restart:true}});await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Open the project page");const calls=(await fixture(page)).calls;expect(calls.filter((call:{path:string})=>call.path.endsWith("browser-session:activate"))).toHaveLength(1);await expect(page.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();
+});
+test("lockout feedback preserves trusted use and settings at narrow width",async({page},info)=>{
+ await page.setViewportSize({width:320,height:640});await pair(page,"Long remembered browser "+"名".repeat(80));
+ for(let index=0;index<10;index++)await page.request.post(`${mock}${prefix}pair`,{headers:{Origin:mock},data:{name:"Wrong code browser",code:"ZZZZ-ZZZZ"}});
+ await settings(page);await expect(page.getByLabel("Current pairing code",{exact:true})).toHaveText("Locked");await expect(page.getByText(/Reopens/)).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);await info.attach("trusted-narrow-lockout",{body:await page.screenshot(),contentType:"image/png"});
+});
+
+test("direct root entry pairs and remembers the root project separately",async({page})=>{
+ await page.request.post(`${mock}/test/auth`,{data:{prefix:"/"}});await pair(page,"Direct browser","/");expect(new URL(page.url()).pathname).toBe(`/c/${"n".repeat(43)}/`);await page.goto(`${mock}/`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+});
+test("stale remembered path and wrong-project proof stay manual without activation or room traffic",async({page})=>{
+ const state=await fixture(page);const key=`teamup:browser-locator:${JSON.stringify([state.project_id,prefix])}`,stale=`${prefix}c/${"x".repeat(43)}/`;
+ await page.addInitScript(({key,stale})=>localStorage.setItem(key,stale),{key,stale});await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Pair this browser again with the current code.");
+ expect((await fixture(page)).calls.some((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith(":activate"))).toBe(false);
+ await page.route("**/browser-session",route=>route.fulfill({json:{project_id:"wrong-project",client_id:`wcl_${"a".repeat(32)}`,activation_required:true}}));await page.reload();await expect(page.getByRole("alert")).toContainText("does not match this project");expect((await fixture(page)).calls.some((call:{path:string})=>call.path.endsWith(":activate"))).toBe(false);
+});
+test("unavailable storage gives honest manual pairing and a receipt-based project link",async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));
+ const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Browser storage is unavailable. Enter the current code to pair.");
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Pair",exact:true}).click();await expect(page.getByRole("alert")).toContainText("Paired, but browser storage is unavailable");await expect(page.getByRole("link",{name:"Open paired project",exact:true})).toHaveAttribute("href",state.path);
+});
+test("rapid hidden returns cannot release a newer activation or remount the draft",async({page})=>{
+ await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Same draft node");const identity=await draft.elementHandle();
+ let count=0;const releases:Array<()=>void>=[],entered:Array<()=>void>=[];const first=new Promise<void>(done=>entered.push(done)),second=new Promise<void>(done=>entered.push(done));
+ await page.route("**/browser-session:activate",async route=>{const index=count++;const held=new Promise<void>(done=>releases[index]=done);entered[index]();await held;await route.continue();});
+ await visibility(page,"hidden");await visibility(page,"visible");await first;await visibility(page,"hidden");await visibility(page,"visible");await second;
+ const response=page.waitForResponse(response=>response.url().endsWith("browser-session:activate"));releases[0]();await response;
+ await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toBeVisible();expect(await identity!.evaluate(node=>node.isConnected)).toBe(true);
+ releases[1]();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toHaveValue("Same draft node");expect(await identity!.evaluate(node=>node===document.querySelector("#composer-text"))).toBe(true);expect(count).toBe(2);
+});
+
+test("policy UI retains int64 days, explicit conflicts and the existing draft",async({page})=>{
+ await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Policy keeps this draft");await settings(page);
+ let submitted="";
+ await page.route("**/trusted-clients/policy",async route=>{submitted=route.request().postData()??"";const state=await fixture(page);await route.fulfill({status:200,contentType:"application/json",body:`{"revision":${state.view.revision+1},"inactivity_days":9223372036854775807}`});});
+ await page.getByRole("combobox",{name:"Inactivity expiry",exact:true}).selectOption("days");await page.getByRole("textbox",{name:"Inactivity days",exact:true}).fill("9223372036854775807");await page.getByRole("button",{name:"Save",exact:true}).click();
+ expect(submitted).toContain('"inactivity_days":9223372036854775807');await expect(page.getByRole("textbox",{name:"Inactivity days",exact:true})).toHaveValue("9223372036854775807");
+ await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Policy keeps this draft");
+});
+test("network loss on return offers explicit retry without revocation or automatic activation",async({page})=>{
+ await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Network keeps this draft");await visibility(page,"hidden");let attempts=0;
+ await page.route("**/browser-session:activate",async route=>{attempts++;if(attempts===1)await route.abort("failed");else await route.continue();});
+ await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Could not connect. Try again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);
+ await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(attempts).toBe(2);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Network keeps this draft");
+});
+
+test("retained composer multipart waits for successful return activation",async({page})=>{
+ await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Queued multipart");await page.getByLabel("Choose attachments",{exact:true}).setInputFiles({name:"activation.txt",mimeType:"text/plain",buffer:Buffer.from("gated attachment")});await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();
+ await visibility(page,"hidden");let release!:()=>void,entered!:()=>void;const held=new Promise<void>(done=>release=done),scheduled=new Promise<void>(done=>entered=done);
+ await page.route("**/browser-session:activate",async route=>{entered();await held;await route.continue();});await visibility(page,"visible");await scheduled;
+ let uploads=0;page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/api/v1/messages"))uploads++;});
+ // Exercise the retained form handler while the UI is inert, so the transport
+ // boundary itself must hold the real multipart operation, not just clicks.
+ await page.locator("form.composer").evaluate(form=>(form as HTMLFormElement).requestSubmit());await expect(page.getByRole("button",{name:"Sending…",exact:true,includeHidden:true})).toHaveCount(1);expect(uploads).toBe(0);
+ release();await expect.poll(async()=>(await(await page.request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Queued multipart");expect(uploads).toBe(1);
+});
+
+test("auth repair owns keyboard focus over retained Settings and restores draft focus after retry",async({page})=>{
+ await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Focus stays with this draft");await draft.focus();await visibility(page,"hidden");let attempts=0;
+ await page.route("**/browser-session:activate",async route=>{if(++attempts===1)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expect(draft).toHaveValue("Focus stays with this draft");
+ await settings(page);const current=(await fixture(page)).view.clients[0];await page.request.post(`${mock}/test/auth`,{data:{restart:true}});const repair=page.getByRole("link",{name:"Open project address",exact:true});await expect(repair).toBeFocused();await page.keyboard.press("Tab");await expect(repair).toBeFocused();await page.keyboard.press("Shift+Tab");await expect(repair).toBeFocused();await page.keyboard.press("Enter");await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(current.id).toMatch(/^wcl_/);
+});
+
+test("untrusted authenticated bookmark offers ordinary repair without an HTTP suffix",async({page})=>{
+ const state=await fixture(page);await page.goto(`${mock}${state.path}`);await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toBeVisible();await expect(page.getByRole("alert")).not.toContainText(/\(\d{3}\)/);await expect(page.getByRole("link",{name:"Open project address",exact:true})).toHaveAttribute("href",prefix);expect((await fixture(page)).calls.some((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith(":activate"))).toBe(false);
+});
+test("rename retains allowed FEFF characters and uses server whitespace semantics",async({page})=>{
+ await pair(page);await settings(page);const name="\ufeffLaptop\ufeff";await page.getByRole("button",{name:"Rename My browser",exact:true}).click();await page.getByRole("textbox",{name:"Name for My browser",exact:true}).fill(name);await page.getByRole("button",{name:"Save",exact:true}).click();await expect(page.locator(".trusted-browser-name")).toHaveAttribute("title",name);expect((await fixture(page)).view.clients[0].name).toBe(name);
+});
