@@ -324,7 +324,7 @@ test("native Tab reveals folded Copy at commit before deferred reveal-frame deli
     await info.attach("fold-focus-before-frame.json", {body: JSON.stringify(geometry, null, 2), contentType: "application/json"});
     expect(geometry).toMatchObject({trustedTab: true, trustedFocus: true, connected: true, focused: true, folded: "false", centerInPane: true, hit: true});
     expect(geometry.held).toBeLessThanOrEqual(1);
-    expect(geometry.unrelatedDelivered).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as {__foldProbe: {unrelatedDelivered: number}}).__foldProbe.unrelatedDelivered)).toBeGreaterThan(0);
     expect(await identity!.evaluate(element => element === document.activeElement)).toBe(true);
     await expect(draft).toHaveValue("Fold focus preserves this draft");
   } finally {
