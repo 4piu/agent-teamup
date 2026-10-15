@@ -144,10 +144,12 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 	before := room.SessionGeneration()
 	// Expiring the logical session does not replace the immutable native driver.
 	wire.Set("room", "GET", "/v1/project", roomtest.Reply{Status: http.StatusUnauthorized, Body: `{}`})
-	_ = room.EnsureConnected(context.Background())
-	if room.SessionGeneration() <= before {
-		t.Fatal("fixture did not reattach")
+	// Managed observation is passive: hand loss to the dormant Probe path,
+	// rather than invoking Ensure against the fixture's disabled on-demand mode.
+	if err := room.EnsureConnected(connectorchat.Passive(context.Background())); err == nil {
+		t.Fatal("expired session unexpectedly succeeded")
 	}
+	waitCodex(t, func() bool { return room.SessionGeneration() > before }, "passive fixture did not reattach")
 	_, patch := latestManagedRuntimeStatus(t, wire)
 	if patch.Plan == nil || patch.Plan.ObservedAt.Format(time.RFC3339Nano) != managedRuntimeAt {
 		t.Fatal("reattachment redated or dropped native observation")
