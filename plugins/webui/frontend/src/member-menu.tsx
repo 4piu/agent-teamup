@@ -275,7 +275,7 @@ export type ModelListState = {state: "none"} | {state: "pending"} | {state: "suc
 /**
  * The worker's model list as its newest read says, in any state.
  *
- * Decision: the newest attempt decides, by creation sequence (AT-27).
+ * Decision: the newest attempt decides, by creation sequence.
  * Serves: the owner's "display failure rather than hide it"; Change model
  * for Claude spun forever. Evidence: the manager refuses Claude at once
  * (`unsupported_operation`), and only a succeeded read was looked for.
@@ -289,8 +289,9 @@ export function modelListState(commands: ServiceCommand[], serviceID: string | u
     case undefined: return {state: "none"};
     case "succeeded": return {state: "succeeded", result: newest.result};
     case "failed": return {state: "failed", reason: newest.terminal_summary ?? newest.terminal_code ?? "the manager refused", commandID: newest.command_id};
-    // Cancelled happens only before dispatch, so nothing was read.
-    case "cancelled": return {state: "failed", reason: "it was cancelled before it started", commandID: newest.command_id};
+    // Cancelled happens only before dispatch, so nothing was read; its
+    // summary tells a requested cancel from a session lost before dispatch.
+    case "cancelled": return {state: "failed", reason: newest.terminal_summary ?? "it was cancelled before it started", commandID: newest.command_id};
     case "outcome_unknown": return {state: "unknown", commandID: newest.command_id};
     default: return {state: "pending"};
   }

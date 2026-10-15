@@ -63,7 +63,7 @@ export interface AddEntry {
  * Decision: a sent operation freezes its entry until it definitely did not
  * run (failed, cancelled before dispatch, or refused at admission); success
  * offers Add another as a fresh entry. Serves: adding several agents while
- * each sent operation stays as sent (AT-27 D1). Evidence: an in-flight
+ * each sent operation stays as sent. Evidence: an in-flight
  * command's name must not change under it (Codex-PM's source check).
  * Alternative: unlocking on any terminal state invites a duplicate after an
  * unknown outcome. Cost: after an unknown outcome the dialog is reopened.
@@ -76,8 +76,10 @@ export function addAgentEntry(admission: AddAdmission, command: ServiceCommand |
     case "succeeded": return {locked: true, addAnother: true, result: {className: "result-success", text: "Added. It appears in People when it joins the room."}};
     case "failed": return {locked: false, addAnother: false,
       result: {className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
-    // Cancelled happens only before dispatch, so nothing ran.
-    case "cancelled": return {locked: false, addAnother: false, result: {className: "result-failure", text: "Could not add it: it was cancelled before it started."}};
+    // Cancelled happens only before dispatch, so nothing ran; its summary
+    // tells a requested cancel from a session lost before dispatch.
+    case "cancelled": return {locked: false, addAnother: false,
+      result: {className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
     case "outcome_unknown": return {locked: true, addAnother: false,
       result: {className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
     default: return {locked: true, addAnother: false, result: {text: "Adding…"}};

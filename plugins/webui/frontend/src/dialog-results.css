@@ -1,6 +1,6 @@
-/* How an Add agent or Change model request ended (AT-27): colour plus the
-   words, never colour alone. Kept apart from styles.css (AT-27 D3). Each
-   colour is at least 4.5:1 on the dialog panel in both themes. */
+/* How an Add agent or Change model request ended: colour plus the words,
+   never colour alone. Imported by those two dialogs, apart from styles.css.
+   Each colour is at least 4.5:1 on the dialog panel in both themes. */
 :root { --success: #1d6b45; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --success: #8fe0b0; }

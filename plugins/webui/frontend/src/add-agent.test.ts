@@ -45,8 +45,14 @@ it("a successful add is styled as success and offers Add another", () => {
 it("a failed add is styled as failure and unlocks the entry for a new command", () => {
   expect(addAgentEntry(admitted, command("failed", {terminal_code: "spawn_failed", terminal_summary: "Claude Code is not installed"}))).toEqual({locked: false, addAnother: false,
     result: {className: "result-failure", text: "Could not add it: Claude Code is not installed."}});
+});
+
+it("a cancelled add unlocks, naming why it ended before dispatch when known", () => {
   // Cancelled happens only before dispatch: nothing ran.
-  expect(addAgentEntry(admitted, command("cancelled"))).toMatchObject({locked: false, addAnother: false, result: {className: "result-failure"}});
+  expect(addAgentEntry(admitted, command("cancelled"))).toEqual({locked: false, addAnother: false,
+    result: {className: "result-failure", text: "Could not add it: it was cancelled before it started."}});
+  expect(addAgentEntry(admitted, command("cancelled", {terminal_code: "session_lost", terminal_summary: "the session manager restarted before it started"}))).toEqual({locked: false, addAnother: false,
+    result: {className: "result-failure", text: "Could not add it: the session manager restarted before it started."}});
 });
 
 it("an unknown outcome keeps the entry frozen with a warning and no Add another", () => {

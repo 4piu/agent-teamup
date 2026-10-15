@@ -64,6 +64,12 @@ it("the newest model list attempt decides, over a stale older success", () => {
   expect(markup).not.toContain("Sonnet 5.5");
 });
 
+it("a cancelled model list read is a refusal, naming why when known", () => {
+  expect(modelListState([options(5, "cancelled")], "svc_manager", "bnd_claude")).toMatchObject({state: "failed", reason: "it was cancelled before it started"});
+  expect(modelListState([options(5, "cancelled", {terminal_summary: "the session manager restarted before it started"})], "svc_manager", "bnd_claude"))
+    .toMatchObject({state: "failed", reason: "the session manager restarted before it started"});
+});
+
 it("Change model stays offered whatever the worker's app", () => {
   const actions = managedActions(worker, runtimeWith([options(5, "failed")]), {} as RoomController, () => {}, async () => {});
   expect(actions.find((action) => action.label === "Change model")?.unavailable).toBeUndefined();
