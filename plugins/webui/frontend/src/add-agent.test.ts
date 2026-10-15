@@ -1,5 +1,9 @@
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it} from "vitest";
-import {addAgentEntry, admissionAfterError, adoptProblem, startProblem, type AddAdmission} from "./add-agent";
+import {AddAgentForm, addAgentEntry, admissionAfterError, adoptProblem, startProblem, type AddAdmission} from "./add-agent";
+import type {RuntimeView} from "./runtime";
+import type {RoomController} from "./state";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
 import type {SpawnHarnessOption} from "./runtime-ui";
@@ -67,4 +71,47 @@ it("a lost admission stays frozen; a definite refusal unlocks", () => {
   const refused = admissionAfterError(new HTTPError(400, {error: {message: "display_name is taken"}}));
   expect(refused).toEqual({state: "idle"});
   expect(addAgentEntry(refused, undefined)).toEqual({locked: false, addAnother: false});
+});
+
+// Codex-PM's review of 09f05835: every control that defines the operation
+// stays frozen with it, not only Name and Description. Example: submit
+// Claude, then switch App to OpenCode while the add is still pending.
+const runtimeWith = (commands: ServiceCommand[]): RuntimeView => ({open: true, loading: false, loaded: false, plugins: [], services: [], commands, bindings: [],
+  provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}});
+const formMarkup = (admission: AddAdmission, commands: ServiceCommand[] = []) => renderToStaticMarkup(createElement(AddAgentForm,
+  {controller: {} as RoomController, runtime: runtimeWith(commands), names: new Map(), onClose: () => {}, admission, setAdmission: () => {}}));
+/** Whether the control is disabled itself or sits inside a disabled fieldset. */
+function disabled(markup: string, control: RegExp): boolean {
+  const found = control.exec(markup);
+  if (!found) throw new Error(`no control ${control}`);
+  if (/\sdisabled=""/.test(found[0])) return true;
+  for (const fieldset of markup.matchAll(/<fieldset[^>]*\sdisabled=""[^>]*>[\s\S]*?<\/fieldset>/g))
+    if (found.index > fieldset.index! && found.index < fieldset.index! + fieldset[0].length) return true;
+  return false;
+}
+const entryControls: Array<[string, RegExp]> = [["App", /<select[^>]*>/], ["Start new", /<button[^>]*>Start new<\/button>/],
+  ["Name", /Name \(optional\)<input[^>]*>/], ["Description", /Description \(optional\)<input[^>]*>/]];
+const frozen: Array<[string, AddAdmission, ServiceCommand[]]> = [["sending", {state: "sending"}, []], ["uncertain", {state: "uncertain"}, []],
+  ["pending", admitted, [command("dispatched")]], ["succeeded", admitted, [command("succeeded")]], ["unknown", admitted, [command("outcome_unknown")]]];
+const open: Array<[string, AddAdmission, ServiceCommand[]]> = [["fresh, refused or Add another", {state: "idle"}, []],
+  ["failed", admitted, [command("failed")]], ["cancelled", admitted, [command("cancelled")]]];
+
+it("an add pending for one app cannot switch App, mode or details", () => {
+  const markup = formMarkup({state: "sending"});
+  for (const [name, control] of entryControls) expect(disabled(markup, control), name).toBe(true);
+});
+
+it("every operation-defining control is frozen while the add is pending, unknown or succeeded", () => {
+  for (const [state, admission, commands] of frozen) {
+    const markup = formMarkup(admission, commands);
+    for (const [name, control] of entryControls) expect(disabled(markup, control), `${name} when ${state}`).toBe(true);
+    expect(disabled(markup, /<button type="button">(Cancel|Close)<\/button>/), `Close when ${state}`).toBe(false);
+  }
+});
+
+it("the entry is editable again only after a refusal, a failure or Add another", () => {
+  for (const [state, admission, commands] of open) {
+    const markup = formMarkup(admission, commands);
+    for (const [name, control] of entryControls) expect(disabled(markup, control), `${name} when ${state}`).toBe(false);
+  }
 });

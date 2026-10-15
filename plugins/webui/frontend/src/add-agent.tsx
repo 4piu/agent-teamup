@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
-import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID} from "./runtime";
+import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID, type RuntimeView} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
 import type {RoomController} from "./state";
@@ -93,10 +93,18 @@ export function admissionAfterError(cause: unknown): AddAdmission {
 
 export function AddAgentDialog({controller, names, onClose}: {controller: RoomController; names: Map<string, string>; onClose: () => void}) {
   const runtime = useHeldRuntime(controller, true);
+  const [admission, setAdmission] = useState<AddAdmission>({state: "idle"});
+  return <ActionDialog className="add-agent" title="Add agent" onClose={onClose} bare>
+    <AddAgentForm controller={controller} runtime={runtime} names={names} onClose={onClose} admission={admission} setAdmission={setAdmission} />
+  </ActionDialog>;
+}
+
+/** The dialog's content. The dialog owns where its one add stands. */
+export function AddAgentForm({controller, runtime, names, onClose, admission, setAdmission}: {controller: RoomController; runtime: RuntimeView | undefined;
+  names: Map<string, string>; onClose: () => void; admission: AddAdmission; setAdmission: (admission: AddAdmission) => void}) {
   const [mode, setMode] = useState<"start" | "adopt">("start");
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
-  const [admission, setAdmission] = useState<AddAdmission>({state: "idle"});
   // Set synchronously on Submit, so a second submit event in the same tick is ignored.
   const sending = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -162,7 +170,7 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
   const startOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.spawn"]) : undefined;
   const adoptOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.enroll", "worker.enroll-candidates"]) : undefined;
   const closed = !service ? (unavailable ? {line: unavailable, detail: undefined} : undefined) : startOutdated;
-  return <ActionDialog className="add-agent" title="Add agent" onClose={onClose} bare>
+  return <>
     {/* The form shows from the first frame (controls wait for the data);
         only a definite "not available" answer replaces it, so the dialog
         never jumps from a loading line to the form. */}
@@ -171,9 +179,9 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
       <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add">
-      <button type="button" aria-pressed={mode === "start"} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
+      <button type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
       <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
-        <button type="button" aria-pressed={mode === "adopt"} disabled={!service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
+        <button type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
     </div>
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault();
@@ -190,6 +198,11 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
         if (next.state === "idle") setError(cause instanceof Error ? cause.message : "Could not add the agent.");
       } finally { sending.current = false; }
     }}>
+      {/* Every control that defines the operation freezes with it: from
+          Submit, through a pending or unknown outcome, and after success
+          until Add another (review of 09f05835: switching App while an add
+          was pending showed its result beside a different entry). */}
+      <fieldset className="add-agent-entry" disabled={entry.locked}>
       <label>App<select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
         <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
         {/* Names only (owner, 2026-10-14): an app that cannot start is
@@ -211,8 +224,9 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
             the previous app's page can only reach the list it belonged to. */}
         <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
           selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
-      <label>Name (optional)<input ref={nameRef} value={details.name} disabled={entry.locked} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
-      <label>Description (optional)<input value={details.description} disabled={entry.locked} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
+      <label>Name (optional)<input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
+      <label>Description (optional)<input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
+      </fieldset>
       {entry.result && <p role="status" className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
@@ -229,5 +243,5 @@ export function AddAgentDialog({controller, names, onClose}: {controller: RoomCo
       </div>
     </form>
     </>}
-  </ActionDialog>;
+  </>;
 }
