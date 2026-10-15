@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	managedDriverProtocolVersion = 3
+	managedDriverProtocolVersion = 4
 	managedDriverMaximumFrame    = 24 << 10
 	managedDriverTimeout         = 30 * time.Second
 )
@@ -29,6 +29,7 @@ var (
 )
 
 type ManagedDriverResponse struct {
+	Runtime        json.RawMessage               `json:"runtime,omitempty"`
 	Version        int                           `json:"version"`
 	InputID        string                        `json:"input_id,omitempty"`
 	NativeThreadID string                        `json:"native_thread_id,omitempty"`
@@ -147,6 +148,9 @@ func validateManagedDriverResponse(response ManagedDriverResponse, methodID, inp
 	if response.Version != managedDriverProtocolVersion || response.InputID != inputID || response.NativeThreadID != threadID {
 		return errors.New("managed driver response identity mismatch")
 	}
+	if methodID != "codex/status" && response.Runtime != nil {
+		return errors.New("runtime outside managed status response")
+	}
 	if methodID == "codex/managed-context" {
 		if response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.ActiveTurnID != "" || response.ReceiptState != "" || response.Status != "" || response.ObservedAt != "" || response.Code != "" || response.Summary != "" {
 			return errors.New("managed Codex acquisition is not armed for room attachment")
@@ -200,6 +204,10 @@ func readManagedDriverFrame(reader *bufio.Reader, target any) error {
 	line, err := reader.ReadSlice('\n')
 	if err != nil || len(line) == 0 || len(line) > managedDriverMaximumFrame {
 		return errors.New("read bounded managed driver response")
+	}
+	_, duplicates, objectErr := managedRuntimeObject(line)
+	if objectErr != nil || len(duplicates) > 0 {
+		return errors.New("invalid or duplicate managed driver envelope fields")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(line)))
 	decoder.DisallowUnknownFields()

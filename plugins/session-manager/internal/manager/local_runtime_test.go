@@ -234,3 +234,50 @@ func executableFixture(t *testing.T, directory, name string) string {
 	}
 	return path
 }
+
+type runtimeNativeController struct {
+	*fakeNativeController
+	observation codex.RuntimeObservation
+	calls       int
+}
+
+func (c *runtimeNativeController) RuntimeObservation(_ context.Context, threadID string) (codex.RuntimeObservation, error) {
+	c.calls++
+	if threadID != nativeThread {
+		return codex.RuntimeObservation{}, errors.New("wrong exact thread")
+	}
+	return c.observation.Clone(), nil
+}
+func TestDeferredCodexRuntimeExactControllerOwnership(t *testing.T) {
+	deferred := newDeferredCodexController()
+	native := &runtimeNativeController{fakeNativeController: &fakeNativeController{}, observation: codex.RuntimeObservation{Plan: &codex.RuntimePlan{Name: "pro"}}}
+	if err := deferred.Bind(native, nativeThread); err != nil {
+		t.Fatal(err)
+	}
+	got, err := deferred.RuntimeObservation(context.Background(), nativeThread)
+	if err != nil || got.Plan == nil || got.Plan.Name != "pro" || native.calls != 1 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	if _, err := deferred.RuntimeObservation(context.Background(), nativeThread2); err == nil || native.calls != 1 {
+		t.Fatal("wrong thread reached native runtime")
+	}
+	successor := &runtimeNativeController{fakeNativeController: &fakeNativeController{}}
+	if err := deferred.Bind(successor, nativeThread); err == nil {
+		t.Fatal("old deferred rebound")
+	}
+	deferred.Close()
+	if _, err := deferred.RuntimeObservation(context.Background(), nativeThread); err == nil || native.calls != 1 {
+		t.Fatal("closed acquisition reached runtime")
+	}
+	next := newDeferredCodexController()
+	if err := next.Bind(successor, nativeThread); err != nil {
+		t.Fatal(err)
+	}
+	got, err = next.RuntimeObservation(context.Background(), nativeThread)
+	if err != nil || !got.Empty() || successor.calls != 1 {
+		t.Fatal("successor inherited runtime")
+	}
+	if native.readCalls != 0 || native.steerCalls != 0 {
+		t.Fatal("runtime requested native input/read")
+	}
+}

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	ProtocolVersion   = 3
+	ProtocolVersion   = codex.RuntimeStatusVersion
 	SteerMethodID     = "codex/steer"
 	StartTurnMethodID = "codex/start-turn"
 	StatusMethodID    = "codex/status"
@@ -51,6 +51,7 @@ type Request struct {
 }
 
 type Response struct {
+	Runtime        *RuntimeObservation    `json:"runtime,omitempty"`
 	Version        int                    `json:"version"`
 	InputID        string                 `json:"input_id,omitempty"`
 	NativeThreadID string                 `json:"native_thread_id,omitempty"`
@@ -157,6 +158,11 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 
 func (driver *Driver) observeStatus(ctx context.Context, request Request) Response {
 	response := Response{Version: ProtocolVersion, NativeThreadID: request.NativeThreadID, Outcome: "succeeded", Status: "unknown"}
+	if source, ok := driver.control.(runtimeReader); ok {
+		if runtime, err := source.RuntimeObservation(ctx, request.NativeThreadID); err == nil && !runtime.Empty() {
+			response.Runtime = &runtime
+		}
+	}
 	thread, err := driver.control.Read(ctx, request.NativeThreadID, true)
 	if err != nil || thread.ID != request.NativeThreadID {
 		return response

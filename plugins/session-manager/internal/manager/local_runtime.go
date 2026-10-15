@@ -335,3 +335,19 @@ func resolveTeamupExecutable(value, workspace string) (string, error) {
 var _ CodexRuntime = (*LocalCodexRuntime)(nil)
 var _ CodexControlPlane = (*localCodexControl)(nil)
 var _ codexdriver.Controller = (*deferredCodexController)(nil)
+
+// RuntimeObservation forwards only the immutable exact controller's received
+// account observations. It does not contact the provider.
+func (deferred *deferredCodexController) RuntimeObservation(ctx context.Context, threadID string) (codex.RuntimeObservation, error) {
+	controller, err := deferred.controller(ctx, threadID, "runtime/observation")
+	if err != nil {
+		return codex.RuntimeObservation{}, err
+	}
+	source, ok := controller.(interface {
+		RuntimeObservation(context.Context, string) (codex.RuntimeObservation, error)
+	})
+	if !ok {
+		return codex.RuntimeObservation{}, nil
+	}
+	return source.RuntimeObservation(ctx, threadID)
+}

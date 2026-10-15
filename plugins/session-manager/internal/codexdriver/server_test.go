@@ -137,3 +137,28 @@ func roundTrip(t *testing.T, path string, request Request) Response {
 	}
 	return response
 }
+
+func TestRuntimeStatusPrivateSocketPreservesFacts(t *testing.T) {
+	control := &runtimeController{fakeController: successfulController(), observation: runtimeFixture()}
+	driver, err := New(testBinding, control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := listenTestServer(t, driver)
+	request := Request{Version: ProtocolVersion, MethodID: StatusMethodID, BindingID: testBinding, NativeThreadID: testThread}
+	first := roundTrip(t, server.Path(), request)
+	second := roundTrip(t, server.Path(), request)
+	if first.Runtime == nil || second.Runtime == nil || !first.Runtime.Plan.ObservedAt.Equal(second.Runtime.Plan.ObservedAt) {
+		t.Fatal("status refreshed source time")
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := net.DialTimeout("unix", server.Path(), time.Second); err == nil {
+		t.Fatal("old socket survived close")
+	}
+	successor := listenTestServer(t, newTestDriver(t, successfulController()))
+	if got := roundTrip(t, successor.Path(), request); got.Runtime != nil {
+		t.Fatal("successor inherited old controller runtime")
+	}
+}

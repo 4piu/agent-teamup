@@ -62,6 +62,7 @@ type Controller struct {
 	mu                   sync.Mutex
 	nextID               int64
 	pending              map[string]chan pendingResponse
+	runtime              RuntimeObservation
 	notificationHistory  []Notification
 	notificationSequence uint64
 	notify               chan struct{}
@@ -624,6 +625,7 @@ func (c *Controller) readLoop() {
 			c.fail(err)
 			return
 		}
+		receivedAt := time.Now().UTC()
 		var header struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -672,6 +674,7 @@ func (c *Controller) readLoop() {
 			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "message has neither ID nor method"})
 			return
 		}
+		c.observeRuntime(header.Method, header.Params, receivedAt)
 		c.mu.Lock()
 		c.notificationSequence++
 		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...)}
