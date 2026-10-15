@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"sort"
 	"unicode/utf8"
 
@@ -136,4 +138,16 @@ func decodeManagedRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, erro
 		return patch.Limits[i].Slot < patch.Limits[j].Slot
 	})
 	return patch, errors.Join(problems...)
+}
+
+// reportManagedRuntimeAttempt diagnoses each failed managed attempt independently
+// of the BYOC observer's lifetime warning. Categories keep the line bounded and
+// exclude native payloads, server error text and credentials.
+// Decision: report per attempt at the existing status cadence. This makes later
+// omissions visible without another lifetime cache; persistent failures repeat.
+func reportManagedRuntimeAttempt(readOrDecodeErr, publicationErr error) {
+	if readOrDecodeErr == nil && publicationErr == nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "Teamup: managed Codex runtime observation failed (read_or_decode=%t, publication=%t).\n", readOrDecodeErr != nil, publicationErr != nil)
 }

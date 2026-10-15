@@ -242,19 +242,18 @@ func (room *localRoom) refreshNativeActivity(ctx context.Context) {
 	}
 	// Runtime is independent of the activity query, including an unknown or
 	// unchanged activity. The decoder isolates bad telemetry before publication.
+	readOrDecodeErr := err
+	var runtimePublicationErr error
 	if err == nil && response.NativeThreadID == room.subject && response.Outcome == "succeeded" {
-		patch, runtimeErr := decodeManagedRuntime(response.Runtime)
-		if runtimeErr != nil {
-			room.reportRuntimeError(runtimeErr)
-		}
+		patch, decodeErr := decodeManagedRuntime(response.Runtime)
+		readOrDecodeErr = decodeErr
 		if !patch.Empty() {
 			runtimeCtx, cancelRuntime := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
-			if runtimeErr := room.UpdateRuntime(runtimeCtx, patch); runtimeErr != nil {
-				room.reportRuntimeError(runtimeErr)
-			}
+			runtimePublicationErr = room.UpdateRuntime(runtimeCtx, patch)
 			cancelRuntime()
 		}
 	}
+	reportManagedRuntimeAttempt(readOrDecodeErr, runtimePublicationErr)
 	room.nativeActivity = status
 	publishCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
 	_ = room.UpdateStatus(publishCtx, status)

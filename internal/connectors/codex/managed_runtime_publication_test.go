@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,52 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 	_, patch := latestManagedRuntimeStatus(t, wire)
 	if patch.Plan == nil || patch.Plan.ObservedAt.Format(time.RFC3339Nano) != managedRuntimeAt {
 		t.Fatal("reattachment redated or dropped native observation")
+	}
+}
+
+// Failures are attempt-scoped: earlier malformed telemetry must not make a
+// later dropped item or publication failure silent for the lifetime of a Room.
+func TestManagedRuntimeDiagnosticsReportEveryFailedAttempt(t *testing.T) {
+	wire := newCodexWire()
+	response := ManagedDriverResponse{NativeThreadID: testThreadID, Outcome: "succeeded", Status: "busy", ObservedAt: managedRuntimeAt,
+		Runtime: json.RawMessage(`{"plan":` + managedPlanJSON + `,"limits":[null]}`)}
+	driver := codexWakeDriver{execute: func(context.Context, string, string, string) (ManagedDriverResponse, error) { return response, nil }}
+	room := testSharedCodexRoom(t, wire, driver)
+	capture, err := os.CreateTemp(t.TempDir(), "managed-diagnostics-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = capture
+	defer func() { os.Stderr = previous; _ = capture.Close() }()
+	poll := func() { room.lastStatusRefresh = time.Time{}; room.refreshNativeActivity(context.Background()) }
+	poll() // Decode failure with a valid plan sibling and valid activity.
+	poll() // The same failure remains visible on another poll.
+	response.Runtime = json.RawMessage(stringReplaceAt(string(response.Runtime), "2026-10-15T12:00:01Z"))
+	wire.Set("room", "PUT", "/v1/session/agent-status", roomtest.Reply{Status: http.StatusInternalServerError,
+		Body: `{"error":{"code":"fixture_failure","message":"PRIVATE_TELEMETRY_MUST_NOT_APPEAR"}}`})
+	poll() // Decode and runtime publication fail together: exactly one line.
+	wire.Set("room", "PUT", "/v1/session/agent-status", roomtest.Reply{Status: http.StatusOK, Body: `{}`})
+	response.Runtime = json.RawMessage(`{"plan":` + stringReplaceAt(managedPlanJSON, "2026-10-15T12:00:01Z") + `}`)
+	poll() // Clean cached read/status publication: no diagnostic.
+	bytes, err := os.ReadFile(capture.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(bytes)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want one diagnostic per failed attempt and none for clean poll; got %d: %s", len(lines), bytes)
+	}
+	for _, line := range lines {
+		if len(line) > 256 || !strings.Contains(line, "managed Codex runtime") || strings.Contains(line, "PRIVATE_TELEMETRY_MUST_NOT_APPEAR") {
+			t.Fatalf("unbounded or sensitive diagnostic: %q", line)
+		}
+	}
+	if !strings.Contains(lines[2], "read_or_decode=true") || !strings.Contains(lines[2], "publication=true") {
+		t.Fatalf("combined failure omitted category: %q", lines[2])
+	}
+	status, patch := latestManagedRuntimeStatus(t, wire)
+	if status != "busy" || patch.Plan == nil || patch.Plan.Name != "pro" || patch.Plan.ObservedAt.Format(time.RFC3339Nano) != "2026-10-15T12:00:01Z" {
+		t.Fatalf("diagnostics suppressed valid activity/sibling: %s %+v", status, patch)
 	}
 }
