@@ -27,7 +27,7 @@ const minimumIdleTimeout = 10 * time.Second
 
 const (
 	browserCookieNamePrefix = "teamup_webui_"
-	bootstrapSecretBytes    = 32
+	randomTokenBytes        = 32
 	maximumBrowserBodyBytes = 8 << 20
 )
 
@@ -194,7 +194,7 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 }
 
 func randomToken(entropy io.Reader) (string, error) {
-	buffer := make([]byte, bootstrapSecretBytes)
+	buffer := make([]byte, randomTokenBytes)
 	if _, err := io.ReadFull(entropy, buffer); err != nil {
 		return "", err
 	}

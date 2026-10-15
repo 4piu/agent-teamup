@@ -59,7 +59,7 @@ func TestReadClientBootstrapIsStrictAndCanonical(t *testing.T) {
 }
 
 func TestRandomTokenContains256Bits(t *testing.T) {
-	token, err := randomToken(strings.NewReader(strings.Repeat("x", bootstrapSecretBytes)))
+	token, err := randomToken(strings.NewReader(strings.Repeat("x", randomTokenBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
