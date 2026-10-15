@@ -43,6 +43,9 @@ notice_go=$(tr -d '\r\n' <"$repo_dir/third_party/go/VERSION")
 [[ -n $declared_go && $notice_go == "$declared_go" ]] ||
   fail "third_party/go/VERSION is $notice_go; go.mod requires $declared_go"
 [[ -s $repo_dir/third_party/go/LICENSE ]] || fail "Go license snapshot is missing"
+unicode_emoji_version=$(awk '/^# Version: / { print $3; exit }' "$repo_dir/third_party/unicode/emoji-test.txt")
+[[ -n $unicode_emoji_version ]] || fail "third_party/unicode/emoji-test.txt has no version header"
+[[ -s $repo_dir/third_party/unicode/LICENSE ]] || fail "Unicode license snapshot is missing"
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/teamup-notices.XXXXXXXX")
 temporary_output=$(mktemp "$output_dir/.teamup-notices.XXXXXXXX")
@@ -84,6 +87,15 @@ EOF
   printf 'License file: LICENSE\n'
   printf '%s\n' '-------------------------------------------------------------------------------'
   cat "$repo_dir/third_party/go/LICENSE"
+  printf '\n'
+
+  printf '\n===============================================================================\n'
+  printf 'Component: Unicode emoji data (emoji-test.txt)\n'
+  printf 'Version: Emoji %s\n' "$unicode_emoji_version"
+  printf 'Source: https://www.unicode.org/Public/%s.0/emoji/emoji-test.txt\n' "$unicode_emoji_version"
+  printf 'License file: LICENSE\n'
+  printf '%s\n' '-------------------------------------------------------------------------------'
+  cat "$repo_dir/third_party/unicode/LICENSE"
   printf '\n'
 
   while IFS='|' read -r module version directory; do
