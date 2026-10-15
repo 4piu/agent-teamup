@@ -25,12 +25,12 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
-  return <>{notice && <p role="status" className="pairing-help">{notice}</p>}<div inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
+  return <div className="authenticated-frame">{notice && <p role="status" className="authenticated-notice">{notice}</p>}<div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
       <p role={access.state === "activating" ? "status" : "alert"}>{access.state === "activating" ? "Connecting…" : access.error}</p>
       {access.state === "network" && <button onClick={() => access.retry()}>Try again</button>}
       <a href={access.entry.publicPrefix}>Open project address</a>
-    </div></div>}</>;
+    </div></div>}</div>;
 }
 async function main() {
   const root = document.getElementById("root");

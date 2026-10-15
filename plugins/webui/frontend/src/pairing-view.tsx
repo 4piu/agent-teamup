@@ -6,7 +6,7 @@ import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {useTheme} from "./theme";
 
-type Props = {entry: ProjectEntry; initialError?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess) => void};
+type Props = {entry: ProjectEntry; initialError?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
 export function PairingView({entry, initialError = "", fetcher = fetch, onComplete}: Props) {
   useTheme();
@@ -108,7 +108,7 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
   useLayoutEffect(() => {if (blocked) repair.current?.querySelector<HTMLElement>("button, a")?.focus();}, [blocked, access.state]);
   useEffect(() => {const unsubscribe = store.subscribe(() => update(value => value + 1));void store.load();return unsubscribe;}, [store]);
   useEffect(() => access.subscribe(() => update(value => value + 1)), [access]);
-  const finish = () => {if (access.state === "ready") onComplete(access);};
+  const finish = () => {if (access.state === "ready") onComplete(access, notice);};
   const save = async () => {
     if (busy.current || uncertain || access.state !== "ready") return;
     let normalized: string;

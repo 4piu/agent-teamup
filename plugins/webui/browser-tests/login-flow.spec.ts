@@ -41,7 +41,8 @@ test("denied explicit legacy entry shows the public address throughout repair an
   await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   expect(new URL(page.url()).pathname).toBe(prefix);
 });
-for (const failure of ["getter","setItem"] as const) test(`explicit trusted entry warns and continues in memory after storage ${failure} failure`, async ({page}) => {
+for (const failure of ["getter","setItem"] as const) test(`explicit trusted entry warns and continues in memory after storage ${failure} failure`, async ({page}, info) => {
+  await page.setViewportSize({width:info.project.name === "phone" ? 320 : 1280,height:700});
   const state = await fixture(page.request);
   const paired = await page.request.post(`${mock}${prefix}pair`, {headers:{Origin:mock},data:{code:state.code,name:"Existing trusted browser"}});expect(paired.ok()).toBe(true);
   await page.addInitScript(failure => {
@@ -50,6 +51,12 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   }, failure);
   await page.goto(`${mock}${state.path}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   expect(new URL(page.url()).pathname).toBe(prefix);await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();
+  const text = page.getByRole("textbox", {name:"Message",exact:true});await text.fill("Memory-only tab still works");
+  for (const control of [page.locator(".composer"), page.getByRole("button", {name:"Send message",exact:true})]) {
+    await expect(control).toBeVisible();const box = (await control.boundingBox())!;expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y+box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  }
+  await page.getByRole("button", {name:"Send message",exact:true}).click();await expect(text).toHaveValue("");
+  await page.screenshot({path:info.outputPath(`storage-${failure}-room.png`)});
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);

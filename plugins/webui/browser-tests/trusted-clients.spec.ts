@@ -4,8 +4,9 @@ async function fixture(page:Page,p=prefix){return (await page.request.get(`${moc
 async function pair(page:Page,name="My browser",p=prefix){
  const state=await fixture(page,p);await page.goto(`${mock}${p}`);
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);
+ await page.getByRole("button",{name:"Verify",exact:true}).click();
  await page.getByRole("textbox",{name:"Browser name",exact:true}).fill(name);
- await page.getByRole("button",{name:"Pair",exact:true}).click();
+ await page.getByRole("button",{name:"Save and continue",exact:true}).click();
  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");return state;
 }
 async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
@@ -13,18 +14,18 @@ async function visibility(page:Page,value:"hidden"|"visible"){await page.evaluat
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test("public entry pairs once and returns with only a locator, no legacy request or bearer storage",async({page})=>{
  const paths:string[]=[];page.on("request",request=>paths.push(new URL(request.url()).pathname));
- await page.goto(`${mock}${prefix}#old-secret`);await expect(page.getByRole("button",{name:"Pair",exact:true})).toBeVisible();
+ await page.goto(`${mock}${prefix}#old-secret`);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeVisible();
  expect(paths.some(path=>path.includes("/api/")||path.endsWith("/bootstrap"))).toBe(false);expect(new URL(page.url()).hash).toBe("");
- const state=await pair(page);const path=new URL(page.url()).pathname;
+ const state=await pair(page);const path=new URL(page.url()).pathname;expect(path).toBe(prefix);
  const storage=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},cookies:document.cookie}));
- expect(Object.values(storage.local)).toContain(path);expect(JSON.stringify(storage)).not.toContain("fixture-credential");expect(storage.cookies).not.toContain("teamup_fixture");
+ expect(Object.values(storage.local)).toContain(state.path);expect(JSON.stringify(storage)).not.toContain("fixture-credential");expect(storage.cookies).not.toContain("teamup_fixture");
  const calls=(await fixture(page)).calls;const activation=calls.findIndex((call:{path:string})=>call.path.endsWith("browser-session:activate"));const firstRoom=calls.findIndex((call:{path:string})=>call.path.includes("/api/"));expect(activation).toBeGreaterThan(-1);expect(firstRoom).toBeGreaterThan(activation);
- await page.goto(`${mock}${prefix}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(new URL(page.url()).pathname).toBe(state.path);
+ await page.goto(`${mock}${prefix}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(new URL(page.url()).pathname).toBe(prefix);
  await settings(page);await expect(page.getByText("My browser",{exact:false}).first()).toBeVisible();
 });
 test("legal c-shaped public prefixes and nested authenticated paths remain distinct",async({page})=>{
  const p=`/projects/c/${"a".repeat(43)}/`;await page.request.post(`${mock}/test/auth`,{data:{prefix:p}});await pair(page,"Prefixed browser",p);
- expect(new URL(page.url()).pathname).toBe(`${p}c/${"n".repeat(43)}/`);await page.goto(`${mock}${p}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+ expect(new URL(page.url()).pathname).toBe(p);await page.goto(`${mock}${p}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 });
 test("two browsers rename, conflict, revoke another browser and self-revoke",async({page,browser})=>{
  await pair(page,"First browser");const context=await browser.newContext();const other=await context.newPage();await pair(other,"Second browser");
@@ -37,8 +38,8 @@ test("two browsers rename, conflict, revoke another browser and self-revoke",asy
 test("uncertain pair does not resubmit and retains exact manual repair",async({page})=>{
  await page.goto(`${mock}${prefix}`);const state=await fixture(page);let attempts=0;
  await page.route("**/pair",async route=>{attempts++;await route.fetch();await route.abort("failed");});
- await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Ambiguous browser");await page.getByRole("button",{name:"Pair",exact:true}).click();
- await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Pair",exact:true})).toBeEnabled();expect(attempts).toBe(1);
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();
+ await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeEnabled();expect(attempts).toBe(1);
 });
 test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
  await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");await visibility(page,"hidden");
@@ -62,7 +63,7 @@ test("lockout feedback preserves trusted use and settings at narrow width",async
 });
 
 test("direct root entry pairs and remembers the root project separately",async({page})=>{
- await page.request.post(`${mock}/test/auth`,{data:{prefix:"/"}});await pair(page,"Direct browser","/");expect(new URL(page.url()).pathname).toBe(`/c/${"n".repeat(43)}/`);await page.goto(`${mock}/`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+ await page.request.post(`${mock}/test/auth`,{data:{prefix:"/"}});await pair(page,"Direct browser","/");expect(new URL(page.url()).pathname).toBe("/");await page.goto(`${mock}/`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 });
 test("stale remembered path and wrong-project proof stay manual without activation or room traffic",async({page})=>{
  const state=await fixture(page);const key=`teamup:browser-locator:${JSON.stringify([state.project_id,prefix])}`,stale=`${prefix}c/${"x".repeat(43)}/`;
@@ -70,10 +71,10 @@ test("stale remembered path and wrong-project proof stay manual without activati
  expect((await fixture(page)).calls.some((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith(":activate"))).toBe(false);
  await page.route("**/browser-session",route=>route.fulfill({json:{project_id:"wrong-project",client_id:`wcl_${"a".repeat(32)}`,activation_required:true}}));await page.reload();await expect(page.getByRole("alert")).toContainText("does not match this project");expect((await fixture(page)).calls.some((call:{path:string})=>call.path.endsWith(":activate"))).toBe(false);
 });
-test("unavailable storage gives honest manual pairing and a receipt-based project link",async({page})=>{
+test("unavailable storage gives honest manual pairing and in-memory continuation",async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));
  const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Browser storage is unavailable. Enter the current code to pair.");
- await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Pair",exact:true}).click();await expect(page.getByRole("alert")).toContainText("Paired, but browser storage is unavailable");await expect(page.getByRole("link",{name:"Open paired project",exact:true})).toHaveAttribute("href",state.path);
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
 test("rapid hidden returns cannot release a newer activation or remount the draft",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Same draft node");const identity=await draft.elementHandle();

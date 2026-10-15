@@ -794,3 +794,11 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .pairing-form .pairing-code-input {font-family:monospace;font-size:1.4rem;letter-spacing:.18em;text-align:center;text-transform:uppercase;}
 .pairing-help {margin:0;color:var(--muted);font-size:.875rem;}
 .device-name-form {display:grid;gap:.65rem;min-width:0;}
+
+/* Decision: budget the memory-only notice inside the room viewport. Serves:
+   readable return guidance with usable composer. Evidence: a 100dvh shell plus
+   a sibling overflows. Alternative: an overlay hides controls. Cost: local layout. */
+.authenticated-frame {height:100dvh;min-height:0;display:flex;flex-direction:column;}
+.authenticated-notice {flex:none;margin:0;padding:.35rem .65rem;color:var(--muted);font-size:.875rem;overflow-wrap:anywhere;}
+.authenticated-content {flex:1;min-height:0;}
+.authenticated-frame .app-shell {height:100%;}

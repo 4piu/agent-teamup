@@ -1,6 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem} from "./attachments";
+import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
 
@@ -27,10 +28,11 @@ describe("attachments", () => {
   });
   it("never renders images inline and keeps removed names without links", () => {
     const item = {id: "att_x", file_name: "<image>.png", media_type: "image/png", size_bytes: 1, sha256: "a".repeat(64), removed: false};
-    const html = renderToStaticMarkup(<AttachmentItem item={item} controller={{} as RoomController} owner={false} />);
+    const base = `/public/c/${"a".repeat(43)}/`;
+    const html = renderToStaticMarkup(<BrowserResources base={base}><AttachmentItem item={item} controller={{} as RoomController} owner={false} /></BrowserResources>);
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;image&gt;.png");
-    const removed = renderToStaticMarkup(<AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner />);
+    const removed = renderToStaticMarkup(<BrowserResources base={base}><AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner /></BrowserResources>);
     expect(removed).toContain("removed");
     expect(removed).not.toContain("href=");
   });
