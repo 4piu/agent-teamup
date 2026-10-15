@@ -50,21 +50,39 @@ async function expectFrozen(dialog: Locator) {
 }
 /** Tries to change the frozen entry the way a person would; nothing may move. */
 async function tryToChange(page: Page, dialog: Locator) {
-  const app = dialog.getByRole("combobox", {name: "App"});
-  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
-  const before = {app: await app.inputValue(), name: await name.inputValue()};
+  const controls = {app: dialog.getByRole("combobox", {name: "App"}), model: dialog.getByRole("combobox", {name: "Model"}),
+    effort: dialog.getByRole("combobox", {name: "Effort"}), name: dialog.getByRole("textbox", {name: "Name (optional)"}),
+    description: dialog.getByRole("textbox", {name: "Description (optional)"})};
+  const values = async () => ({app: await controls.app.inputValue(), model: await controls.model.inputValue(), effort: await controls.effort.inputValue(),
+    name: await controls.name.inputValue(), description: await controls.description.inputValue(),
+    mode: await dialog.getByRole("button", {name: "Start new", exact: true}).getAttribute("aria-pressed")});
+  const before = await values();
+  // A real pointer and keyboard attempt on every operation-defining control.
   await dialog.getByRole("button", {name: "Adopt existing", exact: true}).click({force: true});
-  await app.click({force: true});
-  await name.click({force: true});
-  await page.keyboard.type("changed");
-  // A frozen field cannot take focus, so Enter cannot submit from it;
-  // Enter from wherever focus is, and a programmatic submit, send nothing.
-  expect(await name.evaluate((input: HTMLInputElement) => { input.focus(); return document.activeElement === input; })).toBe(false);
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Enter");
+  for (const select of [controls.app, controls.model, controls.effort]) {
+    await select.click({force: true});
+    await page.keyboard.press("ArrowDown");
+    // A frozen select cannot take focus either, so the arrow changes nothing.
+    expect(await select.evaluate((element: HTMLSelectElement) => { element.focus(); return document.activeElement === element; })).toBe(false);
+  }
+  for (const field of [controls.name, controls.description]) {
+    await field.click({force: true});
+    await page.keyboard.type("changed");
+    // A frozen field cannot take focus, so no keystroke reaches it.
+    expect(await field.evaluate((input: HTMLInputElement) => { input.focus(); return document.activeElement === input; })).toBe(false);
+  }
+  // The React guard: a programmatic submit of the frozen form sends nothing.
   await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
-  expect({app: await app.inputValue(), name: await name.inputValue()}).toEqual(before);
-  await expect(dialog.getByRole("button", {name: "Start new", exact: true})).toHaveAttribute("aria-pressed", "true");
+  expect(await values()).toEqual(before);
+  expect(before.mode).toBe("true");
+}
+/** The keyboard route a person has: Enter on Close closes the dialog and admits nothing. */
+async function closeWithEnter(page: Page, dialog: Locator, request: APIRequestContext, spawns: number) {
+  await dialog.getByRole("button", {name: "Close", exact: true}).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await commands(request, "worker.spawn")).toHaveLength(spawns);
 }
 
 /** The one result line, found the same way in every phase, with its role. */
@@ -96,6 +114,7 @@ test("a delayed admission freezes every control from Submit and sends one comman
   const spawns = await commands(request, "worker.spawn");
   expect(spawns).toHaveLength(1);
   expect(spawns[0].arguments).toMatchObject({harness_id: "claude", display_name: "first agent"});
+  await closeWithEnter(page, dialog, request, 1);
 });
 
 test("a success stays frozen until Add another, which sends nothing and starts a fresh entry", async ({page, request}) => {
@@ -142,15 +161,20 @@ test("dismissing a failure sends nothing and keeps the entry; the next Start sen
   await script(request, [{operation_id: "worker.spawn", state: "failed", terminal_summary: "Claude Code is not installed"}]);
   await load(page);
   const dialog = await addAgent(page);
+  await dialog.getByRole("textbox", {name: "Description (optional)"}).fill("kept description");
   await start(dialog, "kept name");
   await expectResult(dialog, "alert", "Could not add it: Claude Code is not installed.", /result-failure/);
   await dialog.getByRole("button", {name: "Dismiss error", exact: true}).click();
   await expect(dialog.locator(".dialog-result")).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  const posts = ((await (await request.get(`${mock}/test/manager-posts`)).json()).posts as Array<{operation_id: string}>)
+    .filter((post) => post.operation_id === "worker.spawn");
+  expect(posts).toHaveLength(1);
   const name = dialog.getByRole("textbox", {name: "Name (optional)"});
   await expect(name).toBeEnabled();
   await expect(name).toHaveValue("kept name");
+  await expect(dialog.getByRole("textbox", {name: "Description (optional)"})).toHaveValue("kept description");
   await expect(dialog.getByRole("combobox", {name: "App"})).toHaveValue("claude");
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
   await expectResult(dialog, "status", added, /result-success/);
@@ -169,6 +193,7 @@ test("a pending add stays frozen until it ends, with no duplicate", async ({page
   await request.post(`${mock}/test/finish-command`, {data: {command_id: spawn.command_id, state: "succeeded", result: {}}});
   await expectResult(dialog, "status", added, /result-success/);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  await closeWithEnter(page, dialog, request, 1);
 });
 
 test("an unknown outcome stays frozen in amber, with no Add another and no duplicate", async ({page, request}) => {
@@ -183,6 +208,7 @@ test("an unknown outcome stays frozen in amber, with no Add another and no dupli
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  await closeWithEnter(page, dialog, request, 1);
 });
 
 test("a lost admission response stays frozen and sends nothing more", async ({page, request}) => {
@@ -210,6 +236,7 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
   expect(posts[0].command_id).toBeTruthy();
   expect(failed.length).toBeGreaterThanOrEqual(1);
   expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  await closeWithEnter(page, dialog, request, 1);
 });
 
 // Change model.
