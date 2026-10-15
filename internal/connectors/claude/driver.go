@@ -284,9 +284,10 @@ type managedStatus struct {
 var driverRuntimeItems = map[string]bool{"harness": true, "model": true, "context": true, "session_cost": true}
 
 // decodeDriverRuntime decodes the status response's runtime apart from the
-// response itself, so a bad runtime never fails the status read: a non-object or an unknown key drops the whole
-// runtime, and each known item is decoded and validated on its own, so one
-// bad item is dropped while its siblings stand.
+// response itself, so a bad runtime never fails the status read: a
+// non-object or an unknown key drops the whole runtime, and each known item
+// is decoded and validated on its own, so one bad item is dropped while its
+// siblings stand.
 func decodeDriverRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, error) {
 	var patch connectorchat.RuntimePatch
 	if len(raw) == 0 {
