@@ -44,6 +44,82 @@ test("denied code copy is compact, explicit and never retries itself (recording 
   await expect.poll(() => page.evaluate(() => (window as unknown as {copyCalls:string[]}).copyCalls.length)).toBe(2);
 });
 
+for (const latestSuccess of [true, false]) {
+  test(`latest code-copy ${latestSuccess ? "success" : "failure"} survives stale completion (controlled recording stub)`, async ({page, request}) => {
+    await page.addInitScript(() => {
+      const state = window as unknown as {copyRequests: Array<{text: string; resolve: () => void; reject: (error: Error) => void}>};
+      state.copyRequests = [];
+      Object.defineProperty(navigator, "clipboard", {value: {writeText: (text: string) => new Promise<void>((resolve, reject) => state.copyRequests.push({text, resolve, reject}))}});
+    });
+    await append(request); await load(page);
+    const snippets = row(page).locator(".code-snippet"), first = snippets.first(), second = snippets.nth(1);
+    const button = first.getByRole("button", {name: "Copy code", exact: true});
+    const other = second.getByRole("button", {name: "Copy code", exact: true});
+    const identity = await button.elementHandle();
+    await button.focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+    await expect(button).toBeFocused(); await expect(button).toBeEnabled();
+    await other.focus(); await page.keyboard.press("Enter");
+    expect(await page.evaluate(() => (window as unknown as {copyRequests: Array<{text: string}>}).copyRequests.map(item => item.text))).toEqual([payload, payload, "second();\n"]);
+    const settle = async (index: number, success: boolean) => {
+      await page.evaluate(async ({index, success}) => {
+        const pending = (window as unknown as {copyRequests: Array<{resolve: () => void; reject: (error: Error) => void}>}).copyRequests[index];
+        if (success) pending.resolve(); else pending.reject(new DOMException("Controlled denial", "NotAllowedError"));
+        // Drain the write's await continuation, rather than guessing a delay.
+        await Promise.resolve(); await Promise.resolve();
+      }, {index, success});
+    };
+    await settle(2, true);
+    await expect(second.getByRole("status")).toHaveText("Code copied.");
+    await expect(first.getByRole("status")).toHaveText("");
+    await settle(1, latestSuccess);
+    const expected = latestSuccess ? "Code copied." : "Copy failed.";
+    await expect(first.getByRole("status")).toHaveText(expected);
+    await settle(0, !latestSuccess);
+    await expect(first.getByRole("status")).toHaveText(expected);
+    await expect(second.getByRole("status")).toHaveText("Code copied.");
+    await expect(other).toBeFocused();
+    expect(await identity!.evaluate(element => element.isConnected)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as {copyRequests: unknown[]}).copyRequests.length)).toBe(3);
+    // A new explicit activation can update the status after either outcome.
+    await button.focus(); await page.keyboard.press("Enter"); await settle(3, true);
+    await expect(first.getByRole("status")).toHaveText("Code copied."); await expect(button).toBeFocused();
+  });
+}
+
+for (const success of [true, false]) {
+  test(`unmounted snippet ignores pending copy ${success ? "success" : "failure"} (controlled recording stub)`, async ({page, request}) => {
+    await page.addInitScript(() => {
+      const state = window as unknown as {pendingCopy: {resolve: () => void; reject: (error: Error) => void}; copyCalls: string[]};
+      state.copyCalls = [];
+      Object.defineProperty(navigator, "clipboard", {value: {writeText: (text: string) => {
+        state.copyCalls.push(text);
+        return new Promise<void>((resolve, reject) => {state.pendingCopy = {resolve, reject};});
+      }}});
+    });
+    await append(request); await load(page);
+    const snippet = row(page).locator(".code-snippet").first();
+    const status = await snippet.getByRole("status").elementHandle();
+    const button = snippet.getByRole("button", {name: "Copy code", exact: true});
+    await button.focus(); await page.keyboard.press("Enter");
+    const select = async (name: string) => {
+      if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+      await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
+      await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
+    };
+    await select("ops"); await expect(row(page)).toHaveCount(0);
+    expect(await status!.evaluate(element => element.isConnected)).toBe(false);
+    await page.evaluate(async success => {
+      const pending = (window as unknown as {pendingCopy: {resolve: () => void; reject: (error: Error) => void}}).pendingCopy;
+      if (success) pending.resolve(); else pending.reject(new DOMException("Controlled denial", "NotAllowedError"));
+      await Promise.resolve(); await Promise.resolve();
+    }, success);
+    expect(await status!.evaluate(element => element.textContent)).toBe("");
+    await select("global");
+    await expect(row(page).locator(".code-copy-status").first()).toHaveText("");
+    expect(await page.evaluate(() => (window as unknown as {copyCalls: string[]}).copyCalls)).toEqual([payload]);
+  });
+}
+
 test("native plus supports real keyboard selection, dismissal and stable composer geometry", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "desktop native popup keyboard sequence; touch uses platform picker");
   await load(page); await clearDefaultRecipients(page);
