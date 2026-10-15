@@ -150,6 +150,18 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		"question_batch_withdraw": {"message_id": "msg_source", "idempotency_key": "withdraw-once"},
 		"question_batches":        {},
 	}
+	// An explicit null list is refused here, not forwarded as absent.
+	for method, input := range map[string]map[string]any{
+		"question_batch_submit": {"message_id": "msg_source", "idempotency_key": "null-answer",
+			"answers": []any{map[string]any{"question_id": "q1", "choice_ids": nil, "text": "t"}}},
+		"send": {"idempotency_key": "null-choices", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "message",
+			"question_batch": map[string]any{"answerer_member_id": "mem_other", "questions": []any{map[string]any{"id": "q", "prompt": "p", "choices": nil}}}},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: method, Arguments: input})
+		if err != nil || result == nil || !result.IsError {
+			t.Fatalf("%s with an explicit null list: %+v %v", method, result, err)
+		}
+	}
 	for method, input := range adminInputs {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: method, Arguments: input})
 		if err != nil || result == nil || result.IsError || len(result.Content) != 1 || result.StructuredContent != nil {

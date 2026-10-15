@@ -1,6 +1,13 @@
 package copilotbridge
 
-import "github.com/modelcontextprotocol/go-sdk/mcp"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
 
 // Q&A batch inputs mirror the connector's shared tool inputs: plugins cannot
 // import the connector package that defines them. The bound hold validates
@@ -25,6 +32,40 @@ type questionAnswerInput struct {
 	ChoiceIDs  []string `json:"choice_ids,omitempty" jsonschema:"the chosen choice IDs; at most one unless the question allows several"`
 	Text       string   `json:"text,omitempty" jsonschema:"custom answer text, kept exactly as written"`
 }
+
+// The question, choice and answer objects refuse an explicit JSON null in any
+// field, as the connector's shared inputs and the core do. The SDK's inferred
+// schema allows a null slice, and omitempty would forward it as absent.
+func (input *questionInput) UnmarshalJSON(data []byte) error {
+	type plain questionInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+func (input *questionChoiceInput) UnmarshalJSON(data []byte) error {
+	type plain questionChoiceInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+func (input *questionAnswerInput) UnmarshalJSON(data []byte) error {
+	type plain questionAnswerInput
+	return decodeQuestionObject(data, (*plain)(input))
+}
+
+func decodeQuestionObject(data []byte, target any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return errors.New("each question, choice and answer must be a JSON object")
+	}
+	for name, value := range fields {
+		if string(bytes.TrimSpace(value)) == "null" {
+			return fmt.Errorf("%s must not be null; omit it for its default", name)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
+
 type questionSubmitInput struct {
 	MessageID      string                `json:"message_id" jsonschema:"full msg_ ID of the message with the questions"`
 	Answers        []questionAnswerInput `json:"answers" jsonschema:"one answer per question, each with a choice or non-blank text"`
