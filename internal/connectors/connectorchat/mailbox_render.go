@@ -72,6 +72,7 @@ type renderMessage struct {
 	Attachments   []renderAttachment   `json:"attachments"`
 	Reactions     renderReactions      `json:"reactions"`
 	QuestionBatch *renderQuestionBatch `json:"question_batch"`
+	Mentions      []renderMention      `json:"mentions"`
 }
 
 type renderAttachment struct {
@@ -85,6 +86,7 @@ type renderAttachment struct {
 type renderSearchExcerpt struct {
 	Text      string  `json:"text"`
 	Ranges    [][]int `json:"ranges"`
+	TextStart int     `json:"text_start"`
 	CutBefore bool    `json:"cut_before"`
 	CutAfter  bool    `json:"cut_after"`
 }
@@ -288,23 +290,28 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				fmt.Fprintf(&text, " · re %s", message.ReplyID)
 			}
 			text.WriteString("\n")
-			body := message.Content.Text
+			// Agents see each mention at its current name; excerpts and the
+			// budget apply to that rendered text.
+			whole, err := renderMentionText(message.Content.Text, message.Mentions, p)
+			if err != nil {
+				return RenderedMailbox{}, err
+			}
+			body := whole
 			excerpt := false
 			if !full && history != nil && history.Query != "" {
-				var err error
-				body, err = renderSearchBody(message.SearchExcerpt)
+				body, err = renderSearchBody(message.SearchExcerpt, message.Mentions, p)
 				if err != nil {
 					return RenderedMailbox{}, err
 				}
 				excerpt = message.SearchExcerpt.CutBefore || message.SearchExcerpt.CutAfter
 			} else if !full {
 				body = utf8Excerpt(body, p.ExcerptBytes)
-				excerpt = len(body) < len(message.Content.Text)
+				excerpt = len(body) < len(whole)
 			}
 			text.WriteString(body)
 			text.WriteString("\n")
 			if excerpt {
-				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
+				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(whole), message.ID)
 			}
 			// The batch is part of the item, presented whole like its identity.
 			writeRenderedQuestionBatch(&text, message, labels, p.SelfMemberID)

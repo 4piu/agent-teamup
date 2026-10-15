@@ -103,6 +103,13 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 		}
 		request["question_batch"] = input.QuestionBatch
 	}
+	if len(input.Mentions) > 0 {
+		spans, err := resolveMentions(input.Text, input.Mentions)
+		if err != nil {
+			return nil, "", err
+		}
+		request["mentions"] = spans
+	}
 	body, err := json.Marshal(request)
 	return body, input.IdempotencyKey, err
 }

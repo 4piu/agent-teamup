@@ -97,7 +97,7 @@ func quotedQuestionIDs(ids []string) string {
 func decodeQuestionObject(data []byte, target any) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
-		return errors.New("each question, choice and answer must be a JSON object")
+		return errors.New("each question, choice, answer and mention must be a JSON object")
 	}
 	for name, value := range fields {
 		if string(bytes.TrimSpace(value)) == "null" {

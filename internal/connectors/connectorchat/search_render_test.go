@@ -48,7 +48,7 @@ func TestHistorySearchRejectsMissingOrInvalidExcerpt(t *testing.T) {
 
 func TestHistorySearchBlankMatchesAndValidationBeforeIO(t *testing.T) {
 	// An empty range list still presents the server's excerpt faithfully.
-	got, err := renderSearchBody(&renderSearchExcerpt{Text: "abc", CutAfter: true})
+	got, err := renderSearchBody(&renderSearchExcerpt{Text: "abc", CutAfter: true}, nil, MailboxPresentation{})
 	if err != nil || got != "abc…" {
 		t.Fatalf("empty ranges: %q, %v", got, err)
 	}

@@ -31,6 +31,7 @@ type fakeRoom struct {
 	mu              sync.Mutex
 	closed          int
 	sendCalls       int
+	lastSend        sendRequest
 	updates         []Instruction
 	seen            []string
 	seenAfterClose  bool
@@ -136,9 +137,10 @@ func (room *fakeRoom) ConsumePresentedInstructions(presented []Instruction) int 
 func (room *fakeRoom) history(context.Context, historyRequest, bool) (map[string]any, error) {
 	return map[string]any{}, nil
 }
-func (room *fakeRoom) send(context.Context, sendRequest) (map[string]any, error) {
+func (room *fakeRoom) send(_ context.Context, request sendRequest) (map[string]any, error) {
 	room.mu.Lock()
 	room.sendCalls++
+	room.lastSend = request
 	room.mu.Unlock()
 	return map[string]any{}, nil
 }

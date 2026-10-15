@@ -29,6 +29,7 @@ type fakeRoom struct {
 	mu          sync.Mutex
 	ensureCalls int
 	sendCalls   int
+	lastSend    connectorchat.SendRequest
 	closed      int
 	statuses    []localroom.AgentStatus
 
@@ -87,10 +88,11 @@ func (room *fakeRoom) History(context.Context, connectorchat.HistoryRequest, boo
 	return map[string]any{}, nil
 }
 
-func (room *fakeRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
+func (room *fakeRoom) Send(_ context.Context, request connectorchat.SendRequest) (map[string]any, error) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	room.sendCalls++
+	room.lastSend = request
 	return map[string]any{}, nil
 }
 
