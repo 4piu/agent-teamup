@@ -102,14 +102,14 @@ test("message actions sit behind one disclosure and Copy message copies the full
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
   await message.getByRole("button", {name: "Copy message"}).click();
-  await expect(message.getByRole("status")).toHaveText("Message copied.");
+  await expect(message.locator(".message-actions").getByRole("status")).toHaveText("Message copied.");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied.endsWith("Please reply with ACCEPT or CHANGES.")).toBe(true);
   await message.getByRole("button", {name: "Reply", exact: true}).click();
   await expect(page.locator("#composer-text")).toBeFocused();
 });
 
-test("the message list costs two control stops per message (Reply, actions) plus fold toggles (links aside)", async ({page}) => {
+test("the message list budgets two row controls, folds and two code-snippet stops (links aside)", async ({page}) => {
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
     // Message links are expected stops of their own; this counts controls.
@@ -119,7 +119,18 @@ test("the message list costs two control stops per message (Reply, actions) plus
     return {focusable: focusable.length, messages: scroller.querySelectorAll("li[data-message-id]").length,
       folds: scroller.querySelectorAll(".fold-toggle").length, loadOlder: scroller.querySelectorAll(".load-older").length};
   });
-  expect(counts.focusable).toBeLessThanOrEqual(2 * counts.messages + counts.folds + counts.loadOlder);
+  const snippets = page.locator("#message-scroller .code-snippet");
+  const blocks = await snippets.count();
+  for (const snippet of await snippets.all()) {
+    const copy = snippet.getByRole("button", {name: "Copy code", exact: true});
+    await expect(copy).toHaveCount(1); await expect(copy).toBeEnabled();
+    expect(await copy.evaluate(element => element.tabIndex)).toBe(0);
+    const code = snippet.getByRole("group", {name: "Code block", exact: true});
+    await expect(code).toHaveCount(1); await expect(code).toHaveAttribute("tabindex", "0");
+    expect(await code.evaluate(element => element.tagName)).toBe("PRE");
+  }
+  // Each snippet intentionally adds Copy plus a keyboard-scrollable code group.
+  expect(counts.focusable).toBeLessThanOrEqual(2 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
 });
 
 test("only priority messages carry a priority badge", async ({page}) => {

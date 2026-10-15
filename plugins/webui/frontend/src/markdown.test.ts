@@ -11,7 +11,15 @@ describe("message markdown", () => {
     expect(html).toContain("<ol>");
     expect(html).toContain("<blockquote>");
     expect(html).toContain("<h1>Heading</h1>");
-    expect(html).toContain('<pre><code class="language-go">func x() {}');
+    expect(html).toContain('<pre tabindex="0" role="group" aria-label="Code block"><code class="language-go">func x() {}');
+  });
+
+  it("adds one copy action only to each block and keeps escaped payload bytes", () => {
+    const html = renderMarkdown("Prose `inline`\n\n```txt\n  λ & <tag> \\path\t\n\n```\n\n    indented\n");
+    expect(html.match(/aria-label="Copy code"/g)).toHaveLength(2);
+    expect(html).toContain('<code class="language-txt">  λ &amp; &lt;tag&gt; \\path\t\n\n</code>');
+    expect(html).toContain('<pre tabindex="0" role="group" aria-label="Code block"><code>indented\n</code>');
+    expect(html).toContain('<code>inline</code>');
   });
 
   it("keeps raw HTML as text", () => {

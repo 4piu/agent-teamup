@@ -184,5 +184,19 @@ function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyP
  * HTML: rewriting it would replace the nodes and drop focus from a link in it.
  */
 const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
-  return <div className="markdown-body" dangerouslySetInnerHTML={{__html: html}} />;
+  // Keep the HTML island stable: status updates touch only its existing text
+  // node, so copying/folding cannot replace a focused link or snippet button.
+  const copyCode = async (event: React.MouseEvent<HTMLDivElement>) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("button.code-copy");
+    if (!button || !event.currentTarget.contains(button)) return;
+    const snippet = button.closest(".code-snippet");
+    const code = snippet?.querySelector("pre > code");
+    const status = snippet?.querySelector(".code-copy-status");
+    if (!code || !status) return;
+    const payload = code.textContent ?? "";
+    status.textContent = "";
+    try { await navigator.clipboard.writeText(payload); status.textContent = "Code copied."; }
+    catch { status.textContent = "Copy failed."; }
+  };
+  return <div className="markdown-body" onClick={(event) => void copyCode(event)} dangerouslySetInnerHTML={{__html: html}} />;
 });

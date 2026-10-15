@@ -38,6 +38,20 @@ renderer.renderer.rules.link_close = () => '<span class="visually-hidden"> (open
 renderer.renderer.rules.table_open = () => '<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>\n';
 renderer.renderer.rules.table_close = () => '</table></div>\n';
 
+// Decision: wrap the existing code renderer with a snippet Copy control.
+// Serves: copying one snippet (familiar chat/code-host pattern; UI rules 2/3/8).
+// Evidence: the renderer's escaped <code> text already isolates the payload.
+// Alternatives: copy the message (includes prose), reparse on click (extra work).
+// Cost: one wrapper/control/status per block; Markdown's allowlist stays unchanged.
+// Decision: focusable named pre group (snippets are content, not landmarks). Serves:
+// keyboard access to wide snippets; evidence: 320px axe failure on scrollable
+// pre. Alternatives: region duplicates landmarks across snippets; wrapping code
+// changes formatting. Cost: one Tab stop/block; no numbering/context machinery.
+for (const kind of ["fence", "code_block"] as const) {
+  const renderCode = renderer.renderer.rules[kind]!;
+  renderer.renderer.rules[kind] = (...args) => '<div class="code-snippet"><button type="button" class="icon-button code-copy" aria-label="Copy code" data-tooltip="Copy code"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h8"/></svg></button><span class="code-copy-status" role="status"></span>' + renderCode(...args).replace('<pre>', '<pre tabindex="0" role="group" aria-label="Code block">') + '</div>\n';
+}
+
 /** Renders markdown message text to safe HTML. Throws only on renderer failure. */
 export function renderMarkdown(text: string): string {
   return renderer.render(text);
