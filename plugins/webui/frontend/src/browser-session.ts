@@ -6,7 +6,7 @@ export function authDenied(error: unknown): boolean {
   return ["unauthenticated", "expired", "activation_required"].includes((error.document as {error?: {code?: string}})?.error?.code ?? "");
 }
 // Decision: a gate outside React owns activation, not component effects.
-// Serves: return-to-visible checks precede acknowledgments/uploads (contract5).
+// Serves: visible-return activation finishes before acknowledgments/uploads.
 // Evidence: App has independent visibility effects. Alternative: activating in
 // App races them. Cost: one generation and shared promise per visible return.
 export class BrowserAccess implements BrowserSession {
