@@ -68,13 +68,33 @@ type streamEnvelope struct {
 	SessionID       string          `json:"session_id"`
 	CommandUUID     string          `json:"command_uuid"`
 	UUID            string          `json:"uuid"`
-	UserMessageUUID *string         `json:"user_message_uuid"`
+	UserMessageUUID messageIDField  `json:"user_message_uuid"`
 	Capabilities    []string        `json:"capabilities"`
 	TerminalReason  string          `json:"terminal_reason"`
 	Result          string          `json:"result"`
 	IsError         bool            `json:"is_error"`
 	Message         json.RawMessage `json:"message"`
 	Response        json.RawMessage `json:"response"`
+}
+
+// messageIDField records whether user_message_uuid was present at all, so an
+// absent key (a turn Claude started itself) differs from an explicit null.
+type messageIDField struct {
+	present bool
+	value   *string
+}
+
+func (field *messageIDField) UnmarshalJSON(data []byte) error {
+	field.present = true
+	if string(data) == "null" {
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	field.value = &value
+	return nil
 }
 
 type controlOutcome struct {
@@ -565,16 +585,20 @@ func (c *Controller) accept(event streamEnvelope) error {
 		// wakeable after such turns. Evidence: Claude Code 2.1.x omits the
 		// key for those turns; failing on it left workers deaf (live misses
 		// 2026-10-14). Alternative: treat it as a protocol error, as before.
-		// Cost: none for identified input; only an absent key counts, so a
-		// present but malformed UUID still fails, and no delivery settles.
-		if event.UserMessageUUID == nil {
+		// Cost: none for identified input; only an absent key counts, so an
+		// explicit null, an empty or a malformed UUID still fails, and no
+		// delivery settles.
+		if !event.UserMessageUUID.present {
 			if event.Subtype == "" || event.TerminalReason == "" {
 				return protocolError("invalid native turn result", true)
 			}
 			c.nativeTurn = false
 			break
 		}
-		messageID := *event.UserMessageUUID
+		if event.UserMessageUUID.value == nil {
+			return protocolError("invalid result identity", true)
+		}
+		messageID := *event.UserMessageUUID.value
 		if !canonicalID.MatchString(messageID) {
 			return protocolError("invalid result identity", true)
 		}
@@ -692,15 +716,18 @@ func (c *Controller) fail(err error) {
 // terminate ends the native process after the stream failed.
 //
 // Decision: a failed stream ends its process. Serves: "recover, not
-// unknown": Done fires, and the manager's existing unexpected-exit recovery
-// runs instead of keeping a live process that refuses every input. Evidence:
-// a stream failure left managed Claude alive, attached and deaf (2026-10-14).
-// Alternative: a separate health signal for the manager, which is more
-// surface for the same effect. Cost: a stream violation now costs the native
-// process, as a crash would. It runs once, off c.mu and off the read loop:
-// cmd.Wait waits for the reader, so waiting here inside it would deadlock.
-// Done still closes only when the process has exited, and outcomes stay as
-// they were: an exit does not prove that Claude had no effect.
+// unknown": Done fires when the leader is reaped, which enables the manager's
+// existing unexpected-exit recovery instead of keeping a live process that
+// refuses every input. That recovery still runs only after its captured
+// process-group absence checks pass; a group member that survives keeps
+// cleanup and recovery blocked. Evidence: a stream failure left managed
+// Claude alive, attached and deaf (2026-10-14). Alternative: a separate
+// health signal for the manager, which is more surface for the same effect.
+// Cost: a stream violation now costs the native process, as a crash would.
+// It runs once, off c.mu and off the read loop: cmd.Wait waits for the
+// reader, so waiting here inside it would deadlock. It stops once the leader
+// has exited, as Close does. Outcomes stay as they were: an exit does not
+// prove that Claude had no effect.
 func (c *Controller) terminate() {
 	if c.cmd == nil || c.cmd.Process == nil {
 		return

@@ -413,7 +413,7 @@ func TestActivityFollowsInitAndEveryDelivery(t *testing.T) {
 	step(streamEnvelope{Type: "command_lifecycle", State: "queued", CommandUUID: second, SessionID: defaultFixtureSession}, ActivityBusy)
 	step(streamEnvelope{Type: "command_lifecycle", State: "started", CommandUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
 	// A result before its terminal lifecycle is not completion.
-	step(streamEnvelope{Type: "result", Subtype: "success", TerminalReason: "completed", UserMessageUUID: stringPointer(first), SessionID: defaultFixtureSession}, ActivityBusy)
+	step(streamEnvelope{Type: "result", Subtype: "success", TerminalReason: "completed", UserMessageUUID: messageID(first), SessionID: defaultFixtureSession}, ActivityBusy)
 	step(streamEnvelope{Type: "command_lifecycle", State: "completed", CommandUUID: first, SessionID: defaultFixtureSession}, ActivityBusy)
 	step(streamEnvelope{Type: "command_lifecycle", State: "interrupted", CommandUUID: second, SessionID: defaultFixtureSession}, ActivityIdle)
 	controller.fail(errors.New("stream ended"))
@@ -447,4 +447,4 @@ func TestActivityOfALaunchedController(t *testing.T) {
 	}
 }
 
-func stringPointer(value string) *string { return &value }
+func messageID(value string) messageIDField { return messageIDField{present: true, value: &value} }

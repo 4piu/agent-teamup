@@ -3,8 +3,10 @@ package claude
 import (
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -84,7 +86,7 @@ func TestNativeTurnResultBoundaries(t *testing.T) {
 	for name, value := range map[string]string{"empty": "", "malformed": "not-a-uuid", "unknown": "33333333-3333-4333-8333-333333333333"} {
 		t.Run(name, func(t *testing.T) {
 			event := native
-			event.UserMessageUUID = stringPointer(value)
+			event.UserMessageUUID = messageID(value)
 			if err := newController(t).accept(event); err == nil {
 				t.Fatalf("result with %s user_message_uuid was accepted", name)
 			}
@@ -104,6 +106,69 @@ func TestNativeTurnResultBoundaries(t *testing.T) {
 			t.Fatal("native result without terminal reason was accepted")
 		}
 	})
+}
+
+// The rule is enforced on the wire: only a result whose user_message_uuid
+// key is absent ends a native turn. Claude Code 2.1.x omits the key for its
+// own turns; an explicit null, empty or non-string value fails the stream.
+func TestNativeTurnNeedsAnAbsentKeyOnTheWire(t *testing.T) {
+	const session = `"session_id":"` + defaultFixtureSession + `"`
+	initLine := `{"type":"system","subtype":"init",` + session + "}\n"
+	for name, test := range map[string]struct {
+		field string
+		fails bool
+	}{
+		"absent":     {field: "", fails: false},
+		"null":       {field: `,"user_message_uuid":null`, fails: true},
+		"empty":      {field: `,"user_message_uuid":""`, fails: true},
+		"non-string": {field: `,"user_message_uuid":7`, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			controller := &Controller{deliveries: map[string]*delivery{}, capabilities: map[string]bool{}, notify: make(chan struct{}), done: make(chan struct{})}
+			stream := initLine + initLine + `{"type":"result","subtype":"success","terminal_reason":"completed",` + session + test.field + "}\n"
+			controller.readLoop(strings.NewReader(stream))
+			controller.mu.Lock()
+			terminal, native := controller.terminalErr, controller.nativeTurn
+			controller.mu.Unlock()
+			var protocol *ControllerError
+			failed := errors.As(terminal, &protocol)
+			if failed != test.fails || (!failed && !errors.Is(terminal, io.EOF)) {
+				t.Fatalf("stream ended with %v, want failure=%t", terminal, test.fails)
+			}
+			if !test.fails && native {
+				t.Fatal("an absent-key result did not end the native turn")
+			}
+		})
+	}
+}
+
+// An init that arrives before a queued delivery's own started frame looks
+// like a native turn for a moment. The delivery keeps the controller busy
+// throughout, and its correlated result clears the native flag.
+func TestInitBeforeStartedIsHarmless(t *testing.T) {
+	const queued = "11111111-1111-4111-8111-111111111111"
+	controller := &Controller{deliveries: map[string]*delivery{queued: {}}, capabilities: map[string]bool{}, notify: make(chan struct{}), done: make(chan struct{})}
+	for _, step := range []struct {
+		event streamEnvelope
+		want  string
+	}{
+		{streamEnvelope{Type: "system", Subtype: "init", SessionID: defaultFixtureSession}, ActivityBusy},
+		{streamEnvelope{Type: "command_lifecycle", State: "queued", CommandUUID: queued, SessionID: defaultFixtureSession}, ActivityBusy},
+		{streamEnvelope{Type: "system", Subtype: "init", SessionID: defaultFixtureSession}, ActivityBusy},
+		{streamEnvelope{Type: "command_lifecycle", State: "started", CommandUUID: queued, SessionID: defaultFixtureSession}, ActivityBusy},
+		{streamEnvelope{Type: "result", Subtype: "success", TerminalReason: "completed", UserMessageUUID: messageID(queued), SessionID: defaultFixtureSession}, ActivityBusy},
+		{streamEnvelope{Type: "command_lifecycle", State: "completed", CommandUUID: queued, SessionID: defaultFixtureSession}, ActivityIdle},
+	} {
+		if err := controller.accept(step.event); err != nil {
+			t.Fatal(err)
+		}
+		if got := controller.Activity(); got != step.want {
+			t.Fatalf("after %s/%s%s activity = %q, want %q", step.event.Type, step.event.Subtype, step.event.State, got, step.want)
+		}
+	}
+	if controller.nativeTurn {
+		t.Fatal("a correlated result left the native turn flag set")
+	}
 }
 
 // A stream violation ends the native process and its process group, even
