@@ -31,3 +31,26 @@ for (const theme of ["light","dark"] as const) test(`code and verified device na
   await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   expect(new URL(page.url()).pathname).toBe(prefix);
 });
+
+test("denied explicit legacy entry shows the public address throughout repair and verified naming", async ({page, request}) => {
+  const state = await fixture(request);await page.goto(`${mock}${state.path}`);
+  await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();
+  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();expect(new URL(page.url()).pathname).toBe(prefix);
+  expect((await fixture(request)).view.clients).toHaveLength(1);
+  await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  expect(new URL(page.url()).pathname).toBe(prefix);
+});
+for (const failure of ["getter","setItem"] as const) test(`explicit trusted entry warns and continues in memory after storage ${failure} failure`, async ({page}) => {
+  const state = await fixture(page.request);
+  const paired = await page.request.post(`${mock}${prefix}pair`, {headers:{Origin:mock},data:{code:state.code,name:"Existing trusted browser"}});expect(paired.ok()).toBe(true);
+  await page.addInitScript(failure => {
+    if (failure === "getter") Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}});
+    else Storage.prototype.setItem = () => {throw new DOMException("blocked","SecurityError");};
+  }, failure);
+  await page.goto(`${mock}${state.path}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  expect(new URL(page.url()).pathname).toBe(prefix);await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();
+  expect((await fixture(page.request)).view.clients).toHaveLength(1);
+  await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
+  expect((await fixture(page.request)).view.clients).toHaveLength(1);
+});

@@ -8,7 +8,7 @@ import {BrowserAccess} from "./browser-session";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 
-function AuthenticatedApp({access, controller}: {access: BrowserAccess; controller: RoomController}) {
+function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
   const [, update] = useState(0);
   const overlay = useRef<HTMLDivElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -25,7 +25,7 @@ function AuthenticatedApp({access, controller}: {access: BrowserAccess; controll
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
-  return <><div inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
+  return <>{notice && <p role="status" className="pairing-help">{notice}</p>}<div inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
       <p role={access.state === "activating" ? "status" : "alert"}>{access.state === "activating" ? "Connecting…" : access.error}</p>
       {access.state === "network" && <button onClick={() => access.retry()}>Try again</button>}
@@ -39,7 +39,7 @@ async function main() {
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
-  const boot = (access: BrowserAccess) => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access);};
+  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice);};
   if (!route.authenticatedPath) {
     let error = "";
     try {
@@ -48,14 +48,16 @@ async function main() {
     } catch (reason) {error = reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again.");}
     react.render(<StrictMode><PairingView entry={route.entry} initialError={error} onComplete={boot} /></StrictMode>);return;
   }
+  // Metadata already identifies P; repair must show it even if A is denied.
+  window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
   catch (reason) {react.render(<PairingView entry={route.entry} initialError={authMessage(reason, "Could not connect. Try the project address again.")} onComplete={boot} />);return;}
-  // The proven locator remains internal; document-relative resources stay public.
-  window.history.replaceState(null, "", route.entry.publicPrefix);
-  try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);} catch { /* This tab retains the proven locator. */ }
-  boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"));
+  let notice = "";
+  try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
+  catch {notice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";}
+  boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"), notice);
 }
-function bootAuthenticated(react: Root, access: BrowserAccess) {
+function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
   // Register before App effects; visibility dispatch closes the gate synchronously.
   const visibility = () => access.visibility(document.visibilityState === "visible");
   document.addEventListener("visibilitychange", visibility, true);
@@ -82,7 +84,7 @@ function bootAuthenticated(react: Root, access: BrowserAccess) {
     }
   };
   access.subscribe(changed);
-  react.render(<StrictMode><BrowserResources base={access.path}><AuthenticatedApp access={access} controller={controller} /></BrowserResources></StrictMode>);
+  react.render(<StrictMode><BrowserResources base={access.path}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></StrictMode>);
   if (access.state === "ready") changed();
   else void access.start().catch(() => {});
   window.addEventListener("pageshow", event => {if (event.persisted) visibility();});
