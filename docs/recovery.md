@@ -271,12 +271,14 @@ databases to bypass schema, pin or identity errors.
 - "Pairing may have succeeded": the answer to a pairing was lost. Open the
   project address again; if the browser is not trusted, enter the current
   code. An unused entry may remain in Settings → Trusted browsers; revoke it.
-- Pairing locked: ten wrong codes were entered in this ten-minute window. The
-  terminal and Settings show when pairing reopens; trusted browsers keep
-  working.
-- A revoked or expired browser, or one whose cookies were cleared, pairs again
-  with the current code. A browser kept its trust only for the address it
-  paired at: a new port, public URL or path prefix may require pairing again.
+- Pairing locked: ten wrong codes were entered in this ten-minute window.
+  Pairing reopens at the next scheduled window, not when a successful pair
+  replaces the code. The terminal and Settings show the reset time; trusted
+  browsers keep working.
+- A revoked or expired browser, or one whose cookie was cleared or lost,
+  pairs again with the current code. Permanent server trust does not prevent
+  browser storage eviction. A new port, public URL or path prefix may also
+  require pairing again.
 - An unreadable or invalid `trusted-clients.json` stops the Web UI from
   starting; it is never reset. Preserve it for diagnosis. Moving it aside
   forgets every trusted browser, and each must pair again.
