@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState, type RefObject} from "react";
 import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
-import {browserURL} from "./transport";
+import {useBrowserResource} from "./browser-resources";
 import {FileDownload, ImageViewer} from "./image-viewer";
 import {PagingError, ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
@@ -117,7 +117,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const kind = attachmentKind(item);
-  const url = browserURL(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
+  const url = useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   return <div ref={root} tabIndex={-1} className="attachment-item" data-attachment-id={item.id}>
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}>{item.file_name} · removed</span> : <>

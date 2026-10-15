@@ -9,7 +9,7 @@ function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (e
   return error && <p role="alert"><span>{error.message}</span><IconButton icon="close" label="Dismiss error" onClick={() => dismiss(error)} />{retry && <button type="button" onClick={retry}>Try again</button>}</p>;
 }
 export function TrustedClientSettings({access}: {access: BrowserAccess}) {
-  const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access), () => access.deny()), [access]);
+  const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);
   const [, update] = useState(0);
   const [days, setDays] = useState("");
   const [off, setOff] = useState(true);

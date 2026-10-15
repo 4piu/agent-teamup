@@ -1,0 +1,33 @@
+import {expect, test} from "@playwright/test";
+const mock = "http://127.0.0.1:4179", prefix = "/test-launch/";
+const fixture = async (request: import("@playwright/test").APIRequestContext) => (await request.get(`${mock}/test/auth`)).json();
+test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
+test("one raw code verification precedes naming and retains the ordinary URL through reload", async ({page, request}) => {
+  const state = await fixture(request);await page.goto(`${mock}${prefix}`);
+  const code = page.getByRole("textbox", {name:"Enter code",exact:true});
+  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toHaveCount(0);
+  await code.fill(state.code.toLowerCase());await expect(code).toHaveValue(state.code.toLowerCase());
+  expect((await fixture(request)).view.clients).toHaveLength(0);
+  await page.getByRole("button", {name:"Verify",exact:true}).click();
+  const name = page.getByRole("textbox", {name:"Browser name",exact:true});await expect(name).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe(prefix);expect((await fixture(request)).view.clients).toHaveLength(1);
+  await name.fill("My verified browser");await page.getByRole("button", {name:"Save and continue",exact:true}).click();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(new URL(page.url()).pathname).toBe(prefix);
+  const current = await fixture(request);expect(current.view.clients).toHaveLength(1);expect(current.view.clients[0].name).toBe("My verified browser");
+  await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(new URL(page.url()).pathname).toBe(prefix);
+});
+test("malformed pasted codes retain raw input without submitting or revealing device naming", async ({page, request}) => {
+  await page.goto(`${mock}${prefix}`);const input = page.getByRole("textbox", {name:"Enter code",exact:true});
+  await input.fill("AB12-CD34-extra");await input.press("Enter");await expect(input).toHaveValue("AB12-CD34-extra");
+  await expect(input).toHaveAttribute("aria-invalid","true");expect((await fixture(request)).view.clients).toHaveLength(0);
+  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toHaveCount(0);
+});
+for (const theme of ["light","dark"] as const) test(`code and verified device naming are readable in ${theme}`, async ({page,request}, info) => {
+  await page.setViewportSize({width:info.project.name === "phone" ? 320 : 1280,height:700});await page.emulateMedia({colorScheme:theme});
+  const state = await fixture(request);await page.goto(`${mock}${prefix}`);
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).focus();await page.screenshot({path:info.outputPath(`code-${theme}.png`)});
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();
+  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();await page.screenshot({path:info.outputPath(`name-${theme}.png`)});
+  await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  expect(new URL(page.url()).pathname).toBe(prefix);
+});

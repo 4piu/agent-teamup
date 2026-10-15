@@ -45,7 +45,7 @@ describe("activation transport boundary", () => {
     }
     vi.stubGlobal("XMLHttpRequest", XHR);
     try {
-      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>{await wait;return ()=>{};},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}});
+      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>{await wait;return ()=>{};},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
       const read = transport.fetchJSON("/api/v1/snapshot");
       const form = new FormData();form.append("file",new Blob(["data"]),"a.txt");
       const upload = transport.fetchJSON("/api/v1/attachments",{method:"POST",body:form});
@@ -66,4 +66,35 @@ describe("activation transport boundary", () => {
       sources[1].onerror?.();await Promise.resolve();await Promise.resolve();stream.close();await vi.advanceTimersByTimeAsync(1000);expect(sources).toHaveLength(2);
     } finally {vi.useRealTimers();vi.unstubAllGlobals();}
   });
+});
+
+it("keeps independent transport bases for fetch, multipart and events while the document stays public", async () => {
+  const {vi} = await import("vitest");
+  const {createBrowserTransport} = await import("./transport");
+  const paths: string[] = [];
+  const fetcher = vi.fn(async (path: string) => {paths.push(path);return new Response('{"ok":true}');});
+  const session = {csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}};
+  class XHR {
+    upload = {};status = 200;responseText = '{"ok":true}';onload?:()=>void;
+    open(_method: string, path: string) {paths.push(path);}
+    setRequestHeader() {} send() {this.onload?.();}
+  }
+  class Source {
+    onopen = null;onerror = null;onmessage = null;
+    constructor(path: string) {paths.push(path);}
+    close() {} addEventListener() {}
+  }
+  vi.stubGlobal("fetch", fetcher);vi.stubGlobal("XMLHttpRequest", XHR);vi.stubGlobal("EventSource", Source);
+  vi.stubGlobal("document", {baseURI:"http://localhost/public/"});
+  try {
+    const a = `/public/c/${"a".repeat(43)}/`, b = `/other/c/${"b".repeat(43)}/`;
+    const first = createBrowserTransport(session, a), second = createBrowserTransport(session, b);
+    await first.fetchJSON("/api/v1/snapshot");await second.fetchJSON("/trusted-clients");
+    const body = new FormData();body.append("file",new Blob(["data"]),"a.txt");
+    await first.fetchJSON("/api/v1/attachments", {method:"POST",body});
+    const one = first.events("/api/v1/events?after=9"), two = second.events("/api/v1/events?after=8");
+    await Promise.resolve();await Promise.resolve();
+    expect(paths).toEqual([`${a}api/v1/snapshot`,`${b}trusted-clients`,`${a}api/v1/attachments`,`${a}api/v1/events?after=9`,`${b}api/v1/events?after=8`]);
+    expect(document.baseURI).toBe("http://localhost/public/");one.close();two.close();
+  } finally {vi.unstubAllGlobals();}
 });

@@ -35,12 +35,14 @@ function httpErrorMessage(status: number, document: unknown): string {
 export class TransportResponseLostError extends Error {
   constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
 }
-export function browserURL(path: string): string {
+// Decision: bind resources to an explicit authenticated prefix, not the page URL.
+// Serves: a clean project address with scoped cookies. Evidence: fetch, XHR and
+// SSE shared the document base. Alternative: redirects expose it. Cost: one base.
+export function browserURL(path: string, authenticatedBase: string): string {
   const suffix = path.replace(/^\//, "");
-  if (typeof document === "undefined") return `/${suffix}`;
-  return new URL(suffix, new URL("./", document.baseURI)).pathname + (path.includes("?") ? `?${path.split("?").slice(1).join("?")}` : "");
+  return `${authenticatedBase}${suffix}`;
 }
-export function createBrowserTransport(session: BrowserSession): RoomTransport {
+export function createBrowserTransport(session: BrowserSession, authenticatedBase: string): RoomTransport {
   return {
     async fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T> {
       const refused = await session.wait();
@@ -48,11 +50,11 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
       if (init?.body instanceof FormData) {
-        try {return await uploadJSON<T>(browserURL(path), init, headers);}
+        try {return await uploadJSON<T>(browserURL(path, authenticatedBase), init, headers);}
         catch (error) {refused(error);throw error;}
       }
       let response: Response;
-      try { response = await fetch(browserURL(path), {...init, method, headers, credentials: "same-origin"}); }
+      try { response = await fetch(browserURL(path, authenticatedBase), {...init, method, headers, credentials: "same-origin"}); }
       catch (error) { throw new TransportResponseLostError(error); }
       if (!response.ok) {
         let document: unknown;
@@ -72,7 +74,7 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       try { return (init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json()) as T; }
       catch (error) { throw new TransportResponseLostError(error); }
     },
-    events(path: string): EventSourceLike { return sessionEvents(browserURL(path), session); },
+    events(path: string): EventSourceLike { return sessionEvents(browserURL(path, authenticatedBase), session); },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };

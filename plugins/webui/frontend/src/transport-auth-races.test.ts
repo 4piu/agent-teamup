@@ -6,7 +6,7 @@ const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>resolve=done);return{resolve,promise};};
 afterEach(()=>vi.unstubAllGlobals());
 async function held(kind:string){
- const activation=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=new BrowserAccess(entry,path,activation);await access.start();const transport=createBrowserTransport(access);const entered=deferred<void>();let release!:()=>void;
+ const activation=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=new BrowserAccess(entry,path,activation);await access.start();const transport=createBrowserTransport(access, access.path);const entered=deferred<void>();let release!:()=>void;
  if(kind==="fetch"){
   const response=deferred<Response>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise;}));release=()=>response.resolve(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate this browser first."}}),{status:401}));
  }else{
@@ -30,7 +30,7 @@ it("a waiter spanning activation captures the ready generation actually selected
  const retired=deferred<Response>(),current=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(retired.promise).mockReturnValueOnce(current.promise);
  const access=new BrowserAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
  const response=deferred<Response>(),entered=deferred<void>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise}));
- const result=createBrowserTransport(access).fetchJSON("/api/v1/snapshot").catch(error=>error);
+ const result=createBrowserTransport(access, access.path).fetchJSON("/api/v1/snapshot").catch(error=>error);
  access.visibility(false);access.visibility(true);retired.resolve(success());current.resolve(success());await entered.promise;
  response.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));expect(await result).toBeInstanceOf(HTTPError);expect(access.state).toBe("denied");expect(activation).toHaveBeenCalledTimes(3);
 });

@@ -787,3 +787,10 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .recipient-choices button:hover {background:var(--row-hover);}
 .recipient-choices p {font-size:.8rem;color:var(--muted);margin:.3rem .4rem;}
 .recipient-picker :focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
+
+/* Decision: a native code field, not separate slots or a caret engine. Serves:
+   readable pairing/paste. Evidence: eight-symbol codes. Alternative: live
+   grouping rewrites edits. Cost: pairing-only presentation. */
+.pairing-form .pairing-code-input {font-family:monospace;font-size:1.4rem;letter-spacing:.18em;text-align:center;text-transform:uppercase;}
+.pairing-help {margin:0;color:var(--muted);font-size:.875rem;}
+.device-name-form {display:grid;gap:.65rem;min-width:0;}
