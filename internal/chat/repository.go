@@ -267,15 +267,28 @@ func (r *Repository) appendEvent(
 	revision *int64,
 	payload any,
 ) error {
+	_, err := r.appendEventSequence(ctx, tx, actor, eventType, entityType, entityID, revision, payload)
+	return err
+}
+
+// appendEventSequence is appendEvent returning the new event's sequence.
+func (r *Repository) appendEventSequence(
+	ctx context.Context,
+	tx *sql.Tx,
+	actor Actor,
+	eventType, entityType, entityID string,
+	revision *int64,
+	payload any,
+) (int64, error) {
 	eventID, err := r.generateID("evt")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	payloadJSON := []byte("{}")
 	if payload != nil {
 		payloadJSON, err = json.Marshal(payload)
 		if err != nil {
-			return fmt.Errorf("encode event payload: %w", err)
+			return 0, fmt.Errorf("encode event payload: %w", err)
 		}
 	}
 	role := string(actor.Role)
@@ -289,7 +302,7 @@ func (r *Repository) appendEvent(
 	if role == string(session.RoleService) && actor.ServiceID != "" {
 		serviceID = actor.ServiceID
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
+	result, err := tx.ExecContext(ctx, `INSERT INTO durable_events(
 event_id, event_type, schema_version, committed_at_us, actor_role,
 actor_member_id, actor_service_id, affected_entity_type, affected_entity_id, affected_revision,
 operation, payload_json
@@ -298,10 +311,14 @@ operation, payload_json
 		entityType, entityID, revision, eventType, string(payloadJSON),
 	)
 	if err != nil {
-		return fmt.Errorf("append %s event: %w", eventType, err)
+		return 0, fmt.Errorf("append %s event: %w", eventType, err)
+	}
+	sequence, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("read %s event sequence: %w", eventType, err)
 	}
 	r.wroteEvent = true
-	return nil
+	return sequence, nil
 }
 
 func (r *Repository) appendActivity(

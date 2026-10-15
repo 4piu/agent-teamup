@@ -270,7 +270,7 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		admission.sender.ID, sequence, messageID, request, admission.digest, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	result, err := loadSendMessageResultTx(ctx, tx, admission.sender.ID, messageID)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
@@ -570,7 +570,7 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'message.create' AND id
 	if !bytes.Equal(storedDigest, digest[:]) {
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
-	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	result, err := loadSendMessageResultTx(ctx, tx, senderID, messageID)
 	return result, true, err
 }
 
@@ -636,7 +636,7 @@ WHERE project_id = ? AND service_id = ? AND idempotency_key = ?`,
 	if !bytes.Equal(storedDigest, digest[:]) {
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
-	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	result, err := loadSendMessageResultTx(ctx, tx, "", messageID)
 	return result, true, err
 }
 

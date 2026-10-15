@@ -35,6 +35,8 @@ var (
 	ErrBridgeServiceFence    = errors.New("bridge service session is not current")
 	ErrNotEnrolled           = errors.New("agent conversation is not enrolled")
 	ErrManagedOwned          = errors.New("agent member is under managed control")
+	ErrInvalidEmoji          = errors.New("emoji is not one fully-qualified emoji of the pinned Unicode version")
+	ErrReactionsChanged      = errors.New("the message's reactions changed since the listing began")
 )
 
 type Clock interface {
@@ -303,6 +305,8 @@ type Message struct {
 	Attachments []Attachment
 	// SearchExcerpt is set only in search results.
 	SearchExcerpt *SearchExcerpt
+	// Reactions is the first page of the message's emoji summaries.
+	Reactions MessageReactions
 }
 
 // SendMessageResult is the admitted message. Its ReadState holds one unread
@@ -327,6 +331,9 @@ type MessageFilter struct {
 	// member's message. Other filters still apply to the matching message.
 	InvolvingMemberID string
 	ReplyToMessageID  string
+	// Viewer is the reading member, for each message's reactions; empty
+	// reads them as no one's.
+	Viewer string
 	// Text is a search query; only matching messages are listed, each with
 	// its SearchExcerpt.
 	Text string

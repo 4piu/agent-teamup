@@ -24,6 +24,12 @@ type queryer interface {
 // GetMessage and ListMessages intentionally do not accept Actor. R3 must
 // authenticate an active room member before exposing these room-wide reads.
 func (r *Repository) GetMessage(ctx context.Context, messageID string) (Message, error) {
+	return r.GetMessageFor(ctx, "", messageID)
+}
+
+// GetMessageFor reads one message for a member: its reactions say which
+// emoji that member reacted with. An empty viewer reads them as no one's.
+func (r *Repository) GetMessageFor(ctx context.Context, viewer, messageID string) (Message, error) {
 	if err := identity.Validate(messageID, "msg"); err != nil {
 		return Message{}, ErrNotFound
 	}
@@ -32,7 +38,7 @@ func (r *Repository) GetMessage(ctx context.Context, messageID string) (Message,
 		return Message{}, err
 	}
 	defer tx.Rollback()
-	message, err := loadMessage(ctx, tx, messageID, r.messageReadAfterEnvelope)
+	message, err := loadMessage(ctx, tx, viewer, messageID, r.messageReadAfterEnvelope)
 	if err != nil {
 		return Message{}, err
 	}
@@ -218,6 +224,9 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
 			return MessagePage{}, err
 		}
+		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer); err != nil {
+			return MessagePage{}, err
+		}
 	}
 	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
 	if filter.AtOrBeforeSequence != nil {
@@ -269,7 +278,7 @@ func scanMessage(row rowScanner) (Message, error) {
 	return message, nil
 }
 
-func loadMessage(ctx context.Context, database queryer, messageID string, afterEnvelope ...func()) (Message, error) {
+func loadMessage(ctx context.Context, database queryer, viewer, messageID string, afterEnvelope ...func()) (Message, error) {
 	message, err := scanMessage(database.QueryRowContext(ctx, messageSelect+" WHERE m.message_id = ?", messageID))
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(errors.Unwrap(err), sql.ErrNoRows) {
 		return Message{}, ErrNotFound
@@ -288,7 +297,10 @@ func loadMessage(ctx context.Context, database queryer, messageID string, afterE
 	if message.Attachments, err = loadMessageAttachments(ctx, database, messageID); err != nil {
 		return Message{}, err
 	}
-	message.ReadState, err = loadReadState(ctx, database, messageID)
+	if message.ReadState, err = loadReadState(ctx, database, messageID); err != nil {
+		return Message{}, err
+	}
+	message.Reactions, err = loadMessageReactions(ctx, database, messageID, viewer)
 	return message, err
 }
 
@@ -313,8 +325,8 @@ FROM message_recipients WHERE message_id = ? ORDER BY recipient_member_id`, mess
 	return recipients, nil
 }
 
-func loadSendMessageResultTx(ctx context.Context, tx *sql.Tx, messageID string) (SendMessageResult, error) {
-	message, err := loadMessage(ctx, tx, messageID)
+func loadSendMessageResultTx(ctx context.Context, tx *sql.Tx, viewer, messageID string) (SendMessageResult, error) {
+	message, err := loadMessage(ctx, tx, viewer, messageID)
 	if err != nil {
 		return SendMessageResult{}, err
 	}

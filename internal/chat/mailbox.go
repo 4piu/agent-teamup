@@ -223,7 +223,7 @@ WHERE owner_member_id = ? AND state = 'unread' AND sequence > ? ORDER BY sequenc
 			}
 			page.Notices = append(page.Notices, notice)
 		} else {
-			message, err := loadMessage(ctx, tx, item.id, r.messageReadAfterEnvelope)
+			message, err := loadMessage(ctx, tx, memberID, item.id, r.messageReadAfterEnvelope)
 			if err != nil {
 				return InboxPage{}, err
 			}
