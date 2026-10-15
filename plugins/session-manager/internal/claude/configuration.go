@@ -10,9 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-// controlErrorCode is the shape of a native error_code worth keeping. A code
-// of another shape is dropped, so its answer classifies as an error without a
-// code (conservatively unknown) rather than failing the stream.
+// controlErrorCode is the shape of a native error_code worth keeping. A string
+// code of another shape is dropped, so its answer classifies as an error
+// without a code (conservatively unknown) rather than failing the stream.
 var controlErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // ModelOption is one row of the session's own list_models answer: the

@@ -241,9 +241,6 @@ func claudeConfigurationModels(options []claude.ModelOption) ([]operations.Confi
 			DefaultReasoningEffort: nil, ReasoningEfforts: []string{},
 		})
 	}
-	if len(rows) > 128 {
-		return nil, errors.New("the live Claude model list exceeds the supported result bound")
-	}
 	return rows, nil
 }
 

@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -319,6 +320,22 @@ func TestClaudeConfigureNeedsTheNativeSwitch(t *testing.T) {
 	}
 	if outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
 		t.Fatalf("options=%+v", outcome)
+	}
+}
+
+// A long list is limited only by the configuration result's byte bound,
+// never by a row count.
+func TestClaudeConfigureOptionsHaveNoRowCap(t *testing.T) {
+	manager, _, spawned, native := configurableClaudeFixture(t)
+	native.models = nil
+	for index := 0; index < 200; index++ {
+		id := fmt.Sprintf("claude-test-%03d", index)
+		native.models = append(native.models, claude.ModelOption{Value: id, ResolvedModel: id, DisplayName: id})
+	}
+	outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
+	result, ok := outcome.Result.(operations.ConfigurationOptionsResult)
+	if outcome.Terminal != "succeeded" || !ok || len(result.Models) != 200 {
+		t.Fatalf("200 short rows: %+v", outcome)
 	}
 }
 
