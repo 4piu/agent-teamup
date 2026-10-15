@@ -247,6 +247,11 @@ func (c *Controller) writeControl(ctx context.Context, operation string, frame m
 		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: ctx.Err()}
 	}
 	defer func() { <-slot }()
+	// select picks at random when the slot and ctx.Done are both ready, so
+	// a request cancelled before it took the slot must still write nothing.
+	if err = ctx.Err(); err != nil {
+		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: err}
+	}
 	if deadline, bounded := ctx.Deadline(); bounded {
 		if file, ok := c.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
 			if err = file.SetWriteDeadline(deadline); err != nil {

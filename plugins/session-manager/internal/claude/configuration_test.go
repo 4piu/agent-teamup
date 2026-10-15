@@ -670,3 +670,27 @@ func TestSetModelAnswerTimeoutAfterACompleteWriteKeepsTheSession(t *testing.T) {
 		t.Fatalf("activity=%s", p.Activity())
 	}
 }
+
+// A request whose context is already cancelled writes nothing even when
+// the writer slot is free: the slot wait and ctx.Done are both ready, and
+// select may pick either. The deadline is an hour away, so only the
+// recheck after taking the slot can stop the write.
+func TestControlWriteAfterCancellationWritesNothing(t *testing.T) {
+	p := newPipedClaude(t)
+	admitted := 0
+	for attempt := 0; attempt < 200; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		cancel()
+		err := p.writeControl(ctx, "set_model", map[string]any{"type": "control_request", "request_id": "x", "request": map[string]any{"subtype": "set_model", "model": "m"}})
+		if native, ok := AsControllerError(err); !ok || !native.DefiniteNoEffect {
+			admitted++
+		}
+	}
+	written := p.drain(t)
+	if len(written) != 0 || admitted != 0 {
+		t.Fatalf("cancelled requests: %d of 200 were not refused, and %d bytes reached the pipe: %.200q", admitted, len(written), written)
+	}
+	if configuring, failed := p.state(); configuring || failed != nil || len(p.writerSlot()) != 0 || p.Activity() != ActivityIdle {
+		t.Fatalf("guard=%v stream failure=%v slot held=%d activity=%s", configuring, failed, len(p.writerSlot()), p.Activity())
+	}
+}
