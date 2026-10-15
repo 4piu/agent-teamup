@@ -214,6 +214,71 @@ func TestBYOCSessionMessageWakesDuringActiveTurn(t *testing.T) {
 	expectWake(t, submitter.prompts)
 }
 
+// Claude Code drops a peer message identical to the same sender's previous
+// one within 30 s, so two wake-ups for the same mailbox state must differ on
+// the socket route. The terminal route types into Claude and stays plain.
+func TestSessionMessageWakeLinesNeverRepeat(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 3)}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)
+	seen := map[string]bool{}
+	for range 3 {
+		if err := driver.Wake(context.Background(), line); err != nil {
+			t.Fatal(err)
+		}
+		sent := <-submitter.prompts
+		if !strings.HasPrefix(sent, line+" (wake ") || seen[sent] {
+			t.Fatalf("socket wake-up %q repeats or lost the mailbox line", sent)
+		}
+		seen[sent] = true
+	}
+	other, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Wake(context.Background(), line); err != nil {
+		t.Fatal(err)
+	}
+	if sent := <-submitter.prompts; seen[sent] {
+		t.Fatalf("a new driver in the same process repeated %q", sent)
+	}
+	terminal, err := NewCompatibilityDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal.SetIdle(true)
+	if err := terminal.Wake(context.Background(), line); err != nil {
+		t.Fatal(err)
+	}
+	if sent := <-submitter.prompts; sent != line {
+		t.Fatalf("terminal wake-up = %q, want the plain line", sent)
+	}
+}
+
+// A write whose outcome is unknown is not retried; the next wake-up is a new
+// submission with its own number, so it cannot repeat the uncertain one.
+func TestSessionMessageWakeAfterUncertainWriteIsDistinct(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{err: &DriverError{Operation: "flush-message", OutcomeUnknown: true}}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)
+	if err := driver.Wake(context.Background(), line); err == nil {
+		t.Fatal("an uncertain write reported success")
+	}
+	submitter.err = nil
+	if err := driver.Wake(context.Background(), line); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitter.submitted) != 2 || submitter.submitted[0] == submitter.submitted[1] {
+		t.Fatalf("submissions = %q", submitter.submitted)
+	}
+}
+
 // seededWakes holds one pending wake-up of the current session, as a room
 // with unread mail would after attachment.
 func seededWakes() chan connectorchat.MailboxWake {

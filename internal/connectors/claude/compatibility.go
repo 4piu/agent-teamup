@@ -3,8 +3,10 @@ package claude
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type TerminalSubmitter interface {
@@ -18,6 +20,8 @@ type CompatibilityDriver struct {
 	sessionID string
 	submitter TerminalSubmitter
 	waitIdle  bool
+	// numbered marks each line for Claude's session messaging socket.
+	numbered bool
 
 	mu          sync.Mutex
 	idle        bool
@@ -29,8 +33,33 @@ func NewCompatibilityDriver(sessionID string, submitter TerminalSubmitter) (*Com
 }
 
 func NewSessionMessageDriver(sessionID string, submitter TerminalSubmitter) (*CompatibilityDriver, error) {
-	return newPromptDriver(sessionID, submitter, false)
+	driver, err := newPromptDriver(sessionID, submitter, false)
+	if driver != nil {
+		driver.numbered = true
+	}
+	return driver, err
 }
+
+// socketWakeSequence numbers wake-up lines sent to Claude's session messaging
+// socket by this process.
+//
+// Decision: end each such line with "(wake N)", N counting this process's
+// socket wake-ups. Serves: BYOC Claude wake-ups are not dropped. Evidence:
+// Claude Code 2.1.288 and 2.1.299 peer-guard drop a message whose body equals
+// the same sender's last admitted one within 30 s, keying a sender without a
+// name by its process ID; five such drops left one session unwoken for up to
+// ten minutes (2026-10-15). The wake-up carries no per-emission server value,
+// so the count is this process's, matching that key. Alternatives: a sender
+// name alone (identical bodies still drop); relying on reminders (ten-minute
+// gaps, and only when the text changes). Cost: a few characters per line.
+// Limits: this avoids only the identical-body drop. It does not bypass the
+// guard's separate rate limit, prove every socket write was admitted, or
+// make a wake-up certain; an uncertain earlier write is never retried, and
+// the next distinct submission simply gets the next number. The count lives
+// for the process, so a reattached room or target in the same process cannot
+// repeat a line. The tmux route types into the terminal and is not a peer
+// message.
+var socketWakeSequence atomic.Uint64
 
 func newPromptDriver(sessionID string, submitter TerminalSubmitter, waitIdle bool) (*CompatibilityDriver, error) {
 	canonical, err := canonicalSubject(sessionID)
@@ -50,6 +79,9 @@ func (driver *CompatibilityDriver) Wake(ctx context.Context, text string) error 
 		if err := driver.waitUntilIdle(ctx); err != nil {
 			return err
 		}
+	}
+	if driver.numbered {
+		text = fmt.Sprintf("%s (wake %d)", text, socketWakeSequence.Add(1))
 	}
 	return driver.submitter.Submit(ctx, text)
 }

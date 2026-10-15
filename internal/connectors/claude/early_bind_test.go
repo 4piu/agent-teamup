@@ -111,7 +111,7 @@ func TestBYOCSessionMessageEarlyBindDeliversBeforeFirstUse(t *testing.T) {
 	connector.startEarlyBind()
 	select {
 	case prompt := <-submitter.prompts:
-		if prompt != connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary) {
+		if !strings.HasPrefix(prompt, connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)+" (wake ") {
 			t.Fatalf("pump submitted an unexpected prompt: %q", prompt)
 		}
 	case <-time.After(5 * time.Second):
