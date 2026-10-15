@@ -131,6 +131,9 @@ type Connector struct {
 	// statusError is the last managed status read failure written to
 	// diagnostics, so each distinct failure is reported once.
 	statusError string
+	// runtimeError is the last reported managed runtime problem, so each is
+	// reported once.
+	runtimeError string
 	// statusEvery overrides managedStatusInterval in tests.
 	statusEvery time.Duration
 	// runtimeRecordError is the same for the runtime record.
@@ -629,9 +632,10 @@ func (connector *Connector) startDeliveries(room Room) error {
 	return nil
 }
 
-// statusSource reads the managed controller's activity (DriverClient.Status).
+// statusSource reads the managed controller's activity and its stream's
+// runtime (DriverClient.Status).
 type statusSource interface {
-	Status(context.Context) (localroom.AgentStatus, error)
+	Status(context.Context) (managedStatus, error)
 }
 
 // managedStatusInterval paces the managed Claude activity read.
@@ -684,7 +688,15 @@ func (connector *Connector) followManagedStatus(ctx context.Context, room Room, 
 			return
 		}
 		publishCtx, cancelPublish := context.WithTimeout(connectorchat.Passive(ctx), every)
-		_ = connector.publishNewerStatus(publishCtx, room, status)
+		_ = connector.publishNewerStatus(publishCtx, room, status.Activity)
+		// The room merges only items newer than its cache, so a repeated
+		// read re-dates nothing; a dropped item never blocks the others.
+		connector.reportRuntimeProblem(status.Dropped)
+		if updater, ok := room.(interface {
+			UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
+		}); ok && !status.Runtime.Empty() {
+			connector.reportRuntimeProblem(updater.UpdateRuntime(publishCtx, status.Runtime))
+		}
 		cancelPublish()
 		timer.Reset(every)
 	}
@@ -703,6 +715,21 @@ func (connector *Connector) reportStatusError(err error) {
 	connector.statusMu.Unlock()
 	if changed && message != "" && connector.diagnostics != nil {
 		fmt.Fprintf(connector.diagnostics, "teamup: managed Claude status unavailable: %s\n", message)
+	}
+}
+
+// reportRuntimeProblem writes a dropped or refused managed runtime to
+// diagnostics once per distinct problem; the activity is unaffected.
+func (connector *Connector) reportRuntimeProblem(err error) {
+	if err == nil {
+		return
+	}
+	connector.statusMu.Lock()
+	changed := err.Error() != connector.runtimeError
+	connector.runtimeError = err.Error()
+	connector.statusMu.Unlock()
+	if changed && connector.diagnostics != nil {
+		fmt.Fprintf(connector.diagnostics, "teamup: managed Claude runtime not published: %s\n", err)
 	}
 }
 

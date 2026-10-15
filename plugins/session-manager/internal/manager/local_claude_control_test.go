@@ -32,6 +32,7 @@ func (controller *fakeClaudeStreamController) WaitResult(context.Context, string
 func (controller *fakeClaudeStreamController) Idle() bool                     { return true }
 func (controller *fakeClaudeStreamController) Activity() string               { return claude.ActivityIdle }
 func (controller *fakeClaudeStreamController) WaitIdle(context.Context) error { return nil }
+func (controller *fakeClaudeStreamController) Runtime() claude.Runtime        { return claude.Runtime{} }
 func (controller *fakeClaudeStreamController) SessionID() string              { return controller.sessionID }
 func (controller *fakeClaudeStreamController) Done() <-chan struct{}          { return controller.done }
 func (controller *fakeClaudeStreamController) Close(context.Context) error    { return nil }

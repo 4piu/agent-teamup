@@ -102,6 +102,8 @@ type ClaudeController interface {
 	WaitResult(context.Context, string) (claude.Result, error)
 	Idle() bool
 	Activity() string
+	// Runtime is what the native stream reported (the driver's status).
+	Runtime() claude.Runtime
 	WaitIdle(context.Context) error
 	SessionID() string
 }

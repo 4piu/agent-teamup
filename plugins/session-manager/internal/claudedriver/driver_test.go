@@ -19,6 +19,7 @@ const (
 type fakeController struct {
 	mu       sync.Mutex
 	activity string
+	runtime  claude.Runtime
 	calls    int
 	receipt  claude.Receipt
 	err      error
@@ -203,6 +204,12 @@ func (control *fakeController) Activity() string {
 		return claude.ActivityUnknown
 	}
 	return control.activity
+}
+
+func (control *fakeController) Runtime() claude.Runtime {
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	return control.runtime
 }
 
 func newTestDriver(t *testing.T, control Controller) *Driver {

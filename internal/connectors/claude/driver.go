@@ -2,12 +2,11 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"io"
 	"net"
 	"os"
@@ -17,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/google/uuid"
 )
 
@@ -45,6 +46,9 @@ type DriverResponse struct {
 	ManagedContext  *connectorchat.ManagedContext `json:"managed_context,omitempty"`
 	Status          string                        `json:"status,omitempty"`
 	ObservedAt      string                        `json:"observed_at,omitempty"`
+	// Runtime stays raw, decoded per item (driver_runtime.go); the keys
+	// above stay strict, so an older core refuses a response that has it.
+	Runtime json.RawMessage `json:"runtime,omitempty"`
 }
 
 type DriverError struct {
@@ -156,7 +160,7 @@ func (client *DriverClient) ManagedBootstrapContext(ctx context.Context) (connec
 	if err != nil {
 		return connectorchat.ManagedContext{}, err
 	}
-	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.Status != "" || response.ObservedAt != "" || response.ManagedContext.Owner.BindingID != client.bindingID {
+	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.Status != "" || response.ObservedAt != "" || len(response.Runtime) != 0 || response.ManagedContext.Owner.BindingID != client.bindingID {
 		return connectorchat.ManagedContext{}, errors.New("managed Claude acquisition is not armed for room attachment")
 	}
 	if err = response.ManagedContext.Validate(SubjectNamespace, client.sessionID); err != nil {
@@ -168,22 +172,24 @@ func (client *DriverClient) ManagedBootstrapContext(ctx context.Context) (connec
 // Status reads the managed controller's current activity through the
 // binding-scoped driver: idle or busy while it observes the session, unknown
 // before system/init and after the stream ends. The time is the plugin's
-// observation of its controller, not a native event time.
-func (client *DriverClient) Status(ctx context.Context) (localroom.AgentStatus, error) {
+// observation of its controller, not a native event time. It also carries
+// what the native stream reported, each item with its own observation time.
+func (client *DriverClient) Status(ctx context.Context) (managedStatus, error) {
 	response, err := client.roundTrip(ctx, map[string]any{"version": driverProtocolVersion, "method": "status", "binding_id": client.bindingID, "native_session_id": client.sessionID, "input_id": "", "command_uuid": "", "text": ""})
 	if err != nil {
-		return localroom.AgentStatus{}, err
+		return managedStatus{}, err
 	}
 	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext != nil ||
 		response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" ||
 		(response.Status != "idle" && response.Status != "busy" && response.Status != "unknown") {
-		return localroom.AgentStatus{}, fmt.Errorf("Claude driver status was refused or malformed (outcome %q, code %q)", response.Outcome, response.Code)
+		return managedStatus{}, fmt.Errorf("Claude driver status was refused or malformed (outcome %q, code %q)", response.Outcome, response.Code)
 	}
 	observed, err := time.Parse(time.RFC3339Nano, response.ObservedAt)
 	if err != nil {
-		return localroom.AgentStatus{}, errors.New("Claude driver status has no valid observation time")
+		return managedStatus{}, errors.New("Claude driver status has no valid observation time")
 	}
-	return localroom.AgentStatus{Status: response.Status, ObservedAt: &observed}, nil
+	runtime, dropped := decodeDriverRuntime(response.Runtime)
+	return managedStatus{Activity: localroom.AgentStatus{Status: response.Status, ObservedAt: &observed}, Runtime: runtime, Dropped: dropped}, nil
 }
 
 func driverCommandUUID(sessionID, inputID string) (string, error) {
@@ -195,8 +201,8 @@ func driverCommandUUID(sessionID, inputID string) (string, error) {
 }
 
 func validateDriverResponse(response DriverResponse, inputID, command, sessionID string) error {
-	if response.ManagedContext != nil || response.Status != "" || response.ObservedAt != "" {
-		return errors.New("unexpected private managed context or status")
+	if response.ManagedContext != nil || response.Status != "" || response.ObservedAt != "" || len(response.Runtime) != 0 {
+		return errors.New("unexpected private managed context, status or runtime")
 	}
 	if response.Version != driverProtocolVersion || response.InputID != inputID || response.CommandUUID != command || response.NativeSessionID != sessionID {
 		return errors.New("driver response identity mismatch")
@@ -262,4 +268,64 @@ func validDriverInputID(value string) bool {
 
 func effectError(operation string, mayHaveEffect bool, cause error) error {
 	return &DriverError{Operation: operation, DefiniteNoEffect: !mayHaveEffect, OutcomeUnknown: mayHaveEffect, Cause: cause}
+}
+
+// managedStatus is one managed status read: the controller's activity and
+// what its native stream reported.
+type managedStatus struct {
+	Activity localroom.AgentStatus
+	Runtime  connectorchat.RuntimePatch
+	// Dropped names runtime that failed its own decode or validation; the
+	// activity and every other item are still published.
+	Dropped error
+}
+
+// driverRuntimeItems are the only items the managed stream reports.
+var driverRuntimeItems = map[string]bool{"harness": true, "model": true, "context": true, "session_cost": true}
+
+// decodeDriverRuntime decodes the status response's runtime apart from the
+// response itself (T2): a non-object or an unknown key drops the whole
+// runtime, and each known item is decoded and validated on its own, so one
+// bad item is dropped while its siblings stand.
+func decodeDriverRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, error) {
+	var patch connectorchat.RuntimePatch
+	if len(raw) == 0 {
+		return patch, nil
+	}
+	var items map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return patch, errors.New("managed Claude runtime is not an object; dropped")
+	}
+	for key := range items {
+		if !driverRuntimeItems[key] {
+			return connectorchat.RuntimePatch{}, fmt.Errorf("managed Claude runtime has an unknown item %q; dropped", key)
+		}
+	}
+	var problems []error
+	item := func(name string, target any, keep func() connectorchat.RuntimePatch, set func()) {
+		value, present := items[name]
+		if !present {
+			return
+		}
+		decoder := json.NewDecoder(bytes.NewReader(value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(target); err != nil {
+			problems = append(problems, fmt.Errorf("managed Claude runtime %s: %w", name, err))
+			return
+		}
+		if err := keep().Validate(); err != nil {
+			problems = append(problems, fmt.Errorf("managed Claude runtime %s: %w", name, err))
+			return
+		}
+		set()
+	}
+	var harness connectorchat.RuntimeHarness
+	item("harness", &harness, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Harness: &harness} }, func() { patch.Harness = &harness })
+	var model connectorchat.RuntimeModel
+	item("model", &model, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Model: &model} }, func() { patch.Model = &model })
+	var used connectorchat.RuntimeContext
+	item("context", &used, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Context: &used} }, func() { patch.Context = &used })
+	var cost connectorchat.RuntimeSessionCost
+	item("session_cost", &cost, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{SessionCost: &cost} }, func() { patch.SessionCost = &cost })
+	return patch, errors.Join(problems...)
 }

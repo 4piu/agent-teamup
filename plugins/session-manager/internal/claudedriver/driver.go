@@ -10,6 +10,7 @@ import (
 	"errors"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -34,6 +35,8 @@ var (
 type Controller interface {
 	Submit(context.Context, string, string) (claude.Receipt, error)
 	Activity() string
+	// Runtime is what the native stream reported, for room status.
+	Runtime() claude.Runtime
 }
 
 type Request struct {
@@ -58,6 +61,8 @@ type Response struct {
 	ManagedContext  *teamup.ManagedContext `json:"managed_context,omitempty"`
 	Status          string                 `json:"status,omitempty"`
 	ObservedAt      string                 `json:"observed_at,omitempty"`
+	// Runtime is set only on a status response.
+	Runtime *Runtime `json:"runtime,omitempty"`
 }
 
 type execution struct {
@@ -202,4 +207,79 @@ func validInputID(value string) bool {
 	// these final symbols are canonical.
 	last := value[len(value)-1]
 	return last == '0' || last == '4' || last == '8' || last == 'c' || last == 'g' || last == 'm' || last == 'r' || last == 'w'
+}
+
+// RuntimeSource names the managed Claude stream as the source of every item.
+const RuntimeSource = "claude.stream"
+
+// Runtime is the status response's runtime: the plugin's own copy of the
+// core runtime item shapes (the session manager cannot import core), held
+// to the same JSON by a golden file in both modules.
+type Runtime struct {
+	Harness     *RuntimeHarness     `json:"harness,omitempty"`
+	Model       *RuntimeModel       `json:"model,omitempty"`
+	Context     *RuntimeContext     `json:"context,omitempty"`
+	SessionCost *RuntimeSessionCost `json:"session_cost,omitempty"`
+}
+
+type RuntimeHarness struct {
+	ID         string    `json:"id"`
+	Version    *string   `json:"version"`
+	ObservedAt time.Time `json:"observed_at"`
+	Source     string    `json:"source"`
+}
+
+type RuntimeModel struct {
+	ID         string    `json:"id"`
+	Effort     *string   `json:"effort"`
+	ObservedAt time.Time `json:"observed_at"`
+	Source     string    `json:"source"`
+}
+
+type RuntimeContext struct {
+	UsedTokens   int64     `json:"used_tokens"`
+	WindowTokens *int64    `json:"window_tokens"`
+	ObservedAt   time.Time `json:"observed_at"`
+	Source       string    `json:"source"`
+}
+
+type RuntimeSessionCost struct {
+	USD        float64   `json:"usd"`
+	ObservedAt time.Time `json:"observed_at"`
+	Source     string    `json:"source"`
+}
+
+// RuntimeFrom is the stream's own observation in wire form, nil when it
+// reported nothing. The model carries no effort: the stream does not
+// report one, and the launch profile is never published as observed.
+func RuntimeFrom(observed claude.Runtime) *Runtime {
+	var runtime Runtime
+	if item := observed.Harness; item != nil {
+		version := item.Value
+		runtime.Harness = &RuntimeHarness{ID: "claude", Version: &version, ObservedAt: item.ObservedAt, Source: RuntimeSource}
+	}
+	if item := observed.Model; item != nil {
+		runtime.Model = &RuntimeModel{ID: item.Value, ObservedAt: item.ObservedAt, Source: RuntimeSource}
+	}
+	if item := observed.Context; item != nil {
+		// The item is as new as its newest part: the used sample, or the
+		// window a later result joined to that same sample.
+		at := item.UsedAt
+		var window *int64
+		if item.WindowTokens != nil {
+			value := *item.WindowTokens
+			window = &value
+			if item.WindowAt.After(at) {
+				at = item.WindowAt
+			}
+		}
+		runtime.Context = &RuntimeContext{UsedTokens: item.UsedTokens, WindowTokens: window, ObservedAt: at, Source: RuntimeSource}
+	}
+	if item := observed.Cost; item != nil {
+		runtime.SessionCost = &RuntimeSessionCost{USD: item.USD, ObservedAt: item.ObservedAt, Source: RuntimeSource}
+	}
+	if runtime == (Runtime{}) {
+		return nil
+	}
+	return &runtime
 }

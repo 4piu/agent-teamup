@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
@@ -19,9 +20,12 @@ type statusDriver struct {
 	answers []error
 	status  string
 	reads   int
+	// runtime and dropped are what each read reports beside the activity.
+	runtime connectorchat.RuntimePatch
+	dropped error
 }
 
-func (driver *statusDriver) Status(context.Context) (localroom.AgentStatus, error) {
+func (driver *statusDriver) Status(context.Context) (managedStatus, error) {
 	driver.mu.Lock()
 	defer driver.mu.Unlock()
 	driver.reads++
@@ -29,11 +33,11 @@ func (driver *statusDriver) Status(context.Context) (localroom.AgentStatus, erro
 		err := driver.answers[0]
 		driver.answers = driver.answers[1:]
 		if err != nil {
-			return localroom.AgentStatus{}, err
+			return managedStatus{}, err
 		}
 	}
 	now := time.Now()
-	return localroom.AgentStatus{Status: driver.status, ObservedAt: &now}, nil
+	return managedStatus{Activity: localroom.AgentStatus{Status: driver.status, ObservedAt: &now}, Runtime: driver.runtime, Dropped: driver.dropped}, nil
 }
 
 func (room *fakeRoom) statusValues() []string {
@@ -144,11 +148,11 @@ type gatedStatusDriver struct {
 	release chan struct{}
 }
 
-func (driver *gatedStatusDriver) Status(context.Context) (localroom.AgentStatus, error) {
+func (driver *gatedStatusDriver) Status(context.Context) (managedStatus, error) {
 	driver.entered <- struct{}{}
 	<-driver.release
 	now := time.Now()
-	return localroom.AgentStatus{Status: "busy", ObservedAt: &now}, nil
+	return managedStatus{Activity: localroom.AgentStatus{Status: "busy", ObservedAt: &now}}, nil
 }
 
 // A read in flight while its room is retired or replaced never publishes to

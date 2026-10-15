@@ -2,19 +2,24 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"io"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const (
@@ -46,14 +51,16 @@ type Controller struct {
 	// nativeCommands holds the command UUIDs Claude opened itself (a cron
 	// or ScheduleWakeup turn) that have not yet ended.
 	nativeCommands map[string]bool
-	notify         chan struct{}
-	terminalErr    error
-	wait           chan error
-	done           chan struct{}
-	closeGrace     time.Duration
-	stderr         *boundedBuffer
-	closeOnce      sync.Once
-	closeErr       error
+	// runtime is what this native process's stream reported (runtime.go).
+	runtime     Runtime
+	notify      chan struct{}
+	terminalErr error
+	wait        chan error
+	done        chan struct{}
+	closeGrace  time.Duration
+	stderr      *boundedBuffer
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -78,6 +85,13 @@ type streamEnvelope struct {
 	IsError         bool            `json:"is_error"`
 	Message         json.RawMessage `json:"message"`
 	Response        json.RawMessage `json:"response"`
+	// Telemetry stays raw here and is decoded per item (runtime.go), so a
+	// malformed value never fails this decode and ends the stream.
+	ParentToolUseID   parentToolUseField `json:"parent_tool_use_id"`
+	Model             json.RawMessage    `json:"model"`
+	ClaudeCodeVersion json.RawMessage    `json:"claude_code_version"`
+	TotalCostUSD      json.RawMessage    `json:"total_cost_usd"`
+	ModelUsage        json.RawMessage    `json:"modelUsage"`
 }
 
 // messageIDField records whether user_message_uuid was present at all, so an
@@ -576,6 +590,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 			c.nativeTurn = true
 		}
 		c.initialized = true
+		c.observeInitLocked(event, time.Now().UTC())
 		for _, capability := range event.Capabilities {
 			if capability == "" || len(capability) > 128 {
 				return protocolError("invalid capability", true)
@@ -631,6 +646,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 				return protocolError("invalid native turn result", true)
 			}
 			c.nativeTurn = false
+			c.observeResultLocked(event, time.Now().UTC())
 			break
 		}
 		if event.UserMessageUUID.value == nil {
@@ -648,6 +664,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		// turn with its own result.
 		c.nativeTurn = false
 		d.result = &Result{MessageID: messageID, SessionID: event.SessionID, Subtype: event.Subtype, TerminalReason: event.TerminalReason, Text: event.Result, IsError: event.IsError}
+		c.observeResultLocked(event, time.Now().UTC())
 	case "control_response":
 		var response struct {
 			Subtype   string `json:"subtype"`
@@ -666,9 +683,18 @@ func (c *Controller) accept(event streamEnvelope) error {
 		}
 	case "control_request", "control_cancel_request":
 		return protocolError("unexpected host control request", true)
-	case "user", "assistant":
-		// Replayed user and assistant content are transcript data. Delivery
-		// truth comes only from lifecycle and result events.
+	case "assistant":
+		// Assistant content is transcript data; delivery truth comes only
+		// from lifecycle and result events. A root frame of this session
+		// carries the context sample (runtime.go).
+		if event.SessionID != "" && (!canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID)) {
+			return protocolError("assistant event changed native session identity", true)
+		}
+		if event.SessionID != "" {
+			c.observeAssistantLocked(event, time.Now().UTC())
+		}
+	case "user":
+		// Replayed user content is transcript data.
 	default:
 		// Forward-compatible informational events are ignored. Control
 		// requests will be handled explicitly before SDK MCP is enabled.
@@ -832,4 +858,195 @@ func (b *boundedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return string(append([]byte(nil), b.data...))
+}
+
+// Runtime is what the native stream itself reported for the root session,
+// each item at the time the controller accepted the frame that carried it.
+// A nil item was not reported. It never holds a launch or profile value.
+type Runtime struct {
+	Harness *RuntimeText
+	Model   *RuntimeText
+	Context *RuntimeContext
+	Cost    *RuntimeCost
+}
+
+type RuntimeText struct {
+	Value      string
+	ObservedAt time.Time
+}
+
+// RuntimeContext is the last root call's input plus cache tokens and, when
+// a result reported it for that same model, the model's window.
+type RuntimeContext struct {
+	Model        string
+	UsedTokens   int64
+	UsedAt       time.Time
+	WindowTokens *int64
+	WindowAt     time.Time
+}
+
+type RuntimeCost struct {
+	USD        float64
+	ObservedAt time.Time
+}
+
+// Bounds of a reported value: the core's runtime validation limits.
+const (
+	maximumRuntimeModel   = 128
+	maximumRuntimeVersion = 128
+)
+
+// parentToolUseField is parent_tool_use_id with its three states: an
+// explicit null is a root frame, an ID a child frame, and an absent key is
+// not a root frame. The value stays raw so a malformed one never fails the
+// envelope decode.
+type parentToolUseField struct {
+	present bool
+	value   json.RawMessage
+}
+
+func (field *parentToolUseField) UnmarshalJSON(data []byte) error {
+	field.present = true
+	field.value = append(json.RawMessage(nil), data...)
+	return nil
+}
+
+func (field parentToolUseField) root() bool {
+	return field.present && bytes.Equal(bytes.TrimSpace(field.value), []byte("null"))
+}
+
+// Runtime returns a copy of the current observation.
+func (c *Controller) Runtime() Runtime {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runtime.clone()
+}
+
+func (r Runtime) clone() Runtime {
+	copied := Runtime{}
+	if r.Harness != nil {
+		item := *r.Harness
+		copied.Harness = &item
+	}
+	if r.Model != nil {
+		item := *r.Model
+		copied.Model = &item
+	}
+	if r.Context != nil {
+		item := *r.Context
+		if item.WindowTokens != nil {
+			window := *item.WindowTokens
+			item.WindowTokens = &window
+		}
+		copied.Context = &item
+	}
+	if r.Cost != nil {
+		item := *r.Cost
+		copied.Cost = &item
+	}
+	return copied
+}
+
+// Telemetry is decoded per field, apart from the lifecycle decode: a value
+// of the wrong type, out of range or too long drops only that item.
+
+func runtimeString(raw json.RawMessage, maximum int) (string, bool) {
+	var value string
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || value == "" || len(value) > maximum || !utf8.ValidString(value) {
+		return "", false
+	}
+	return value, true
+}
+
+func runtimeCount(raw json.RawMessage) (int64, bool) {
+	text := string(bytes.TrimSpace(raw))
+	value, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || value < 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+// runtimeUSD accepts only a JSON number: a quoted number is a wrong type,
+// and one beyond float64 range fails the decode.
+func runtimeUSD(raw json.RawMessage) (float64, bool) {
+	var value float64
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || math.IsInf(value, 0) || math.IsNaN(value) || value < 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+// observeInitLocked records the root model and harness version from
+// system/init, which accept has already matched to the session.
+func (c *Controller) observeInitLocked(event streamEnvelope, at time.Time) {
+	if model, ok := runtimeString(event.Model, maximumRuntimeModel); ok {
+		c.runtime.Model = &RuntimeText{Value: model, ObservedAt: at}
+	}
+	if version, ok := runtimeString(event.ClaudeCodeVersion, maximumRuntimeVersion); ok {
+		c.runtime.Harness = &RuntimeText{Value: version, ObservedAt: at}
+	}
+}
+
+// observeAssistantLocked records a root call's context sample: only a root
+// frame whose usage has all three input counts. Anything else changes
+// nothing, so a child or a broken frame never replaces or re-dates it.
+func (c *Controller) observeAssistantLocked(event streamEnvelope, at time.Time) {
+	if !event.ParentToolUseID.root() || len(event.Message) == 0 {
+		return
+	}
+	var message struct {
+		Model json.RawMessage `json:"model"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	var usage map[string]json.RawMessage
+	if json.Unmarshal(event.Message, &message) != nil || json.Unmarshal(message.Usage, &usage) != nil {
+		return
+	}
+	model, ok := runtimeString(message.Model, maximumRuntimeModel)
+	if !ok {
+		return
+	}
+	var used int64
+	for _, field := range []string{"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
+		count, ok := runtimeCount(usage[field])
+		if !ok || count > math.MaxInt64-used {
+			return
+		}
+		used += count
+	}
+	sample := &RuntimeContext{Model: model, UsedTokens: used, UsedAt: at}
+	// A window joins only its own model: another model's earlier window
+	// is never carried over to this sample.
+	if previous := c.runtime.Context; previous != nil && previous.Model == model && previous.WindowTokens != nil {
+		sample.WindowTokens, sample.WindowAt = previous.WindowTokens, previous.WindowAt
+	}
+	c.runtime.Context = sample
+	c.runtime.Model = &RuntimeText{Value: model, ObservedAt: at}
+}
+
+// observeResultLocked records the session cost and, for the current root
+// sample's model only, that model's window. A result without a root sample
+// updates the cost alone.
+func (c *Controller) observeResultLocked(event streamEnvelope, at time.Time) {
+	if cost, ok := runtimeUSD(event.TotalCostUSD); ok {
+		c.runtime.Cost = &RuntimeCost{USD: cost, ObservedAt: at}
+	}
+	sample := c.runtime.Context
+	if sample == nil || len(event.ModelUsage) == 0 {
+		return
+	}
+	var models map[string]json.RawMessage
+	if json.Unmarshal(event.ModelUsage, &models) != nil {
+		return
+	}
+	var entry map[string]json.RawMessage
+	if json.Unmarshal(models[sample.Model], &entry) != nil {
+		return
+	}
+	window, ok := runtimeCount(entry["contextWindow"])
+	if !ok || window == 0 {
+		return
+	}
+	sample.WindowTokens, sample.WindowAt = &window, at
 }

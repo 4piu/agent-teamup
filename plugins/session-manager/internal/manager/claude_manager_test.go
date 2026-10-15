@@ -54,6 +54,7 @@ func (controller *fakeManagedClaudeController) Activity() string {
 	}
 	return claude.ActivityIdle
 }
+func (controller *fakeManagedClaudeController) Runtime() claude.Runtime { return claude.Runtime{} }
 func (controller *fakeManagedClaudeController) WaitIdle(context.Context) error {
 	if controller.waitIdleErr != nil {
 		return controller.waitIdleErr

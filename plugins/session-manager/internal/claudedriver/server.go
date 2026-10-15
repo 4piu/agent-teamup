@@ -145,8 +145,8 @@ func (server *Server) serve(connection *net.UnixConn) {
 		// driver's own controller; the answer is the controller's view now.
 		response = failure(request, "invalid_request", "the private Claude status request was rejected")
 		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" {
-			response = Response{Version: ProtocolVersion, NativeSessionID: request.NativeSessionID, Outcome: "succeeded",
-				Status: server.driver.control.Activity(), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+			response = statusResponse(request.NativeSessionID, server.driver.control.Activity(),
+				time.Now().UTC().Format(time.RFC3339Nano), RuntimeFrom(server.driver.control.Runtime()))
 		}
 	} else {
 		response = server.driver.Execute(server.ctx, request)
@@ -170,6 +170,17 @@ func readFrame(reader *bufio.Reader, target any) error {
 		return errors.New("decode trailing Claude driver data")
 	}
 	return nil
+}
+
+// statusResponse is the status answer with the stream's runtime, or with
+// the activity alone if the runtime would not fit one bounded frame.
+func statusResponse(sessionID, status, observedAt string, runtime *Runtime) Response {
+	response := Response{Version: ProtocolVersion, NativeSessionID: sessionID, Outcome: "succeeded",
+		Status: status, ObservedAt: observedAt, Runtime: runtime}
+	if data, err := json.Marshal(response); err != nil || len(data)+1 > maximumFrame {
+		response.Runtime = nil
+	}
+	return response
 }
 
 func writeFrame(writer io.Writer, value any) error {

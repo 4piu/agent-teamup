@@ -268,7 +268,7 @@ func TestDriverStatusQueryIsSeparateFromNativeInput(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, err := client.Status(context.Background())
-		return status, <-requests, err
+		return status.Activity, <-requests, err
 	}
 	status, request, err := ask(DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "busy", ObservedAt: observed})
 	if err != nil || status.Status != "busy" || status.ObservedAt == nil || status.ObservedAt.UTC().Format(time.RFC3339Nano) != observed {

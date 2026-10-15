@@ -239,6 +239,18 @@ func (deferred *deferredClaudeController) Activity() string {
 	return controller.Activity()
 }
 
+// Runtime is empty until the exact controller is bound and after the
+// control plane closes; it never waits for binding.
+func (deferred *deferredClaudeController) Runtime() claude.Runtime {
+	deferred.mu.Lock()
+	controller, closed := deferred.control, deferred.closed
+	deferred.mu.Unlock()
+	if closed || controller == nil {
+		return claude.Runtime{}
+	}
+	return controller.Runtime()
+}
+
 var _ ClaudeRuntime = (*LocalClaudeRuntime)(nil)
 var _ ClaudeControlPlane = (*localClaudeControl)(nil)
 var _ claudedriver.Controller = (*deferredClaudeController)(nil)
