@@ -73,5 +73,5 @@ type SendRequest struct {
 	ReplyToMessageID   string              `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
 	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"optional absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments; a refusal names the limit. A retry with the same idempotency_key must attach the same unchanged files"`
 	QuestionBatch      *QuestionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
-	Mentions           []MentionInput      `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
+	Mentions           MentionInputs       `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
 }

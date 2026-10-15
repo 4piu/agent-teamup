@@ -23,6 +23,20 @@ func TestMentionMirrorDecodesStrictly(t *testing.T) {
 			t.Errorf("accepted %s", mention)
 		}
 	}
+	base := `{"idempotency_key":"k","channel_id":"chn_global","recipient_member_ids":["mem_other"],"text":"hi"`
+	var refused sendInput
+	if err := json.Unmarshal([]byte(base+`,"mentions":null}`), &refused); err == nil {
+		t.Error("accepted a null mentions list")
+	}
+	for _, plain := range []string{base + `}`, base + `,"mentions":[]}`} {
+		var decoded sendInput
+		if err := json.Unmarshal([]byte(plain), &decoded); err != nil {
+			t.Fatalf("%s: %v", plain, err)
+		}
+		if encoded, _ := json.Marshal(decoded); string(encoded) != base+`}` {
+			t.Fatalf("%s forwarded as %s", plain, encoded)
+		}
+	}
 	var input sendInput
 	if err := json.Unmarshal([]byte(send(`{"text":"@Sam","occurrence":1,"member_id":"mem_other"}`)), &input); err != nil {
 		t.Fatal(err)

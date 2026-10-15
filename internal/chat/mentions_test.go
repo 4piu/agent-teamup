@@ -84,6 +84,12 @@ func TestMentionAdmissionValidation(t *testing.T) {
 		})
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_mentions", 0)
+	// The existence refusal names the span itself, not only its position.
+	unknown := basicMessageRequest(room.roomFixture, "unknown-named", []string{human})
+	unknown.ContentText, unknown.Mentions = text, []MentionSpan{{Start: first.Start, Length: first.Length, Kind: "member", TargetID: "mem_00000000000000000000000000"}}
+	if _, err := room.repo.SendMessage(room.ctx, room.askerActor, unknown); err == nil || !strings.Contains(err.Error(), `("@Owner" at code point 3) names no existing member`) {
+		t.Fatalf("unknown target = %v", err)
+	}
 	// Code points, not bytes: the second @Owner follows a multi-byte ✅.
 	second := MentionSpan{Kind: "member", TargetID: human}
 	second.Start, second.Length = spanAt(t, text, "@Owner", 2)

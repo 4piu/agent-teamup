@@ -206,7 +206,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	} else if channelStatus != "active" {
 		return SendMessageResult{}, ErrChannelArchived
 	}
-	if err := validateMentionTargetsTx(ctx, tx, request.Mentions); err != nil {
+	if err := validateMentionTargetsTx(ctx, tx, request.ContentText, request.Mentions); err != nil {
 		return SendMessageResult{}, err
 	}
 	if request.ReplyToMessageID != "" {

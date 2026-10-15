@@ -25,11 +25,11 @@ func TestOpenCodeBridgeForwardsMentions(t *testing.T) {
 	if err := run(base + `}`); err != nil || room.sent.Mentions != nil {
 		t.Fatalf("plain send = %+v, %v", room.sent, err)
 	}
-	if err := run(base + `,"mentions":[{"text":"@Sam","occurrence":1,"member_id":"mem_00000000000000000000000005"}]}`); err != nil ||
-		len(room.sent.Mentions) != 1 || room.sent.Mentions[0].MemberID != "mem_00000000000000000000000005" {
+	if err := run(base + `,"mentions":[{"text":"@Sam","occurrence":1,"member_id":"mem_00000000000000000000000004"}]}`); err != nil ||
+		len(room.sent.Mentions) != 1 || room.sent.Mentions[0].MemberID != "mem_00000000000000000000000004" {
 		t.Fatalf("send with mentions = %+v, %v", room.sent, err)
 	}
-	if err := run(base + `,"mentions":[{"start":3,"length":4,"kind":"member","id":"mem_00000000000000000000000005"}]}`); err == nil {
+	if err := run(base + `,"mentions":[{"start":3,"length":4,"kind":"member","id":"mem_00000000000000000000000004"}]}`); err == nil {
 		t.Fatal("a raw span was accepted")
 	}
 }

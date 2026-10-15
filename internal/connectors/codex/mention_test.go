@@ -19,8 +19,8 @@ func mentionSend(key string, mentions any) map[string]any {
 // The Codex connector and BYOC router carry send's mentions to the room; a
 // plain send carries none, and the raw span form is refused.
 func TestCodexForwardsMentions(t *testing.T) {
-	agent := []any{map[string]any{"text": "@Sam", "member_id": "mem_00000000000000000000000001"}}
-	raw := []any{map[string]any{"start": 6, "length": 4, "kind": "member", "id": "mem_00000000000000000000000001"}}
+	agent := []any{map[string]any{"text": "@Sam", "member_id": "mem_00000000000000000000000004"}}
+	raw := []any{map[string]any{"start": 6, "length": 4, "kind": "member", "id": "mem_00000000000000000000000004"}}
 	check := func(t *testing.T, room *fakeRoom, call func(string, map[string]any) *mcp.CallToolResult) {
 		t.Helper()
 		if result := call("send", mentionSend("plain", nil)); result.IsError {
@@ -38,11 +38,26 @@ func TestCodexForwardsMentions(t *testing.T) {
 		room.mu.Lock()
 		got := room.lastSend.Mentions
 		room.mu.Unlock()
-		if len(got) != 1 || got[0].Text != "@Sam" || got[0].MemberID != "mem_00000000000000000000000001" {
+		if len(got) != 1 || got[0].Text != "@Sam" || got[0].MemberID != "mem_00000000000000000000000004" {
 			t.Fatalf("mentions = %+v", got)
 		}
 		if result := call("send", mentionSend("raw", raw)); !result.IsError {
 			t.Fatal("a raw span was accepted")
+		}
+		// An explicit null list is refused before the room sees anything.
+		room.mu.Lock()
+		before := room.sendCalls
+		room.mu.Unlock()
+		null := mentionSend("null", nil)
+		null["mentions"] = nil
+		if result := call("send", null); !result.IsError {
+			t.Fatal("a null mentions list was accepted")
+		}
+		room.mu.Lock()
+		after := room.sendCalls
+		room.mu.Unlock()
+		if after != before {
+			t.Fatalf("a null mentions list reached the room: %d sends", after-before)
 		}
 	}
 	t.Run("connector", func(t *testing.T) {

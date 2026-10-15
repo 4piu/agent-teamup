@@ -315,3 +315,53 @@ func TestMentionBackfillRowsArePurgedWithTheirChannel(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mention_backfill_requests", 1)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }
+
+// Matches naming one member are one candidate at the longest span, not
+// ambiguous (A5).
+func TestMentionBackfillOneTargetIsACandidate(t *testing.T) {
+	room := newBackfillRoom(t)
+	renameMember(t, room.qaRoom, room.boot.Human.ID, "Hooman Z")
+	room.say(t, "one", "@Hooman Z hi")
+	mapping := []BackfillRule{{ID: "token", Token: "@Hooman", MemberID: room.boot.Human.ID}, {ID: "current", CurrentNames: true}}
+	_, items := room.previewAll(t, mapping, 50)
+	if len(items) != 1 || items[0].Kind != "candidate" || items[0].Text != "@Hooman Z" || *items[0].RuleID != "current" || *items[0].TargetID != room.boot.Human.ID {
+		t.Fatalf("items = %+v", items)
+	}
+}
+
+// A multi-line inline code span ends mid-line: a triple backtick right
+// after it is inline code, not a fence that hides the rest of the message.
+func TestMentionBackfillInlineCodeAcrossLinesStartsNoFence(t *testing.T) {
+	room := newBackfillRoom(t)
+	room.say(t, "code", "`a\nb` ```c``` then @Hooman")
+	_, items := room.previewAll(t, currentNames(), 50)
+	if len(items) != 1 || items[0].Kind != "candidate" || items[0].Text != "@Hooman" {
+		t.Fatalf("items = %+v", items)
+	}
+}
+
+// The candidate's rule is the one that matched the longest span, in either
+// mapping order, in the preview and in the stored row.
+func TestMentionBackfillLongestSpanKeepsItsOwnRule(t *testing.T) {
+	for _, longerFirst := range []bool{false, true} {
+		room := newBackfillRoom(t)
+		renameMember(t, room.qaRoom, room.boot.Human.ID, "Hooman Z")
+		id := room.say(t, "order", "@Hooman Z hi")
+		short := BackfillRule{ID: "short", Token: "@Hooman", MemberID: room.boot.Human.ID}
+		long := BackfillRule{ID: "long", Token: "@Hooman Z", MemberID: room.boot.Human.ID}
+		mapping := []BackfillRule{short, long}
+		if longerFirst {
+			mapping = []BackfillRule{long, short}
+		}
+		preview, items := room.previewAll(t, mapping, 50)
+		if len(items) != 1 || items[0].Kind != "candidate" || *items[0].RuleID != "long" || items[0].Length != 9 {
+			t.Fatalf("longer first %t: items = %+v", longerFirst, items)
+		}
+		through := preview.ThroughSequence
+		if _, err := room.repo.ApplyMentionBackfill(room.ctx, room.actor, BackfillRequest{Mode: "apply", Mapping: mapping,
+			ThroughSequence: &through, ExpectedDigest: preview.Digest, IdempotencyKey: "order"}); err != nil {
+			t.Fatal(err)
+		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM message_mentions WHERE message_id = '"+id+"' AND rule_id = 'long' AND length = 9", 1)
+	}
+}

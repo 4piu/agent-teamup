@@ -35,9 +35,9 @@ func TestManagedHoldForwardsMentions(t *testing.T) {
 
 	plain := `{"idempotency_key":"plain","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000005"],"text":"hi @Sam"}`
 	mentioning := `{"idempotency_key":"mention","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000005"],"text":"hi @Sam",` +
-		`"mentions":[{"text":"@Sam","member_id":"mem_00000000000000000000000005"}]}`
+		`"mentions":[{"text":"@Sam","member_id":"mem_00000000000000000000000004"}]}`
 	raw := `{"idempotency_key":"raw","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000005"],"text":"hi @Sam",` +
-		`"mentions":[{"start":3,"length":4,"kind":"member","id":"mem_00000000000000000000000005"}]}`
+		`"mentions":[{"start":3,"length":4,"kind":"member","id":"mem_00000000000000000000000004"}]}`
 	for id, input := range []string{plain, mentioning} {
 		if _, err := executeManagedTool(context.Background(), room, uint64(id+1), "send", []byte(input), nil); err != nil {
 			t.Fatalf("send %s: %v", input, err)
@@ -45,6 +45,10 @@ func TestManagedHoldForwardsMentions(t *testing.T) {
 	}
 	if _, err := executeManagedTool(context.Background(), room, 3, "send", []byte(raw), nil); err == nil {
 		t.Fatal("a raw span was accepted")
+	}
+	null := `{"idempotency_key":"null","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000005"],"text":"hi @Sam","mentions":null}`
+	if _, err := executeManagedTool(context.Background(), room, 4, "send", []byte(null), nil); err == nil {
+		t.Fatal("a null mentions list was accepted")
 	}
 	var sends []string
 	for _, request := range wire.Requests() {

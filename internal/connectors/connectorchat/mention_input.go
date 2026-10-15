@@ -3,8 +3,12 @@ package connectorchat
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // MentionInput is one agent mention: an exact literal occurrence of Text in
@@ -15,6 +19,22 @@ type MentionInput struct {
 	Occurrence int    `json:"occurrence,omitempty" jsonschema:"which literal occurrence of the mention text to annotate, counting from 1 at the start of the message; 1 by default"`
 	MemberID   string `json:"member_id,omitempty" jsonschema:"the mentioned member's full mem_ ID; set this or channel_id"`
 	ChannelID  string `json:"channel_id,omitempty" jsonschema:"the mentioned channel's full chn_ ID; set this or member_id"`
+}
+
+// MentionInputs is send's mentions list. Absent means none; an explicit JSON
+// null is refused as the core refuses it, rather than read as absent.
+type MentionInputs []MentionInput
+
+func (inputs *MentionInputs) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("mentions must be an array; omit it for none")
+	}
+	var list []MentionInput
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	*inputs = list
+	return nil
 }
 
 // UnmarshalJSON refuses explicit null and unknown fields, as the core does,
@@ -58,8 +78,17 @@ func resolveMentions(text string, inputs []MentionInput) ([]mentionSpan, error) 
 			span.Kind, span.ID = "channel", input.ChannelID
 		}
 		token := []rune(input.Text)
-		if len(token) == 0 {
-			return nil, fmt.Errorf("mention %d: text is required", entry)
+		sigil := '@'
+		if span.Kind == "channel" {
+			sigil = '#'
+		}
+		// Checked here, before the spans are sorted, so a refusal names the
+		// caller's own entry rather than its sorted position.
+		if len(token) < 2 || token[0] != sigil {
+			return nil, fmt.Errorf("mention %d: a %s mention's text is %q and at least one more character", entry, span.Kind, sigil)
+		}
+		if prefix := map[string]string{"member": "mem", "channel": "chn"}[span.Kind]; identity.Validate(span.ID, prefix) != nil {
+			return nil, fmt.Errorf("mention %d: %s_id must be a full %s_ ID", entry, span.Kind, prefix)
 		}
 		occurrence := max(input.Occurrence, 1)
 		start, seen := -1, 0
@@ -108,4 +137,21 @@ func MentionSendSchema() map[string]any {
 			"member_id": text, "channel_id": text}}
 	return map[string]any{"type": "array", "items": entry,
 		"description": "Optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence (counting from 1) when the same text appears more than once."}
+}
+
+// SendToolSchema is the inferred MCP input schema of a send input type,
+// with the minimum of 1 for a mention's occurrence that a struct tag cannot
+// express. Decoding refuses an occurrence below 1 either way.
+func SendToolSchema[T any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(fmt.Sprintf("infer the send input schema: %v", err)) // fixed Go types
+	}
+	if mentions := schema.Properties["mentions"]; mentions != nil && mentions.Items != nil {
+		if occurrence := mentions.Items.Properties["occurrence"]; occurrence != nil {
+			one := 1.0
+			occurrence.Minimum = &one
+		}
+	}
+	return schema
 }

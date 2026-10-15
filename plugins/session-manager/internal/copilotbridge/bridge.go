@@ -171,7 +171,7 @@ type sendInput struct {
 	ReplyToMessageID   string              `json:"reply_to_message_id,omitempty"`
 	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files."`
 	QuestionBatch      *questionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
-	Mentions           []mentionInput      `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
+	Mentions           mentionInputs       `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
 }
 type acknowledgeInput struct {
 	IDs []string `json:"ids" jsonschema:"1 to 100 msg_ or ntc_ IDs actually handled; never a page cursor or a sequence range"`
@@ -733,7 +733,11 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {
-	mcp.AddTool(server, &mcp.Tool{Name: method, Description: description}, func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+	tool := &mcp.Tool{Name: method, Description: description}
+	if method == "send" {
+		tool.InputSchema = sendToolSchema[Input]()
+	}
+	mcp.AddTool(server, tool, func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 		if leave, ok := any(input).(leaveInput); ok && !leaveKeyPattern.MatchString(leave.IdempotencyKey) {
 			return nil, nil, errInvalidLeaveKey
 		}

@@ -76,7 +76,7 @@ func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
 	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: mailboxToolDescriptions["history"]}, handlers.History)
 	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: mailboxToolDescriptions["inbox"]}, handlers.Inbox)
 	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: mailboxToolDescriptions["message"]}, handlers.Message)
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: mailboxToolDescriptions["send"]}, handlers.Send)
+	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: mailboxToolDescriptions["send"], InputSchema: SendToolSchema[SendRequest]()}, handlers.Send)
 	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: mailboxToolDescriptions["acknowledge"]}, handlers.Acknowledge)
 	if handlers.Leave != nil {
 		mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: mailboxToolDescriptions["leave"]}, handlers.Leave)

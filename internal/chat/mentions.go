@@ -114,7 +114,8 @@ func canonicalMentions(text string, spans []MentionSpan) (json.RawMessage, error
 
 // validateMentionTargetsTx requires every target to exist: a member in any
 // membership state, or a channel, archived or not.
-func validateMentionTargetsTx(ctx context.Context, tx *sql.Tx, spans []MentionSpan) error {
+func validateMentionTargetsTx(ctx context.Context, tx *sql.Tx, text string, spans []MentionSpan) error {
+	runes := []rune(text)
 	for index, span := range spans {
 		query := "SELECT 1 FROM members WHERE member_id = ?"
 		if span.Kind == "channel" {
@@ -122,7 +123,10 @@ func validateMentionTargetsTx(ctx context.Context, tx *sql.Tx, spans []MentionSp
 		}
 		var exists int
 		if err := tx.QueryRowContext(ctx, query, span.TargetID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: mention %d names no existing %s", ErrInvalidRequest, index+1, span.Kind)
+			// Name the span itself: a client that sorted its own entries
+			// finds it by text and offset, not only by position here.
+			return fmt.Errorf("%w: mention %d (%q at code point %d) names no existing %s", ErrInvalidRequest,
+				index+1, string(runes[span.Start:span.Start+span.Length]), span.Start, span.Kind)
 		} else if err != nil {
 			return fmt.Errorf("validate mention target: %w", err)
 		}

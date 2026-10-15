@@ -33,20 +33,33 @@ func TestClaudeMCPForwardsMentions(t *testing.T) {
 		t.Fatalf("plain send carried mentions: %+v", plain)
 	}
 	send["idempotency_key"] = "mention"
-	send["mentions"] = []any{map[string]any{"text": "@Sam", "member_id": "mem_00000000000000000000000001"}}
+	send["mentions"] = []any{map[string]any{"text": "@Sam", "member_id": "mem_00000000000000000000000004"}}
 	if result := callTool(t, client, "send", send); result.IsError {
 		t.Fatalf("send with mentions = %+v", result)
 	}
 	room.mu.Lock()
 	got := room.lastSend.Mentions
 	room.mu.Unlock()
-	if len(got) != 1 || got[0].Text != "@Sam" || got[0].MemberID != "mem_00000000000000000000000001" {
+	if len(got) != 1 || got[0].Text != "@Sam" || got[0].MemberID != "mem_00000000000000000000000004" {
 		t.Fatalf("mentions = %+v", got)
 	}
 	send["idempotency_key"] = "raw"
-	send["mentions"] = []any{map[string]any{"start": 6, "length": 4, "kind": "member", "id": "mem_00000000000000000000000001"}}
+	send["mentions"] = []any{map[string]any{"start": 6, "length": 4, "kind": "member", "id": "mem_00000000000000000000000004"}}
 	if result := callTool(t, client, "send", send); !result.IsError {
 		t.Fatal("a raw span was accepted")
+	}
+	room.mu.Lock()
+	before := room.sendCalls
+	room.mu.Unlock()
+	send["idempotency_key"], send["mentions"] = "null", nil
+	if result := callTool(t, client, "send", send); !result.IsError {
+		t.Fatal("a null mentions list was accepted")
+	}
+	room.mu.Lock()
+	after := room.sendCalls
+	room.mu.Unlock()
+	if after != before {
+		t.Fatal("a null mentions list reached the room")
 	}
 }
 
@@ -65,7 +78,7 @@ func TestClaudeRouterForwardsMentions(t *testing.T) {
 	defer session.Close()
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send", Arguments: map[string]any{"session_id": testSessionID,
 		"idempotency_key": "k", "channel_id": "chn", "recipient_member_ids": []string{"mem"}, "text": "hi #core",
-		"mentions": []any{map[string]any{"text": "#core", "channel_id": "chn_00000000000000000000000002"}}}})
+		"mentions": []any{map[string]any{"text": "#core", "channel_id": "chn_00000000000000000000000008"}}}})
 	if err != nil || result.IsError {
 		t.Fatalf("send = %+v, %v", result, err)
 	}
@@ -76,7 +89,7 @@ func TestClaudeRouterForwardsMentions(t *testing.T) {
 	rooms[0].mu.Lock()
 	got := rooms[0].lastSend.Mentions
 	rooms[0].mu.Unlock()
-	if len(got) != 1 || got[0].ChannelID != "chn_00000000000000000000000002" {
+	if len(got) != 1 || got[0].ChannelID != "chn_00000000000000000000000008" {
 		t.Fatalf("mentions = %+v", got)
 	}
 }

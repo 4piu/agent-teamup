@@ -571,7 +571,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.message(ctx, request, input.MessageRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: connectorchat.MailboxToolDescription("send")},
+	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: connectorchat.MailboxToolDescription("send"), InputSchema: connectorchat.SendToolSchema[sessionSendInput]()},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSendInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {

@@ -29,7 +29,7 @@ func encodedMentions(t *testing.T, request SendRequest) []mentionSpan {
 // Each entry selects one literal occurrence, counted from the start of the
 // text; the connector computes code points and sorts the spans.
 func TestEncodeSendResolvesAgentMentions(t *testing.T) {
-	alice, bob := "mem_0000000000000000000000000a", "mem_0000000000000000000000000b"
+	alice, bob := "mem_00000000000000000000000004", "mem_00000000000000000000000008"
 	text := "`@Sam` in code, then ✅ @Sam and @Sam, see #core"
 	got := encodedMentions(t, sendWithMentions(text,
 		MentionInput{Text: "#core", ChannelID: "chn_0000000000000000000000000c"},
@@ -59,7 +59,7 @@ func TestEncodeSendResolvesAgentMentions(t *testing.T) {
 }
 
 func TestEncodeSendRefusesUnresolvableMentions(t *testing.T) {
-	member, channel := "mem_0000000000000000000000000a", "chn_0000000000000000000000000c"
+	member, channel := "mem_00000000000000000000000004", "chn_0000000000000000000000000c"
 	for name, mentions := range map[string][]MentionInput{
 		"unmatched text":      {{Text: "@Nobody", MemberID: member}},
 		"too few occurrences": {{Text: "@Sam", Occurrence: 3, MemberID: member}},
@@ -79,11 +79,11 @@ func TestEncodeSendRefusesUnresolvableMentions(t *testing.T) {
 // occurrence below 1 are refused when decoded, on every agent path.
 func TestMentionInputDecodesStrictly(t *testing.T) {
 	for _, raw := range []string{
-		`{"start":0,"length":4,"kind":"member","id":"mem_0000000000000000000000000a"}`,
+		`{"start":0,"length":4,"kind":"member","id":"mem_00000000000000000000000004"}`,
 		`{"text":"@Sam","member_id":null}`,
-		`{"text":null,"member_id":"mem_0000000000000000000000000a"}`,
-		`{"text":"@Sam","occurrence":null,"member_id":"mem_0000000000000000000000000a"}`,
-		`{"text":"@Sam","occurrence":0,"member_id":"mem_0000000000000000000000000a"}`,
+		`{"text":null,"member_id":"mem_00000000000000000000000004"}`,
+		`{"text":"@Sam","occurrence":null,"member_id":"mem_00000000000000000000000004"}`,
+		`{"text":"@Sam","occurrence":0,"member_id":"mem_00000000000000000000000004"}`,
 		`null`,
 	} {
 		send := `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000000","recipient_member_ids":["mem_00000000000000000000000001"],"text":"@Sam","mentions":[` + raw + `]}`
@@ -95,9 +95,29 @@ func TestMentionInputDecodesStrictly(t *testing.T) {
 			t.Errorf("typed decode accepted %s", raw)
 		}
 	}
-	ok := `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000000","recipient_member_ids":["mem_00000000000000000000000001"],"text":"@Sam","mentions":[{"text":"@Sam","member_id":"mem_0000000000000000000000000a"}]}`
+	ok := `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000000","recipient_member_ids":["mem_00000000000000000000000001"],"text":"@Sam","mentions":[{"text":"@Sam","member_id":"mem_00000000000000000000000004"}]}`
 	if err := validateOneCallInput("send", []byte(ok)); err != nil {
 		t.Fatalf("absent occurrence refused: %v", err)
+	}
+	// The list itself: null is refused, not read as absent; absent and []
+	// stay plain sends.
+	base := `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000000","recipient_member_ids":["mem_00000000000000000000000001"],"text":"@Sam"`
+	if err := validateOneCallInput("send", []byte(base+`,"mentions":null}`)); err == nil {
+		t.Error("validator accepted a null mentions list")
+	}
+	var typed SendRequest
+	if err := json.Unmarshal([]byte(base+`,"mentions":null}`), &typed); err == nil {
+		t.Error("typed decode accepted a null mentions list")
+	}
+	for _, plain := range []string{base + `}`, base + `,"mentions":[]}`} {
+		var request SendRequest
+		if err := json.Unmarshal([]byte(plain), &request); err != nil || len(request.Mentions) != 0 {
+			t.Fatalf("%s = %+v, %v", plain, request, err)
+		}
+		body, _, err := EncodeSend(request)
+		if err != nil || strings.Contains(string(body), "mentions") {
+			t.Fatalf("plain body = %s, %v", body, err)
+		}
 	}
 }
 
@@ -162,5 +182,21 @@ func TestSearchExcerptMapsHighlightsThroughNames(t *testing.T) {
 	message["search_excerpt"] = map[string]any{"text": "OldOther fixes", "text_start": 5, "ranges": [][]int{}, "cut_before": true, "cut_after": true}
 	if _, err := RenderHistoryPage(HistoryPage{Messages: []map[string]any{message}}, HistoryRequest{Query: "zebra"}, renderTestPresentation()); err == nil {
 		t.Fatal("a split span was rendered")
+	}
+}
+
+// A refusal names the caller's own entry, not its position after sorting.
+func TestMentionRefusalNamesTheCallersEntry(t *testing.T) {
+	_, _, err := EncodeSend(sendWithMentions("#c @Sam",
+		MentionInput{Text: "@Sam", MemberID: "mem_00000000000000000000000004"},
+		MentionInput{Text: "#c", MemberID: "mem_00000000000000000000000004"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "mention 2:") {
+		t.Fatalf("err = %v", err)
+	}
+	_, _, err = EncodeSend(sendWithMentions("#c @Sam",
+		MentionInput{Text: "@Sam", MemberID: "mem_00000000000000000000000004"},
+		MentionInput{Text: "#c", ChannelID: "chn_bad"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "mention 2: channel_id") {
+		t.Fatalf("err = %v", err)
 	}
 }

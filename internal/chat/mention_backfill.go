@@ -187,10 +187,9 @@ func codeMask(text []rune) []bool {
 		}
 		for at := index; at < closing+run; at++ {
 			mask[at] = true
-			if text[at] == '\n' {
-				lineStart = true
-			}
 		}
+		// The closing run ends mid-line, whatever lines the span crossed.
+		lineStart = false
 		index = closing + run
 	}
 	return mask
@@ -254,17 +253,21 @@ func scanBackfillMessage(id string, sequence int64, created time.Time, text stri
 			at = end - 1
 			continue
 		}
-		longest := 0
+		// Only more than one target is ambiguous (§6). Matches naming one
+		// member take the longest span, from the first rule that matched it.
+		longest, chosen := 0, 0
 		agreed := true
-		for _, match := range matches {
-			longest = max(longest, match.length)
-			if match.target != matches[0].target || match.length != matches[0].length {
+		for index, match := range matches {
+			if match.length > longest {
+				longest, chosen = match.length, index
+			}
+			if match.target != matches[0].target {
 				agreed = false
 			}
 		}
 		item.Length, item.Text = longest, string(runes[at:at+longest])
 		if agreed {
-			rule, target := matches[0].rule, matches[0].target
+			rule, target := matches[chosen].rule, matches[chosen].target
 			item.Kind, item.RuleID, item.TargetID = "candidate", &rule, &target
 		} else {
 			item.Kind = "ambiguous"
