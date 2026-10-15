@@ -423,6 +423,43 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		t.Fatalf("last_state did not resume the same worker once: %#v", resumed)
 	}
 
+	// Installing a second manager bundle only selects it; a plugin Restart
+	// applies it and the running worker comes back on the same conversation.
+	upgradeDirectory := filepath.Join(harness.root, "session-manager-plugin-upgrade")
+	if err := os.Mkdir(upgradeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installRootlessArtifact(t, managerBinary, filepath.Join(upgradeDirectory, "teamup-session-manager"), 0o700)
+	var upgradeManifest map[string]any
+	if err := json.Unmarshal(manifest, &upgradeManifest); err != nil {
+		t.Fatal(err)
+	}
+	upgradeManifest["plugin_version"] = "0.1.0-conformance-upgrade"
+	if err := os.WriteFile(filepath.Join(upgradeDirectory, "manifest.json"), mustJSON(t, upgradeManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.installBundle(t, project, filepath.Join(upgradeDirectory, "manifest.json"))
+	pending := decodeObject(t, harness.run(t, project, "plugin", "status", "teamup.session-manager", "--json"))
+	pendingPlugin, _ := pending["plugin"].(map[string]any)
+	if pendingPlugin["restart_needed"] != true || pendingPlugin["observed_version"] != "0.1.0-conformance-upgrade" ||
+		pendingPlugin["running_version"] == "0.1.0-conformance-upgrade" {
+		t.Fatalf("installed update is not pending: %#v", pending)
+	}
+	resumesBeforeUpgrade := countFixtureEvents(t, codexHome, "thread_resumed")
+	restartedPlugin := decodeObject(t, harness.run(t, project, "plugin", "restart", "teamup.session-manager", "--json"))
+	appliedPlugin, _ := restartedPlugin["plugin"].(map[string]any)
+	if appliedPlugin["running_version"] != "0.1.0-conformance-upgrade" || appliedPlugin["restart_needed"] != false {
+		t.Fatalf("plugin restart did not apply the update: %#v", restartedPlugin)
+	}
+	upgradedAPI := harness.api(t, project)
+	waitServiceAvailability(t, upgradedAPI, upgradedAPI.operator(), serviceID, "ready")
+	upgraded := waitManagedBindingReady(t, harness, project, serviceID, bindingID, "r7a-after-upgrade-restart")
+	if upgraded["member_id"] != memberID || upgraded["native_conversation_id"] != nativeID ||
+		countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforeUpgrade+1 ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 {
+		t.Fatalf("the worker did not come back once after the upgrade restart: %#v", upgraded)
+	}
+
 	// Under off, a deliberate server stop suppresses established running
 	// intent even though the exact conversation remains resumable. The
 	// earlier hard-crash cut proved the opposite path without an explicit
