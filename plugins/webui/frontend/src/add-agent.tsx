@@ -227,7 +227,11 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <label>Name (optional)<input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
       <label>Description (optional)<input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       </fieldset>
-      {entry.result && <p role="status" className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
+      {/* A failed, unknown or lost add needs attention and stays on screen as
+          an alert (owner review of 4309ed13: submit errors stay); success and
+          "Adding…" are status. */}
+      {entry.result && <p role={entry.result.className === "result-failure" || entry.result.className === "result-unknown" ? "alert" : "status"}
+        className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
