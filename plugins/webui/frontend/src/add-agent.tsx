@@ -3,6 +3,7 @@ import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID, type RuntimeView} from "./runtime";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
+import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
@@ -56,7 +57,10 @@ export interface AddEntry {
   /** A failed, unknown or lost add needs attention and stays on screen as an
    *  alert (owner review of 4309ed13: submit errors stay); success and
    *  "Adding…" are status. */
-  result?: {role: "alert" | "status"; className?: string; text: string};
+  result?: {role: "alert" | "status"; className?: string; text: string;
+    /** A definite failure can be dismissed (spec09 rule 23); an unknown or
+     *  lost add cannot, since it is the only reason the form is frozen. */
+    dismissible?: boolean};
 }
 
 /**
@@ -77,12 +81,12 @@ export function addAgentEntry(admission: AddAdmission, command: ServiceCommand |
     result: {role: "alert", className: "result-unknown", text: "The add may have started; check People and Settings › Diagnostics before trying again."}};
   switch (admission.state === "admitted" ? command?.state : undefined) {
     case "succeeded": return {locked: true, addAnother: true, result: {role: "status", className: "result-success", text: "Added. It appears in People when it joins the room."}};
-    case "failed": return {locked: false, addAnother: false,
-      result: {role: "alert", className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
+    case "failed": return {locked: false, addAnother: false, result: {role: "alert", className: "result-failure", dismissible: true,
+      text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
     // Cancelled happens only before dispatch, so nothing ran; its summary
     // tells a requested cancel from a session lost before dispatch.
-    case "cancelled": return {locked: false, addAnother: false,
-      result: {role: "alert", className: "result-failure", text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
+    case "cancelled": return {locked: false, addAnother: false, result: {role: "alert", className: "result-failure", dismissible: true,
+      text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
     case "outcome_unknown": return {locked: true, addAnother: false,
       result: {role: "alert", className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
     default: return {locked: true, addAnother: false, result: {role: "status", text: "Adding…"}};
@@ -144,6 +148,9 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
   const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model;
   const command: ServiceCommand | undefined = admission.state === "admitted" ? runtime?.commands.find((item) => item.command_id === admission.commandID) : undefined;
   const entry = addAgentEntry(admission, command);
+  // The dismissed failure, by its command: a later add shows its own result.
+  const [dismissed, setDismissed] = useState<string>();
+  const shownResult = entry.result?.dismissible && admission.state === "admitted" && dismissed === admission.commandID ? undefined : entry.result;
   // Add another enables Name in the same render that clears it; focus follows.
   useEffect(() => { if (focusName.current && !entry.locked) { focusName.current = false; nameRef.current?.focus(); } });
   const addAnother = () => { focusName.current = true; setAdmission({state: "idle"}); setDetails({name: "", description: ""}); setError(undefined); };
@@ -181,7 +188,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <p title={closed.detail}>{closed.line}</p>
       <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
     </> : <>
-    <div className="segmented" role="group" aria-label="How to add">
+    <div className="segmented" role="group" aria-label="How to add" data-locked={entry.locked}>
       <button type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
       <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
         <button type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
@@ -230,8 +237,11 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <label>Name (optional)<input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
       <label>Description (optional)<input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       </fieldset>
-      {entry.result && <p role={entry.result.role}
-        className={entry.result.className ? `dialog-result ${entry.result.className}` : "dialog-result"}>{entry.result.text}</p>}
+      {shownResult && <div role={shownResult.role} className={shownResult.className ? `dialog-result ${shownResult.className}` : "dialog-result"}>
+        <p>{shownResult.text}</p>
+        {/* Hides only this line: it sends nothing and changes no field. */}
+        {shownResult.dismissible && admission.state === "admitted" &&
+          <IconButton icon="close" label="Dismiss error" onClick={() => setDismissed(admission.commandID)} />}</div>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
         <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
@@ -239,12 +249,15 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         {/* Closing never cancels a sent operation, so once one has left
             the dismiss reads Close (Codex-PM's review of 5ff1c686). */}
         <button type="button" onClick={onClose}>{admission.state === "idle" ? "Cancel" : "Close"}</button>
-        {/* Add another sends nothing: it starts a fresh entry. Keyed apart
-            from the submit, so the click never becomes a submit. */}
+        {/* The primary shows only when it can act (contract D4): Start or
+            Adopt while the entry is editable, Add another after success,
+            and none while an add is pending, lost or unknown (Close only).
+            Add another sends nothing; keyed apart from the submit, so the
+            click never becomes a submit. */}
         {entry.addAnother ? <button key="add-another" className="primary" type="button" onClick={addAnother}>Add another</button>
           // The reason sits on a wrapper: a disabled button shows no tooltip in every browser.
-          : <span key="submit" className="disabled-reason" title={formProblem}>
-            <button className="primary" type="submit" disabled={Boolean(formProblem) || entry.locked}>
+          : !entry.locked && <span key="submit" className="disabled-reason" title={formProblem}>
+            <button className="primary" type="submit" disabled={Boolean(formProblem)}>
               {mode === "start" ? "Start" : "Adopt"}</button></span>}
       </div>
     </form>

@@ -48,15 +48,15 @@ it("a successful add is styled as success and offers Add another", () => {
 
 it("a failed add is styled as failure and unlocks the entry for a new command", () => {
   expect(addAgentEntry(admitted, command("failed", {terminal_code: "spawn_failed", terminal_summary: "Claude Code is not installed"}))).toEqual({locked: false, addAnother: false,
-    result: {role: "alert", className: "result-failure", text: "Could not add it: Claude Code is not installed."}});
+    result: {role: "alert", className: "result-failure", dismissible: true, text: "Could not add it: Claude Code is not installed."}});
 });
 
 it("a cancelled add unlocks, naming why it ended before dispatch when known", () => {
   // Cancelled happens only before dispatch: nothing ran.
   expect(addAgentEntry(admitted, command("cancelled"))).toEqual({locked: false, addAnother: false,
-    result: {role: "alert", className: "result-failure", text: "Could not add it: it was cancelled before it started."}});
+    result: {role: "alert", className: "result-failure", dismissible: true, text: "Could not add it: it was cancelled before it started."}});
   expect(addAgentEntry(admitted, command("cancelled", {terminal_code: "session_lost", terminal_summary: "the session manager restarted before it started"}))).toEqual({locked: false, addAnother: false,
-    result: {role: "alert", className: "result-failure", text: "Could not add it: the session manager restarted before it started."}});
+    result: {role: "alert", className: "result-failure", dismissible: true, text: "Could not add it: the session manager restarted before it started."}});
 });
 
 it("an unknown outcome keeps the entry frozen with a warning and no Add another", () => {
@@ -123,4 +123,26 @@ it("the dismiss reads Close once an add has been sent, since closing cancels not
     expect(markup, state).toContain('<button type="button">Close</button>');
     expect(markup, state).not.toContain(">Cancel</button>");
   }
+});
+
+// Contract §6 (D4/D5): the primary shows only when it can act, and only a
+// definite failure can be dismissed.
+it("pending, lost and unknown adds offer Close only, with no Start", () => {
+  for (const [state, admission, commands] of frozen.filter(([name]) => name !== "succeeded")) {
+    const markup = formMarkup(admission, commands);
+    expect(markup, state).not.toMatch(/<button[^>]*type="submit"/);
+    expect(markup, state).not.toContain(">Add another</button>");
+    expect(markup, state).toContain('<button type="button">Close</button>');
+  }
+  const succeeded = formMarkup(admitted, [command("succeeded")]);
+  expect(succeeded).not.toMatch(/<button[^>]*type="submit"/);
+  expect(succeeded).toContain(">Add another</button>");
+  for (const [state, admission, commands] of open) expect(formMarkup(admission, commands), state).toMatch(/<button class="primary" type="submit"[^>]*>Start<\/button>/);
+});
+
+it("only a definite failure has a dismiss control", () => {
+  for (const state of ["failed", "cancelled"] as const) expect(formMarkup(admitted, [command(state)]), state).toContain('aria-label="Dismiss error"');
+  for (const [state, admission, commands] of frozen) expect(formMarkup(admission, commands), state).not.toContain('aria-label="Dismiss error"');
+  expect(addAgentEntry({state: "uncertain"}, undefined).result?.dismissible).toBeFalsy();
+  expect(addAgentEntry(admitted, command("outcome_unknown")).result?.dismissible).toBeFalsy();
 });

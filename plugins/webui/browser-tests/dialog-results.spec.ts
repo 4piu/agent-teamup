@@ -45,6 +45,8 @@ async function expectFrozen(dialog: Locator) {
   await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeEnabled();
   await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
   await expect(dialog.getByRole("button", {name: "Add another", exact: true})).toHaveCount(0);
+  // Close only (contract D4): no inert Start or Adopt is offered.
+  for (const primary of ["Start", "Adopt"]) await expect(dialog.getByRole("button", {name: primary, exact: true})).toHaveCount(0);
 }
 /** Tries to change the frozen entry the way a person would; nothing may move. */
 async function tryToChange(page: Page, dialog: Locator) {
@@ -55,7 +57,11 @@ async function tryToChange(page: Page, dialog: Locator) {
   await app.click({force: true});
   await name.click({force: true});
   await page.keyboard.type("changed");
-  await dialog.getByRole("button", {name: "Start", exact: true}).click({force: true});
+  // A frozen field cannot take focus, so Enter cannot submit from it;
+  // Enter from wherever focus is, and a programmatic submit, send nothing.
+  expect(await name.evaluate((input: HTMLInputElement) => { input.focus(); return document.activeElement === input; })).toBe(false);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Enter");
   await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
   expect({app: await app.inputValue(), name: await name.inputValue()}).toEqual(before);
   await expect(dialog.getByRole("button", {name: "Start new", exact: true})).toHaveAttribute("aria-pressed", "true");
@@ -132,6 +138,25 @@ test("a failure is red, unlocks the entry, and the next Start sends exactly one 
   expect((await commands(request, "worker.spawn")).map((command) => command.arguments.display_name)).toEqual(["first", "second"]);
 });
 
+test("dismissing a failure sends nothing and keeps the entry; the next Start sends one command", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.spawn", state: "failed", terminal_summary: "Claude Code is not installed"}]);
+  await load(page);
+  const dialog = await addAgent(page);
+  await start(dialog, "kept name");
+  await expectResult(dialog, "alert", "Could not add it: Claude Code is not installed.", /result-failure/);
+  await dialog.getByRole("button", {name: "Dismiss error", exact: true}).click();
+  await expect(dialog.locator(".dialog-result")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await commands(request, "worker.spawn")).toHaveLength(1);
+  const name = dialog.getByRole("textbox", {name: "Name (optional)"});
+  await expect(name).toBeEnabled();
+  await expect(name).toHaveValue("kept name");
+  await expect(dialog.getByRole("combobox", {name: "App"})).toHaveValue("claude");
+  await dialog.getByRole("button", {name: "Start", exact: true}).click();
+  await expectResult(dialog, "status", added, /result-success/);
+  expect((await commands(request, "worker.spawn")).map((command) => command.arguments.display_name)).toEqual(["kept name", "kept name"]);
+});
+
 test("a pending add stays frozen until it ends, with no duplicate", async ({page, request}) => {
   await script(request, [{operation_id: "worker.spawn", state: "dispatched"}]);
   await load(page);
@@ -152,6 +177,8 @@ test("an unknown outcome stays frozen in amber, with no Add another and no dupli
   const dialog = await addAgent(page);
   await start(dialog, "unknown");
   await expectResult(dialog, "alert", "The result is unknown; check People and Settings › Diagnostics before trying again.", /result-unknown/);
+  // The only reason the form is frozen cannot be dismissed (contract D5).
+  await expect(dialog.getByRole("button", {name: "Dismiss error", exact: true})).toHaveCount(0);
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
@@ -167,6 +194,7 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
   const dialog = await addAgent(page);
   await start(dialog, "lost");
   await expectResult(dialog, "alert", "The add may have started; check People and Settings › Diagnostics before trying again.", /result-unknown/);
+  await expect(dialog.getByRole("button", {name: "Dismiss error", exact: true})).toHaveCount(0);
   await expectFrozen(dialog);
   await tryToChange(page, dialog);
   await page.waitForTimeout(500);
@@ -224,6 +252,26 @@ test("Try again sends a new model-list request; dismissing sends nothing", async
   await expect(model).toHaveValue("opencode/other");
 });
 
+test("the model-list Try again and dismiss stay on one row at 390 and 320px", async ({page, request}) => {
+  await script(request, [{operation_id: "worker.configure-options", state: "failed", terminal_summary: "this worker's app cannot change models"}]);
+  await page.setViewportSize({width: 390, height: 760});
+  await load(page);
+  const dialog = await changeModel(page);
+  await expect(dialog.getByRole("alert")).toContainText("Could not load the model list");
+  for (const width of [390, 320]) {
+    await page.setViewportSize({width, height: 760});
+    const retry = await dialog.getByRole("button", {name: "Try again", exact: true}).boundingBox();
+    const dismiss = await dialog.getByRole("button", {name: "Dismiss model list error", exact: true}).boundingBox();
+    const reason = await dialog.getByRole("alert").locator("p").boundingBox();
+    expect(retry && dismiss && reason, `${width}px`).toBeTruthy();
+    // One row box: the two controls' vertical centres line up.
+    expect(Math.abs((retry!.y + retry!.height / 2) - (dismiss!.y + dismiss!.height / 2)), `${width}px`).toBeLessThan(4);
+    expect(dismiss!.x, `${width}px`).toBeGreaterThan(retry!.x);
+    // The reason is not clipped.
+    expect(await dialog.getByRole("alert").locator("p").evaluate((p) => p.scrollWidth <= p.clientWidth + 1), `${width}px`).toBe(true);
+  }
+});
+
 // Screenshots for the independent review: each result state in both
 // themes, at the project's width and at 320 px.
 for (const colorScheme of ["light", "dark"] as const) {
@@ -236,6 +284,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       const shoot = async (dialog: Locator, name: string) => {
         expect((await new AxeBuilder({page}).include(".action-dialog").withTags(tags).analyze()).violations, name).toEqual([]);
         await dialog.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width ?? testInfo.project.name}.png`)});
+        // The whole viewport too, so edge pixels around the dialog can be traced.
+        await page.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width ?? testInfo.project.name}-full.png`)});
       };
       await script(request, [
         {operation_id: "worker.spawn", state: "failed", terminal_summary: "Claude Code is not installed"},

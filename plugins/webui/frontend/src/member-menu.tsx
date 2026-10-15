@@ -357,8 +357,9 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
     {refused && !loading && dismissed !== refused.commandID && <div className={`dialog-result ${refused.state === "failed" ? "result-failure" : "result-unknown"}`} role="alert">
       <p>{refused.state === "failed" ? `Could not load the model list: ${refused.reason}` : "The model list result is unknown."}</p>
-      <button type="button" onClick={tryAgain}>Try again</button>
-      <IconButton icon="close" label="Dismiss model list error" onClick={() => setDismissed(refused.commandID)} /></div>}
+      {/* Try again and dismiss stay together when the row wraps. */}
+      <span className="dialog-result-actions"><button type="button" onClick={tryAgain}>Try again</button>
+        <IconButton icon="close" label="Dismiss model list error" onClick={() => setDismissed(refused.commandID)} /></span></div>}
     {listError && <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
       <button type="button" onClick={tryAgain}>Try again</button></div>}
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
