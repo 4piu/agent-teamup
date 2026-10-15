@@ -359,6 +359,15 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	<-crashedDone
 	crashedWaited = true
+	// Reaping the CLI does not wait for its Web UI child; the lock is free
+	// once the whole group is gone.
+	groupDeadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(-crashed.Process.Pid, 0) != syscall.ESRCH {
+		if time.Now().After(groupDeadline) {
+			t.Fatal("the killed Web UI process group did not exit")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	restarted := exec.Command(harness.executableFor(project), "webui")
 	restarted.Dir, restarted.Env = project, harness.env
 	var restartedOutput syncedOutput
