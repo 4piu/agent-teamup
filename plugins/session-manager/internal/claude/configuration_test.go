@@ -638,3 +638,35 @@ func TestSetModelZeroByteReadbackLeavesTheSwitchUnknown(t *testing.T) {
 		t.Fatal("set_model was written again")
 	}
 }
+
+// A step that ends while waiting for the answer to a completely written
+// set_model is unknown, and leaves the session running: the guard is
+// released, the stream is not failed, and no set_model byte follows.
+func TestSetModelAnswerTimeoutAfterACompleteWriteKeepsTheSession(t *testing.T) {
+	p := newPipedClaude(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	done := startSetModel(ctx, &scriptedClaude{Controller: p.Controller}, "claude-sonnet-5-5")
+	var frame map[string]any
+	waitFor(t, func() bool {
+		data := p.drain(t)
+		return len(data) > 0 && json.Unmarshal(data, &frame) == nil
+	})
+	if request, _ := frame["request"].(map[string]any); request["subtype"] != "set_model" {
+		t.Fatalf("first frame=%v", frame)
+	}
+	result := awaitSet(t, done, 3*time.Second)
+	native, ok := AsControllerError(result.err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("answer timeout after a complete write: %v", result.err)
+	}
+	if configuring, failed := p.state(); configuring || failed != nil {
+		t.Fatalf("guard=%v stream failure=%v (the session must stay)", configuring, failed)
+	}
+	if after := p.drain(t); len(after) != 0 {
+		t.Fatalf("bytes followed the timed-out switch: %q", after)
+	}
+	if p.Activity() != ActivityIdle {
+		t.Fatalf("activity=%s", p.Activity())
+	}
+}
