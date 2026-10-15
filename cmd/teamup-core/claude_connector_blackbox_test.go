@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -387,8 +388,11 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps(t *testing.T) {
 	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
 	select {
 	case prompt := <-prompts:
-		if prompt != summary || strings.Contains(prompt, "native process fixture") {
-			t.Fatalf("native wake-up = %q, want content-free summary %q", prompt, summary)
+		// Each socket wake-up is numbered so Claude Code's peer guard never
+		// sees two identical bodies from this connector.
+		numbered := regexp.MustCompile(`^` + regexp.QuoteMeta(summary) + ` \(wake [1-9][0-9]*\)$`)
+		if !numbered.MatchString(prompt) || strings.Contains(prompt, "native process fixture") {
+			t.Fatalf("native wake-up = %q, want content-free summary %q with a wake number", prompt, summary)
 		}
 	case socketErr := <-socketErrors:
 		t.Fatal(socketErr)
