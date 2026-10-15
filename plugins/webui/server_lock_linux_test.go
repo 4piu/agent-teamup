@@ -3,11 +3,8 @@
 package webui
 
 import (
-	"bufio"
 	"errors"
 	"net"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -49,47 +46,5 @@ func TestSecondServerRefusesAndForeignPortIsBindError(t *testing.T) {
 		t.Fatalf("lock after bind failure: %v", err)
 	}
 	release()
-	release()
-}
-
-// A crashed server's lock is released by process exit.
-func TestCrashReleasesServerLock(t *testing.T) {
-	if directory := os.Getenv("TEAMUP_WEBUI_LOCK_HELPER"); directory != "" {
-		if _, err := acquireServerLock(directory); err != nil {
-			os.Exit(2)
-		}
-		_, _ = os.Stdout.WriteString("locked\n")
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
-		os.Exit(3)
-	}
-	directory := t.TempDir()
-	helper := exec.Command(os.Args[0], "-test.run=^TestCrashReleasesServerLock$")
-	helper.Env = append(os.Environ(), "TEAMUP_WEBUI_LOCK_HELPER="+directory)
-	stdin, err := helper.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := helper.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := helper.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "locked\n" {
-		_ = helper.Process.Kill()
-		t.Fatalf("helper = %q, %v", line, err)
-	}
-	if _, err := acquireServerLock(directory); !errors.Is(err, errServerRunning) {
-		_ = helper.Process.Kill()
-		t.Fatalf("lock while helper holds it = %v", err)
-	}
-	_ = helper.Process.Kill()
-	_ = helper.Wait()
-	_ = stdin.Close()
-	release, err := acquireServerLock(directory)
-	if err != nil {
-		t.Fatalf("lock after crash = %v", err)
-	}
 	release()
 }

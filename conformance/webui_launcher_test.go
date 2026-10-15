@@ -337,6 +337,48 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	_ = presence.Close()
 	waitTCPRefused(t, secondURL.Host)
+
+	// A killed server cannot release its project lock itself; process exit
+	// does, so the next server starts.
+	crashed := exec.Command(harness.executableFor(project), "webui")
+	crashed.Dir, crashed.Env = project, harness.env
+	var crashedOutput syncedOutput
+	crashed.Stdout, crashed.Stderr = &crashedOutput, &crashedOutput
+	crashed.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := crashed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	crashedDone := make(chan error, 1)
+	go func() { crashedDone <- crashed.Wait() }()
+	_, _ = waitWebUIPairingStatus(t, &crashedOutput)
+	// The process group holds the CLI and the Web UI process it started.
+	if err := syscall.Kill(-crashed.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-crashedDone
+	restarted := exec.Command(harness.executableFor(project), "webui")
+	restarted.Dir, restarted.Env = project, harness.env
+	var restartedOutput syncedOutput
+	restarted.Stdout, restarted.Stderr = &restartedOutput, &restartedOutput
+	if err := restarted.Start(); err != nil {
+		t.Fatal(err)
+	}
+	restartedDone := make(chan error, 1)
+	go func() { restartedDone <- restarted.Wait() }()
+	_, _ = waitWebUIPairingStatus(t, &restartedOutput)
+	if err := restarted.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-restartedDone:
+		if err != nil {
+			t.Fatalf("Web UI after a crashed one: %v\n%s", err, restartedOutput.String())
+		}
+	case <-time.After(5 * time.Second):
+		_ = restarted.Process.Kill()
+		<-restartedDone
+		t.Fatalf("Web UI after a crashed one did not exit: %s", restartedOutput.String())
+	}
 	harness.run(t, project, "server", "ensure") // reading never starts the server
 	members = decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	memberValues, _ = members["members"].([]any)
