@@ -223,6 +223,7 @@ func TestHostUnconfirmedStopStartsNothing(t *testing.T) {
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
+	_ = waitReadFile(t, paths.starts)
 	// The running generation ignores TERM from its first instruction, so the
 	// stop below depends only on the kill, which never lands.
 	stubborn := writeHostBundle(t, fixture, "2.0.0", nil)
