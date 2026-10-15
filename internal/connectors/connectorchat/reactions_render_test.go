@@ -140,3 +140,28 @@ func TestRenderReactionsNeverWithholdMessages(t *testing.T) {
 		t.Fatalf("history = %q, %v", history.Text, err)
 	}
 }
+
+// A reactor missing from the snapshot never shows an ID, even when the result
+// labels them elsewhere by ID: as the sender, a recipient or a reader.
+func TestRenderReactionsNeverNameAnUnlistedLabelledMember(t *testing.T) {
+	for name, place := range map[string]func(map[string]any){
+		"sender":    func(message map[string]any) { message["sender_member_id"] = "mem_gone" },
+		"recipient": func(message map[string]any) { message["recipient_member_ids"] = []string{"mem_gone", "mem_self"} },
+		"reader": func(message map[string]any) {
+			message["read_state"] = []any{map[string]any{"member_id": "mem_gone", "state": "acknowledged"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			message := withReactions(renderTestMessage("msg_r", 10, "chn_a", "2026-10-11T00:00:00Z", "body"), 0,
+				reactionItem("\U0001F44D", 1, "mem_gone"))
+			place(message)
+			result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}}, MailboxRequest{}, renderTestPresentation())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(result.Text, "Reactions: \U0001F44D 1 (unlisted member)\n") {
+				t.Fatalf("labelled unlisted reactor:\n%s", result.Text)
+			}
+		})
+	}
+}

@@ -119,19 +119,23 @@ func writeRenderedReactions(text *strings.Builder, message *renderMessage, form 
 	fmt.Fprintf(text, "Reactions: %s\n", strings.Join(entries, " · "))
 }
 
-// reactorName is the member's label where the result already defines one,
-// else their display name from the presentation snapshot. A reactor missing
-// from it shows as "unlisted member": dismissed, or added after the snapshot,
-// which is read apart from the message. The reactions tool names them.
+// reactorName is a snapshot member's label in this result, else their display
+// name. A label may carry the result's usual "Name [id-suffix]" for members
+// whose names are equal; that is the label convention, not a raw ID. A reactor
+// missing from the presentation snapshot shows as "unlisted member":
+// dismissed, or joined after the snapshot, which is read apart from the
+// message. The result's own label for such a member is their raw ID, which
+// the line never shows; the reactions tool names them.
 func reactorName(id string, labels map[string]string, members []Member) string {
-	if label := labels[id]; label != "" {
-		return label
-	}
 	for _, member := range members {
-		if member.ID == id {
-			if name := singleLine(member.DisplayName); name != "" {
-				return name
-			}
+		if member.ID != id {
+			continue
+		}
+		if label := labels[id]; label != "" {
+			return label
+		}
+		if name := singleLine(member.DisplayName); name != "" {
+			return name
 		}
 	}
 	return "unlisted member"
