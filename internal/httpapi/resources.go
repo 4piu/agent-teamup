@@ -481,6 +481,8 @@ type messageCreateRequest struct {
 	Priority           messagePriority `json:"priority"`
 	Content            contentRequest  `json:"content"`
 	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
+	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
+	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 }
 
 type externalActorRequest struct {
@@ -522,11 +524,16 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
 		body.SelectorProvenance = nil
 	}
+	batch, err := parseSendQuestionBatch(body.QuestionBatch)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
 	result, err := server.repository.SendMessage(request.Context(), actor, chat.SendMessageRequest{
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
-		SelectorProvenance: body.SelectorProvenance,
+		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))

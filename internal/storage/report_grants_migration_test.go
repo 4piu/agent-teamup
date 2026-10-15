@@ -20,7 +20,7 @@ func TestReportGrantsMigrationDropsGrantObjects(t *testing.T) {
 	}
 
 	store := openMigrationTestStore(t, testProjectA, path)
-	assertSingleInt(t, store.DB(), "SELECT count(*) FROM schema_migrations", 19)
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM schema_migrations", 20)
 	assertNoReportGrantObjects(t, store)
 	// The epoch columns 0009 added alongside the grants are not grant-only.
 	assertSingleInt(t, store.DB(), "SELECT authority_epoch FROM members WHERE member_id = '"+testMemberA+"'", 1)
@@ -30,6 +30,6 @@ func TestReportGrantsMigrationDropsGrantObjects(t *testing.T) {
 
 func TestFreshStoreHasNoReportGrantObjects(t *testing.T) {
 	store := openMigrationTestStore(t, testProjectA, privateDBPath(t))
-	assertSingleInt(t, store.DB(), "SELECT count(*) FROM schema_migrations", 19)
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM schema_migrations", 20)
 	assertNoReportGrantObjects(t, store)
 }

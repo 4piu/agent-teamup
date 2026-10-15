@@ -67,6 +67,8 @@ type Message struct {
 	Attachments []Attachment `json:"attachments"`
 	// Reactions is always present; a missing field means an older server.
 	Reactions Reactions `json:"reactions"`
+	// QuestionBatch is the message's Q&A batch, or null when it has none.
+	QuestionBatch *QuestionBatch `json:"question_batch"`
 	// SearchExcerpt is present only in search results.
 	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
 }
@@ -101,6 +103,59 @@ type ReactionSummary struct {
 	ReactedByCaller bool     `json:"reacted_by_caller"`
 	MemberIDs       []string `json:"member_ids"`
 	MoreMembers     int64    `json:"more_members"`
+}
+
+// QuestionBatch is a message's immutable questions for one answerer and
+// their state. Every field is present: answers, reply_status and
+// reply_message_id are null unless answered; closed_by_member_id and
+// closed_at are null while open. Sequence is the event sequence of the
+// batch's last change; a client keeps the copy with the higher one.
+type QuestionBatch struct {
+	AnswererMemberID string           `json:"answerer_member_id"`
+	State            string           `json:"state"`
+	Sequence         int64            `json:"sequence"`
+	Questions        []Question       `json:"questions"`
+	Answers          []QuestionAnswer `json:"answers"`
+	ClosedByMemberID *string          `json:"closed_by_member_id"`
+	ClosedAt         *string          `json:"closed_at"`
+	ReplyStatus      *string          `json:"reply_status"`
+	ReplyMessageID   *string          `json:"reply_message_id"`
+}
+
+// Question is one question with its choices; free text is always allowed.
+type Question struct {
+	ID          string           `json:"id"`
+	Prompt      string           `json:"prompt"`
+	Choices     []QuestionChoice `json:"choices"`
+	MultiSelect bool             `json:"multi_select"`
+}
+
+// QuestionChoice is one choice. Recommended labels it; it is never selected
+// or submitted by itself.
+type QuestionChoice struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended"`
+}
+
+// QuestionAnswer is one submitted answer: the chosen choice IDs in choice
+// order and the custom text, empty when none was given.
+type QuestionAnswer struct {
+	QuestionID string   `json:"question_id"`
+	ChoiceIDs  []string `json:"choice_ids"`
+	Text       string   `json:"text"`
+}
+
+// TerminalQuestionBatchForMeasure fills a batch's largest fixed terminal
+// metadata (not its answers, unknown at send), so admission can check that
+// the receipt stays within max_tool_result_bytes once the batch closes.
+func TerminalQuestionBatchForMeasure(batch QuestionBatch, messageID string) QuestionBatch {
+	state, status, closedAt := "withdrawn", "asker_unavailable", "2006-01-02T15:04:05.999999999Z"
+	answerer, reply := batch.AnswererMemberID, messageID
+	batch.State, batch.Sequence = state, math.MaxInt64
+	batch.ClosedByMemberID, batch.ClosedAt = &answerer, &closedAt
+	batch.ReplyStatus, batch.ReplyMessageID = &status, &reply
+	return batch
 }
 
 // SearchExcerpt is where a search result matched. Ranges are sorted,

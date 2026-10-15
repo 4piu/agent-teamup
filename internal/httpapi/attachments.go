@@ -60,6 +60,11 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
 		body.SelectorProvenance = nil
 	}
+	batch, err := parseSendQuestionBatch(body.QuestionBatch)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
 	earlier, replay, err := server.repository.MessageReplayAttachments(request.Context(), actor, key)
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -127,7 +132,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
-		SelectorProvenance: body.SelectorProvenance, Attachments: staged,
+		SelectorProvenance: body.SelectorProvenance, Attachments: staged, QuestionBatch: batch,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))

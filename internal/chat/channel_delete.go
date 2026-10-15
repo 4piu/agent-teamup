@@ -206,6 +206,10 @@ FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_i
 		{`DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM message_reaction_state WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM reaction_requests WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		// Batches, their generated replies and their request ledger all belong
+		// to the channel's messages; a later replay finds no message.
+		{`DELETE FROM question_batch_requests WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`DELETE FROM question_batches WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`UPDATE messages SET reply_to_message_id = NULL WHERE reply_to_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM messages WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM channel_cohort_members WHERE channel_id = ?`, []any{channelID}},

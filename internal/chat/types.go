@@ -263,6 +263,9 @@ type SendMessageRequest struct {
 	// Attachments are the received files, in order. Their metadata is part
 	// of the request an idempotency key fixes.
 	Attachments []StagedAttachment
+	// QuestionBatch, when set, is admitted with the message as its open
+	// Q&A batch.
+	QuestionBatch *QuestionBatchSpec
 }
 
 // BridgeMessageActor is derived from a current service session. SendBridgeMessage
@@ -307,6 +310,8 @@ type Message struct {
 	SearchExcerpt *SearchExcerpt
 	// Reactions is the first page of the message's emoji summaries.
 	Reactions MessageReactions
+	// QuestionBatch is the message's Q&A batch, nil when it has none.
+	QuestionBatch *QuestionBatchState
 }
 
 // SendMessageResult is the admitted message. Its ReadState holds one unread

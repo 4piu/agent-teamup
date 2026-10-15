@@ -52,7 +52,12 @@ func (value Message) Document() messagewire.Message {
 		cursor := value.Reactions.NextCursor
 		reactions.NextCursor = &cursor
 	}
-	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
+	var batch *messagewire.QuestionBatch
+	if value.QuestionBatch != nil {
+		batch = value.QuestionBatch.Document()
+	}
+	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, QuestionBatch: batch,
+		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,
 		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,

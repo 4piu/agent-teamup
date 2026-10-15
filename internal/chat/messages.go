@@ -36,7 +36,10 @@ type preparedMessageRequest struct {
 	request           SendMessageRequest
 	recipients        []string
 	canonicalSelector json.RawMessage
-	digest            [sha256.Size]byte
+	// questionBatch is the canonical batch JSON, nil without a batch. It is
+	// stored, digested and counted against max_message_bytes with the text.
+	questionBatch json.RawMessage
+	digest        [sha256.Size]byte
 }
 
 type canonicalMessageRequest struct {
@@ -50,6 +53,8 @@ type canonicalMessageRequest struct {
 	CorrelationID    string          `json:"correlation_id"`
 	// Absent for a send without attachments, so earlier digests still match.
 	Attachments []canonicalAttachment `json:"attachments,omitempty"`
+	// Absent for a send without a question batch, likewise.
+	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 }
 
 type canonicalAttachment struct {
@@ -182,8 +187,12 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 
 func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared preparedMessageRequest, admission messageAdmission) (SendMessageResult, error) {
 	request := prepared.request
-	if err := r.checkMessageSize(request.ContentText); err != nil {
-		return SendMessageResult{}, err
+	// A question batch shares the message's content budget with its text.
+	if size := int64(len(request.ContentText) + len(prepared.questionBatch)); size > r.settings.MaxMessageBytes {
+		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	}
+	if request.QuestionBatch != nil && request.QuestionBatch.AnswererMemberID == admission.sender.ID {
+		return SendMessageResult{}, fmt.Errorf("%w: the question batch answerer cannot be its sender", ErrInvalidRequest)
 	}
 	var channelStatus string
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM channels WHERE channel_id = ?", request.ChannelID).Scan(&channelStatus); errors.Is(err, sql.ErrNoRows) {
@@ -252,6 +261,11 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			return SendMessageResult{}, err
 		}
 	}
+	if request.QuestionBatch != nil {
+		if err := insertQuestionBatchTx(ctx, tx, messageID, sequence, request.QuestionBatch); err != nil {
+			return SendMessageResult{}, err
+		}
+	}
 	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
@@ -274,7 +288,14 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	encoded, err := messagewire.SendReceiptBytes(result.Message.Document(), request.IdempotencyKey)
+	// A batch's receipt is measured with its largest fixed terminal metadata,
+	// so it still fits once the batch closes; answers are budgeted at submit.
+	measured := result.Message.Document()
+	if measured.QuestionBatch != nil {
+		terminal := messagewire.TerminalQuestionBatchForMeasure(*measured.QuestionBatch, messageID)
+		measured.QuestionBatch = &terminal
+	}
+	encoded, err := messagewire.SendReceiptBytes(measured, request.IdempotencyKey)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
@@ -328,7 +349,18 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	// lookup, so lowering a limit never breaks a valid replay. The fixed
 	// ceiling only bounds work before that lookup.
 	// Text may be empty only when the message carries a file.
-	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 || len(request.ContentText) > maxMessageContentBytes {
+	var questionBatch json.RawMessage
+	if request.QuestionBatch != nil {
+		var err error
+		if questionBatch, err = canonicalQuestionBatch(request.QuestionBatch); err != nil {
+			return preparedMessageRequest{}, err
+		}
+		if _, recipient := seen[request.QuestionBatch.AnswererMemberID]; !recipient {
+			return preparedMessageRequest{}, errors.New("the question batch answerer must be a recipient")
+		}
+	}
+	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 ||
+		len(request.ContentText)+len(questionBatch) > maxMessageContentBytes {
 		return preparedMessageRequest{}, errors.New("message content is empty, invalid, or too large")
 	}
 	var attachments []canonicalAttachment
@@ -374,6 +406,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
 		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
+		QuestionBatch: questionBatch,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -381,7 +414,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	}
 	return preparedMessageRequest{
 		request: request, recipients: recipients,
-		canonicalSelector: selector, digest: sha256.Sum256(encoded),
+		canonicalSelector: selector, questionBatch: questionBatch, digest: sha256.Sum256(encoded),
 	}, nil
 }
 

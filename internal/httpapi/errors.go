@@ -103,6 +103,11 @@ func invalidRequest(err error) apiError {
 }
 
 func mapError(err error) apiError {
+	var closed *chat.QuestionBatchClosedError
+	if errors.As(err, &closed) {
+		return apiError{Status: http.StatusConflict, Code: "question_batch_closed", Message: err.Error(),
+			Details: map[string]any{"state": closed.State, "sequence": closed.Sequence}}
+	}
 	var tooLarge *chat.ErrMessageTooLarge
 	if errors.As(err, &tooLarge) {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error(),

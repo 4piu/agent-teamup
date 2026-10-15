@@ -1,0 +1,715 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/messagewire"
+)
+
+// Q&A batch states and request operations.
+const (
+	QuestionBatchOpen      = "open"
+	QuestionBatchAnswered  = "answered"
+	QuestionBatchWithdrawn = "withdrawn"
+
+	QuestionBatchSubmit   = "question_batch.submit"
+	QuestionBatchWithdraw = "question_batch.withdraw"
+
+	// ReplySent and ReplyAskerUnavailable say what an answered batch did
+	// with its generated reply.
+	ReplySent             = "sent"
+	ReplyAskerUnavailable = "asker_unavailable"
+)
+
+// ErrQuestionBatchClosed refuses any change to an answered or withdrawn
+// batch. QuestionBatchClosedError carries its current state.
+var ErrQuestionBatchClosed = errors.New("question batch is closed")
+
+type QuestionBatchClosedError struct {
+	State    string
+	Sequence int64
+}
+
+func (err *QuestionBatchClosedError) Error() string {
+	return fmt.Sprintf("question batch is %s", err.State)
+}
+
+func (err *QuestionBatchClosedError) Is(target error) bool { return target == ErrQuestionBatchClosed }
+
+// QuestionBatchSpec is the batch a new message carries: one ordered set of
+// immutable questions for one of its recipients.
+type QuestionBatchSpec struct {
+	AnswererMemberID string     `json:"answerer_member_id"`
+	Questions        []Question `json:"questions"`
+}
+
+type Question struct {
+	ID          string           `json:"id"`
+	Prompt      string           `json:"prompt"`
+	Choices     []QuestionChoice `json:"choices"`
+	MultiSelect bool             `json:"multi_select"`
+}
+
+type QuestionChoice struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended"`
+}
+
+// QuestionAnswer is one submitted answer. Text is empty when the answerer
+// gave none.
+type QuestionAnswer struct {
+	QuestionID string   `json:"question_id"`
+	ChoiceIDs  []string `json:"choice_ids"`
+	Text       string   `json:"text,omitempty"`
+}
+
+// QuestionBatchState is a batch as reads project it.
+type QuestionBatchState struct {
+	AnswererMemberID string
+	State            string
+	// Sequence is the event sequence of the batch's last change; while open
+	// it is the source message's accepted sequence.
+	Sequence         int64
+	CreatedSequence  int64
+	Questions        []Question
+	Answers          []QuestionAnswer
+	ClosedByMemberID string
+	ClosedAt         *time.Time
+	ReplyStatus      string
+	ReplyMessageID   string
+}
+
+// QuestionBatchResult is the outcome of a submit or withdraw. A replay
+// returns the recorded result.
+type QuestionBatchResult struct {
+	MessageID      string `json:"message_id"`
+	State          string `json:"state"`
+	Sequence       int64  `json:"sequence"`
+	ReplyStatus    string `json:"reply_status,omitempty"`
+	ReplyMessageID string `json:"reply_message_id,omitempty"`
+	Replayed       bool   `json:"-"`
+}
+
+// QuestionBatchFilter selects one answerer's queue page.
+type QuestionBatchFilter struct {
+	AnswererMemberID string
+	State            string
+	AfterSequence    int64
+	Limit            int
+}
+
+// QuestionBatchPage is one queue page, oldest first. Total counts every batch
+// of the answerer in that state, whatever the cursor.
+type QuestionBatchPage struct {
+	Items             []Message
+	NextAfterSequence int64
+	HasMore           bool
+	Total             int64
+}
+
+// ParseQuestionBatch strictly decodes a batch: unknown fields and JSON null
+// for an optional field are refused; absent optional fields take their
+// defaults. Validation against the message follows at send.
+func ParseQuestionBatch(raw json.RawMessage) (*QuestionBatchSpec, error) {
+	var wire struct {
+		AnswererMemberID string            `json:"answerer_member_id"`
+		Questions        []json.RawMessage `json:"questions"`
+	}
+	if err := strictDecode(raw, &wire); err != nil {
+		return nil, fmt.Errorf("invalid question batch: %w", err)
+	}
+	spec := &QuestionBatchSpec{AnswererMemberID: wire.AnswererMemberID, Questions: []Question{}}
+	for _, rawQuestion := range wire.Questions {
+		var question struct {
+			ID          string          `json:"id"`
+			Prompt      string          `json:"prompt"`
+			Choices     json.RawMessage `json:"choices"`
+			MultiSelect json.RawMessage `json:"multi_select"`
+		}
+		if err := strictDecode(rawQuestion, &question); err != nil {
+			return nil, fmt.Errorf("invalid question: %w", err)
+		}
+		parsed := Question{ID: question.ID, Prompt: question.Prompt, Choices: []QuestionChoice{}}
+		if err := optionalJSON(question.MultiSelect, &parsed.MultiSelect); err != nil {
+			return nil, fmt.Errorf("invalid question multi_select: %w", err)
+		}
+		var choices []json.RawMessage
+		if err := optionalJSON(question.Choices, &choices); err != nil {
+			return nil, fmt.Errorf("invalid question choices: %w", err)
+		}
+		for _, rawChoice := range choices {
+			var choice struct {
+				ID          string          `json:"id"`
+				Label       string          `json:"label"`
+				Recommended json.RawMessage `json:"recommended"`
+			}
+			if err := strictDecode(rawChoice, &choice); err != nil {
+				return nil, fmt.Errorf("invalid question choice: %w", err)
+			}
+			parsedChoice := QuestionChoice{ID: choice.ID, Label: choice.Label}
+			if err := optionalJSON(choice.Recommended, &parsedChoice.Recommended); err != nil {
+				return nil, fmt.Errorf("invalid choice recommended: %w", err)
+			}
+			parsed.Choices = append(parsed.Choices, parsedChoice)
+		}
+		spec.Questions = append(spec.Questions, parsed)
+	}
+	return spec, nil
+}
+
+// ParseQuestionAnswers strictly decodes a submit body's answers, with the
+// same null and default rules as ParseQuestionBatch.
+func ParseQuestionAnswers(raw json.RawMessage) ([]QuestionAnswer, error) {
+	var wire struct {
+		Answers []json.RawMessage `json:"answers"`
+	}
+	if err := strictDecode(raw, &wire); err != nil {
+		return nil, fmt.Errorf("invalid answers: %w", err)
+	}
+	answers := []QuestionAnswer{}
+	for _, rawAnswer := range wire.Answers {
+		var answer struct {
+			QuestionID string          `json:"question_id"`
+			ChoiceIDs  json.RawMessage `json:"choice_ids"`
+			Text       json.RawMessage `json:"text"`
+		}
+		if err := strictDecode(rawAnswer, &answer); err != nil {
+			return nil, fmt.Errorf("invalid answer: %w", err)
+		}
+		parsed := QuestionAnswer{QuestionID: answer.QuestionID, ChoiceIDs: []string{}}
+		if err := optionalJSON(answer.ChoiceIDs, &parsed.ChoiceIDs); err != nil {
+			return nil, fmt.Errorf("invalid answer choice_ids: %w", err)
+		}
+		if parsed.ChoiceIDs == nil {
+			parsed.ChoiceIDs = []string{}
+		}
+		if err := optionalJSON(answer.Text, &parsed.Text); err != nil {
+			return nil, fmt.Errorf("invalid answer text: %w", err)
+		}
+		answers = append(answers, parsed)
+	}
+	return answers, nil
+}
+
+func strictDecode(raw json.RawMessage, target any) error {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("value must be a JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+// optionalJSON decodes a present optional field; absent leaves the default,
+// and an explicit null is refused.
+func optionalJSON(raw json.RawMessage, target any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("null is not allowed")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
+
+// canonicalQuestionBatch validates a batch's own shape and returns the
+// canonical JSON that is stored, digested and counted against
+// max_message_bytes. Membership checks need the message and run later.
+func canonicalQuestionBatch(spec *QuestionBatchSpec) (json.RawMessage, error) {
+	if err := identity.Validate(spec.AnswererMemberID, "mem"); err != nil {
+		return nil, errors.New("invalid question batch answerer member ID")
+	}
+	if len(spec.Questions) == 0 {
+		return nil, errors.New("a question batch needs at least one question")
+	}
+	questionIDs := make(map[string]bool, len(spec.Questions))
+	for _, question := range spec.Questions {
+		if !nonEmptyText(question.ID) || questionIDs[question.ID] {
+			return nil, errors.New("question IDs must be non-empty, valid UTF-8 and unique")
+		}
+		questionIDs[question.ID] = true
+		if !nonEmptyText(question.Prompt) {
+			return nil, errors.New("a question prompt must be non-empty valid UTF-8")
+		}
+		choiceIDs := make(map[string]bool, len(question.Choices))
+		for _, choice := range question.Choices {
+			if !nonEmptyText(choice.ID) || choiceIDs[choice.ID] {
+				return nil, errors.New("choice IDs must be non-empty, valid UTF-8 and unique within their question")
+			}
+			choiceIDs[choice.ID] = true
+			if !nonEmptyText(choice.Label) {
+				return nil, errors.New("a choice label must be non-empty valid UTF-8")
+			}
+		}
+	}
+	canonical := QuestionBatchSpec{AnswererMemberID: spec.AnswererMemberID, Questions: canonicalQuestions(spec.Questions)}
+	return json.Marshal(canonical)
+}
+
+func canonicalQuestions(questions []Question) []Question {
+	result := make([]Question, 0, len(questions))
+	for _, question := range questions {
+		copied := question
+		copied.Choices = append([]QuestionChoice{}, question.Choices...)
+		result = append(result, copied)
+	}
+	return result
+}
+
+func nonEmptyText(value string) bool { return value != "" && utf8.ValidString(value) }
+
+// normalizeAnswers checks one complete answer per question and returns them
+// in question order, choices in each question's choice order, and
+// whitespace-only text stored as absent.
+func normalizeAnswers(questions []Question, answers []QuestionAnswer) ([]QuestionAnswer, error) {
+	byID := make(map[string]QuestionAnswer, len(answers))
+	for _, answer := range answers {
+		if _, duplicate := byID[answer.QuestionID]; duplicate {
+			return nil, fmt.Errorf("%w: duplicate answer for question %q", ErrInvalidRequest, answer.QuestionID)
+		}
+		byID[answer.QuestionID] = answer
+	}
+	normalized := make([]QuestionAnswer, 0, len(questions))
+	for _, question := range questions {
+		answer, present := byID[question.ID]
+		if !present {
+			return nil, fmt.Errorf("%w: question %q has no answer", ErrInvalidRequest, question.ID)
+		}
+		delete(byID, question.ID)
+		if !utf8.ValidString(answer.Text) {
+			return nil, fmt.Errorf("%w: answer text for question %q is not valid UTF-8", ErrInvalidRequest, question.ID)
+		}
+		if strings.TrimSpace(answer.Text) == "" {
+			answer.Text = ""
+		}
+		chosen := make(map[string]bool, len(answer.ChoiceIDs))
+		for _, choiceID := range answer.ChoiceIDs {
+			if chosen[choiceID] {
+				return nil, fmt.Errorf("%w: duplicate choice %q for question %q", ErrInvalidRequest, choiceID, question.ID)
+			}
+			chosen[choiceID] = true
+		}
+		ordered := []string{}
+		for _, choice := range question.Choices {
+			if chosen[choice.ID] {
+				ordered = append(ordered, choice.ID)
+				delete(chosen, choice.ID)
+			}
+		}
+		if len(chosen) != 0 {
+			return nil, fmt.Errorf("%w: unknown choice for question %q", ErrInvalidRequest, question.ID)
+		}
+		if len(ordered) > 1 && !question.MultiSelect {
+			return nil, fmt.Errorf("%w: question %q takes one choice", ErrInvalidRequest, question.ID)
+		}
+		if len(ordered) == 0 && answer.Text == "" {
+			return nil, fmt.Errorf("%w: question %q needs a choice or text", ErrInvalidRequest, question.ID)
+		}
+		normalized = append(normalized, QuestionAnswer{QuestionID: question.ID, ChoiceIDs: ordered, Text: answer.Text})
+	}
+	for questionID := range byID {
+		return nil, fmt.Errorf("%w: unknown question %q", ErrInvalidRequest, questionID)
+	}
+	return normalized, nil
+}
+
+// QuestionBatchReplyText is the generated reply: every question in order,
+// the chosen labels and any custom text, copied byte for byte.
+func QuestionBatchReplyText(questions []Question, answers []QuestionAnswer) string {
+	var text strings.Builder
+	text.WriteString("Answers to your questions:")
+	for index, question := range questions {
+		answer := answers[index]
+		text.WriteString("\n\n" + strconv.Itoa(index+1) + ". " + question.Prompt)
+		if len(answer.ChoiceIDs) > 0 {
+			labels := make([]string, 0, len(answer.ChoiceIDs))
+			for _, choiceID := range answer.ChoiceIDs {
+				for _, choice := range question.Choices {
+					if choice.ID == choiceID {
+						labels = append(labels, choice.Label)
+					}
+				}
+			}
+			text.WriteString("\n   Choice: " + strings.Join(labels, ", "))
+		}
+		if answer.Text != "" {
+			text.WriteString("\n   Answer:\n" + answer.Text)
+		}
+	}
+	return text.String()
+}
+
+// SubmitQuestionBatch saves the answerer's complete answers, closes the batch
+// as answered and, unless the asker was dismissed, admits one ordinary reply
+// to the asker, all in one transaction.
+func (r *Repository) SubmitQuestionBatch(ctx context.Context, actor Actor, messageID, key string, answers []QuestionAnswer) (QuestionBatchResult, error) {
+	return r.closeQuestionBatch(ctx, actor, QuestionBatchSubmit, messageID, key, answers)
+}
+
+// WithdrawQuestionBatch closes the asker's open batch as withdrawn.
+func (r *Repository) WithdrawQuestionBatch(ctx context.Context, actor Actor, messageID, key string) (QuestionBatchResult, error) {
+	return r.closeQuestionBatch(ctx, actor, QuestionBatchWithdraw, messageID, key, nil)
+}
+
+func (r *Repository) closeQuestionBatch(ctx context.Context, actor Actor, operation, messageID, key string, answers []QuestionAnswer) (QuestionBatchResult, error) {
+	if err := identity.Validate(messageID, "msg"); err != nil {
+		return QuestionBatchResult{}, ErrNotFound
+	}
+	if err := validateIdempotencyKey(key); err != nil {
+		return QuestionBatchResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	if answers == nil {
+		answers = []QuestionAnswer{}
+	}
+	encoded, err := json.Marshal([]any{operation, messageID, answers})
+	if err != nil {
+		return QuestionBatchResult{}, err
+	}
+	digest := sha256.Sum256(encoded)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.flushPendingTerminals(ctx); err != nil {
+		return QuestionBatchResult{}, err
+	}
+	var result QuestionBatchResult
+	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		member, err := r.authorizeMessageSender(ctx, tx, actor)
+		if err != nil {
+			return err
+		}
+		scope := "member:" + member.ID
+		// An exact replay answers before any current-state check, for as long
+		// as its ledger row exists; a channel delete removes it.
+		replayed, found, err := r.findQuestionBatchReplayTx(ctx, tx, scope, operation, key, digest)
+		if err != nil || found {
+			result = replayed
+			return err
+		}
+		batch, err := loadQuestionBatchTx(ctx, tx, messageID)
+		if err != nil {
+			return err
+		}
+		var askerID, channelID, channelStatus string
+		if err := tx.QueryRowContext(ctx, `SELECT m.sender_member_id, m.channel_id, c.status FROM messages m
+JOIN channels c ON c.channel_id = m.channel_id WHERE m.message_id = ?`, messageID).Scan(&askerID, &channelID, &channelStatus); err != nil {
+			return fmt.Errorf("read question batch message: %w", err)
+		}
+		if operation == QuestionBatchSubmit && member.ID != batch.AnswererMemberID ||
+			operation == QuestionBatchWithdraw && member.ID != askerID {
+			return ErrForbidden
+		}
+		if batch.State != QuestionBatchOpen {
+			return &QuestionBatchClosedError{State: batch.State, Sequence: batch.Sequence}
+		}
+		if _, deleting := r.deletingChannels[channelID]; deleting {
+			return ErrChannelBusy
+		}
+		now := r.now()
+		result = QuestionBatchResult{MessageID: messageID}
+		if operation == QuestionBatchWithdraw {
+			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil, nil)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = 'withdrawn',
+closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id = ? AND state = 'open'`,
+				sequence, member.ID, now.UnixMicro(), messageID); err != nil {
+				return fmt.Errorf("withdraw question batch: %w", err)
+			}
+			result.State, result.Sequence = QuestionBatchWithdrawn, sequence
+		} else {
+			if channelStatus != "active" {
+				return ErrChannelArchived
+			}
+			normalized, err := normalizeAnswers(batch.Questions, answers)
+			if err != nil {
+				return err
+			}
+			answersJSON, err := json.Marshal(normalized)
+			if err != nil {
+				return err
+			}
+			if size := int64(len(answersJSON)); size > r.settings.MaxMessageBytes {
+				return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+			}
+			asker, err := getMemberTx(ctx, tx, askerID, "")
+			if err != nil {
+				return err
+			}
+			var reply any
+			result.ReplyStatus = ReplyAskerUnavailable
+			if asker.Membership == MemberActive {
+				replyID, err := r.admitQuestionBatchReplyTx(ctx, tx, actor, member, channelID, messageID, askerID,
+					QuestionBatchReplyText(batch.Questions, normalized))
+				if err != nil {
+					return err
+				}
+				reply, result.ReplyStatus, result.ReplyMessageID = replyID, ReplySent, replyID
+			}
+			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil, nil)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = 'answered', answers_json = ?,
+closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ?, reply_status = ?, reply_message_id = ?
+WHERE message_id = ? AND state = 'open'`, string(answersJSON), sequence, member.ID, now.UnixMicro(),
+				result.ReplyStatus, reply, messageID); err != nil {
+				return fmt.Errorf("answer question batch: %w", err)
+			}
+			result.State, result.Sequence = QuestionBatchAnswered, sequence
+		}
+		recorded, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO question_batch_requests(
+project_id, actor_scope, operation, idempotency_key, request_digest_sha256, message_id, result_json, created_at_us
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, r.store.ProjectID(), scope, operation, key, digest[:], messageID,
+			string(recorded), now.UnixMicro()); err != nil {
+			return fmt.Errorf("record question batch request: %w", err)
+		}
+		return nil
+	})
+	return result, err
+}
+
+// admitQuestionBatchReplyTx admits the generated reply as the answerer's own
+// ordinary send, with its mailbox entry, wake-up, receipt check and rate
+// charge; any refusal fails the whole submit.
+func (r *Repository) admitQuestionBatchReplyTx(ctx context.Context, tx *sql.Tx, actor Actor, answerer Member,
+	channelID, sourceID, askerID, text string) (string, error) {
+	if size := int64(len(text)); size > r.settings.MaxMessageBytes {
+		return "", &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	}
+	prepared, err := prepareMessageRequest(SendMessageRequest{
+		// One reply per batch ever, so a key derived from the source is unique.
+		IdempotencyKey: "teamup.question-batch-reply." + strings.ReplaceAll(sourceID, "_", "-"),
+		ChannelID:      channelID, RecipientIDs: []string{askerID},
+		ContentFormat: "text/markdown", ContentText: text, Priority: "normal", ReplyToMessageID: sourceID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	admitted, err := r.admitMessageTx(ctx, tx, prepared, messageAdmission{
+		actor: actor, sender: answerer, rateScope: createRateScope(actor.Role, answerer.ID), digest: prepared.digest,
+	})
+	if err != nil {
+		return "", err
+	}
+	return admitted.Message.ID, nil
+}
+
+func (r *Repository) findQuestionBatchReplayTx(ctx context.Context, tx *sql.Tx, scope, operation, key string, digest [sha256.Size]byte) (QuestionBatchResult, bool, error) {
+	var stored []byte
+	var recorded string
+	err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, result_json FROM question_batch_requests
+WHERE project_id = ? AND actor_scope = ? AND operation = ? AND idempotency_key = ?`,
+		r.store.ProjectID(), scope, operation, key).Scan(&stored, &recorded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QuestionBatchResult{}, false, nil
+	}
+	if err != nil {
+		return QuestionBatchResult{}, false, fmt.Errorf("read question batch request: %w", err)
+	}
+	if !bytes.Equal(stored, digest[:]) {
+		return QuestionBatchResult{}, false, ErrIdempotencyConflict
+	}
+	var result QuestionBatchResult
+	if err := json.Unmarshal([]byte(recorded), &result); err != nil {
+		return QuestionBatchResult{}, false, fmt.Errorf("%w: question batch request result: %v", ErrInvariant, err)
+	}
+	result.Replayed = true
+	return result, true, nil
+}
+
+// insertQuestionBatchTx stores a new message's batch, open, in its admission
+// transaction.
+func insertQuestionBatchTx(ctx context.Context, tx *sql.Tx, messageID string, sequence int64, spec *QuestionBatchSpec) error {
+	questions, err := json.Marshal(canonicalQuestions(spec.Questions))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO question_batches(message_id, answerer_member_id, state, questions_json, created_sequence)
+VALUES(?, ?, 'open', ?, ?)`, messageID, spec.AnswererMemberID, string(questions), sequence); err != nil {
+		return fmt.Errorf("insert question batch: %w", err)
+	}
+	return nil
+}
+
+// loadQuestionBatchTx reads a message's batch; ErrNotFound when the message
+// has none.
+func loadQuestionBatchTx(ctx context.Context, database queryer, messageID string) (QuestionBatchState, error) {
+	batch, found, err := loadOptionalQuestionBatch(ctx, database, messageID)
+	if err == nil && !found {
+		err = ErrNotFound
+	}
+	return batch, err
+}
+
+func loadOptionalQuestionBatch(ctx context.Context, database queryer, messageID string) (QuestionBatchState, bool, error) {
+	var batch QuestionBatchState
+	var questions string
+	var answers, closedBy, replyStatus, replyID sql.NullString
+	var closedSequence, closedAt sql.NullInt64
+	err := database.QueryRowContext(ctx, `SELECT answerer_member_id, state, questions_json, answers_json,
+created_sequence, closed_sequence, closed_by_member_id, closed_at_us, reply_status, reply_message_id
+FROM question_batches WHERE message_id = ?`, messageID).Scan(&batch.AnswererMemberID, &batch.State, &questions,
+		&answers, &batch.CreatedSequence, &closedSequence, &closedBy, &closedAt, &replyStatus, &replyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QuestionBatchState{}, false, nil
+	}
+	if err != nil {
+		return QuestionBatchState{}, false, fmt.Errorf("read question batch: %w", err)
+	}
+	if err := json.Unmarshal([]byte(questions), &batch.Questions); err != nil {
+		return QuestionBatchState{}, false, fmt.Errorf("%w: stored questions: %v", ErrInvariant, err)
+	}
+	if answers.Valid {
+		if err := json.Unmarshal([]byte(answers.String), &batch.Answers); err != nil {
+			return QuestionBatchState{}, false, fmt.Errorf("%w: stored answers: %v", ErrInvariant, err)
+		}
+	}
+	batch.Sequence = batch.CreatedSequence
+	if closedSequence.Valid {
+		batch.Sequence = closedSequence.Int64
+	}
+	if closedAt.Valid {
+		at := fromUnixMicro(closedAt.Int64)
+		batch.ClosedAt = &at
+	}
+	batch.ClosedByMemberID, batch.ReplyStatus, batch.ReplyMessageID = closedBy.String, replyStatus.String, replyID.String
+	return batch, true, nil
+}
+
+func loadMessageQuestionBatch(ctx context.Context, database queryer, messageID string) (*QuestionBatchState, error) {
+	batch, found, err := loadOptionalQuestionBatch(ctx, database, messageID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &batch, nil
+}
+
+// ListQuestionBatches pages one answerer's batches in one state, oldest
+// first by the source message's accepted sequence.
+func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBatchFilter) (QuestionBatchPage, error) {
+	if err := identity.Validate(filter.AnswererMemberID, "mem"); err != nil {
+		return QuestionBatchPage{}, fmt.Errorf("%w: invalid member ID", ErrInvalidRequest)
+	}
+	if filter.State == "" {
+		filter.State = QuestionBatchOpen
+	}
+	switch filter.State {
+	case QuestionBatchOpen, QuestionBatchAnswered, QuestionBatchWithdrawn:
+	default:
+		return QuestionBatchPage{}, fmt.Errorf("%w: state must be open, answered or withdrawn", ErrInvalidRequest)
+	}
+	if filter.AfterSequence < 0 {
+		return QuestionBatchPage{}, fmt.Errorf("%w: after_sequence must not be negative", ErrInvalidRequest)
+	}
+	if filter.Limit == 0 {
+		filter.Limit = defaultHistoryLimit
+	}
+	if filter.Limit < 1 || filter.Limit > maxHistoryLimit {
+		return QuestionBatchPage{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidRequest, maxHistoryLimit)
+	}
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return QuestionBatchPage{}, err
+	}
+	defer tx.Rollback()
+	page := QuestionBatchPage{Items: []Message{}, NextAfterSequence: filter.AfterSequence}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`,
+		filter.AnswererMemberID, filter.State).Scan(&page.Total); err != nil {
+		return QuestionBatchPage{}, fmt.Errorf("count question batches: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT message_id, created_sequence FROM question_batches
+WHERE answerer_member_id = ? AND state = ? AND created_sequence > ? ORDER BY created_sequence LIMIT ?`,
+		filter.AnswererMemberID, filter.State, filter.AfterSequence, filter.Limit+1)
+	if err != nil {
+		return QuestionBatchPage{}, fmt.Errorf("list question batches: %w", err)
+	}
+	type row struct {
+		id       string
+		sequence int64
+	}
+	var read []row
+	for rows.Next() {
+		var item row
+		if err := rows.Scan(&item.id, &item.sequence); err != nil {
+			rows.Close()
+			return QuestionBatchPage{}, fmt.Errorf("scan question batch: %w", err)
+		}
+		read = append(read, item)
+	}
+	if err := rows.Close(); err != nil {
+		return QuestionBatchPage{}, fmt.Errorf("list question batches: %w", err)
+	}
+	if len(read) > filter.Limit {
+		read, page.HasMore = read[:filter.Limit], true
+	}
+	for _, item := range read {
+		message, err := loadMessage(ctx, tx, filter.AnswererMemberID, item.id, r.messageReadAfterEnvelope)
+		if err != nil {
+			return QuestionBatchPage{}, err
+		}
+		page.Items = append(page.Items, message)
+		page.NextAfterSequence = item.sequence
+	}
+	return page, tx.Commit()
+}
+
+// Document is the wire form of a batch.
+func (value QuestionBatchState) Document() *messagewire.QuestionBatch {
+	document := &messagewire.QuestionBatch{AnswererMemberID: value.AnswererMemberID, State: value.State,
+		Sequence: value.Sequence, Questions: make([]messagewire.Question, 0, len(value.Questions))}
+	for _, question := range value.Questions {
+		converted := messagewire.Question{ID: question.ID, Prompt: question.Prompt, MultiSelect: question.MultiSelect,
+			Choices: make([]messagewire.QuestionChoice, 0, len(question.Choices))}
+		for _, choice := range question.Choices {
+			converted.Choices = append(converted.Choices, messagewire.QuestionChoice(choice))
+		}
+		document.Questions = append(document.Questions, converted)
+	}
+	if value.Answers != nil {
+		document.Answers = make([]messagewire.QuestionAnswer, 0, len(value.Answers))
+		for _, answer := range value.Answers {
+			document.Answers = append(document.Answers, messagewire.QuestionAnswer{QuestionID: answer.QuestionID,
+				ChoiceIDs: append([]string{}, answer.ChoiceIDs...), Text: answer.Text})
+		}
+	}
+	if value.ClosedByMemberID != "" {
+		closedBy := value.ClosedByMemberID
+		document.ClosedByMemberID = &closedBy
+	}
+	document.ClosedAt = documentTime(value.ClosedAt)
+	if value.ReplyStatus != "" {
+		status := value.ReplyStatus
+		document.ReplyStatus = &status
+	}
+	if value.ReplyMessageID != "" {
+		reply := value.ReplyMessageID
+		document.ReplyMessageID = &reply
+	}
+	return document
+}

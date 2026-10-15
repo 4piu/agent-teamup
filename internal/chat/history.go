@@ -227,6 +227,9 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer); err != nil {
 			return MessagePage{}, err
 		}
+		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
 	}
 	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
 	if filter.AtOrBeforeSequence != nil {
@@ -300,7 +303,10 @@ func loadMessage(ctx context.Context, database queryer, viewer, messageID string
 	if message.ReadState, err = loadReadState(ctx, database, messageID); err != nil {
 		return Message{}, err
 	}
-	message.Reactions, err = loadMessageReactions(ctx, database, messageID, viewer)
+	if message.Reactions, err = loadMessageReactions(ctx, database, messageID, viewer); err != nil {
+		return Message{}, err
+	}
+	message.QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messageID)
 	return message, err
 }
 
