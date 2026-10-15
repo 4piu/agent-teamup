@@ -398,9 +398,8 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	closeExternalAgain := startExternalCodexWriter(t, fakeCodex, project, harness.env, threadIDs[1])
 	closeExternalAgain()
 
-	// A deliberate server stop must suppress established running intent even
-	// though the exact conversation remains resumable. The earlier hard-crash
-	// cut proved the opposite path without an explicit acquire request.
+	// Under last_state (the default), a deliberate server stop keeps a running
+	// worker's intent: after the next start it resumes the same conversation.
 	firstReleased := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-before-intentional-down")
 	firstReleasedRevision, releasedRevisionOK := numberAsInt64(firstReleased["revision"])
 	if !releasedRevisionOK {
@@ -409,6 +408,26 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	intentionalAcquire := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstReleasedRevision)
 	harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
 		"--input", intentionalAcquire, "--idempotency-key", "r7a-acquire-before-intentional-down", "--yes", "--json")
+	if setting := harness.run(t, project, "server", "agents-after-restart"); !strings.Contains(string(setting), "last_state") {
+		t.Fatalf("default agents-after-restart = %q", setting)
+	}
+	resumesBeforeRetainedDown := countFixtureEvents(t, codexHome, "thread_resumed")
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	retainedAPI := harness.api(t, project)
+	waitServiceAvailability(t, retainedAPI, retainedAPI.operator(), serviceID, "ready")
+	resumed := waitManagedBindingReady(t, harness, project, serviceID, bindingID, "r7a-after-retained-down")
+	if resumed["member_id"] != memberID || resumed["native_conversation_id"] != nativeID ||
+		countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforeRetainedDown+1 ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 {
+		t.Fatalf("last_state did not resume the same worker once: %#v", resumed)
+	}
+
+	// Under off, a deliberate server stop suppresses established running
+	// intent even though the exact conversation remains resumable. The
+	// earlier hard-crash cut proved the opposite path without an explicit
+	// acquire request.
+	harness.run(t, project, "server", "agents-after-restart", "off")
 	resumesBeforeIntentionalDown := countFixtureEvents(t, codexHome, "thread_resumed")
 	harness.run(t, project, "server", "down", "--force")
 	harness.run(t, project, "server", "up", "-d")
