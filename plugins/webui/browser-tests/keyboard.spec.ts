@@ -247,6 +247,94 @@ test("remote removal of focused channel content restores the captured unread act
   await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
 });
 
+// Hold only the existing folded-focus reveal callback, during its native
+// focus dispatch. Unrelated animation work continues at normal delivery.
+test("native Tab reveals folded Copy at commit before deferred reveal-frame delivery", async ({page}, info) => {
+  await page.setViewportSize({width: 640, height: 360});
+  await loadDemo(page);
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.fill("Fold focus preserves this draft");
+  const row = page.locator('#message-scroller li[data-message-id="msg_055"]');
+  const body = row.locator(".message-content");
+  const prior = row.locator(".reply-quote button");
+  await tabTo(page, prior);
+  await expect(prior).toBeFocused();
+  await expect(body).toHaveAttribute("data-folded", "true");
+  const copy = row.getByRole("button", {name: "Copy code", exact: true});
+  const identity = await copy.elementHandle();
+  await page.evaluate(() => {
+    const host = window as unknown as {__foldProbe: {trustedTab: boolean; trustedFocus: boolean; held: number; release: () => void}};
+    const nativeRAF = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    let transitionTarget: Element | null = null;
+    let transitionBody: Element | null = null;
+    let unrelatedDelivered = 0;
+    const registrations: {source: string; activeTarget: boolean; folded: string | null}[] = [];
+    host.__foldProbe = {trustedTab: false, trustedFocus: false, held: 0, release: () => {
+      transitionTarget = null; transitionBody = null;
+      window.requestAnimationFrame = nativeRAF;
+      for (const callback of held.splice(0)) nativeRAF(callback);
+    }};
+    window.addEventListener("keydown", event => {
+      if (event.key === "Tab" && !event.shiftKey) host.__foldProbe.trustedTab = event.isTrusted;
+    }, {capture: true, once: true});
+    window.addEventListener("focusin", event => {
+      const target = event.target as Element;
+      if (event.isTrusted && target.matches('li[data-message-id="msg_055"] .code-copy') && target.closest(".message-content")?.getAttribute("data-folded") === "true") {
+        transitionTarget = target;
+        transitionBody = target.closest(".message-content");
+        host.__foldProbe.trustedFocus = true;
+      }
+    }, true);
+    window.addEventListener("focusout", event => {
+      if (event.target === transitionTarget) { transitionTarget = null; transitionBody = null; }
+    }, true);
+    Object.defineProperties(host.__foldProbe, {
+      registrations: {get: () => registrations}, unrelatedDelivered: {get: () => unrelatedDelivered}
+    });
+    window.requestAnimationFrame = callback => {
+      // Match only the old reveal operation; never hold pointer anchoring or
+      // other RAF work. The corrected implementation need not queue a frame.
+      const source = Function.prototype.toString.call(callback);
+      const activeTarget = transitionTarget === document.activeElement && Boolean(transitionTarget?.isConnected && transitionBody?.contains(transitionTarget));
+      if (transitionTarget) registrations.push({source, activeTarget, folded: transitionBody!.getAttribute("data-folded")});
+      if (activeTarget && source.includes("scrollTop=0") && source.includes('scrollIntoView({block:"nearest"})')) {
+        held.push(callback); host.__foldProbe.held++;
+        return -host.__foldProbe.held;
+      }
+      return nativeRAF(callback);
+    };
+    window.requestAnimationFrame(() => { unrelatedDelivered++; });
+  });
+  try {
+    await page.keyboard.press("Tab");
+    // One immediate sample, without a polling assertion or a reveal-frame wait.
+    const geometry = await copy.evaluate(element => {
+      const host = window as unknown as {__foldProbe: {trustedTab: boolean; trustedFocus: boolean; held: number; registrations: unknown[]; unrelatedDelivered: number}};
+      const box = element.getBoundingClientRect();
+      const pane = document.querySelector("#message-scroller")!.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return {registrations: host.__foldProbe.registrations, unrelatedDelivered: host.__foldProbe.unrelatedDelivered, trustedTab: host.__foldProbe.trustedTab, trustedFocus: host.__foldProbe.trustedFocus, held: host.__foldProbe.held,
+        connected: element.isConnected, focused: document.activeElement === element,
+        folded: element.closest(".message-content")!.getAttribute("data-folded"), box: box.toJSON(), pane: pane.toJSON(),
+        centerInPane: x >= pane.left && x < pane.right && y >= pane.top && y < pane.bottom,
+        hit: Boolean(hit && element.contains(hit))};
+    });
+    await info.attach("fold-focus-before-frame.json", {body: JSON.stringify(geometry, null, 2), contentType: "application/json"});
+    expect(geometry).toMatchObject({trustedTab: true, trustedFocus: true, connected: true, focused: true, folded: "false", centerInPane: true, hit: true});
+    expect(geometry.held).toBeLessThanOrEqual(1);
+    expect(geometry.unrelatedDelivered).toBeGreaterThan(0);
+    expect(await identity!.evaluate(element => element === document.activeElement)).toBe(true);
+    await expect(draft).toHaveValue("Fold focus preserves this draft");
+  } finally {
+    await page.evaluate(() => (window as unknown as {__foldProbe: {release: () => void}}).__foldProbe.release());
+  }
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("group", {name: "Code block", exact: true})).toBeFocused();
+  expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
+});
+
 for (const size of sizes) {
   test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);

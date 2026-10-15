@@ -139,6 +139,7 @@ interface MessageBodyProps {
  */
 function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<HTMLElement | null>(null);
   const [foldable, setFoldable] = useState(false);
   const html = useMemo(() => {
     if (!isMarkdown(message.content.format)) return undefined;
@@ -162,14 +163,22 @@ function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyP
   }, [message.content.text, onFoldable]);
 
   const folded = foldable && !expanded;
+  // Decision: reveal native focus in the expansion commit (UI rule 7).
+  // Serves: a keyboard reader sees the focused control immediately. Evidence:
+  // unclamping moved Copy outside the pane until the old animation frame.
+  // Alternative: waiting a frame retains that gap. Cost: one pending ref/effect.
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    const body = bodyRef.current;
+    if (folded || !target?.isConnected || !body?.contains(target) || document.activeElement !== target) return;
+    body.scrollTop = 0;
+    target.scrollIntoView({block: "nearest"});
+  }, [expanded, folded]);
   const revealFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     if (!folded || event.target === event.currentTarget) return;
-    const target = event.target as HTMLElement;
+    pendingFocus.current = event.target as HTMLElement;
     onExpand();
-    requestAnimationFrame(() => {
-      if (bodyRef.current) bodyRef.current.scrollTop = 0;
-      target.scrollIntoView({block: "nearest"});
-    });
   };
   return <div className="message-body">
     {html !== undefined
