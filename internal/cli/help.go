@@ -38,13 +38,14 @@ Send returns once the message is stored: it lands unread in each recipient's mai
 }
 
 var serverHelp = map[string]helpCommand{
-	"status":         {"teamup server status [--json]", "Inspect project server state without starting it."},
-	"ensure":         {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
-	"up":             {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
-	"down":           {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
-	"on-demand":      {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
-	"idle-timeout":   {"teamup server idle-timeout [<duration>]", "Show or set how long an unused server stays up. Applies when the server next starts."},
-	"probe-interval": {"teamup server probe-interval [<duration>]", "Show or set how often a dormant connector looks for the server."},
+	"status":               {"teamup server status [--json]", "Inspect project server state without starting it."},
+	"ensure":               {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
+	"up":                   {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
+	"down":                 {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
+	"on-demand":            {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
+	"idle-timeout":         {"teamup server idle-timeout [<duration>]", "Show or set how long an unused server stays up. Applies when the server next starts."},
+	"probe-interval":       {"teamup server probe-interval [<duration>]", "Show or set how often a dormant connector looks for the server."},
+	"agents-after-restart": {"teamup server agents-after-restart [off|last_state|on]", "Show or set whether managed agents come back after the server stops and starts: off (none), last_state (those that were running at the stop; the default) or on (all, including ones you stopped). Paused and handed-back agents never come back by this setting. Takes effect at the next server stop."},
 }
 
 var pluginHelp = map[string]helpCommand{
@@ -216,7 +217,7 @@ func resolveCommandGroupHelp(name, description string, commands map[string]helpC
 func commandOrder(group string) []string {
 	switch group {
 	case "server":
-		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval"}
+		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval", "agents-after-restart"}
 	case "chat":
 		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "status", "attachments", "remove-attachment", "watch"}
 	case "plugin":

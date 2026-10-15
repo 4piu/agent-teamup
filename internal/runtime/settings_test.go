@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,5 +238,62 @@ func TestDurationSettersWriteOnlyTheirKeyAndValidate(t *testing.T) {
 	}
 	if _, err := DormantProbeInterval(selected.Root); err == nil {
 		t.Fatal("an invalid configured interval silently defaulted")
+	}
+}
+
+// agents_after_server_restart defaults to last_state without being written,
+// round-trips every value, keeps unrelated keys out, and refuses anything
+// else visibly; the server's reader sees the file at each call.
+func TestAgentsAfterServerRestartSetting(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	read := agentsAfterServerRestartReader(path)
+	if got, err := AgentsAfterServerRestart(context.Background(), selected.Root); err != nil || got != plugins.AgentsLastState {
+		t.Fatalf("default = %q, %v", got, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "agents_after_server_restart") {
+		t.Fatalf("the default was frozen into the file: %s, %v", data, err)
+	}
+	for _, value := range []plugins.AgentsAfterServerRestart{plugins.AgentsOff, plugins.AgentsOn, plugins.AgentsLastState} {
+		if got, err := SetAgentsAfterServerRestart(context.Background(), selected.Root, string(value)); err != nil || got != value {
+			t.Fatalf("set %q = %q, %v", value, got, err)
+		}
+		if got, err := read(); err != nil || got != value {
+			t.Fatalf("reader after set %q = %q, %v", value, got, err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["agents_after_server_restart"] != "last_state" || len(fields) != 3 {
+		t.Fatalf("written config = %s", data)
+	}
+	for _, bad := range []string{"", "On", "last-state", "always"} {
+		if _, err := SetAgentsAfterServerRestart(context.Background(), selected.Root, bad); err == nil {
+			t.Fatalf("value %q accepted", bad)
+		}
+	}
+	for _, document := range []string{
+		`{"format_version":1,"on_demand":true,"agents_after_server_restart":"sometimes"}`,
+		`{"format_version":1,"on_demand":true,"agents_after_server_restart":null}`,
+		`{"format_version":1,"on_demand":true,"agents_after_server_restart":1}`,
+	} {
+		if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AgentsAfterServerRestart(context.Background(), selected.Root); err == nil {
+			t.Fatalf("invalid configured value accepted: %s", document)
+		}
+		if _, err := read(); err == nil {
+			t.Fatalf("the server's reader accepted %s", document)
+		}
 	}
 }

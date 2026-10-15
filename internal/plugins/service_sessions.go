@@ -30,10 +30,101 @@ type ServiceBootstrap struct {
 	ManifestPath string
 }
 
-// servicePin is an immutable, validated bundle selected for one server
-// lifetime. The registration fingerprints are checked again before each
-// execution, so a missing or modified bundle fails rather than switching to
-// a later selection.
+// LaunchPurpose records why a service session was issued. It is fixed when
+// the session is issued and lives only as long as that session.
+type LaunchPurpose string
+
+const (
+	// LaunchServerStart is the automatic start of an enabled service when the
+	// server starts.
+	LaunchServerStart LaunchPurpose = "server_start"
+	// LaunchRequested is an owner's Start, Restart or Enable.
+	LaunchRequested LaunchPurpose = "requested"
+	// LaunchRecovery is a relaunch after unexpected process loss.
+	LaunchRecovery LaunchPurpose = "recovery"
+)
+
+// AgentsAfterServerRestart is the project setting that decides whether
+// managed agents come back after the server stops and starts again.
+type AgentsAfterServerRestart string
+
+const (
+	// AgentsOff brings no managed agent back by itself.
+	AgentsOff AgentsAfterServerRestart = "off"
+	// AgentsLastState keeps each binding's running intent as it was at the stop.
+	AgentsLastState AgentsAfterServerRestart = "last_state"
+	// AgentsOn brings back every eligible binding at the next server start.
+	AgentsOn AgentsAfterServerRestart = "on"
+)
+
+// DefaultAgentsAfterServerRestart is the owner-chosen default.
+const DefaultAgentsAfterServerRestart = AgentsLastState
+
+// ParseAgentsAfterServerRestart accepts exactly one of the three values.
+func ParseAgentsAfterServerRestart(value string) (AgentsAfterServerRestart, error) {
+	switch choice := AgentsAfterServerRestart(value); choice {
+	case AgentsOff, AgentsLastState, AgentsOn:
+		return choice, nil
+	default:
+		return "", fmt.Errorf("agents_after_server_restart must be off, last_state or on, not %q", value)
+	}
+}
+
+// Close codes for a server stop. A graceful stop under off and every stop
+// found open at the next start under off are counted as intentional; the
+// others keep running intent.
+const (
+	closeServerShutdown         = "server_shutdown"
+	closeServerShutdownRetained = "server_shutdown_retained"
+	closeServerRestart          = "server_restart"
+)
+
+// gracefulStopCode classifies a graceful server stop once, from the choice
+// captured when shutdown began.
+func gracefulStopCode(choice AgentsAfterServerRestart) string {
+	if choice == AgentsOff {
+		return closeServerShutdown
+	}
+	return closeServerShutdownRetained
+}
+
+// abruptStopCode classifies a session left open by a lost server, once, from
+// the setting in effect at the next start.
+func abruptStopCode(choice AgentsAfterServerRestart) string {
+	if choice == AgentsOff {
+		return closeServerShutdown
+	}
+	return closeServerRestart
+}
+
+// ShutdownChoice captures the setting once when shutdown begins. A read or
+// validation failure is returned with the counted choice off, so the stop is
+// counted rather than silently retained; the caller logs the error.
+func ShutdownChoice(read func() (AgentsAfterServerRestart, error)) (AgentsAfterServerRestart, error) {
+	if read == nil {
+		return DefaultAgentsAfterServerRestart, nil
+	}
+	choice, err := read()
+	if err != nil {
+		return AgentsOff, fmt.Errorf("read agents_after_server_restart; counting this stop: %w", err)
+	}
+	if _, err := ParseAgentsAfterServerRestart(string(choice)); err != nil {
+		return AgentsOff, fmt.Errorf("invalid agents_after_server_restart; counting this stop: %w", err)
+	}
+	return choice, nil
+}
+
+// launchRecord is what a session's service context reports about its launch.
+type launchRecord struct {
+	purpose LaunchPurpose
+	agents  AgentsAfterServerRestart
+}
+
+// servicePin is the validated bundle a service was last launched from. A
+// requested launch replaces it with the bundle selected when the request was
+// admitted; crash recovery relaunches it unchanged. The registration
+// fingerprints are checked again before each execution, so a missing or
+// modified bundle fails rather than switching to a later selection.
 type servicePin struct {
 	registration Registration
 	manifest     Manifest
@@ -50,23 +141,44 @@ type ServiceSession struct {
 // ServiceContext is the current enabled service generation and its durable
 // intentional-stop authority. It contains no service credential or session
 // identifier.
+//
+// LaunchPurpose and AgentsAfterServerRestart are fixed when the session is
+// issued: a manager promotes agents under the on setting only in a session
+// launched by the server start.
 type ServiceContext struct {
-	ServiceID            string `json:"service_id"`
-	EnablementRevision   int64  `json:"enablement_revision"`
-	IntentionalStopCount int64  `json:"intentional_stop_count"`
+	ServiceID                string                   `json:"service_id"`
+	EnablementRevision       int64                    `json:"enablement_revision"`
+	IntentionalStopCount     int64                    `json:"intentional_stop_count"`
+	AgentsAfterServerRestart AgentsAfterServerRestart `json:"agents_after_server_restart"`
+	LaunchPurpose            LaunchPurpose            `json:"launch_purpose"`
 }
 
 // IssueServiceSession creates one current process-local service session from
-// the lifetime pin. It never starts a process.
-func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pluginID string) (ServiceBootstrap, error) {
+// the launched bundle, or from the selected bundle when the service has not
+// been launched in this server instance. It never starts a process.
+func (repository *ProjectRepository) IssueServiceSession(
+	ctx context.Context, pluginID string, purpose LaunchPurpose,
+) (ServiceBootstrap, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ServiceBootstrap{}, fmt.Errorf("plugin ID: %w", err)
 	}
+	switch purpose {
+	case LaunchServerStart, LaunchRequested, LaunchRecovery:
+	default:
+		return ServiceBootstrap{}, fmt.Errorf("invalid launch purpose %q", purpose)
+	}
+	// The setting is fixed for the session's lifetime. A failed read records
+	// off, so this session promotes nothing, and the launch continues.
+	agents, settingErr := ShutdownChoice(repository.agentsAfterServerRestart)
+	if settingErr != nil && repository.onSettingFailure != nil {
+		repository.onSettingFailure(settingErr)
+	}
+	launch := launchRecord{purpose: purpose, agents: agents}
 	repository.mu.Lock()
 	pin, pinned := repository.servicePins[pluginID]
 	repository.mu.Unlock()
 	if pinned {
-		return repository.issuePinnedServiceSession(ctx, pluginID, pin)
+		return repository.issuePinnedServiceSession(ctx, pluginID, pin, launch)
 	}
 	var bootstrap ServiceBootstrap
 	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
@@ -98,13 +210,55 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 			pin = servicePin{registration: registration, manifest: manifest}
 			repository.servicePins[pluginID] = pin
 		}
-		return repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, &bootstrap)
+		return repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, launch, &bootstrap)
 	})
 	return bootstrap, err
 }
 
+// captureSelectedPin reads and fully validates the currently selected bundle
+// for a requested launch, without issuing a session or changing the launched
+// bundle. A refusal leaves a running service untouched.
+func (repository *ProjectRepository) captureSelectedPin(ctx context.Context, pluginID string) (servicePin, error) {
+	var pin servicePin
+	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
+		if err := validateBundleFingerprint(registration); err != nil {
+			return err
+		}
+		manifest, err := loadSelectedManifest(registration, false)
+		if err != nil {
+			return err
+		}
+		repository.mu.Lock()
+		defer repository.mu.Unlock()
+		if repository.draining {
+			return ErrEnablementDraining
+		}
+		enablement, err := readProjectEnablement(ctx, repository.store.DB(), pluginID)
+		if err != nil {
+			return err
+		}
+		if !enablement.Enabled || enablement.ComponentKind != ComponentService {
+			return ErrServiceNotEnabled
+		}
+		if status := evaluateResolvedManifest(registration, enablement, manifest); status.State != PluginStateInactive {
+			return ErrEnablementComponentConflict
+		}
+		pin = servicePin{registration: registration, manifest: manifest}
+		return nil
+	})
+	return pin, err
+}
+
+// replacePin makes a captured bundle the launched bundle. Only a requested
+// launch calls it, after the previous process is proven gone.
+func (repository *ProjectRepository) replacePin(pluginID string, pin servicePin) {
+	repository.mu.Lock()
+	repository.servicePins[pluginID] = pin
+	repository.mu.Unlock()
+}
+
 func (repository *ProjectRepository) issuePinnedServiceSession(
-	ctx context.Context, pluginID string, pin servicePin,
+	ctx context.Context, pluginID string, pin servicePin, launch launchRecord,
 ) (ServiceBootstrap, error) {
 	// Do not trust a path merely because it was validated at first activation.
 	// Installer-owned bundles are immutable, and this check detects accidental
@@ -128,18 +282,19 @@ func (repository *ProjectRepository) issuePinnedServiceSession(
 		return ServiceBootstrap{}, ErrServiceNotEnabled
 	}
 	var bootstrap ServiceBootstrap
-	if err := repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, &bootstrap); err != nil {
+	if err := repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, launch, &bootstrap); err != nil {
 		return ServiceBootstrap{}, err
 	}
 	return bootstrap, nil
 }
 
 func (repository *ProjectRepository) issuePinnedServiceSessionLocked(
-	ctx context.Context, enablement Enablement, pin servicePin, bootstrap *ServiceBootstrap,
+	ctx context.Context, enablement Enablement, pin servicePin, launch launchRecord, bootstrap *ServiceBootstrap,
 ) error {
 	if err := repository.issueServiceSessionLocked(ctx, enablement, bootstrap); err != nil {
 		return err
 	}
+	repository.serviceLaunches[bootstrap.Issued.Session.ID] = launch
 	bootstrap.Entrypoint = Entrypoint{
 		Executable: pin.manifest.Entrypoint.Executable,
 		Arguments:  append([]string(nil), pin.manifest.Entrypoint.Arguments...),
@@ -273,9 +428,16 @@ func (repository *ProjectRepository) ServiceContext(
 	if err != nil {
 		return ServiceContext{}, err
 	}
+	repository.mu.Lock()
+	launch, recorded := repository.serviceLaunches[service.Session.ID]
+	repository.mu.Unlock()
+	if !recorded {
+		return ServiceContext{}, ErrServiceSessionFence
+	}
 	return ServiceContext{
 		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
-		IntentionalStopCount: intentionalStopCount,
+		IntentionalStopCount:     intentionalStopCount,
+		AgentsAfterServerRestart: launch.agents, LaunchPurpose: launch.purpose,
 	}, nil
 }
 
@@ -458,6 +620,7 @@ func (repository *ProjectRepository) revokeServiceSessionLocked(
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit plugin service revocation: %w", err)
 	}
+	delete(repository.serviceLaunches, sessionID)
 	_, _ = repository.serviceSessions.RevokeID(sessionID)
 	repository.notifyCommandEventCommitted()
 	return nil
@@ -554,11 +717,15 @@ WHERE session_id = ? AND status = 'active'`, snapshot.Status, snapshot.LastRenew
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	delete(repository.serviceLaunches, snapshot.ID)
 	repository.notifyCommandEventCommitted()
 	return nil
 }
 
-func (repository *ProjectRepository) ShutdownServiceSessions(ctx context.Context) error {
+// ShutdownServiceSessions closes this server's current service sessions with
+// the code for the shutdown choice captured when shutdown began.
+func (repository *ProjectRepository) ShutdownServiceSessions(ctx context.Context, choice AgentsAfterServerRestart) error {
+	code := gracefulStopCode(choice)
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	now := repository.now().UTC()
@@ -583,14 +750,18 @@ WHERE s.server_instance_id = ? ORDER BY c.service_id`, repository.serverInstance
 		return err
 	}
 	for _, item := range sessions {
-		if err := repository.revokeServiceSessionLocked(ctx, item.serviceID, item.sessionID, "server_shutdown", now); err != nil {
+		if err := repository.revokeServiceSessionLocked(ctx, item.serviceID, item.sessionID, code, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Context) error {
+// reconcileServiceSessions closes, at server start, every session a lost
+// server left open. Each such row is classified once, by the setting in
+// effect at this start; a closed row is never classified again.
+func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Context, choice AgentsAfterServerRestart) error {
+	code := abruptStopCode(choice)
 	now := repository.now().UTC().UnixMicro()
 	tx, err := repository.store.BeginWrite(ctx)
 	if err != nil {
@@ -619,8 +790,8 @@ func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Contex
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_sessions
-SET status = 'revoked', closed_at_us = max(?, last_renewed_at_us, issued_at_us), close_code = 'server_restart'
-WHERE status = 'active'`, now); err != nil {
+SET status = 'revoked', closed_at_us = max(?, last_renewed_at_us, issued_at_us), close_code = ?
+WHERE status = 'active'`, now, code); err != nil {
 		return fmt.Errorf("reconcile plugin service sessions: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM plugin_service_current_sessions"); err != nil {

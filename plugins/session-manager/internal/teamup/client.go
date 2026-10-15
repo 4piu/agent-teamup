@@ -74,10 +74,15 @@ type Client struct {
 
 // ServiceContext is the core's current enabled-service generation and the
 // cumulative intentional-stop authority for this stable service identity.
+//
+// AgentsAfterServerRestart and LaunchPurpose are fixed when the session was
+// issued. A core without them reports neither, which promotes nothing.
 type ServiceContext struct {
-	ServiceID            string `json:"service_id"`
-	EnablementRevision   int64  `json:"enablement_revision"`
-	IntentionalStopCount int64  `json:"intentional_stop_count"`
+	ServiceID                string `json:"service_id"`
+	EnablementRevision       int64  `json:"enablement_revision"`
+	IntentionalStopCount     int64  `json:"intentional_stop_count"`
+	AgentsAfterServerRestart string `json:"agents_after_server_restart"`
+	LaunchPurpose            string `json:"launch_purpose"`
 }
 
 func (client *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {

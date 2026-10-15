@@ -51,7 +51,8 @@ func (auth *fixtureServiceAuthentication) ServiceContext(ctx context.Context, cr
 	}
 	return plugins.ServiceContext{
 		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
-		IntentionalStopCount: auth.intentionalStopCount,
+		IntentionalStopCount:     auth.intentionalStopCount,
+		AgentsAfterServerRestart: plugins.AgentsLastState, LaunchPurpose: plugins.LaunchServerStart,
 	}, nil
 }
 

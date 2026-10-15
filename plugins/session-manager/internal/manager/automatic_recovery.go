@@ -23,10 +23,31 @@ func (manager *NativeManager) SetServiceContextClient(client ServiceContextClien
 // InitializeServiceContext records the authority used by subsequent successful
 // core commands. It also suppresses intent inherited across an intentional
 // service stop or a different enabled generation before recovery can reserve.
+//
+// In a session the server start launched under the on setting, it then
+// promotes every eligible binding to running intent, once; recovery resumes
+// them. It never runs in refreshServiceContext, which recovery passes call
+// repeatedly, so a binding the owner stops afterwards stays stopped.
 func (manager *NativeManager) InitializeServiceContext(ctx context.Context) error {
-	_, err := manager.refreshServiceContext(ctx)
+	current, err := manager.refreshServiceContext(ctx)
+	if err != nil {
+		return err
+	}
+	if current.LaunchPurpose != launchServerStart || current.AgentsAfterServerRestart != agentsOn {
+		return nil
+	}
+	_, err = manager.store.PromoteForServerStart(ctx, store.ServiceContext{
+		ServiceID: current.ServiceID, EnablementRevision: current.EnablementRevision,
+		IntentionalStopCount: current.IntentionalStopCount,
+	})
 	return err
 }
+
+// The core's service-context values that allow promotion.
+const (
+	launchServerStart = "server_start"
+	agentsOn          = "on"
+)
 
 func (manager *NativeManager) refreshServiceContext(ctx context.Context) (teamup.ServiceContext, error) {
 	manager.serviceMu.RLock()

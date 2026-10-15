@@ -162,73 +162,6 @@ func TestHostAutomaticStartFailureIsVisible(t *testing.T) {
 	}
 }
 
-func TestHostPinsOldBundleAcrossSelectionEnableAndRestart(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, false, false)
-	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Version != "1.0.0" || first.ManifestPath != fixture.manifest {
-		t.Fatalf("first generation did not identify selected bundle: %#v", first)
-	}
-	newManifest, _ := writeRegistryTestManifest(t,
-		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
-		projectRepositoryPluginID, "2.0.0", "")
-	selectTestBundle(t, fixture.registry, newManifest)
-	status, err := host.Status(context.Background(), projectRepositoryPluginID)
-	if err != nil || status.ObservedVersion != "2.0.0" || status.PinnedVersion != "1.0.0" ||
-		status.RunningVersion != "1.0.0" || !status.RestartNeeded {
-		t.Fatalf("selected/pinned/running status = %#v, %v", status, err)
-	}
-	enabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{ExpectedRevision: 1})
-	if err != nil || enabled.Changed || host.RuntimeStatus(projectRepositoryPluginID).Generation != first.Generation {
-		t.Fatalf("redundant enable changed running generation: %#v, %v", enabled, err)
-	}
-	restarted, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil || restarted.Version != "1.0.0" || restarted.ManifestPath != fixture.manifest {
-		t.Fatalf("restart selected newer bytes: %#v, %v", restarted, err)
-	}
-	disabled, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	disabledStatus, err := host.Status(context.Background(), projectRepositoryPluginID)
-	if err != nil || disabledStatus.PinnedVersion != "1.0.0" || disabledStatus.RunningVersion != "" ||
-		!disabledStatus.RestartNeeded || disabledStatus.Enabled {
-		t.Fatalf("disabled service status lost pin or claimed running: %#v, %v", disabledStatus, err)
-	}
-	reenabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID,
-		EnableRequest{ExpectedRevision: disabled.Enablement.Revision})
-	if err != nil || !reenabled.Changed {
-		t.Fatalf("re-enable selected bundle: %#v, %v", reenabled, err)
-	}
-	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Version != "1.0.0" || current.ManifestPath != fixture.manifest {
-		t.Fatalf("re-enable left lifetime pin: %#v", current)
-	}
-	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
-		t.Fatal(err)
-	}
-	stopped, err := host.Status(context.Background(), projectRepositoryPluginID)
-	if err != nil || stopped.PinnedVersion != "1.0.0" || stopped.RunningVersion != "" ||
-		!stopped.RestartNeeded || stopped.RuntimeState != RuntimeExited {
-		t.Fatalf("stopped service did not preserve its pin or clear running version: %#v, %v", stopped, err)
-	}
-	manager, err := session.NewManager("next-server-instance", session.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	next, err := NewProjectRepository(fixture.store, fixture.registry, "next-server-instance", ProjectRepositoryConfig{
-		Now: func() time.Time { return fixture.now }, ServiceSessionManager: manager,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	bootstrap, err := next.IssueServiceSession(context.Background(), projectRepositoryPluginID)
-	if err != nil || bootstrap.Version != "2.0.0" || bootstrap.ManifestPath != newManifest {
-		t.Fatalf("next server did not select newer bundle: %#v, %v", bootstrap, err)
-	}
-}
-
 func TestHostRejectsChangedAncillaryBundleBytes(t *testing.T) {
 	t.Run("before first pin", func(t *testing.T) {
 		fixture, host, _ := newHostFixture(t, false, false)
@@ -427,7 +360,7 @@ func TestHostConcurrentStartHasOneOwnedGeneration(t *testing.T) {
 		switch {
 		case err == nil:
 			succeeded++
-		case errors.Is(err, ErrProcessAlreadyRunning):
+		case errors.Is(err, ErrProcessAlreadyRunning), errors.Is(err, ErrPluginBusy):
 			conflicted++
 		default:
 			t.Fatalf("concurrent start error = %v", err)
@@ -441,15 +374,15 @@ func TestHostConcurrentStartHasOneOwnedGeneration(t *testing.T) {
 	}
 }
 
-func TestHostDisableSerializesWithProcessStart(t *testing.T) {
+// A Disable while a start is in flight is refused as busy, not queued; the
+// start completes untouched.
+func TestHostDisableDuringStartIsBusy(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, false, false)
-	reachedStart := make(chan struct{})
-	releaseStart := make(chan struct{})
-	startCommand := host.startCommand
-	host.startCommand = func(command *exec.Cmd) error {
-		close(reachedStart)
-		<-releaseStart
-		return startCommand(command)
+	reachedCapture := make(chan struct{})
+	releaseCapture := make(chan struct{})
+	host.afterLaunchCapture = func() {
+		close(reachedCapture)
+		<-releaseCapture
 	}
 	type startResult struct {
 		status ProcessStatus
@@ -461,89 +394,24 @@ func TestHostDisableSerializesWithProcessStart(t *testing.T) {
 		started <- startResult{status: status, err: err}
 	}()
 	select {
-	case <-reachedStart:
+	case <-reachedCapture:
 	case <-time.After(time.Second):
-		t.Fatal("start did not reach the process boundary")
+		t.Fatal("start did not capture its bundle")
 	}
-	type disableResult struct {
-		result EnablementResult
-		err    error
+	if _, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrPluginBusy) {
+		t.Fatalf("disable during start = %v", err)
 	}
-	disabled := make(chan disableResult, 1)
-	go func() {
-		result, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID)
-		disabled <- disableResult{result: result, err: err}
-	}()
-	select {
-	case result := <-disabled:
-		t.Fatalf("disable overtook an issued but unpublished launch: %#v", result)
-	case <-time.After(25 * time.Millisecond):
-	}
-	close(releaseStart)
+	close(releaseCapture)
 	start := <-started
 	if start.err != nil || start.status.State != RuntimeRunning {
-		t.Fatalf("serialized start = %#v, %v", start.status, start.err)
+		t.Fatalf("start = %#v, %v", start.status, start.err)
 	}
-	disable := <-disabled
-	if disable.err != nil || disable.result.Enablement.Enabled {
-		t.Fatalf("serialized disable = %#v, %v", disable.result, disable.err)
-	}
-	if status := host.RuntimeStatus(projectRepositoryPluginID); status.State != RuntimeExited || status.Generation != start.status.Generation {
-		t.Fatalf("disable left launched generation = %#v", status)
-	}
-	var sessionStatus, closeCode string
-	if err := fixture.store.DB().QueryRow(
-		"SELECT status, close_code FROM plugin_service_sessions WHERE session_id = ?", start.status.SessionID,
-	).Scan(&sessionStatus, &closeCode); err != nil {
-		t.Fatal(err)
-	}
-	if sessionStatus != string(session.StatusRevoked) || closeCode != "plugin_disabled" {
-		t.Fatalf("disabled launch session status=%q close_code=%q", sessionStatus, closeCode)
+	if enablement, err := fixture.repository.Get(context.Background(), projectRepositoryPluginID); err != nil || !enablement.Enabled {
+		t.Fatalf("busy disable changed enablement: %#v, %v", enablement, err)
 	}
 }
 
 func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
-	t.Run("restart", func(t *testing.T) {
-		fixture, host, _ := newHostFixture(t, false, false)
-		reachedStart, releaseStart := blockFirstHostStart(host)
-		started := make(chan struct {
-			status ProcessStatus
-			err    error
-		}, 1)
-		go func() {
-			status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
-			started <- struct {
-				status ProcessStatus
-				err    error
-			}{status: status, err: err}
-		}()
-		waitForHostStartBoundary(t, reachedStart)
-		restarted := make(chan struct {
-			status ProcessStatus
-			err    error
-		}, 1)
-		go func() {
-			status, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
-			restarted <- struct {
-				status ProcessStatus
-				err    error
-			}{status: status, err: err}
-		}()
-		assertHostMutationBlocked(t, restarted, "restart")
-		close(releaseStart)
-		first := <-started
-		if first.err != nil || first.status.State != RuntimeRunning {
-			t.Fatalf("initial start = %#v, %v", first.status, first.err)
-		}
-		second := <-restarted
-		if second.err != nil || second.status.State != RuntimeRunning || second.status.Generation <= first.status.Generation {
-			t.Fatalf("serialized restart = %#v, %v; first=%#v", second.status, second.err, first.status)
-		}
-		if final := host.RuntimeStatus(projectRepositoryPluginID); final.Generation != second.status.Generation || final.State != RuntimeRunning {
-			t.Fatalf("restart final status = %#v", final)
-		}
-	})
-
 	t.Run("shutdown", func(t *testing.T) {
 		fixture, host, _ := newHostFixture(t, false, false)
 		reachedStart, releaseStart := blockFirstHostStart(host)
@@ -554,7 +422,7 @@ func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 		}()
 		waitForHostStartBoundary(t, reachedStart)
 		shutdown := make(chan error, 1)
-		go func() { shutdown <- host.Shutdown(context.Background()) }()
+		go func() { shutdown <- host.Shutdown(context.Background(), AgentsOff) }()
 		assertHostMutationBlocked(t, shutdown, "shutdown")
 		close(releaseStart)
 		if err := <-started; err != nil {
@@ -675,7 +543,7 @@ func TestHostShutdownHonorsCancelledDeadlineAndStillKills(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	begin := time.Now()
-	if err := host.Shutdown(ctx); !errors.Is(err, context.Canceled) {
+	if err := host.Shutdown(ctx, AgentsOff); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled shutdown error = %v", err)
 	}
 	if time.Since(begin) > 250*time.Millisecond {
@@ -910,7 +778,7 @@ while :; do sleep 1; done
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = host.Shutdown(ctx)
+		_ = host.Shutdown(ctx, AgentsOff)
 	})
 	return fixture, host, paths
 }

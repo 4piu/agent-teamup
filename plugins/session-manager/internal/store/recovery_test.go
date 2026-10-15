@@ -423,3 +423,79 @@ func recoveryReadyBinding(t *testing.T, state *Store, command string) Binding {
 	}
 	return ready
 }
+
+// Promotion for the on setting marks running intent on active, unpaused
+// bindings owned under the current service and enablement, stamping the
+// current context so recovery accepts them. Paused, removed and
+// stale-authority bindings stay as they are.
+func TestPromoteForServerStartSelectsOnlyEligibleBindings(t *testing.T) {
+	ctx := context.Background()
+	state := testStore(t, testProjectID)
+	stopped := recoveryReadyBinding(t, state, "cmd_promote_stopped")
+	running := recoveryReadyBinding(t, state, "cmd_promote_running")
+	paused := recoveryHealthyBinding(t, state, "cmd_promote_paused")
+	if _, _, _, err := state.ReservePause(ctx, MutationRequest{CommandID: "cmd_promote_pause", InputDigest: digest("promote-pause"),
+		BindingID: paused.ID, Operation: "controller.pause", ExpectedRevision: paused.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	removed := recoveryReadyBinding(t, state, "cmd_promote_removed")
+	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET binding_state='removed' WHERE id=?`, removed.ID); err != nil {
+		t.Fatal(err)
+	}
+	staleOwner := recoveryReadyBinding(t, state, "cmd_promote_stale")
+	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET control_owner=json_set(control_owner,'$.enablement_revision',6) WHERE id=?`, staleOwner.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A counted server stop clears intent; running keeps it under the new
+	// count only because it is restamped below like the others would be.
+	counted := recoveryServiceContext
+	counted.IntentionalStopCount++
+	if err := state.SuppressMismatchedRecovery(ctx, counted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET desired_running=1,intentional_stop_count=? WHERE id=?`,
+		counted.IntentionalStopCount, running.ID); err != nil {
+		t.Fatal(err)
+	}
+	runningBefore, _ := state.Get(ctx, running.ID)
+
+	promoted, err := state.PromoteForServerStart(ctx, counted)
+	if err != nil || promoted != 1 {
+		t.Fatalf("promoted=%d err=%v", promoted, err)
+	}
+	stoppedAfter, _ := state.Get(ctx, stopped.ID)
+	if !stoppedAfter.DesiredRunning || stoppedAfter.RecoveryAttemptConsumed || stoppedAfter.IntentionalStopCount != counted.IntentionalStopCount ||
+		stoppedAfter.ServiceID != counted.ServiceID || stoppedAfter.EnablementRevision != counted.EnablementRevision {
+		t.Fatalf("stopped binding was not promoted with the current context: %+v", stoppedAfter)
+	}
+	if err := state.SuppressMismatchedRecovery(ctx, counted); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := state.ListRecoveryCandidates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range candidates {
+		found = found || candidate.ID == stopped.ID
+	}
+	if !found {
+		t.Fatalf("promoted binding is not a recovery candidate: %+v", candidates)
+	}
+	if _, _, _, err := state.Reserve(ctx, MutationRequest{
+		CommandID: "cmd_manager_recovery_promoted", InputDigest: digest("manager-recovery-promoted"), BindingID: stopped.ID,
+		Operation: "controller.acquire", ExpectedRevision: stoppedAfter.Revision, Origin: JournalOriginManagerRecovery,
+		SourceAcquisitionID: stoppedAfter.DesiredSourceAcquisitionID, ServiceContext: &counted,
+	}); err != nil {
+		t.Fatalf("recovery refused a promoted binding: %v", err)
+	}
+	if runningAfter, _ := state.Get(ctx, running.ID); runningAfter.Revision != runningBefore.Revision || !runningAfter.DesiredRunning {
+		t.Fatalf("a binding with running intent was rewritten: %+v", runningAfter)
+	}
+	for name, id := range map[string]string{"paused": paused.ID, "removed": removed.ID, "stale owner": staleOwner.ID} {
+		if binding, _ := state.Get(ctx, id); binding.DesiredRunning {
+			t.Fatalf("%s binding was promoted: %+v", name, binding)
+		}
+	}
+}

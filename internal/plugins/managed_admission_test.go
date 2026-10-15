@@ -32,7 +32,7 @@ func TestManagedAdapterDeclarationIsLiveAndIndependentOfBYOC(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); err != nil {
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested); err != nil {
 		t.Fatal(err)
 	}
 	newManifest, _ := writeRegistryTestManifest(t,
@@ -122,7 +122,7 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); err != nil {
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested); err != nil {
 		t.Fatal(err)
 	}
 	entered := make(chan struct{})

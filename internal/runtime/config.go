@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -24,6 +25,9 @@ const (
 type projectConfig struct {
 	FormatVersion int  `json:"format_version"`
 	OnDemand      bool `json:"on_demand"`
+	// AgentsAfterServerRestart is empty when the file does not set it, so the
+	// default is not frozen into the file.
+	AgentsAfterServerRestart plugins.AgentsAfterServerRestart
 	*settings.Settings
 	// A non-nil set records file presence independently of resolved defaults.
 	// Nil with explicit Settings means a programmatic full-set selection.
@@ -78,6 +82,14 @@ func readConfig(path string) (projectConfig, error) {
 			err = decoder.Decode(&config.FormatVersion)
 		case "on_demand":
 			err = decoder.Decode(&config.OnDemand)
+		case "agents_after_server_restart":
+			var value *string
+			if err = decoder.Decode(&value); err == nil {
+				if value == nil {
+					return projectConfig{}, errors.New("agents_after_server_restart must be off, last_state or on")
+				}
+				config.AgentsAfterServerRestart, err = plugins.ParseAgentsAfterServerRestart(*value)
+			}
 		default:
 			target := settingField(config.Settings, name)
 			if target == nil {
@@ -111,6 +123,27 @@ func readConfig(path string) (projectConfig, error) {
 		return projectConfig{}, err
 	}
 	return config, nil
+}
+
+// agentsAfterServerRestart is the effective setting: the file's value, or
+// the default when the file does not set it.
+func (config projectConfig) agentsAfterServerRestart() plugins.AgentsAfterServerRestart {
+	if config.AgentsAfterServerRestart == "" {
+		return plugins.DefaultAgentsAfterServerRestart
+	}
+	return config.AgentsAfterServerRestart
+}
+
+// agentsAfterServerRestartReader reads the setting from the project config
+// at each call, so a stop is classified by the value in effect then.
+func agentsAfterServerRestartReader(path string) func() (plugins.AgentsAfterServerRestart, error) {
+	return func() (plugins.AgentsAfterServerRestart, error) {
+		config, err := readConfig(path)
+		if err != nil {
+			return "", err
+		}
+		return config.agentsAfterServerRestart(), nil
+	}
 }
 
 // Keep the strict decoder's field allowlist explicit; these are project policy,
@@ -170,6 +203,12 @@ func writeConfig(path string, config projectConfig) error {
 	document := map[string]any{
 		"format_version": config.FormatVersion,
 		"on_demand":      config.OnDemand,
+	}
+	if config.AgentsAfterServerRestart != "" {
+		if _, err := plugins.ParseAgentsAfterServerRestart(string(config.AgentsAfterServerRestart)); err != nil {
+			return err
+		}
+		document["agents_after_server_restart"] = config.AgentsAfterServerRestart
 	}
 	// Do not freeze resolved defaults into an old file when changing an
 	// unrelated preference. An explicit value equal to today's default is

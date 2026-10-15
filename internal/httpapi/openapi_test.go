@@ -166,10 +166,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
-	if len(serviceContextProperties) != 3 || len(serviceContextRequired) != 3 {
-		t.Fatalf("ServiceContext must expose exactly its three bounded lifecycle fields: %#v", serviceContextSchema)
+	if len(serviceContextProperties) != 5 || len(serviceContextRequired) != 5 {
+		t.Fatalf("ServiceContext must expose exactly its five bounded lifecycle fields: %#v", serviceContextSchema)
 	}
-	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count"} {
+	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count", "agents_after_server_restart", "launch_purpose"} {
 		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {
 			t.Errorf("ServiceContext is missing required field %s: %#v", name, serviceContextSchema)
 		}

@@ -660,7 +660,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 
 func runServer(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return usageError(stderr, "usage: teamup server status|ensure|up|down|on-demand|idle-timeout|probe-interval")
+		return usageError(stderr, "usage: teamup server status|ensure|up|down|on-demand|idle-timeout|probe-interval|agents-after-restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -736,6 +736,24 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	case "idle-timeout", "probe-interval":
 		return runServerDurationSetting(ctx, args, stdout, stderr)
+	case "agents-after-restart":
+		if len(args) > 2 {
+			return usageError(stderr, "usage: teamup server agents-after-restart [off|last_state|on]")
+		}
+		if len(args) == 1 {
+			choice, err := runtimecore.AgentsAfterServerRestart(ctx, "")
+			if err != nil {
+				return commandError(stderr, "read server settings", err)
+			}
+			_, _ = fmt.Fprintf(stdout, "agents-after-restart: %s\n", choice)
+			return ExitOK
+		}
+		choice, err := runtimecore.SetAgentsAfterServerRestart(ctx, "", args[1])
+		if err != nil {
+			return commandError(stderr, "set agents-after-restart", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "agents-after-restart: %s (applies from the next server stop)\n", choice)
+		return ExitOK
 	default:
 		return usageError(stderr, "unknown server command %q", args[0])
 	}

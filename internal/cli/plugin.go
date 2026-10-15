@@ -253,6 +253,15 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 	return writeProjectPluginHuman(stdout, stderr, operation, output)
 }
 
+// runtimeWithReason is the runtime state, qualified by its reason if any.
+func runtimeWithReason(plugin map[string]any) string {
+	state := pluginVersion(plugin, "runtime_state")
+	if reason, ok := plugin["runtime_reason"].(string); ok && reason != "" {
+		return state + "(" + reason + ")"
+	}
+	return state
+}
+
 func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output map[string]any) int {
 	if operation == "status" {
 		if values, ok := output["plugins"].([]any); ok {
@@ -268,7 +277,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 				_, _ = fmt.Fprintf(stdout, "%v\tstate=%v\tenabled=%v\tselected=%s\tpinned=%s\trunning=%s\truntime=%s\trestart-needed=%v\n",
 					plugin["plugin_id"], plugin["state"], plugin["enabled"], pluginVersion(plugin, "observed_version"),
 					pluginVersion(plugin, "pinned_version"), pluginVersion(plugin, "running_version"),
-					pluginVersion(plugin, "runtime_state"), plugin["restart_needed"])
+					runtimeWithReason(plugin), plugin["restart_needed"])
 			}
 			return ExitOK
 		}
@@ -282,19 +291,26 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 		"stop": "stopped", "restart": "restarted",
 	}[operation], plugin["state"], plugin["enablement_revision"])
 	if runtimeState, present := plugin["runtime_state"].(string); present {
-		_, _ = fmt.Fprintf(stdout, "Runtime: %s\n", runtimeState)
+		if reason, ok := plugin["runtime_reason"].(string); ok && reason != "" {
+			_, _ = fmt.Fprintf(stdout, "Runtime: %s (%s)\n", runtimeState, reason)
+		} else {
+			_, _ = fmt.Fprintf(stdout, "Runtime: %s\n", runtimeState)
+		}
+		if plugin["runtime_reason"] == "stop_unconfirmed" {
+			_, _ = fmt.Fprintln(stdout, "The previous process was not proven stopped, so nothing was started in its place.")
+		}
 	}
 	_, _ = fmt.Fprintf(stdout, "Selected bundle: %s\n", pluginVersion(plugin, "observed_version"))
 	if manifestPath, present := plugin["manifest_path"].(string); present && manifestPath != "" {
 		_, _ = fmt.Fprintf(stdout, "Selected manifest: %s\n", manifestPath)
 	}
-	_, _ = fmt.Fprintf(stdout, "Server-lifetime pin: %s\n", pluginVersion(plugin, "pinned_version"))
+	_, _ = fmt.Fprintf(stdout, "Launched bundle: %s\n", pluginVersion(plugin, "pinned_version"))
 	if manifestPath, present := plugin["pinned_manifest_path"].(string); present && manifestPath != "" {
-		_, _ = fmt.Fprintf(stdout, "Pinned manifest: %s\n", manifestPath)
+		_, _ = fmt.Fprintf(stdout, "Launched manifest: %s\n", manifestPath)
 	}
 	_, _ = fmt.Fprintf(stdout, "Running bundle: %s\n", pluginVersion(plugin, "running_version"))
 	if restartNeeded, ok := plugin["restart_needed"].(bool); ok && restartNeeded {
-		_, _ = fmt.Fprintln(stdout, "Server restart needed to activate the selected service bundle.")
+		_, _ = fmt.Fprintf(stdout, "Update installed: `teamup plugin restart %v` applies the selected bundle.\n", plugin["plugin_id"])
 	}
 	if enabled, ok := plugin["enabled"].(bool); ok {
 		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)

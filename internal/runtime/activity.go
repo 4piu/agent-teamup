@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -109,6 +110,44 @@ func ProjectSettings(ctx context.Context, start string) (settings.Settings, erro
 		return settings.Settings{}, err
 	}
 	return *resolved.config.Settings, nil
+}
+
+// AgentsAfterServerRestart reads whether managed agents come back after the
+// server stops and starts again.
+func AgentsAfterServerRestart(ctx context.Context, start string) (plugins.AgentsAfterServerRestart, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return "", err
+	}
+	return resolved.config.agentsAfterServerRestart(), nil
+}
+
+// SetAgentsAfterServerRestart stores agents_after_server_restart. A running
+// server classifies its next stop by it.
+func SetAgentsAfterServerRestart(ctx context.Context, start, value string) (plugins.AgentsAfterServerRestart, error) {
+	choice, err := plugins.ParseAgentsAfterServerRestart(value)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return "", err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Release()
+	path := filepath.Join(resolved.paths.ConfigDir, "config.json")
+	config, err := readConfig(path)
+	if err != nil {
+		return "", err
+	}
+	config.AgentsAfterServerRestart = choice
+	if err := writeConfig(path, config); err != nil {
+		return "", err
+	}
+	return choice, nil
 }
 
 // SetIdleTimeout stores idle_timeout_ms. A running server adopts it when it

@@ -24,31 +24,36 @@ const (
 // PluginStatus is the result of resolving project enablement through the
 // user's current registration and rereading that manifest.
 type PluginStatus struct {
-	State                PluginState         `json:"state"`
-	PluginID             string              `json:"plugin_id,omitempty"`
-	ComponentKind        ComponentKind       `json:"component_kind,omitempty"`
-	ServiceID            string              `json:"service_id,omitempty"`
-	ManifestPath         string              `json:"manifest_path,omitempty"`
-	ObservedVersion      string              `json:"observed_version,omitempty"`
-	PinnedVersion        string              `json:"pinned_version,omitempty"`
-	PinnedManifestPath   string              `json:"pinned_manifest_path,omitempty"`
-	RunningVersion       string              `json:"running_version,omitempty"`
-	RestartNeeded        bool                `json:"restart_needed"`
-	Enabled              bool                `json:"enabled"`
-	ConfigPath           string              `json:"config_path,omitempty"`
-	ManagedAdapters      []ManagedAdapter    `json:"managed_adapters"`
-	RegistrationRevision int64               `json:"registration_revision,omitempty"`
-	EnablementRevision   int64               `json:"enablement_revision,omitempty"`
-	RegistrationChanged  bool                `json:"registration_changed,omitempty"`
-	ResourceDisclosures  json.RawMessage     `json:"resource_disclosures,omitempty"`
-	RuntimeState         RuntimeState        `json:"runtime_state,omitempty"`
-	RuntimeGeneration    uint64              `json:"runtime_generation,omitempty"`
-	RuntimeStartedAt     *time.Time          `json:"runtime_started_at,omitempty"`
-	RuntimeExitedAt      *time.Time          `json:"runtime_exited_at,omitempty"`
-	LastFailure          string              `json:"last_failure,omitempty"`
-	ServiceAvailability  ServiceAvailability `json:"service_availability,omitempty"`
-	HealthPublishedAt    *time.Time          `json:"health_published_at,omitempty"`
-	HealthFreshUntil     *time.Time          `json:"health_fresh_until,omitempty"`
+	State              PluginState   `json:"state"`
+	PluginID           string        `json:"plugin_id,omitempty"`
+	ComponentKind      ComponentKind `json:"component_kind,omitempty"`
+	ServiceID          string        `json:"service_id,omitempty"`
+	ManifestPath       string        `json:"manifest_path,omitempty"`
+	ObservedVersion    string        `json:"observed_version,omitempty"`
+	PinnedVersion      string        `json:"pinned_version,omitempty"`
+	PinnedManifestPath string        `json:"pinned_manifest_path,omitempty"`
+	RunningVersion     string        `json:"running_version,omitempty"`
+	// RestartNeeded means the selected bundle differs from the launched one;
+	// a plugin restart applies it.
+	RestartNeeded        bool             `json:"restart_needed"`
+	Enabled              bool             `json:"enabled"`
+	ConfigPath           string           `json:"config_path,omitempty"`
+	ManagedAdapters      []ManagedAdapter `json:"managed_adapters"`
+	RegistrationRevision int64            `json:"registration_revision,omitempty"`
+	EnablementRevision   int64            `json:"enablement_revision,omitempty"`
+	RegistrationChanged  bool             `json:"registration_changed,omitempty"`
+	ResourceDisclosures  json.RawMessage  `json:"resource_disclosures,omitempty"`
+	RuntimeState         RuntimeState     `json:"runtime_state,omitempty"`
+	// RuntimeReason qualifies RuntimeState; stop_unconfirmed means the old
+	// process was not proven gone, so nothing was started in its place.
+	RuntimeReason       string              `json:"runtime_reason,omitempty"`
+	RuntimeGeneration   uint64              `json:"runtime_generation,omitempty"`
+	RuntimeStartedAt    *time.Time          `json:"runtime_started_at,omitempty"`
+	RuntimeExitedAt     *time.Time          `json:"runtime_exited_at,omitempty"`
+	LastFailure         string              `json:"last_failure,omitempty"`
+	ServiceAvailability ServiceAvailability `json:"service_availability,omitempty"`
+	HealthPublishedAt   *time.Time          `json:"health_published_at,omitempty"`
+	HealthFreshUntil    *time.Time          `json:"health_fresh_until,omitempty"`
 }
 
 // Evaluate resolves current disk state without launching or contacting a

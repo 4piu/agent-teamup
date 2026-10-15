@@ -19,6 +19,31 @@ type apiError struct {
 }
 
 func mapPluginError(err error) apiError {
+	var busy *plugins.BusyError
+	if errors.As(err, &busy) {
+		return apiError{Status: http.StatusConflict, Code: "busy", Message: "another change to this plugin is in progress",
+			Details: map[string]any{"transition": busy.Transition}}
+	}
+	if errors.Is(err, plugins.ErrStopUnconfirmed) {
+		return apiError{Status: http.StatusConflict, Code: "stop_unconfirmed",
+			Message: "the previous plugin process was not proven stopped, so nothing was started in its place"}
+	}
+	mapped := mapPluginErrorCause(err)
+	if errors.Is(err, plugins.ErrLaunchValidation) {
+		// The selected bundle was refused before the running one was touched.
+		if mapped.Status >= http.StatusInternalServerError && mapped.Code != "server_stopping" && mapped.Code != "service_unavailable" {
+			mapped = apiError{Status: http.StatusConflict, Code: "plugin_unavailable", Message: "the selected plugin bundle is unavailable or invalid"}
+		}
+		details := map[string]any{"step": "validate"}
+		for key, value := range mapped.Details {
+			details[key] = value
+		}
+		mapped.Details = details
+	}
+	return mapped
+}
+
+func mapPluginErrorCause(err error) apiError {
 	switch {
 	case errors.Is(err, plugins.ErrEnablementNotFound), errors.Is(err, plugins.ErrRegistrationNotFound):
 		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "plugin was not found"}

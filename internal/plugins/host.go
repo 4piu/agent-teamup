@@ -34,7 +34,29 @@ var (
 	ErrProcessAlreadyRunning = errors.New("plugin process is already running")
 	ErrProcessNotRunning     = errors.New("plugin process is not running")
 	ErrProcessHostDraining   = errors.New("plugin process host is draining")
+	// ErrPluginBusy refuses a request while another transition of the same
+	// plugin is in flight. Requests are never queued.
+	ErrPluginBusy = errors.New("plugin lifecycle transition is in flight")
+	// ErrStopUnconfirmed means the previous process may still be running, so
+	// nothing was started in its place.
+	ErrStopUnconfirmed = errors.New("plugin process stop is unconfirmed")
+	// ErrLaunchValidation wraps a refusal of the selected bundle before any
+	// running process was touched.
+	ErrLaunchValidation = errors.New("selected plugin bundle failed validation")
 )
+
+// BusyError names the transition that made a request busy.
+type BusyError struct{ Transition string }
+
+func (err *BusyError) Error() string {
+	return fmt.Sprintf("plugin lifecycle transition is in flight: %s", err.Transition)
+}
+
+func (err *BusyError) Is(target error) bool { return target == ErrPluginBusy }
+
+// RuntimeReasonStopUnconfirmed explains a service left stopping because its
+// process was not proven gone.
+const RuntimeReasonStopUnconfirmed = "stop_unconfirmed"
 
 type RuntimeState string
 
@@ -60,6 +82,8 @@ type ProcessStatus struct {
 	Version      string       `json:"version,omitempty"`
 	ManifestPath string       `json:"manifest_path,omitempty"`
 	ExpectedStop bool         `json:"-"`
+	// RuntimeReason qualifies State; it is reported on PluginStatus only.
+	RuntimeReason string `json:"-"`
 }
 
 type HostConfig struct {
@@ -83,10 +107,18 @@ type Host struct {
 	// afterRecoveryStart is a package-test scheduling seam. Production leaves
 	// it nil; it has no authority over process or bundle selection.
 	afterRecoveryStart func()
+	// afterLaunchCapture and terminateProcess are package-test seams for a
+	// selection change after capture and a kill that never takes effect.
+	afterLaunchCapture func()
+	terminateProcess   func(*exec.Cmd) error
 
-	lifecycleMu      sync.Mutex
-	mu               sync.Mutex
-	draining         bool
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	draining    bool
+	// transitions marks a plugin whose start, restart, enable, disable or
+	// recovery is in flight. It is taken without waiting; lifecycleMu still
+	// serializes execution.
+	transitions      map[string]string
 	nextGeneration   uint64
 	processes        map[string]*ownedProcess
 	last             map[string]ProcessStatus
@@ -106,6 +138,7 @@ type ownedProcess struct {
 	state             RuntimeState
 	startedAt         time.Time
 	stopReason        string
+	runtimeReason     string
 	operations        []Operation
 	publication       *ServicePublication
 	version           string
@@ -149,10 +182,27 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 	return &Host{
 		repository: repository, projectID: config.ProjectID, socketPath: config.SocketPath,
 		stopGrace: config.StopGrace, bootstrapTimeout: config.BootstrapTimeout, now: config.Now,
-		startCommand: func(command *exec.Cmd) error { return command.Start() },
-		processes:    make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
+		startCommand:     func(command *exec.Cmd) error { return command.Start() },
+		terminateProcess: terminateOwnedProcess,
+		processes:        make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
 		recoveryAttempts: make(map[string]int), recoveryPending: make(map[string]bool),
-		recoveryEpoch: make(map[string]uint64),
+		recoveryEpoch: make(map[string]uint64), transitions: make(map[string]string),
+	}, nil
+}
+
+// beginTransition marks a plugin's transition in flight, or refuses at once
+// when another one is. The returned function clears the mark.
+func (host *Host) beginTransition(pluginID, transition string) (func(), error) {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if current := host.transitions[pluginID]; current != "" {
+		return nil, &BusyError{Transition: current}
+	}
+	host.transitions[pluginID] = transition
+	return func() {
+		host.mu.Lock()
+		delete(host.transitions, pluginID)
+		host.mu.Unlock()
 	}, nil
 }
 
@@ -163,20 +213,96 @@ func (host *Host) Start(ctx context.Context, actor session.Session, pluginID str
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
-	return host.start(ctx, pluginID)
+	release, err := host.beginTransition(pluginID, "start")
+	if err != nil {
+		return ProcessStatus{}, err
+	}
+	defer release()
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
+	host.cancelRecovery(pluginID)
+	return host.requestedLaunch(ctx, pluginID, "")
 }
 
+// Restart applies the bundle selected now. It also restarts a failed service.
 func (host *Host) Restart(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
+	release, err := host.beginTransition(pluginID, "restart")
+	if err != nil {
+		return ProcessStatus{}, err
+	}
+	defer release()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	host.cancelRecovery(pluginID)
-	if _, err := host.stopIfRunning(ctx, pluginID, "operator_restart"); err != nil {
-		return ProcessStatus{}, err
+	return host.requestedLaunch(ctx, pluginID, "operator_restart")
+}
+
+// requestedLaunch is an owner's start or restart. It captures and validates
+// the selected bundle before touching a running process, stops that process
+// with proof that it is gone, and only then makes the captured bundle the
+// launched one and starts it. A refused validation leaves the old process
+// running; an unconfirmed stop starts nothing; a failed start stays failed on
+// the new bundle and never falls back to the old one. With an empty stopCode
+// a running process is not stopped and the launch is refused.
+func (host *Host) requestedLaunch(ctx context.Context, pluginID, stopCode string) (ProcessStatus, error) {
+	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
+		return ProcessStatus{}, fmt.Errorf("plugin ID: %w", err)
 	}
-	return host.startSerialized(ctx, pluginID)
+	host.mu.Lock()
+	_, running := host.processes[pluginID]
+	draining := host.draining
+	host.mu.Unlock()
+	if draining {
+		return ProcessStatus{}, ErrProcessHostDraining
+	}
+	if running && stopCode == "" {
+		return ProcessStatus{}, ErrProcessAlreadyRunning
+	}
+	pin, err := host.repository.captureSelectedPin(ctx, pluginID)
+	if err != nil {
+		return ProcessStatus{}, fmt.Errorf("%w: %w", ErrLaunchValidation, err)
+	}
+	if host.afterLaunchCapture != nil {
+		host.afterLaunchCapture()
+	}
+	if stopCode != "" {
+		if status, err := host.stopProven(ctx, pluginID, stopCode); err != nil {
+			return status, err
+		}
+	}
+	host.repository.replacePin(pluginID, pin)
+	return host.startSerialized(ctx, pluginID, LaunchRequested)
+}
+
+// stopProven stops a running process and reports success only when it has
+// exited and been reaped. Otherwise the process stays stopping with reason
+// stop_unconfirmed and ErrStopUnconfirmed is returned.
+func (host *Host) stopProven(ctx context.Context, pluginID, code string) (ProcessStatus, error) {
+	host.mu.Lock()
+	process := host.processes[pluginID]
+	host.mu.Unlock()
+	if process == nil {
+		return host.RuntimeStatus(pluginID), nil
+	}
+	status, err := host.stopGeneration(ctx, process, code)
+	select {
+	case <-process.done:
+		return status, err
+	default:
+	}
+	host.mu.Lock()
+	current := host.processes[pluginID] == process
+	host.mu.Unlock()
+	if !current {
+		// Only the wait callback removes a process, and it closes done right
+		// after: the process has been reaped.
+		<-process.done
+		return host.RuntimeStatus(pluginID), err
+	}
+	return host.RuntimeStatus(pluginID), errors.Join(ErrStopUnconfirmed, err)
 }
 
 func (host *Host) Statuses(ctx context.Context) ([]PluginStatus, error) {
@@ -205,6 +331,11 @@ func (host *Host) Enable(
 	pluginID string,
 	request EnableRequest,
 ) (EnablementResult, error) {
+	release, err := host.beginTransition(pluginID, "enable")
+	if err != nil {
+		return EnablementResult{}, err
+	}
+	defer release()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	prior := host.RuntimeStatus(pluginID)
@@ -212,12 +343,14 @@ func (host *Host) Enable(
 	if err != nil {
 		return result, err
 	}
-	// An unchanged running process remains on its lifetime pin even when a
-	// newer bundle has been selected. A redundant enable has no process effect.
-	if result.Enablement.ComponentKind != ComponentService || prior.State == RuntimeRunning || prior.State == RuntimeStarting {
+	// A redundant enable of a running service has no process effect; a newer
+	// selection then shows as a pending update that Restart applies.
+	if result.Enablement.ComponentKind != ComponentService || prior.State == RuntimeRunning ||
+		prior.State == RuntimeStarting || prior.State == RuntimeStopping {
 		return result, nil
 	}
-	if _, startErr := host.startSerialized(ctx, pluginID); startErr != nil {
+	host.cancelRecovery(pluginID)
+	if _, startErr := host.requestedLaunch(ctx, pluginID, ""); startErr != nil {
 		result.StartFailure = startErr.Error()
 		host.mu.Lock()
 		if host.processes[pluginID] == nil {
@@ -232,6 +365,11 @@ func (host *Host) Enable(
 }
 
 func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID string) (EnablementResult, error) {
+	release, err := host.beginTransition(pluginID, "disable")
+	if err != nil {
+		return EnablementResult{}, err
+	}
+	defer release()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	result, err := host.repository.Disable(ctx, actor, pluginID)
@@ -243,13 +381,7 @@ func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID s
 	return result, stopErr
 }
 
-func (host *Host) start(ctx context.Context, pluginID string) (ProcessStatus, error) {
-	host.lifecycleMu.Lock()
-	defer host.lifecycleMu.Unlock()
-	return host.startSerialized(ctx, pluginID)
-}
-
-func (host *Host) startSerialized(ctx context.Context, pluginID string) (ProcessStatus, error) {
+func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose LaunchPurpose) (ProcessStatus, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ProcessStatus{}, fmt.Errorf("plugin ID: %w", err)
 	}
@@ -265,7 +397,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 	}
 	host.mu.Unlock()
 
-	bootstrap, err := host.repository.IssueServiceSession(ctx, pluginID)
+	bootstrap, err := host.repository.IssueServiceSession(ctx, pluginID, purpose)
 	if err != nil {
 		if errors.Is(err, ErrServiceSessionConflict) {
 			return ProcessStatus{}, ErrProcessAlreadyRunning
@@ -478,6 +610,7 @@ func (host *Host) wait(process *ownedProcess) {
 	host.mu.Lock()
 	process.waitErr = waitErr
 	process.state = RuntimeExited
+	process.runtimeReason = ""
 	if host.processes[process.pluginID] == process {
 		delete(host.processes, process.pluginID)
 		failure := ""
@@ -529,6 +662,18 @@ func (host *Host) recoverAfterDelay(pluginID, serviceID string, epoch uint64, at
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	<-timer.C
+	// A requested transition in flight owns the plugin; this attempt stands
+	// down rather than running after it.
+	release, busy := host.beginTransition(pluginID, "recovery")
+	if busy != nil {
+		host.mu.Lock()
+		if host.recoveryEpoch[pluginID] == epoch {
+			host.recoveryPending[pluginID] = false
+		}
+		host.mu.Unlock()
+		return
+	}
+	defer release()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	host.mu.Lock()
@@ -545,7 +690,8 @@ func (host *Host) recoverAfterDelay(pluginID, serviceID string, epoch uint64, at
 	}
 	host.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), host.bootstrapTimeout+host.stopGrace)
-	_, err := host.startSerialized(ctx, pluginID)
+	// Recovery relaunches the launched bundle unchanged.
+	_, err := host.startSerialized(ctx, pluginID, LaunchRecovery)
 	cancel()
 	if host.afterRecoveryStart != nil {
 		host.afterRecoveryStart()
@@ -591,8 +737,8 @@ func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time,
 	status := ProcessStatus{
 		PluginID: process.pluginID, ServiceID: process.serviceID, SessionID: process.sessionID,
 		Generation: process.generation, State: process.state, StartedAt: &startedAt, LastFailure: failure,
-		ExpectedStop: !unexpectedProcessLoss(process.stopReason),
-		Version:      process.version, ManifestPath: process.manifestPath,
+		ExpectedStop: !unexpectedProcessLoss(process.stopReason), RuntimeReason: process.runtimeReason,
+		Version: process.version, ManifestPath: process.manifestPath,
 	}
 	if !exitedAt.IsZero() {
 		value := exitedAt
@@ -619,6 +765,8 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 	pin, pinned := host.repository.servicePins[status.PluginID]
 	host.repository.mu.Unlock()
 	if pinned {
+		// The pin is the launched bundle. A different selection is a pending
+		// update that a plugin restart applies.
 		status.PinnedVersion = pin.manifest.PluginVersion
 		status.PinnedManifestPath = pin.manifest.Path
 		status.RestartNeeded = status.ObservedVersion != pin.manifest.PluginVersion ||
@@ -635,6 +783,7 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 		status.RunningVersion = runtimeStatus.Version
 	}
 	status.RuntimeState = runtimeStatus.State
+	status.RuntimeReason = runtimeStatus.RuntimeReason
 	status.RuntimeGeneration = runtimeStatus.Generation
 	status.RuntimeStartedAt = runtimeStatus.StartedAt
 	status.RuntimeExitedAt = runtimeStatus.ExitedAt
@@ -729,15 +878,29 @@ func (host *Host) stopGeneration(ctx context.Context, process *ownedProcess, cod
 	select {
 	case <-process.done:
 	case <-ctx.Done():
-		killErr := terminateOwnedProcess(process.cmd)
-		return host.RuntimeStatus(process.pluginID), errors.Join(fenceErr, host.waitAfterKill(ctx, process, killErr))
-	case <-grace.C:
-		killErr := terminateOwnedProcess(process.cmd)
+		killErr := host.terminateProcess(process.cmd)
 		if waitErr := host.waitAfterKill(ctx, process, killErr); waitErr != nil {
+			host.markStopUnconfirmed(process)
+			return host.RuntimeStatus(process.pluginID), errors.Join(fenceErr, waitErr)
+		}
+	case <-grace.C:
+		killErr := host.terminateProcess(process.cmd)
+		if waitErr := host.waitAfterKill(ctx, process, killErr); waitErr != nil {
+			host.markStopUnconfirmed(process)
 			return host.RuntimeStatus(process.pluginID), errors.Join(fenceErr, waitErr)
 		}
 	}
 	return host.RuntimeStatus(process.pluginID), fenceErr
+}
+
+// markStopUnconfirmed records why a process is still stopping. Its exit, when
+// it comes, removes the process and the reason with it.
+func (host *Host) markStopUnconfirmed(process *ownedProcess) {
+	host.mu.Lock()
+	if host.processes[process.pluginID] == process {
+		process.runtimeReason = RuntimeReasonStopUnconfirmed
+	}
+	host.mu.Unlock()
 }
 
 func (host *Host) waitAfterKill(ctx context.Context, process *ownedProcess, killErr error) error {
@@ -776,12 +939,25 @@ func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 		if !status.Enabled || status.ComponentKind != ComponentService {
 			continue
 		}
-		if _, startErr := host.start(ctx, status.PluginID); startErr != nil {
+		if _, startErr := host.startAutomatic(ctx, status.PluginID); startErr != nil {
 			result[status.PluginID] = startErr
 			host.recordFailure(status.PluginID, status.ServiceID, "automatic_start_failed")
 		}
 	}
 	return result
+}
+
+// startAutomatic launches one service for the server start. The first launch
+// in a server instance uses the selected bundle.
+func (host *Host) startAutomatic(ctx context.Context, pluginID string) (ProcessStatus, error) {
+	release, err := host.beginTransition(pluginID, "server_start")
+	if err != nil {
+		return ProcessStatus{}, err
+	}
+	defer release()
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
+	return host.startSerialized(ctx, pluginID, LaunchServerStart)
 }
 
 func (host *Host) recordFailure(pluginID, serviceID, code string) {
@@ -839,8 +1015,11 @@ func (host *Host) BeginDrain() bool {
 }
 
 // Shutdown signals every retained child before waiting, then kills only the
-// retained survivors under the caller's common deadline.
-func (host *Host) Shutdown(ctx context.Context) error {
+// retained survivors under the caller's common deadline. choice is the
+// agents_after_server_restart value captured once when shutdown began; it
+// classifies every session this shutdown closes.
+func (host *Host) Shutdown(ctx context.Context, choice AgentsAfterServerRestart) error {
+	code := gracefulStopCode(choice)
 	host.BeginDrain()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
@@ -849,14 +1028,14 @@ func (host *Host) Shutdown(ctx context.Context) error {
 	processes := make([]*ownedProcess, 0, len(host.processes))
 	for _, process := range host.processes {
 		process.state = RuntimeStopping
-		process.stopReason = "server_shutdown"
+		process.stopReason = code
 		processes = append(processes, process)
 	}
 	host.mu.Unlock()
 	sort.Slice(processes, func(left, right int) bool { return processes[left].pluginID < processes[right].pluginID })
 	for _, process := range processes {
 		shutdownErr = errors.Join(shutdownErr, host.repository.RevokeServiceSessionIfCurrent(
-			ctx, process.serviceID, process.sessionID, "server_shutdown",
+			ctx, process.serviceID, process.sessionID, code,
 		))
 		shutdownErr = errors.Join(shutdownErr, signalOwnedProcess(process.cmd))
 	}
@@ -892,7 +1071,7 @@ func (host *Host) Shutdown(ctx context.Context) error {
 		}
 		break
 	}
-	return errors.Join(shutdownErr, ctx.Err(), host.repository.ShutdownServiceSessions(ctx))
+	return errors.Join(shutdownErr, ctx.Err(), host.repository.ShutdownServiceSessions(ctx, choice))
 }
 
 func writeAll(writer io.Writer, data []byte) error {

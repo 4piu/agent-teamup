@@ -16,7 +16,7 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 		bootstrap.Issued.Session.ActingServiceID != bootstrap.ServiceID {
 		t.Fatalf("service bootstrap = %#v", bootstrap)
 	}
-	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); !errors.Is(err, ErrServiceSessionConflict) {
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested); !errors.Is(err, ErrServiceSessionConflict) {
 		t.Fatalf("competing service issue error = %v", err)
 	}
 	authenticated, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle)
@@ -37,7 +37,7 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("revoked service authentication = %v", err)
 	}
-	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil || restarted.ServiceID != bootstrap.ServiceID || restarted.Issued.Session.ID == bootstrap.Issued.Session.ID {
 		t.Fatalf("restarted service = %#v, %v", restarted, err)
 	}
@@ -52,7 +52,7 @@ func TestLookupServiceDoesNotRenewAndStillChecksFence(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestServiceContextProjectsRetainedIntentionalStopsUnderCurrentAuthority(t *
 	}
 	issue := func() ServiceBootstrap {
 		t.Helper()
-		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestRedundantEnableAfterSelectionKeepsServiceSession(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionExpired) {
 		t.Fatalf("expired service authentication = %v", err)
 	}
-	second, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	second, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if _, err := fixture.repository.AuthenticateService(ctx, second.Issued.Handle); !errors.Is(err, ErrServiceSessionFence) {
 		t.Fatalf("old service after reconciliation = %v", err)
 	}
-	third, err := restarted.IssueServiceSession(ctx, projectRepositoryPluginID)
+	third, err := restarted.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil || third.ServiceID != second.ServiceID {
 		t.Fatalf("post-restart service = %#v, %v", third, err)
 	}
@@ -252,7 +252,7 @@ func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}

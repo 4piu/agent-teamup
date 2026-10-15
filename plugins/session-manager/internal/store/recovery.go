@@ -49,6 +49,30 @@ WHERE desired_running=1 AND (service_id<>? OR enablement_revision<>? OR intentio
 	return err
 }
 
+// PromoteForServerStart marks running intent on every binding the on
+// setting brings back: active, not paused, without running intent, and
+// owned under the current service ID and enablement revision. It stamps the
+// current context, as Resume does, so SuppressMismatchedRecovery keeps the
+// intent and recovery accepts it. A binding owned under an older enablement
+// (a Turn off and on since) could never pass recovery, so it stays cleared.
+// It returns the number of bindings promoted.
+func (s *Store) PromoteForServerStart(ctx context.Context, current ServiceContext) (int64, error) {
+	if err := validateServiceContext(current); err != nil {
+		return 0, err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE bindings SET desired_running=1,recovery_attempt_consumed=0,
+service_id=?,enablement_revision=?,intentional_stop_count=?
+WHERE desired_running=0 AND pause_state='none' AND binding_state NOT IN ('removing','removed')
+AND desired_source_acquisition_id IS NOT NULL
+AND json_extract(control_owner,'$.service_id')=? AND json_extract(control_owner,'$.enablement_revision')=?`,
+		current.ServiceID, current.EnablementRevision, current.IntentionalStopCount,
+		current.ServiceID, current.EnablementRevision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func recoveryEligibleTx(ctx context.Context, tx *sql.Tx, binding Binding, request MutationRequest) error {
 	if request.ServiceContext == nil || !binding.DesiredRunning || binding.RecoveryAttemptConsumed ||
 		binding.DesiredSourceAcquisitionID != request.SourceAcquisitionID ||

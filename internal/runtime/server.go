@@ -407,7 +407,8 @@ func (server *childServer) initializeDomain() error {
 	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
 		return errors.New("internal server paths do not match resolved project paths")
 	}
-	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
+	configPath := filepath.Join(paths.ConfigDir, "config.json")
+	config, err := readConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("read project config: %w", err)
 	}
@@ -464,10 +465,15 @@ func (server *childServer) initializeDomain() error {
 		}
 	}
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
-		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
-		ServiceSessionManager:   serviceSessions,
-		Settings:                config.Settings,
-		Gate:                    server.gate,
+		OnDurableEventCommitted:  repository.NotifyDurableEventCommitted,
+		ServiceSessionManager:    serviceSessions,
+		Settings:                 config.Settings,
+		Gate:                     server.gate,
+		AgentsAfterServerRestart: agentsAfterServerRestartReader(configPath),
+		OnSettingFailure: func(err error) {
+			// Lands in the server's stderr log.
+			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %v\n", err)
+		},
 	})
 	if err != nil {
 		_ = store.Close()
@@ -494,10 +500,15 @@ func (server *childServer) shutdownDomain(ctx context.Context) error {
 		return nil
 	}
 	var pluginErr error
-	if server.pluginHost != nil {
-		pluginErr = server.pluginHost.Shutdown(ctx)
-	} else if server.plugins != nil {
-		pluginErr = server.plugins.ShutdownServiceSessions(ctx)
+	if server.plugins != nil {
+		// One choice, captured as shutdown begins, classifies every session
+		// this shutdown closes.
+		choice := server.plugins.CaptureShutdownChoice()
+		if server.pluginHost != nil {
+			pluginErr = server.pluginHost.Shutdown(ctx, choice)
+		} else {
+			pluginErr = server.plugins.ShutdownServiceSessions(ctx, choice)
+		}
 	}
 	return errors.Join(pluginErr, server.repository.ShutdownSessions(ctx))
 }

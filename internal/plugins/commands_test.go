@@ -232,7 +232,7 @@ func TestServiceCommandLossIsCancelledOrUnknownAndAcceptsBoundedLateProof(t *tes
 		t.Fatalf("cancelled-on-loss command = %#v, %v", cancelled, err)
 	}
 
-	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, err := fixture.repository.IssueServiceSession(context.Background(), projectRepositoryPluginID)
+	bootstrap, err := fixture.repository.IssueServiceSession(context.Background(), projectRepositoryPluginID, LaunchRequested)
 	if err != nil {
 		t.Fatal(err)
 	}
