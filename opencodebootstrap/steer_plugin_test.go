@@ -41,6 +41,7 @@ process.stdin.on("data", (chunk) => {
     else if (frame.method === "chat.inbox") reply(frame.id, "Teamup inbox: 1 unread [msg_one]");
     else if (frame.method === "chat.send") reply(frame.id, { message_id: "msg_sent" });
     else if (frame.method === "session.signal") reply(frame.id, { recorded: true });
+    else if (frame.method === "session.runtime") reply(frame.id, { recorded: true });
     else output({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected fixture method" } });
   }
 });
@@ -175,7 +176,7 @@ func TestGeneratedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
 	}
 	for _, method := range result.Methods {
 		switch method {
-		case "chat.join", "chat.status", "chat.inbox", "chat.send", "chat.onboard", "chat.instruction_updates", "bridge.ping", "session.signal":
+		case "chat.join", "chat.status", "chat.inbox", "chat.send", "chat.onboard", "chat.instruction_updates", "bridge.ping", "session.signal", "session.runtime":
 		default:
 			t.Fatalf("plugin sent private method %q; a wake-up reports nothing back", method)
 		}

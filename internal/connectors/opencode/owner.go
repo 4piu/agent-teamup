@@ -482,6 +482,34 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 	return map[string]any{"recorded": true}, nil
 }
 
+// runtime publishes the plugin's read of the exact native session through
+// the already-active, unfenced attachment only. It never calls borrow, so
+// telemetry never attaches a room; without one it records nothing.
+func (o *byocOwner) runtime(ctx context.Context, payload json.RawMessage) (any, error) {
+	patch, err := decodeRuntime(payload)
+	if err != nil {
+		return nil, err
+	}
+	o.mu.Lock()
+	a := o.active
+	if a != nil && !roomFenced(a.room) {
+		a.operations.Add(1)
+	} else {
+		a = nil
+	}
+	o.mu.Unlock()
+	if a == nil {
+		return map[string]any{"recorded": false}, nil
+	}
+	defer a.operations.Done()
+	if !patch.Empty() {
+		if err := a.room.UpdateRuntime(ctx, patch); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"recorded": true}, nil
+}
+
 const mailboxHint = " Recipients are explicit. Channel instructions accompany the first successful Teamup tool result. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled."
 
 // managedOnboardHint also tells a managed worker how to reach the user:
@@ -534,6 +562,8 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	case "session.signal":
 		// The plugin's signals are background work.
 		return o.signal(connectorchat.Passive(requestCtx), payload)
+	case "session.runtime":
+		return o.runtime(connectorchat.Passive(requestCtx), payload)
 	}
 	tool, ok := cutChatMethod(method)
 	if !ok {

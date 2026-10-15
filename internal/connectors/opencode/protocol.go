@@ -255,6 +255,7 @@ type persistentRoom interface {
 	connectorchat.LeavingRoom
 	EnsureConnected(context.Context) error
 	UpdateStatus(context.Context, localroom.AgentStatus) error
+	UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
 	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 	IsCurrentSession(uint64) bool
 }
@@ -699,6 +700,17 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 			return nil, err
 		}
 		return map[string]any{"recorded": true}, nil
+	case "session.runtime":
+		patch, err := decodeRuntime(payload)
+		if err != nil {
+			return nil, err
+		}
+		if !patch.Empty() {
+			if err := room.UpdateRuntime(connectorchat.Passive(requestCtx), patch); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"recorded": true}, nil
 	}
 	tool, ok := cutChatMethod(method)
 	if !ok {
@@ -747,6 +759,45 @@ func decodeSignal(payload json.RawMessage) (localroom.AgentStatus, error) {
 		return localroom.AgentStatus{}, errors.New("invalid OpenCode session signal")
 	}
 	return status, nil
+}
+
+// runtimeSource names the OpenCode session read as the source of each item.
+const runtimeSource = "opencode.session"
+
+// decodeRuntime maps the plugin's read of the exact native session to a
+// runtime patch. All four keys are required; a value the session lacked is
+// null and its item is left out, never sent as zero.
+func decodeRuntime(payload json.RawMessage) (connectorchat.RuntimePatch, error) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &keys); err != nil || len(keys) != 4 {
+		return connectorchat.RuntimePatch{}, errors.New("invalid OpenCode session runtime")
+	}
+	for _, key := range []string{"observed_at", "model_id", "variant", "cost_usd"} {
+		if _, present := keys[key]; !present {
+			return connectorchat.RuntimePatch{}, errors.New("invalid OpenCode session runtime")
+		}
+	}
+	var input struct {
+		ObservedAt *time.Time `json:"observed_at"`
+		ModelID    *string    `json:"model_id"`
+		Variant    *string    `json:"variant"`
+		CostUSD    *float64   `json:"cost_usd"`
+	}
+	if err := decodePayload(payload, &input); err != nil || input.ObservedAt == nil {
+		return connectorchat.RuntimePatch{}, errors.New("invalid OpenCode session runtime")
+	}
+	at := input.ObservedAt.UTC()
+	var patch connectorchat.RuntimePatch
+	if input.ModelID != nil {
+		patch.Model = &connectorchat.RuntimeModel{ID: *input.ModelID, Effort: input.Variant, ObservedAt: at, Source: runtimeSource}
+	}
+	if input.CostUSD != nil {
+		patch.SessionCost = &connectorchat.RuntimeSessionCost{USD: *input.CostUSD, ObservedAt: at, Source: runtimeSource}
+	}
+	if err := patch.Validate(); err != nil {
+		return connectorchat.RuntimePatch{}, fmt.Errorf("invalid OpenCode session runtime: %w", err)
+	}
+	return patch, nil
 }
 
 func requireEmptyPayload(payload json.RawMessage) error {

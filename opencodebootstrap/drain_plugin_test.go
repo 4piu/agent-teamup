@@ -46,6 +46,7 @@ process.stdin.on("data", (chunk) => {
     else if (frame.method === "chat.instruction_updates") reply(frame.id, { changed: false });
     else if (frame.method === "chat.status") { reply(frame.id, "attached"); if (fs.existsSync(process.env.TEAMUP_TEST_EXIT_FLAG)) setTimeout(() => process.exit(0), 5); else wake(); }
     else if (frame.method === "session.signal") reply(frame.id, { recorded: true });
+    else if (frame.method === "session.runtime") reply(frame.id, { recorded: true });
     else output({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected fixture method" } });
   }
 });

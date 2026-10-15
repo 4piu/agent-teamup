@@ -23,6 +23,7 @@ type persistentFakeRoom struct {
 	fakeRoom
 	mu           sync.Mutex
 	statuses     []localroom.AgentStatus
+	runtimes     []connectorchat.RuntimePatch
 	acknowledged []string
 	seen         []string
 	inbox        []map[string]any
@@ -47,6 +48,13 @@ func (r *persistentFakeRoom) MarkSeen(ctx context.Context, ids []string) (connec
 	r.seen = append(r.seen, ids...)
 	return connectorchat.MailboxSeen{}, nil
 }
+func (r *persistentFakeRoom) UpdateRuntime(_ context.Context, patch connectorchat.RuntimePatch) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.runtimes = append(r.runtimes, patch)
+	return nil
+}
+
 func (r *persistentFakeRoom) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

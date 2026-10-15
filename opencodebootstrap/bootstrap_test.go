@@ -267,6 +267,8 @@ process.stdin.on("data", (chunk) => {
       response(frame.id, frame.payload);
     } else if (frame.method === "session.signal") {
       response(frame.id, { recorded: true });
+    } else if (frame.method === "session.runtime") {
+      response(frame.id, { recorded: true });
     } else {
       write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected method" } });
     }

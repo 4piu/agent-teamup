@@ -61,6 +61,10 @@ export default {
         this.readyState = false;
         this.stopping = false;
         this.onboarded = false;
+        // Runtime telemetry: at most one read-and-send in flight, and one
+        // coalesced follow-up for boundaries that arrive meanwhile.
+        this.runtimeBusy = false;
+        this.runtimeAgain = false;
         this.contextTail = Promise.resolve();
         this.resolveReady = undefined;
         this.rejectReady = undefined;
@@ -97,11 +101,21 @@ export default {
         if (!this.child.stdin.destroyed && this.child.stdin.writable) this.child.stdin.write(JSON.stringify(frame) + "\n");
       }
 
-      request(method, payload = {}, signal, timeout = 10000) {
+      // options.onTimeout makes a timeout advisory: the entry stays pending
+      // as expired and the bridge keeps running, so the operation settles
+      // only when its late reply arrives (or the bridge stops). A late
+      // reply passes the same shape checks as any other.
+      request(method, payload = {}, signal, timeout = 10000, options = {}) {
         if (this.stopping || !this.readyState) return Promise.reject(new Error("Teamup chat is unavailable"));
         const id = "request-" + (++this.sequence);
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
+            if (options.onTimeout) {
+              const pending = this.pending.get(id);
+              if (pending) pending.expired = true;
+              options.onTimeout();
+              return;
+            }
             this.pending.delete(id);
             reject(new Error("Teamup bridge request timed out"));
             this.stop(new Error("Teamup bridge request timed out"));
@@ -153,6 +167,9 @@ export default {
             this.resolveReady();
             this.pingTimer = setInterval(() => { void this.request("bridge.ping", {}).catch(() => {}); }, 5000);
             this.pingTimer.unref();
+            // An attached bridge reads once when ready: a managed one always
+            // is; a BYOC one only if this conversation already joined.
+            if (managedMode || memberships.has(this.sessionID)) wantRuntime(this);
             continue;
           }
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
@@ -283,6 +300,62 @@ export default {
       }
     }
 
+    // Runtime telemetry (AT-26): read the exact native session and send what
+    // it reports to the bridge. It never controls the bridge's lifecycle: a
+    // slow read or send warns and holds only this bridge's telemetry slot.
+    function warnRuntime(sessionID, step, error) {
+      if (!closing) console.warn(boundedError("Teamup: OpenCode session " + sessionID + " runtime " + step + " failed: " + (error?.message ?? error)));
+    }
+
+    function warnAfter(promise, sessionID, step) {
+      const timer = setTimeout(() => warnRuntime(sessionID, step, "no answer within 10 seconds"), 10000);
+      timer.unref();
+      return promise.finally(() => clearTimeout(timer));
+    }
+
+    // wantRuntime only marks the bridge and returns, so the event loop never
+    // waits on telemetry; a boundary during a read sets one follow-up.
+    function wantRuntime(bridge) {
+      if (closing || bridge.stopping || !bridge.readyState) return;
+      if (bridge.runtimeBusy) { bridge.runtimeAgain = true; return; }
+      bridge.runtimeBusy = true;
+      void readRuntime(bridge).catch(() => {}).finally(() => {
+        bridge.runtimeBusy = false;
+        if (bridge.runtimeAgain) { bridge.runtimeAgain = false; wantRuntime(bridge); }
+      });
+    }
+
+    async function readRuntime(bridge) {
+      const sessionID = bridge.sessionID, generation = bridge.generation;
+      let info;
+      try {
+        info = await warnAfter(Promise.resolve().then(() => ctx.session.get({ sessionID })), sessionID, "session.get");
+      } catch (error) {
+        warnRuntime(sessionID, "session.get", error);
+        return;
+      }
+      // A read that outlived its bridge is stale by design: drop it.
+      if (bridges.get(sessionID) !== bridge || childGenerations.get(sessionID) !== generation || bridge.stopping || !bridge.readyState) return;
+      const model = info?.model;
+      const payload = {
+        observed_at: new Date().toISOString(),
+        model_id: typeof model?.providerID === "string" && model.providerID !== "" && typeof model?.id === "string" && model.id !== "" ? model.providerID + "/" + model.id : null,
+        variant: typeof model?.variant === "string" && model.variant !== "" ? model.variant : null,
+        cost_usd: typeof info?.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? info.cost : null,
+      };
+      // After its one timeout warning, the late reply (success or error) is
+      // discarded: it only settles the send and frees the slot.
+      let expired = false;
+      try {
+        await bridge.request("session.runtime", payload, undefined, 10000, { onTimeout: () => {
+          expired = true;
+          warnRuntime(sessionID, "session.runtime", "no answer within 10 seconds");
+        } });
+      } catch (error) {
+        if (!expired) warnRuntime(sessionID, "session.runtime", error);
+      }
+    }
+
     // Decision: submit each wake-up as one native user prompt with resume,
     // routing a priority wake as delivery "steer" and a normal wake as "queue".
     // Serves: waking an idle session, and best-effort steering of a busy one
@@ -373,6 +446,9 @@ export default {
       // Attachment setup is bounded at 20 seconds inside the bridge; a send
       // returns at admission.
       const result = await bridge.request("chat." + method, args ?? {}, context.signal, 30000);
+      // A join that left the conversation ready gives a newly joined member
+      // its first runtime observation.
+      if (method === "join" && result?.outcome === "joined_ready") wantRuntime(bridge);
       // Rendered results arrive as text, already measured in the response
       // frame: present strings verbatim and structured results as JSON.
       return { content: typeof result === "string" ? result : JSON.stringify(result) };
@@ -388,8 +464,10 @@ export default {
           if (!bridge) continue;
           if (event.type === "session.execution.started") {
             bridge.signal("working");
+            wantRuntime(bridge);
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
             bridge.signal("idle");
+            wantRuntime(bridge);
           } else if (event.type === "session.deleted") {
             void bridge.stop(new Error("The bound OpenCode session was deleted"));
           }
