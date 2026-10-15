@@ -45,7 +45,9 @@ func (room *Room) questionBatchAction(ctx context.Context, messageID, action str
 	return result, err
 }
 
-// QuestionBatches reads one page of the attached member's answerer queue.
+// QuestionBatches reads one page of the attached member's answerer queue. It
+// uses readPage, as inbox and history do, so a page too large for the
+// transport guard is reread with fewer items at the same cursor.
 func (room *Room) QuestionBatches(ctx context.Context, request connectorchat.QuestionBatchesRequest) (map[string]any, error) {
 	values := url.Values{}
 	if request.State != "" {
@@ -57,11 +59,9 @@ func (room *Room) QuestionBatches(ctx context.Context, request connectorchat.Que
 	if request.Limit > 0 {
 		values.Set("limit", strconv.Itoa(request.Limit))
 	}
-	path := room.mailboxPath() + "/question-batches"
-	if encoded := values.Encode(); encoded != "" {
-		path += "?" + encoded
+	var page map[string]any
+	if err := room.readPage(ctx, room.mailboxPath()+"/question-batches", values, &page); err != nil {
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-	defer cancel()
-	return room.getObject(ctx, path)
+	return page, nil
 }
