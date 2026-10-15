@@ -64,7 +64,8 @@ process.stdin.on("data", (chunk) => {
 `
 
 // runtimeDriverPrelude loads the plugin with the telemetry 10 s bounds run
-// at 100 ms, a session.get that the body can hold per call, captured
+// at 100 ms, a session.get that the body can hold, reject or reshape
+// (shapeNext) for one call, captured
 // warnings and a scriptable event stream. The body ends by printing JSON.
 const runtimeDriverPrelude = `import { pathToFileURL } from "node:url";
 import fs from "node:fs";
@@ -77,13 +78,14 @@ const warnings = [];
 console.warn = (message) => warnings.push(String(message));
 const info = { id: sessionID, location: { directory: process.env.TEAMUP_TEST_ROOT },
   model: { providerID: "anthropic", id: "claude-haiku-4-5-20251001", variant: "default" }, cost: 0.0144714 };
-let holdNext = 0, rejectNext = 0;
+let holdNext = 0, rejectNext = 0, shapeNext = null;
 const held = [];
 const ctx = {
   location: { directory: process.env.TEAMUP_TEST_ROOT, project: { canonical: process.env.TEAMUP_TEST_ROOT } },
   session: {
     get: ({ sessionID: id }) => {
       if (rejectNext > 0) { rejectNext--; return Promise.reject(new Error("session read failed")); }
+      if (shapeNext) { const shape = shapeNext; shapeNext = null; return Promise.resolve(shape({ ...info, id })); }
       if (holdNext > 0) { holdNext--; return new Promise((resolve) => held.push(() => resolve({ ...info, id }))); }
       return Promise.resolve({ ...info, id });
     },
@@ -358,5 +360,42 @@ await finish({ hellos: hellos().length, total: runtimes().length });
 `)
 	if number(t, result, "hellos") != 0 || number(t, result, "total") != 0 {
 		t.Fatalf("telemetry created a bridge: %v", result)
+	}
+}
+
+// A read answering with another session, a child session or no ID is
+// dropped with one warning: no session.runtime is sent, the bridge and its
+// signals carry on, and the next good read sends as usual.
+func TestPluginRuntimeReportsOnlyTheExactRootSession(t *testing.T) {
+	for name, shape := range map[string]string{
+		"another session": `(s) => ({ ...s, id: "ses_zzzzzzzzzzzzzzzzzzzzzzzzzz" })`,
+		"child session":   `(s) => ({ ...s, parentID: "ses_zzzzzzzzzzzzzzzzzzzzzzzzzz" })`,
+		"missing id":      `(s) => { const { id, ...rest } = s; return rest; }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := runRuntimeFixture(t, `
+await call("join", { idempotency_key: "j1" });
+await sleep(150);
+const before = runtimes().length;
+shapeNext = `+shape+`;
+emit("session.execution.started");
+await sleep(150);
+const afterBad = runtimes().length, signals = count("session.signal");
+emit("session.execution.succeeded");
+await sleep(150);
+const status = await tryCall("status");
+await finish({ before, afterBad, signals, total: runtimes().length, status, goodbyes: goodbyes().length });
+`)
+			if number(t, result, "before") != 1 || number(t, result, "afterBad") != 1 || number(t, result, "total") != 2 {
+				t.Fatalf("a mismatched read was sent, or the next read was not: %v", result)
+			}
+			if number(t, result, "signals") != 1 || result["status"] != "Teamup status" || number(t, result, "goodbyes") != 0 {
+				t.Fatalf("the bridge or its activity changed: %v", result)
+			}
+			warnings := warningsOf(result)
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "runtime session.get failed: OpenCode returned another or a child session") {
+				t.Fatalf("warnings = %q", warnings)
+			}
+		})
 	}
 }

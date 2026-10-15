@@ -46,8 +46,8 @@ type DriverResponse struct {
 	ManagedContext  *connectorchat.ManagedContext `json:"managed_context,omitempty"`
 	Status          string                        `json:"status,omitempty"`
 	ObservedAt      string                        `json:"observed_at,omitempty"`
-	// Runtime stays raw, decoded per item (driver_runtime.go); the keys
-	// above stay strict, so an older core refuses a response that has it.
+	// Runtime stays raw and is decoded per item by decodeDriverRuntime; the
+	// keys above stay strict, so an older core refuses a response that has it.
 	Runtime json.RawMessage `json:"runtime,omitempty"`
 }
 
@@ -284,7 +284,7 @@ type managedStatus struct {
 var driverRuntimeItems = map[string]bool{"harness": true, "model": true, "context": true, "session_cost": true}
 
 // decodeDriverRuntime decodes the status response's runtime apart from the
-// response itself (T2): a non-object or an unknown key drops the whole
+// response itself, so a bad runtime never fails the status read: a non-object or an unknown key drops the whole
 // runtime, and each known item is decoded and validated on its own, so one
 // bad item is dropped while its siblings stand.
 func decodeDriverRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, error) {
@@ -302,10 +302,24 @@ func decodeDriverRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, error
 		}
 	}
 	var problems []error
-	item := func(name string, target any, keep func() connectorchat.RuntimePatch, set func()) {
+	// required names each item's non-nullable fields: the strict decode
+	// would read a null or missing one as its zero value, so each must be
+	// present and not null.
+	item := func(name string, required []string, target any, keep func() connectorchat.RuntimePatch, set func()) {
 		value, present := items[name]
 		if !present {
 			return
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(value, &fields); err != nil {
+			problems = append(problems, fmt.Errorf("managed Claude runtime %s: %w", name, err))
+			return
+		}
+		for _, field := range required {
+			if raw, ok := fields[field]; !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+				problems = append(problems, fmt.Errorf("managed Claude runtime %s: %s is null or missing", name, field))
+				return
+			}
 		}
 		decoder := json.NewDecoder(bytes.NewReader(value))
 		decoder.DisallowUnknownFields()
@@ -320,12 +334,12 @@ func decodeDriverRuntime(raw json.RawMessage) (connectorchat.RuntimePatch, error
 		set()
 	}
 	var harness connectorchat.RuntimeHarness
-	item("harness", &harness, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Harness: &harness} }, func() { patch.Harness = &harness })
+	item("harness", []string{"id", "observed_at", "source"}, &harness, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Harness: &harness} }, func() { patch.Harness = &harness })
 	var model connectorchat.RuntimeModel
-	item("model", &model, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Model: &model} }, func() { patch.Model = &model })
+	item("model", []string{"id", "observed_at", "source"}, &model, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Model: &model} }, func() { patch.Model = &model })
 	var used connectorchat.RuntimeContext
-	item("context", &used, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Context: &used} }, func() { patch.Context = &used })
+	item("context", []string{"used_tokens", "observed_at", "source"}, &used, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{Context: &used} }, func() { patch.Context = &used })
 	var cost connectorchat.RuntimeSessionCost
-	item("session_cost", &cost, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{SessionCost: &cost} }, func() { patch.SessionCost = &cost })
+	item("session_cost", []string{"usd", "observed_at", "source"}, &cost, func() connectorchat.RuntimePatch { return connectorchat.RuntimePatch{SessionCost: &cost} }, func() { patch.SessionCost = &cost })
 	return patch, errors.Join(problems...)
 }

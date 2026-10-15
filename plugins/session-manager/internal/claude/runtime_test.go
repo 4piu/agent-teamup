@@ -335,3 +335,43 @@ func TestRuntimeBoundsAreCoreRunes(t *testing.T) {
 		t.Fatalf("128-rune version = %+v", got.Harness)
 	}
 }
+
+// A null or missing number is never read as zero: the cost, each input
+// count and the window are each kept unchanged (or stay unknown), and the
+// good items in the same frame still record.
+func TestRuntimeNullOrMissingNumbersNeverBecomeZero(t *testing.T) {
+	missingCost := `{"type":"result","subtype":"success","terminal_reason":"completed","session_id":"` + runtimeSession + `","modelUsage":{}}`
+	for _, result := range []string{resultFrame(`null`, `{}`), missingCost} {
+		controller := runtimeController()
+		feed(t, controller, initFrame, result)
+		if got := controller.Runtime(); got.Cost != nil || got.Harness == nil {
+			t.Errorf("cost with none before %s = %+v / %+v", result, got.Cost, got.Harness)
+		}
+		controller = runtimeController()
+		feed(t, controller, initFrame, resultFrame(`0.5`, `{}`))
+		kept := *controller.Runtime().Cost
+		feed(t, controller, result)
+		if got := controller.Runtime().Cost; got == nil || *got != kept {
+			t.Errorf("cost after 0.5 then %s = %+v, want %+v", result, got, kept)
+		}
+	}
+
+	controller := runtimeController()
+	feed(t, controller, initFrame, assistantFrame(`null`, `"claude-haiku-4-5-20251001"`, goodUsage))
+	kept := *controller.Runtime().Context
+	for _, field := range []string{"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
+		usage := strings.Replace(`{"input_tokens":2,"cache_creation_input_tokens":20,"cache_read_input_tokens":200}`, `"`+field+`":`, `"`+field+`":null,"x":`, 1)
+		feed(t, controller, assistantFrame(`null`, `"claude-haiku-4-5-20251001"`, usage))
+		if got := controller.Runtime().Context; got == nil || *got != kept {
+			t.Errorf("null %s changed the sample: %+v", field, got)
+		}
+	}
+
+	for name, window := range map[string]string{"null": `{"claude-haiku-4-5-20251001":{"contextWindow":null}}`, "missing": `{"claude-haiku-4-5-20251001":{}}`, "null entry": `{"claude-haiku-4-5-20251001":null}`} {
+		controller := runtimeController()
+		feed(t, controller, initFrame, assistantFrame(`null`, `"claude-haiku-4-5-20251001"`, goodUsage), resultFrame(`0.5`, window))
+		if got := controller.Runtime(); got.Context == nil || got.Context.WindowTokens != nil || got.Cost == nil || got.Cost.USD != 0.5 {
+			t.Errorf("%s window = %+v / %+v", name, got.Context, got.Cost)
+		}
+	}
+}

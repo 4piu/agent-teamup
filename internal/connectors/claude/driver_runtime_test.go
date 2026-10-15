@@ -188,3 +188,35 @@ func TestRuntimeProblemIsReportedAgainAfterARecovery(t *testing.T) {
 		t.Fatalf("diagnostics = %q", diagnostics.String())
 	}
 }
+
+// A null or missing number is never read as zero: the item is dropped, and
+// its siblings and the activity still publish through the status read.
+func TestDriverRuntimeNullOrMissingNumberDropsOnlyItsItem(t *testing.T) {
+	at := goldenRuntimeAt.Format(time.RFC3339Nano)
+	good := `"model":{"id":"m","effort":null,"observed_at":"` + at + `","source":"claude.stream"}`
+	for name, bad := range map[string]string{
+		"usd null":            `"session_cost":{"usd":null,"observed_at":"` + at + `","source":"claude.stream"}`,
+		"usd missing":         `"session_cost":{"observed_at":"` + at + `","source":"claude.stream"}`,
+		"used_tokens null":    `"context":{"used_tokens":null,"window_tokens":null,"observed_at":"` + at + `","source":"claude.stream"}`,
+		"used_tokens missing": `"context":{"window_tokens":200000,"observed_at":"` + at + `","source":"claude.stream"}`,
+	} {
+		raw := json.RawMessage(`{` + good + `,` + bad + `}`)
+		path, _, closeServer := startDriverServer(t, func(map[string]any) DriverResponse {
+			return DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", Status: "busy", ObservedAt: at, Runtime: raw}
+		})
+		client, err := NewDriverClient(path, testBindingID, testSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, err := client.Status(context.Background())
+		closeServer()
+		if err != nil || status.Activity.Status != "busy" {
+			t.Errorf("%s: activity %+v, %v", name, status.Activity, err)
+			continue
+		}
+		patch := status.Runtime
+		if status.Dropped == nil || patch.Model == nil || patch.Model.ID != "m" || patch.Context != nil || patch.SessionCost != nil {
+			t.Errorf("%s: patch %+v (context %+v, cost %+v), dropped %v", name, patch, patch.Context, patch.SessionCost, status.Dropped)
+		}
+	}
+}

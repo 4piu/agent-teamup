@@ -51,7 +51,8 @@ type Controller struct {
 	// nativeCommands holds the command UUIDs Claude opened itself (a cron
 	// or ScheduleWakeup turn) that have not yet ended.
 	nativeCommands map[string]bool
-	// runtime is what this native process's stream reported (runtime.go).
+	// runtime is what this native process's stream reported, recorded by
+	// observeInitLocked, observeAssistantLocked and observeResultLocked.
 	runtime Runtime
 	// freshSample is set when a root sample is accepted and cleared by the
 	// next result, so a result joins its window only to a sample taken
@@ -89,8 +90,9 @@ type streamEnvelope struct {
 	IsError         bool            `json:"is_error"`
 	Message         json.RawMessage `json:"message"`
 	Response        json.RawMessage `json:"response"`
-	// Telemetry stays raw here and is decoded per item (runtime.go), so a
-	// malformed value never fails this decode and ends the stream.
+	// Telemetry stays raw here and is decoded per item by the observe
+	// functions below, so a malformed value never fails this decode and
+	// ends the stream.
 	ParentToolUseID   parentToolUseField `json:"parent_tool_use_id"`
 	Model             json.RawMessage    `json:"model"`
 	ClaudeCodeVersion json.RawMessage    `json:"claude_code_version"`
@@ -690,7 +692,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 	case "assistant":
 		// Assistant content is transcript data; delivery truth comes only
 		// from lifecycle and result events. A root frame of this session
-		// carries the context sample (runtime.go).
+		// carries the context sample (observeAssistantLocked).
 		if event.SessionID != "" && (!canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID)) {
 			return protocolError("assistant event changed native session identity", true)
 		}
@@ -972,11 +974,13 @@ func runtimeCount(raw json.RawMessage) (int64, bool) {
 	return value, true
 }
 
-// runtimeUSD accepts only a JSON number: a quoted number is a wrong type,
-// and one beyond float64 range fails the decode.
+// runtimeUSD accepts only a JSON number: null (which json.Unmarshal would
+// leave as zero) and a quoted number are wrong types, and one beyond float64
+// range fails the decode.
 func runtimeUSD(raw json.RawMessage) (float64, bool) {
 	var value float64
-	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || math.IsInf(value, 0) || math.IsNaN(value) || value < 0 {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &value) != nil || math.IsInf(value, 0) || math.IsNaN(value) || value < 0 {
 		return 0, false
 	}
 	return value, true

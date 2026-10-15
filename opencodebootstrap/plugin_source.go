@@ -300,7 +300,7 @@ export default {
       }
     }
 
-    // Runtime telemetry (AT-26): read the exact native session and send what
+    // Runtime telemetry: read the exact native root session and send what
     // it reports to the bridge. It never controls the bridge's lifecycle: a
     // slow read or send warns and holds only this bridge's telemetry slot.
     function warnRuntime(sessionID, step, error) {
@@ -336,12 +336,18 @@ export default {
       }
       // A read that outlived its bridge is stale by design: drop it.
       if (bridges.get(sessionID) !== bridge || childGenerations.get(sessionID) !== generation || bridge.stopping || !bridge.readyState) return;
-      const model = info?.model;
+      // Only the exact root session's own record is reported; any other
+      // answer is dropped with a warning and the bridge carries on.
+      if (info?.id !== sessionID || info.parentID !== undefined) {
+        warnRuntime(sessionID, "session.get", "OpenCode returned another or a child session");
+        return;
+      }
+      const model = info.model;
       const payload = {
         observed_at: new Date().toISOString(),
         model_id: typeof model?.providerID === "string" && model.providerID !== "" && typeof model?.id === "string" && model.id !== "" ? model.providerID + "/" + model.id : null,
         variant: typeof model?.variant === "string" && model.variant !== "" ? model.variant : null,
-        cost_usd: typeof info?.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? info.cost : null,
+        cost_usd: typeof info.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? info.cost : null,
       };
       // After its one timeout warning, the late reply (success or error) is
       // discarded: it only settles the send and frees the slot.
