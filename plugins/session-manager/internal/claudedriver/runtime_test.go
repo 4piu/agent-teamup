@@ -54,8 +54,8 @@ func TestStatusCarriesTheStreamRuntime(t *testing.T) {
 // The largest valid runtime with the largest status still fits the
 // existing 24 KiB frame; anything larger is sent without its runtime.
 func TestStatusRuntimeFitsTheFrame(t *testing.T) {
-	// The stream's strings are at most 128 bytes (claude/runtime.go); a
-	// control byte is the worst JSON case, escaped as six bytes.
+	// The stream's strings are at most 128 runes, core's rule; a control
+	// rune is the worst JSON case, escaped as six bytes (\u00XX).
 	maximum := strings.Repeat("\x01", 128)
 	window := int64(math.MaxInt64)
 	late := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("", -(23*3600+59*60)))
@@ -68,6 +68,9 @@ func TestStatusRuntimeFitsTheFrame(t *testing.T) {
 	session := strings.Repeat("f", len(testSession))
 	response := statusResponse(session, claude.ActivityUnknown, late.Format(time.RFC3339Nano), RuntimeFrom(observed))
 	data, err := json.Marshal(response)
+	if escaped, _ := json.Marshal(maximum); len(escaped) != 2+6*128 {
+		t.Fatalf("the worst-case string encodes as %d bytes", len(escaped))
+	}
 	if err != nil || response.Runtime == nil || len(data)+1 > maximumFrame {
 		t.Fatalf("maximal status is %d bytes (frame %d), runtime kept %v, err %v", len(data)+1, maximumFrame, response.Runtime != nil, err)
 	}

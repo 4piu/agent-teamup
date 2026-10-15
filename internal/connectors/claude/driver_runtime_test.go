@@ -174,3 +174,17 @@ func TestManagedClaudeFollowerPublishesRuntime(t *testing.T) {
 		t.Fatalf("diagnostics = %q", diagnostics.String())
 	}
 }
+
+// A runtime problem is written once while it lasts; after a clean read the
+// same problem is written again.
+func TestRuntimeProblemIsReportedAgainAfterARecovery(t *testing.T) {
+	var diagnostics bytes.Buffer
+	connector := &Connector{diagnostics: &diagnostics}
+	problem := errors.New("managed Claude runtime context: bad")
+	for _, err := range []error{problem, problem, nil, problem} {
+		connector.reportRuntimeProblem(err)
+	}
+	if got := strings.Count(diagnostics.String(), "managed Claude runtime not published: managed Claude runtime context: bad"); got != 2 {
+		t.Fatalf("diagnostics = %q", diagnostics.String())
+	}
+}

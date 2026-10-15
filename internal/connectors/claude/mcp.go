@@ -691,12 +691,13 @@ func (connector *Connector) followManagedStatus(ctx context.Context, room Room, 
 		_ = connector.publishNewerStatus(publishCtx, room, status.Activity)
 		// The room merges only items newer than its cache, so a repeated
 		// read re-dates nothing; a dropped item never blocks the others.
-		connector.reportRuntimeProblem(status.Dropped)
+		problem := status.Dropped
 		if updater, ok := room.(interface {
 			UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
 		}); ok && !status.Runtime.Empty() {
-			connector.reportRuntimeProblem(updater.UpdateRuntime(publishCtx, status.Runtime))
+			problem = errors.Join(problem, updater.UpdateRuntime(publishCtx, status.Runtime))
 		}
+		connector.reportRuntimeProblem(problem)
 		cancelPublish()
 		timer.Reset(every)
 	}
@@ -719,9 +720,13 @@ func (connector *Connector) reportStatusError(err error) {
 }
 
 // reportRuntimeProblem writes a dropped or refused managed runtime to
-// diagnostics once per distinct problem; the activity is unaffected.
+// diagnostics once per distinct problem; the activity is unaffected. A read
+// with no problem clears it, so the same problem recurring is written again.
 func (connector *Connector) reportRuntimeProblem(err error) {
 	if err == nil {
+		connector.statusMu.Lock()
+		connector.runtimeError = ""
+		connector.statusMu.Unlock()
 		return
 	}
 	connector.statusMu.Lock()

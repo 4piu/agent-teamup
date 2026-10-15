@@ -52,7 +52,11 @@ type Controller struct {
 	// or ScheduleWakeup turn) that have not yet ended.
 	nativeCommands map[string]bool
 	// runtime is what this native process's stream reported (runtime.go).
-	runtime     Runtime
+	runtime Runtime
+	// freshSample is set when a root sample is accepted and cleared by the
+	// next result, so a result joins its window only to a sample taken
+	// since the previous result and never re-dates an older one.
+	freshSample bool
 	notify      chan struct{}
 	terminalErr error
 	wait        chan error
@@ -890,7 +894,8 @@ type RuntimeCost struct {
 	ObservedAt time.Time
 }
 
-// Bounds of a reported value: the core's runtime validation limits.
+// Bounds of a reported value, in runes: the core's runtime validation
+// limits, so the producer adds no stricter limit of its own.
 const (
 	maximumRuntimeModel   = 128
 	maximumRuntimeVersion = 128
@@ -952,7 +957,7 @@ func (r Runtime) clone() Runtime {
 
 func runtimeString(raw json.RawMessage, maximum int) (string, bool) {
 	var value string
-	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || value == "" || len(value) > maximum || !utf8.ValidString(value) {
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || value == "" || !utf8.ValidString(value) || utf8.RuneCountInString(value) > maximum {
 		return "", false
 	}
 	return value, true
@@ -1022,18 +1027,22 @@ func (c *Controller) observeAssistantLocked(event streamEnvelope, at time.Time) 
 		sample.WindowTokens, sample.WindowAt = previous.WindowTokens, previous.WindowAt
 	}
 	c.runtime.Context = sample
+	c.freshSample = true
 	c.runtime.Model = &RuntimeText{Value: model, ObservedAt: at}
 }
 
-// observeResultLocked records the session cost and, for the current root
-// sample's model only, that model's window. A result without a root sample
-// updates the cost alone.
+// observeResultLocked records the session cost and, for a root sample taken
+// since the previous result, that sample's model's window. A result with no
+// fresh sample (none yet, or the turn's root usage was missing) updates the
+// cost alone: an older sample keeps its time and is never published as new.
 func (c *Controller) observeResultLocked(event streamEnvelope, at time.Time) {
 	if cost, ok := runtimeUSD(event.TotalCostUSD); ok {
 		c.runtime.Cost = &RuntimeCost{USD: cost, ObservedAt: at}
 	}
+	fresh := c.freshSample
+	c.freshSample = false
 	sample := c.runtime.Context
-	if sample == nil || len(event.ModelUsage) == 0 {
+	if !fresh || sample == nil || len(event.ModelUsage) == 0 {
 		return
 	}
 	var models map[string]json.RawMessage

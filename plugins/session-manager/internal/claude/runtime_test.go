@@ -189,8 +189,13 @@ func TestRuntimeWindowJoinsOnlyTheSampleModel(t *testing.T) {
 	if got := controller.Runtime().Context; got.WindowTokens != nil {
 		t.Fatalf("window from another model: %+v", got)
 	}
-	feed(t, controller, resultFrame(`0.7`, both))
-	if got := controller.Runtime(); *got.Context.WindowTokens != 1000000 || got.Cost.USD != 0.7 {
+	// That result consumed the sample; the window joins the next fresh one.
+	feed(t, controller, resultFrame(`0.65`, both))
+	if got := controller.Runtime().Context; got.WindowTokens != nil {
+		t.Fatalf("a result without a fresh sample joined a window: %+v", got)
+	}
+	feed(t, controller, assistantFrame(`null`, `"claude-sonnet-5-5"`, goodUsage), resultFrame(`0.7`, both))
+	if got := controller.Runtime(); got.Context.WindowTokens == nil || *got.Context.WindowTokens != 1000000 || got.Cost.USD != 0.7 {
 		t.Fatalf("sonnet window = %+v, cost = %+v", got.Context, got.Cost)
 	}
 }
@@ -257,5 +262,76 @@ func TestRuntimeRefusesAnotherSessionsAssistantFrame(t *testing.T) {
 	}
 	if got := controller.Runtime(); got.Context != nil {
 		t.Fatalf("recorded = %+v", got.Context)
+	}
+}
+
+// A result without a new root sample since the previous result updates the
+// cost only: the old used count keeps its time and is never published as
+// current again (Go-Reviewer F1). The turn-2 case: the recorded stream's
+// second turn with message.usage removed from both root assistant frames.
+func TestRuntimeResultNeverReDatesAnOldSample(t *testing.T) {
+	controller := runtimeController()
+	lines := recording(t, "runtime-turns.jsonl")
+	second := 0
+	for index, line := range lines {
+		if index > 0 && strings.Contains(line, `"subtype":"init"`) {
+			second = index
+		}
+	}
+	if second == 0 {
+		t.Fatal("the recording has no second turn")
+	}
+	feed(t, controller, lines[:second]...)
+	first := controller.Runtime().Context
+	if first == nil || first.WindowTokens == nil {
+		t.Fatalf("turn 1 context = %+v", first)
+	}
+	for _, line := range lines[second:] {
+		var frame map[string]any
+		if err := json.Unmarshal([]byte(line), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame["type"] == "assistant" {
+			delete(frame["message"].(map[string]any), "usage")
+			stripped, _ := json.Marshal(frame)
+			line = string(stripped)
+		}
+		feed(t, controller, line)
+	}
+	got := controller.Runtime()
+	if got.Context == nil || got.Context.UsedTokens != first.UsedTokens || !got.Context.UsedAt.Equal(first.UsedAt) ||
+		got.Context.WindowTokens == nil || *got.Context.WindowTokens != *first.WindowTokens || !got.Context.WindowAt.Equal(first.WindowAt) {
+		t.Fatalf("turn 2 re-dated the sample: used at %v window at %v -> used at %v window at %v",
+			first.UsedAt, first.WindowAt, got.Context.UsedAt, got.Context.WindowAt)
+	}
+	if got.Cost == nil || got.Cost.USD != 0.024095199999999997 {
+		t.Fatalf("turn 2 cost = %+v", got.Cost)
+	}
+	// An error turn whose result carries modelUsage but had no assistant
+	// frame at all re-dates nothing either.
+	feed(t, controller, `{"type":"result","subtype":"error_during_execution","terminal_reason":"error","session_id":"`+runtimeSession+
+		`","total_cost_usd":0.03,"modelUsage":{"claude-haiku-4-5-20251001":{"contextWindow":200000}}}`)
+	if again := controller.Runtime(); !again.Context.UsedAt.Equal(first.UsedAt) || !again.Context.WindowAt.Equal(first.WindowAt) || again.Cost.USD != 0.03 {
+		t.Fatalf("error turn: %+v cost %+v", again.Context, again.Cost)
+	}
+}
+
+// Bounds are core's rune limits: 128 multibyte runes are accepted, 129 are
+// not, so the producer adds no stricter limit of its own.
+func TestRuntimeBoundsAreCoreRunes(t *testing.T) {
+	controller := runtimeController()
+	model := strings.Repeat("é", maximumRuntimeModel)
+	feed(t, controller, initFrame, assistantFrame(`null`, `"`+model+`"`, goodUsage))
+	if got := controller.Runtime(); got.Model == nil || got.Model.Value != model || len(model) != 2*maximumRuntimeModel {
+		t.Fatalf("128 two-byte runes = %+v", got.Model)
+	}
+	feed(t, controller, assistantFrame(`null`, `"`+model+`é"`, goodUsage))
+	if got := controller.Runtime(); got.Model.Value != model {
+		t.Fatalf("129 runes were accepted: %+v", got.Model)
+	}
+	version := strings.Repeat("\u00e9", maximumRuntimeVersion)
+	feed(t, controller, `{"type":"system","subtype":"init","session_id":"`+runtimeSession+`","claude_code_version":"`+version+`"}`)
+	if got := controller.Runtime(); got.Harness == nil || got.Harness.Value != strings.Repeat("é", maximumRuntimeVersion) {
+		t.Fatalf("128-rune version = %+v", got.Harness)
 	}
 }
