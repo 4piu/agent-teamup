@@ -45,3 +45,27 @@ it("a malformed activation success cannot open the private gate",async()=>{
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(body)));const access=new BrowserAccess(entry,path,fetcher);await expect(access.start()).rejects.toThrow();expect(access.state).toBe("network");await expect(access.wait()).rejects.toThrow();expect(fetcher).toHaveBeenCalledTimes(1);
  }
 });
+
+it("a stale stream check cannot deny or block a newer ready generation",async()=>{
+ const old=deferred<Response>(),fresh=deferred<Response>();
+ const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success()).mockReturnValueOnce(fresh.promise);
+ const access=new BrowserAccess(entry,path,fetcher);await access.start();
+ const previous=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
+ access.visibility(false);access.visibility(true);await access.wait();
+ const current=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(4));
+ old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await previous;expect(access.state).toBe("ready");
+ expect(access.checkStream()).toBe(current);
+ fresh.resolve(new Response(JSON.stringify({error:{code:"expired"}}),{status:401}));await current;expect(access.state).toBe("denied");
+});
+
+it("passive network errors do not revoke a ready gate and checks remain singleflight",async()=>{
+ const answer=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);
+ const access=new BrowserAccess(entry,path,fetcher);await access.start();const first=access.checkStream();expect(access.checkStream()).toBe(first);
+ await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));answer.resolve(new Response("offline",{status:503}));await first;expect(access.state).toBe("ready");await access.wait();
+});
+
+it("a held old401 cannot retire a successful newer activation even without a new check",async()=>{
+ const old=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success());
+ const access=new BrowserAccess(entry,path,fetcher);await access.start();const checking=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
+ access.visibility(false);access.visibility(true);await access.wait();old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await checking;expect(access.state).toBe("ready");await access.wait();
+});

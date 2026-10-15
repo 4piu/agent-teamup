@@ -19,7 +19,7 @@ export class BrowserAccess implements BrowserSession {
   private stopped = false;
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Set<EventSourceLike>();
-  private checking?: Promise<void>;
+  private checking?: {generation: number; task: Promise<void>};
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
@@ -75,11 +75,23 @@ export class BrowserAccess implements BrowserSession {
   // A passive browser-session probe always says activation_required:true.
   // Only an activated-only launcher answer can diagnose lost run activation.
   checkStream(): Promise<void> {
-    if (this.checking) return this.checking;
+    if (this.checking?.generation === this.generation) return this.checking.task;
+    // Decision: each passive check belongs to the ready generation it probes.
+    // Serves: visible-return activation cannot be retired by an older reply.
+    // Evidence: held old401 after newer activation. Alternative: global singleflight
+    // blocks fresh checks. Cost: generation plus identity on the existing task.
+    const check = {generation: this.generation, task: undefined as unknown as Promise<void>};
     const task = (async () => {
-      try {await this.wait();await launcherJSON(this.fetcher, `${this.path}pairing-code`);}
-      catch (error) {this.refused(error);}
+      try {
+        await this.wait();
+        if (this.stopped || this.state !== "ready" || this.checking !== check) return;
+        check.generation = this.generation;
+        await launcherJSON(this.fetcher, `${this.path}pairing-code`);
+      } catch (error) {
+        if (this.checking === check && check.generation === this.generation && !this.stopped) this.refused(error);
+      }
     })();
-    this.checking = task;void task.finally(() => {if (this.checking === task) this.checking = undefined;});return task;
+    check.task = task;this.checking = check;
+    void task.finally(() => {if (this.checking === check) this.checking = undefined;});return task;
   }
 }
