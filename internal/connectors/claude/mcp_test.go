@@ -215,7 +215,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 17 {
+	if listErr != nil || len(listed.Tools) != 20 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
@@ -398,7 +398,7 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 15 {
+	if listErr != nil || len(listed.Tools) != 18 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "read_instructions", "message")
@@ -659,4 +659,12 @@ func TestRoomAdminSettlesPresentationBeforeAnyWrite(t *testing.T) {
 	if result := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "ops"}); !result.IsError || len(room.adminCalls) != 0 {
 		t.Fatalf("result = %+v, writes = %d", result, len(room.adminCalls))
 	}
+}
+
+func (room *fakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *fakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
 }

@@ -255,7 +255,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, ReadInstructions: connector.readInstructions, History: connector.history,
 		Inbox: connector.inbox, Message: connector.message, Send: connector.send, Acknowledge: connector.acknowledge,
-		Leave: connector.leave,
+		Leave: connector.leave, ReactAdd: connector.reactAdd, ReactRemove: connector.reactRemove, Reactions: connector.reactions,
 	})
 	connectorchat.AddRoomAdminTools(server, connector.roomAdmin)
 	return server
@@ -757,6 +757,18 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
 	return connector.mailboxEntry(ctx, request, "acknowledge", input)
+}
+
+func (connector *Connector) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactAdd, input)
+}
+
+func (connector *Connector) reactRemove(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactRemove, input)
+}
+
+func (connector *Connector) reactions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactionsRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactions, input)
 }
 
 // roomAdmin runs one coordinator room-administration tool. Its arguments

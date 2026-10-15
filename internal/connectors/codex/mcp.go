@@ -92,6 +92,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		RoomSnapshot: connector.roomSnapshot, ReadInstructions: connector.readInstructions,
 		History: connector.history, Inbox: connector.inbox, Message: connector.message,
 		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
+		ReactAdd: connector.reactAdd, ReactRemove: connector.reactRemove, Reactions: connector.reactions,
 	})
 	connectorchat.AddRoomAdminTools(server, connector.roomAdmin)
 	return server
@@ -235,6 +236,18 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
 	return connector.mailboxEntry(ctx, request, "acknowledge", input)
+}
+
+func (connector *Connector) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactAdd, input)
+}
+
+func (connector *Connector) reactRemove(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactRemove, input)
+}
+
+func (connector *Connector) reactions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactionsRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactions, input)
 }
 
 func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIfMissing bool) (chatRoom, error) {

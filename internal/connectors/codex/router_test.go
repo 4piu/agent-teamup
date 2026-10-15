@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1243,7 +1244,7 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true}
-	for _, name := range connectorchat.RoomAdminTools {
+	for _, name := range slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools) {
 		want[name] = true
 	}
 	if len(list.Tools) != len(want) {
@@ -1422,4 +1423,12 @@ func TestRouterCompactNeverReattachesOrDisplaces(t *testing.T) {
 
 func (room *routerTestRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	return connectorchat.RoomAdminResponse{Status: 200, Body: map[string]any{"id": call.ChannelID, "revision": json.Number("2")}}, nil
+}
+
+func (room *routerTestRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *routerTestRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
 }

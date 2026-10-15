@@ -27,3 +27,19 @@ func roomAdminSchema(tool string) map[string]any {
 	}
 	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 }
+
+// reactionSchema is the extension's parameter schema for one reaction tool.
+func reactionSchema(tool string) map[string]any {
+	text := map[string]any{"type": "string"}
+	properties := map[string]any{"message_id": text, "emoji": text}
+	required := []string{"message_id", "emoji"}
+	switch tool {
+	case connectorchat.ToolReactions:
+		properties["cursor"] = text
+		required = []string{"message_id"}
+	default:
+		properties["idempotency_key"] = map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"}
+		required = append(required, "idempotency_key")
+	}
+	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+}

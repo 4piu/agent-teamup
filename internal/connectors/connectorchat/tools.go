@@ -47,6 +47,9 @@ type MailboxToolHandlers struct {
 	Send             func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error)
 	Acknowledge      func(context.Context, *mcp.CallToolRequest, AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error)
 	Leave            func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error)
+	ReactAdd         func(context.Context, *mcp.CallToolRequest, ReactInput) (*mcp.CallToolResult, any, error)
+	ReactRemove      func(context.Context, *mcp.CallToolRequest, ReactInput) (*mcp.CallToolResult, any, error)
+	Reactions        func(context.Context, *mcp.CallToolRequest, ReactionsRequest) (*mcp.CallToolResult, any, error)
 }
 
 // MailboxToolDescription returns the model-facing description of one mailbox
@@ -75,6 +78,9 @@ func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
 	if handlers.Leave != nil {
 		mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: mailboxToolDescriptions["leave"]}, handlers.Leave)
 	}
+	mcp.AddTool(server, &mcp.Tool{Name: ToolReactAdd, Description: reactionDescriptions[ToolReactAdd]}, handlers.ReactAdd)
+	mcp.AddTool(server, &mcp.Tool{Name: ToolReactRemove, Description: reactionDescriptions[ToolReactRemove]}, handlers.ReactRemove)
+	mcp.AddTool(server, &mcp.Tool{Name: ToolReactions, Description: reactionDescriptions[ToolReactions]}, handlers.Reactions)
 }
 
 // MailboxMCPText returns a single explicit text block. The typed MCP helper

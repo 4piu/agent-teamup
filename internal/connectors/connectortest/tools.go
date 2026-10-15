@@ -12,7 +12,9 @@ func AssertToolSurface(t *testing.T, tools []*mcp.Tool, extras ...string) {
 	t.Helper()
 	want := map[string]bool{"status": true, "room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true,
 		// Coordinator room administration, offered to every agent; the core refuses workers.
-		"create_channel": true, "update_channel": true, "set_instruction": true, "set_channel_agents": true, "archive_channel": true}
+		"create_channel": true, "update_channel": true, "set_instruction": true, "set_channel_agents": true, "archive_channel": true,
+		// Reactions, offered to every agent; they notify and wake no one.
+		"react_add": true, "react_remove": true, "reactions": true}
 	for _, extra := range extras {
 		want[extra] = true
 	}

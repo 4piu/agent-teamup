@@ -24,6 +24,14 @@ import (
 // No native harness, model, real room or production discovery override is used.
 func mailboxCoreClient(t *testing.T) (*Room, *chat.Repository, *atomic.Bool) {
 	t.Helper()
+	room, repository, ready, _ := mailboxCoreRooms(t)
+	return room, repository, ready
+}
+
+// mailboxCoreRooms is mailboxCoreClient plus join, which enrolls and opens
+// one more agent conversation on the same core.
+func mailboxCoreRooms(t *testing.T) (*Room, *chat.Repository, *atomic.Bool, func(subject string) *Room) {
+	t.Helper()
 	ctx := context.Background()
 	mux := http.NewServeMux()
 	endpoint := roomtest.NewServer(t, mux)
@@ -53,19 +61,24 @@ func mailboxCoreClient(t *testing.T) (*Room, *chat.Repository, *atomic.Bool) {
 		t.Fatal(err)
 	}
 	api.Register(mux)
-	options := testOptions()
-	options.ProjectRoot, options.ExpectedRoomID = endpoint.ProjectRoot, endpoint.ProjectID
-	// The test-owned endpoint is already running; discovery must only Probe,
-	// not look for or launch an installed project executable.
-	if _, err := Enroll(connectorchat.Passive(ctx), options, "mailbox-client-join"); err != nil {
-		t.Fatal(err)
+	join := func(subject string) *Room {
+		t.Helper()
+		options := testOptions()
+		options.Subject = subject
+		options.ProjectRoot, options.ExpectedRoomID = endpoint.ProjectRoot, endpoint.ProjectID
+		// The test-owned endpoint is already running; discovery must only
+		// Probe, not look for or launch an installed project executable.
+		if _, err := Enroll(connectorchat.Passive(ctx), options, "mailbox-client-join"); err != nil {
+			t.Fatal(err)
+		}
+		room, err := NewWithSetup(ctx, connectorchat.Passive(ctx), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = room.Close(context.Background()) })
+		return room
 	}
-	room, err := NewWithSetup(ctx, connectorchat.Passive(ctx), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = room.Close(context.Background()) })
-	return room, repository, &ready
+	return join(testOptions().Subject), repository, &ready, join
 }
 
 func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testing.T) {

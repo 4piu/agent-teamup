@@ -417,3 +417,11 @@ func TestPolicyFailurePrecedesSend(t *testing.T) {
 		t.Fatalf("err = %v, sends = %d; want a failure before any send", err, room.sends)
 	}
 }
+
+func (room *persistentFakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *persistentFakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}

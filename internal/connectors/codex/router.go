@@ -706,7 +706,8 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
-		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave})
+		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave,
+		ReactAdd: router.reactAdd, ReactRemove: router.reactRemove, Reactions: router.reactions})
 	connectorchat.AddRoomAdminTools(server, router.roomAdmin)
 	return server
 }
@@ -983,4 +984,16 @@ func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p con
 		}
 	}
 	return rendered, nil
+}
+
+func (router *byocRouter) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolReactAdd, input)
+}
+
+func (router *byocRouter) reactRemove(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolReactRemove, input)
+}
+
+func (router *byocRouter) reactions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactionsRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, connectorchat.ToolReactions, input)
 }

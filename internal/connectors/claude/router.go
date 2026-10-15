@@ -450,6 +450,14 @@ type sessionAcknowledgeInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.AcknowledgeEntriesInput
 }
+type sessionReactInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.ReactInput
+}
+type sessionReactionsInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.ReactionsRequest
+}
 
 type sessionLeaveInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest Teamup session_id context line"`
@@ -552,6 +560,24 @@ func (router *Router) NewServer() *mcp.Server {
 				return nil, nil, err
 			}
 			return connector.acknowledge(ctx, request, input.AcknowledgeEntriesInput)
+		})
+	for _, name := range []string{connectorchat.ToolReactAdd, connectorchat.ToolReactRemove} {
+		mcp.AddTool(server, &mcp.Tool{Name: name, Description: connectorchat.ReactionToolDescription(name)},
+			func(ctx context.Context, request *mcp.CallToolRequest, input sessionReactInput) (*mcp.CallToolResult, any, error) {
+				connector, err := router.resolve(input.SessionID)
+				if err != nil {
+					return nil, nil, err
+				}
+				return connector.mailboxEntry(ctx, request, name, input.ReactInput)
+			})
+	}
+	mcp.AddTool(server, &mcp.Tool{Name: connectorchat.ToolReactions, Description: connectorchat.ReactionToolDescription(connectorchat.ToolReactions)},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionReactionsInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.reactions(ctx, request, input.ReactionsRequest)
 		})
 	addSessionRoomAdminTool(server, router, connectorchat.ToolCreateChannel, func(input sessionCreateChannelInput) (string, any) { return input.SessionID, input.CreateChannelInput })
 	addSessionRoomAdminTool(server, router, connectorchat.ToolUpdateChannel, func(input sessionUpdateChannelInput) (string, any) { return input.SessionID, input.UpdateChannelInput })

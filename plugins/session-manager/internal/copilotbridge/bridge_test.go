@@ -54,10 +54,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 14 {
+	if err != nil || len(listed.Tools) != 17 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel")
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel",
+		"react_add", "react_remove", "reactions")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")

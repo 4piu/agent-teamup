@@ -194,3 +194,11 @@ func TestRunToolFailedOutputDoesNotConsumeInstructions(t *testing.T) {
 		t.Fatalf("err=%v consumed=%v closed=%d", err, callRoom.consumed, callRoom.closed)
 	}
 }
+
+func (room *fakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *fakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}

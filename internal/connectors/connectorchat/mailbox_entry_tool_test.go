@@ -130,3 +130,11 @@ func TestMailboxEntryToolPreservesFailuresAndExactEncodedReceiptSize(t *testing.
 		t.Fatal(err)
 	}
 }
+
+func (r *entryToolRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (r *entryToolRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}

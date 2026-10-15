@@ -726,6 +726,7 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.")
 	addTool[leaveInput](bridge, server, "leave", leaveDescription)
 	bridge.registerRoomAdminTools(server)
+	bridge.registerReactionTools(server)
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {

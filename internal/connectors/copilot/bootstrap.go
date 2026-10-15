@@ -204,6 +204,9 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	for _, tool := range connectorchat.RoomAdminTools {
 		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
 	}
+	for _, tool := range connectorchat.ReactionTools {
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
+	}
 	output.WriteString("]);\n")
 	output.WriteString("const authorizedToolUses = new Map();\n")
 	output.WriteString("let authorizedToolUseCount = 0;\n")
@@ -226,6 +229,10 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	for _, tool := range connectorchat.RoomAdminTools {
 		schema, _ := json.Marshal(roomAdminSchema(tool))
 		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString(connectorchat.RoomAdminToolDescription(tool)) + ", " + string(schema) + "],\n")
+	}
+	for _, tool := range connectorchat.ReactionTools {
+		schema, _ := json.Marshal(reactionSchema(tool))
+		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString(connectorchat.ReactionToolDescription(tool)) + ", " + string(schema) + "],\n")
 	}
 	output.WriteString("].map(([name, description, parameters]) => ({ name, description, parameters, skipPermission: true, defer: \"never\", handler: (args, invocation) => invokeTeamupTool(name, args, invocation) }));\n\n")
 	output.WriteString("let session;\n")

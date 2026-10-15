@@ -265,6 +265,7 @@ func (room *copilotRoom) resultPresentation(ctx context.Context) (connectorchat.
 var renderedBridgeMethods = map[string]string{
 	"chat.inbox": "inbox", "chat.message": "message", "chat.acknowledge": "acknowledge",
 	"chat.history": "history", "chat.snapshot": "room_snapshot", "chat.instructions": "read_instructions",
+	"chat.react_add": connectorchat.ToolReactAdd, "chat.react_remove": connectorchat.ToolReactRemove, "chat.reactions": connectorchat.ToolReactions,
 }
 
 // mailboxTool runs a rendered tool through the shared renderers. The result

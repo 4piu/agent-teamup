@@ -505,7 +505,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_message', 'teamup_send', 'teamup_acknowledge', 'teamup_leave', 'teamup_create_channel', 'teamup_update_channel', 'teamup_set_instruction', 'teamup_set_channel_agents', 'teamup_archive_channel'].sort();",
+		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_message', 'teamup_send', 'teamup_acknowledge', 'teamup_leave', 'teamup_create_channel', 'teamup_update_channel', 'teamup_set_instruction', 'teamup_set_channel_agents', 'teamup_archive_channel', 'teamup_react_add', 'teamup_react_remove', 'teamup_reactions'].sort();",
 		"  if (!Array.isArray(options.tools) || JSON.stringify(options.tools.map((tool) => tool.name).sort()) !== JSON.stringify(expectedTools)) throw new Error('missing or unexpected Teamup tools');",
 		"  const listeners = new Map();",
 		"  const session = {",

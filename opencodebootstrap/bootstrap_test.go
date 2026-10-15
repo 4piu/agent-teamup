@@ -320,7 +320,7 @@ if (!changedOwnerRejected) throw new Error("changed acquisition was accepted");
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
 const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
-if (tools.size !== 14 || tools.has("reply") || tools.has("join")) throw new Error("unexpected tool surface");
+if (tools.size !== 17 || tools.has("reply") || tools.has("join")) throw new Error("unexpected tool surface");
 for (const name of ["status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
 const send = tools.get("send");
 if (!send.input.properties.reply_to_message_id || send.input.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");

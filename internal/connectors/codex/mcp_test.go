@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -156,14 +157,14 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 15 {
+	if listErr != nil || len(listed.Tools) != 18 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)
 	for _, tool := range listed.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"}, connectorchat.RoomAdminTools...) {
+	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"}, slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools)...) {
 		if !names[name] {
 			t.Fatalf("missing mailbox tool %s", name)
 		}
@@ -506,4 +507,12 @@ func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	room.adminCalls = append(room.adminCalls, call)
 	return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"id": "chn_new", "revision": json.Number("1")}}, nil
+}
+
+func (room *fakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *fakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
 }

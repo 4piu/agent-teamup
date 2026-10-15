@@ -55,3 +55,11 @@ func (failingRenderedRoom) Snapshot(context.Context) (map[string]any, error) { r
 func (failingRenderedRoom) Instruction(context.Context, string) (*Instruction, error) {
 	return nil, errFakeRoom
 }
+
+func (room failingRenderedRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room failingRenderedRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}

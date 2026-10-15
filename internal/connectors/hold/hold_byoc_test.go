@@ -717,3 +717,11 @@ func TestHoldRejectsInvalidLeaveBeforeAttaching(t *testing.T) {
 		t.Fatalf("invalid leave built %d hold rooms", f.builds)
 	}
 }
+
+func (room *holdFakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}
+
+func (room *holdFakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
+	return nil, errors.New("reactions are not wired in this fake room")
+}

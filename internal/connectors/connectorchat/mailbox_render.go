@@ -70,6 +70,7 @@ type renderMessage struct {
 	} `json:"read_state"`
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
 	Attachments   []renderAttachment   `json:"attachments"`
+	Reactions     renderReactions      `json:"reactions"`
 }
 
 type renderAttachment struct {
@@ -150,17 +151,20 @@ func renderMailbox(page MailboxPage, query MailboxRequest, p MailboxPresentation
 	if len(entries) == 0 {
 		start = 0
 	}
+	selected := 0
 	for count := start; count <= len(entries); count++ {
 		candidate, err := renderMailboxPrefix(entries[:count], query, p, full, page.HasMore || count < len(entries), false)
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
 		if candidate.EncodedBytes <= p.MaxBytes {
-			best, found = candidate, true
+			best, found, selected = candidate, true, count
 		}
 	}
 	if found {
-		return best, nil
+		return fitReactions(entries[:selected], best, p.MaxBytes, func(plan reactionPlan) (RenderedMailbox, error) {
+			return renderMessagePrefix(entries[:selected], query, p, full, page.HasMore || selected < len(entries), false, nil, plan)
+		})
 	}
 	count := 1
 	if len(entries) == 0 {
@@ -226,10 +230,10 @@ func decodeRenderDocument(document map[string]any, target any) error {
 }
 
 func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool) (RenderedMailbox, error) {
-	return renderMessagePrefix(entries, query, p, full, more, oversized, nil)
+	return renderMessagePrefix(entries, query, p, full, more, oversized, nil, nil)
 }
 
-func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest) (RenderedMailbox, error) {
+func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest, reactions reactionPlan) (RenderedMailbox, error) {
 	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized}
 	labels, ids := mailboxLabels(entries, p)
 	var text strings.Builder
@@ -302,6 +306,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(message.Content.Text), message.ID)
 			}
 			writeRenderedAttachments(&text, message, p.AttachmentsDir)
+			writeRenderedReactions(&text, message, reactions[message.ID], labels, p.Members)
 			writeRenderedReadState(&text, message, labels)
 		} else {
 			notice := entry.notice
