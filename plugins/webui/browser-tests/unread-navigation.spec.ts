@@ -21,7 +21,15 @@ const banner = (page: Page) => page.getByRole("button", {name: /^Jump to first u
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 async function channels(page: Page) {
   const toggle = page.getByRole("button", {name: "Channels", exact: true});
-  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  // Decision: the required phone control must mount before testing its state.
+  // Serves: opening unread channel actions after reload. Evidence: an immediate
+  // visibility probe skipped the drawer. Alternative: target retries cannot
+  // open it. Cost: one phone readiness wait; desktop keeps its optional control.
+  if (test.info().project.name === "phone") await expect(toggle).toBeVisible();
+  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  }
 }
 async function badge(page: Page, name = "global") {
   await channels(page);
