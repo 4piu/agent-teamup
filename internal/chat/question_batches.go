@@ -450,8 +450,8 @@ closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id 
 			if err != nil {
 				return err
 			}
-			if size := int64(len(answersJSON)); size > r.settings.MaxMessageBytes {
-				return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+			if err := r.checkMessageSize(int64(len(answersJSON))); err != nil {
+				return err
 			}
 			asker, err := getMemberTx(ctx, tx, askerID, "")
 			if err != nil {
@@ -499,8 +499,8 @@ project_id, actor_scope, operation, idempotency_key, request_digest_sha256, mess
 // charge; any refusal fails the whole submit.
 func (r *Repository) admitQuestionBatchReplyTx(ctx context.Context, tx *sql.Tx, actor Actor, answerer Member,
 	channelID, sourceID, askerID, text string) (string, error) {
-	if size := int64(len(text)); size > r.settings.MaxMessageBytes {
-		return "", &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	if err := r.checkMessageSize(admittedContentBytes(text)); err != nil {
+		return "", err
 	}
 	prepared, err := prepareMessageRequest(SendMessageRequest{
 		// One reply per batch ever, so a key derived from the source is unique.

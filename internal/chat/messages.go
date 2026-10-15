@@ -187,9 +187,8 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 
 func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared preparedMessageRequest, admission messageAdmission) (SendMessageResult, error) {
 	request := prepared.request
-	// A question batch shares the message's content budget with its text.
-	if size := int64(len(request.ContentText) + len(prepared.questionBatch)); size > r.settings.MaxMessageBytes {
-		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	if err := r.checkMessageSize(prepared.contentBytes()); err != nil {
+		return SendMessageResult{}, err
 	}
 	if request.QuestionBatch != nil && request.QuestionBatch.AnswererMemberID == admission.sender.ID {
 		return SendMessageResult{}, fmt.Errorf("%w: the question batch answerer cannot be its sender", ErrInvalidRequest)
@@ -360,7 +359,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		}
 	}
 	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 && len(request.Attachments) == 0 ||
-		len(request.ContentText)+len(questionBatch) > maxMessageContentBytes {
+		admittedContentBytes(request.ContentText, questionBatch) > maxMessageContentBytes {
 		return preparedMessageRequest{}, errors.New("message content is empty, invalid, or too large")
 	}
 	var attachments []canonicalAttachment
@@ -771,10 +770,27 @@ func (e *ErrMessageTooLarge) Error() string {
 
 func (e *ErrMessageTooLarge) Unwrap() error { return ErrInvalidRequest }
 
-// checkMessageSize applies the UTF-8 text limit to a new message. The full
-// encoded receipt is checked inside admission, after its document is built.
-func (r *Repository) checkMessageSize(text string) error {
-	if size := int64(len(text)); size > r.settings.MaxMessageBytes {
+// contentBytes is everything this message admits against max_message_bytes.
+func (prepared preparedMessageRequest) contentBytes() int64 {
+	return admittedContentBytes(prepared.request.ContentText, prepared.questionBatch)
+}
+
+// admittedContentBytes sums a message's admitted content: its text and the
+// canonical JSON of any structured content it carries (a question batch).
+// One sum keeps one budget, max_message_bytes, for all of it.
+func admittedContentBytes(text string, structured ...json.RawMessage) int64 {
+	size := int64(len(text))
+	for _, part := range structured {
+		size += int64(len(part))
+	}
+	return size
+}
+
+// checkMessageSize applies max_message_bytes to a new message's admitted
+// content. The full encoded receipt is checked inside admission, after its
+// document is built.
+func (r *Repository) checkMessageSize(size int64) error {
+	if size > r.settings.MaxMessageBytes {
 		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
 	}
 	return nil
