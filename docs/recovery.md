@@ -170,6 +170,35 @@ or resume its harness. Old generated tools/hooks need regeneration; a connector
 still offering a removed tool needs reinstall/reload. This does not authorize
 overwriting unrelated harness configuration.
 
+### After a core upgrade: reconnect earlier sessions
+
+A BYOC session's connector (`teamup-core connector ... mcp`) keeps running
+across a server upgrade with its old code in memory. After a core upgrade,
+**every BYOC session started earlier must reconnect its Teamup MCP server**
+(Claude Code: `/mcp`, then reconnect `teamup`; Codex: restart the session).
+Managed workers are restarted with the new build by the session manager.
+
+What an old connector can show:
+
+- It can't run new code, so it reports no build and gets no notice. It may
+  refuse a value the server now accepts, or send a value the server refuses.
+  The server's refusal for a priority outside `urgent`, `normal` and `low`
+  says to reconnect the MCP server if you didn't choose that value.
+- The installer lists such processes. After an upgrade, `teamup install` (and
+  the source-checkout installer) prints each external connector process of the project's core that started
+  before the upgrade (by process start time), with its PID, and the
+  reconnect step. It lists, and never stops, them. Managed routes (they carry
+  `--binding-id` or `--driver-socket`) aren't listed. A process may also have
+  exited between the listing and your reading it.
+
+A connector installed from the current build reports its build when it
+attaches. The server compares it with its own and shows `same`, `different`
+or `unknown` for the member's current session. `different` means both builds
+are clean, known and unequal; it doesn't say which is older. `unknown` means
+no report (an old connector), a dirty or unstamped development build, or an
+unknown revision. The Web UI flags only `different`, and the next tool result
+of that session carries one notice to reconnect. A new attach resets it.
+
 - **Codex after a move:** diagnostics reports `invalid` when the recorded
   launch directory names the old location. Run `teamup connector codex install`
   in the new location and reload MCP servers. Identity is unchanged. A copied

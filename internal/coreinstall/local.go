@@ -236,6 +236,7 @@ func Install(options Options) error {
 		}
 		return err
 	}
+	activated := time.Now()
 	if err := os.Rename(stagePath, target); err != nil {
 		_ = recoverPending(*projectRoot, target)
 		return err
@@ -260,6 +261,9 @@ func Install(options Options) error {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
 	fmt.Printf("installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
+	if oldExists {
+		reportStaleConnectors(os.Stdout, "/proc", target, activated)
+	}
 	return nil
 }
 
