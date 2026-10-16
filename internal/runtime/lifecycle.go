@@ -18,6 +18,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -129,6 +130,12 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 		return project.Project{}, err
 	}
 	if _, err := os.Lstat(configPath); errors.Is(err, os.ErrNotExist) {
+		// A newly created project config is the editable source of truth, so
+		// materialize every default instead of hiding policy in the binary.
+		// Existing sparse configs remain sparse when unrelated preferences are
+		// changed; readConfig records their explicitly present settings.
+		config.AgentsAfterServerRestart = plugins.DefaultAgentsAfterServerRestart
+		config.explicitSettings = nil
 		if err := writeConfig(configPath, config); err != nil {
 			return project.Project{}, err
 		}

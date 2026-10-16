@@ -25,8 +25,8 @@ const (
 type projectConfig struct {
 	FormatVersion int  `json:"format_version"`
 	OnDemand      bool `json:"on_demand"`
-	// AgentsAfterServerRestart is empty when the file does not set it, so the
-	// default is not frozen into the file.
+	// AgentsAfterServerRestart is empty when an existing sparse file does not
+	// set it. Init materializes the default in every newly created config.
 	AgentsAfterServerRestart plugins.AgentsAfterServerRestart
 	*settings.Settings
 	// A non-nil set records file presence independently of resolved defaults.

@@ -197,7 +197,7 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	}
 }
 
-func TestDurationSettersWriteOnlyTheirKeyAndValidate(t *testing.T) {
+func TestDurationSettersPreserveCompleteConfigAndValidate(t *testing.T) {
 	selected, err := Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -223,8 +223,8 @@ func TestDurationSettersWriteOnlyTheirKeyAndValidate(t *testing.T) {
 	if fields["idle_timeout_ms"] != float64(900000) || fields["dormant_probe_interval_ms"] != float64(500) {
 		t.Fatalf("written config = %s", data)
 	}
-	if _, ok := fields["jobs_running_per_owner"]; ok {
-		t.Fatalf("a duration setter froze an unrelated default: %s", data)
+	if fields["jobs_running_per_owner"] != float64(settings.Defaults().JobsRunningPerOwner) {
+		t.Fatalf("a duration setter lost an explicit default: %s", data)
 	}
 	if got, err := DormantProbeInterval(selected.Root); err != nil || got != 500*time.Millisecond {
 		t.Fatalf("probe interval = %v, %v", got, err)
@@ -245,8 +245,8 @@ func TestDurationSettersWriteOnlyTheirKeyAndValidate(t *testing.T) {
 	}
 }
 
-// agents_after_server_restart defaults to last_state without being written,
-// round-trips every value, keeps unrelated keys out, and refuses anything
+// agents_after_server_restart defaults to an explicitly written last_state,
+// round-trips every value, preserves the complete config, and refuses anything
 // else visibly; the server's reader sees the file at each call.
 func TestAgentsAfterServerRestartSetting(t *testing.T) {
 	selected, err := Init(context.Background(), t.TempDir())
@@ -258,8 +258,8 @@ func TestAgentsAfterServerRestartSetting(t *testing.T) {
 	if got, err := AgentsAfterServerRestart(context.Background(), selected.Root); err != nil || got != plugins.AgentsLastState {
 		t.Fatalf("default = %q, %v", got, err)
 	}
-	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "agents_after_server_restart") {
-		t.Fatalf("the default was frozen into the file: %s, %v", data, err)
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `"agents_after_server_restart":"last_state"`) {
+		t.Fatalf("the explicit default is missing: %s, %v", data, err)
 	}
 	for _, value := range []plugins.AgentsAfterServerRestart{plugins.AgentsOff, plugins.AgentsOn, plugins.AgentsLastState} {
 		if got, err := SetAgentsAfterServerRestart(context.Background(), selected.Root, string(value)); err != nil || got != value {
@@ -277,7 +277,7 @@ func TestAgentsAfterServerRestartSetting(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if fields["agents_after_server_restart"] != "last_state" || len(fields) != 3 {
+	if fields["agents_after_server_restart"] != "last_state" || fields["jobs_running_per_owner"] != float64(settings.Defaults().JobsRunningPerOwner) {
 		t.Fatalf("written config = %s", data)
 	}
 	for _, bad := range []string{"", "On", "last-state", "always"} {

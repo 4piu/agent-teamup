@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -75,8 +77,38 @@ func TestInitCreatesProjectLocalRuntimeStateWithoutXDG(t *testing.T) {
 	if paths.ConfigDir != filepath.Join(selected.Root, ".teamup") || paths.DataDir != filepath.Join(selected.Root, ".teamup", "data") || paths.RuntimeDir != filepath.Join(selected.Root, ".teamup", "run") {
 		t.Fatalf("runtime state escaped project: %#v", paths)
 	}
-	if _, err := readConfig(filepath.Join(paths.ConfigDir, "config.json")); err != nil {
+	configPath := filepath.Join(paths.ConfigDir, "config.json")
+	if _, err := readConfig(configPath); err != nil {
 		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	encodedDefaults, err := json.Marshal(settings.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var defaultFields map[string]json.RawMessage
+	if err := json.Unmarshal(encodedDefaults, &defaultFields); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range defaultFields {
+		got, ok := document[name]
+		if !ok || string(got) != string(want) {
+			t.Errorf("generated config %s = %s, want explicit default %s", name, got, want)
+		}
+	}
+	wantRestart, err := json.Marshal(plugins.DefaultAgentsAfterServerRestart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := document["agents_after_server_restart"]; string(got) != string(wantRestart) {
+		t.Errorf("generated config agents_after_server_restart = %s, want %s", got, wantRestart)
 	}
 	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("XDG state created: %v", err)
