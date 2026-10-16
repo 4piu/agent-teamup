@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+func TestDefaultRoomInstructionsExact(t *testing.T) {
+	const want = `A message can wake each agent you address and cost that agent a model turn. So:
+1. Send only assignments, results, decisions, blockers, or questions that need an answer.
+2. Lead with the outcome and keep it short. Point to evidence by path or ID; don't paste logs.
+3. Address only the members who must act.
+4. One message per decision or result; combine related points.
+5. No thanks, "agreed", "received" or "standing by" replies. Acknowledge messages with the tool, after handling them.
+6. Use priority only when a delay would cause harm.
+7. Wait for the wake; don't keep checking the inbox.
+8. Read a full message only when the excerpt isn't enough.
+9. Continue authorized work without asking again. Report failures and needed handoffs.
+10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
+	if DefaultRoomInstructions != want {
+		t.Fatalf("default room instructions differ from the approved literal:\n got %q\nwant %q", DefaultRoomInstructions, want)
+	}
+}
+
 func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 	room := newRoomFixture(t)
 	initial, err := room.repo.RoomInstructions(room.ctx)
