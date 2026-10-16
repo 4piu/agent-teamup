@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func listenConfigPath(bootstrap ClientBootstrap) string {
@@ -86,6 +89,40 @@ func TestPersistentListenManualPortAndCollision(t *testing.T) {
 	}
 	if string(readListenConfig(t, bootstrap)) != want {
 		t.Fatal("occupied saved port was rewritten")
+	}
+	// A bind refusal must leave the unrelated listener serving its own traffic.
+	deadline := time.Now().Add(time.Second)
+	if err := foreign.(*net.TCPListener).SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	client, err := net.DialTimeout("tcp4", foreign.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatalf("foreign listener no longer accepts connections: %v", err)
+	}
+	defer client.Close()
+	server, err := foreign.Accept()
+	if err != nil {
+		t.Fatalf("foreign listener accept after collision: %v", err)
+	}
+	defer server.Close()
+	if err := client.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	var traffic [4]byte
+	if _, err := io.ReadFull(server, traffic[:]); err != nil || string(traffic[:]) != "ping" {
+		t.Fatalf("foreign listener request = %q, %v", traffic, err)
+	}
+	if _, err := server.Write([]byte("pong")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(client, traffic[:]); err != nil || string(traffic[:]) != "pong" {
+		t.Fatalf("foreign listener response = %q, %v", traffic, err)
 	}
 	if err := foreign.Close(); err != nil {
 		t.Fatal(err)
@@ -267,6 +304,27 @@ func TestPersistentListenSaveFailureClosesListenerBeforeAdvertising(t *testing.T
 		t.Fatalf("failed save retained server lock: %v", err)
 	}
 	release()
+	recovered := startTestLauncherFor(t, bootstrap, Options{})
+	var document map[string]int
+	if err := json.Unmarshal(readListenConfig(t, bootstrap), &document); err != nil || strconv.Itoa(document["port"]) != recovered.instance.port {
+		t.Fatalf("recovered launcher did not save its bound port: %v, %v", document, err)
+	}
+	client := &http.Client{Timeout: time.Second}
+	response, err := client.Get(recovered.entryURL + "/entry")
+	if err != nil {
+		t.Fatalf("recovered launcher did not serve: %v", err)
+	}
+	_ = response.Body.Close()
+	client.CloseIdleConnections()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("recovered launcher status = %s", response.Status)
+	}
+	if err := recovered.instance.shutdown(); err != nil {
+		t.Fatalf("recovered launcher did not stop: %v", err)
+	}
+	if err := <-recovered.serveDone; err != nil {
+		t.Fatalf("recovered serve exit: %v", err)
+	}
 }
 
 func TestPersistentListenConcurrentStartsHaveOneWinner(t *testing.T) {
