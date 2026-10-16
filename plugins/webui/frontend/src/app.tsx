@@ -24,7 +24,7 @@ import {ForYou} from "./for-you";
 import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
-import {useNotifications} from "./notifications";
+import {useNotifications, bellView} from "./notifications";
 import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
@@ -258,6 +258,7 @@ export function App({controller, browserAccess}: AppProps) {
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
+  const bell = bellView(notifications);
   const theme = useTheme();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const panels = usePanelWidths();
@@ -431,18 +432,15 @@ export function App({controller, browserAccess}: AppProps) {
         {connectionLabel(room.connection)}
       </div>
       <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
-        aria-disabled={notifications.support !== "available" && !notifications.enabled}
+        aria-disabled={bell.disabled}
         label="Notifications" aria-describedby="notifications-state"
-        data-tooltip={notifications.enabled ? "Notifications on" : notifications.support === "insecure" ? "Notifications need a loopback or HTTPS address"
-          : notifications.support === "denied" ? "Notifications are blocked in this browser's site settings"
-          : notifications.support === "unsupported" ? "This browser cannot show notifications"
-          : notifications.requestFailed ? "Couldn't turn notifications on. Click to try again." : "Notifications off"}
+        data-tooltip={bell.tooltip}
         // A click always reaches the hook, which reads the browser live: the last
         // render may show "blocked" after the permission was granted outside the page.
         onClick={() => notifications.toggle()} />
       {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
-      <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support !== "available" ? "Unavailable here." : notifications.requestFailed ? "Off. The last request failed; try again." : "Off."}</span>
+      <span id="notifications-state" className="visually-hidden">{bell.status}</span>
       <div className="mobile-actions">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />

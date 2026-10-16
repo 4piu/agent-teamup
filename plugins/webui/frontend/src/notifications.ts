@@ -38,6 +38,17 @@ function supportOf(env: PermissionEnv): NotificationSupport {
   return api.permission === "denied" ? "denied" : "available";
 }
 
+/** What the bell shows and says for a state, in one place so markup and tests agree. */
+export function bellView(state: NotificationState): {tooltip: string; status: string; disabled: boolean} {
+  if (state.enabled) return {tooltip: "Notifications on", status: "On.", disabled: false};
+  if (state.support === "insecure") return {tooltip: "Notifications need a loopback or HTTPS address", status: "Unavailable here: the page needs a loopback or HTTPS address.", disabled: true};
+  if (state.support === "unsupported") return {tooltip: "This browser cannot show notifications", status: "Unavailable here: this browser cannot show notifications.", disabled: true};
+  // Blocked is recoverable: a click reads the browser live, so it stays operable.
+  if (state.support === "denied") return {tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings.", disabled: false};
+  if (state.requestFailed) return {tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again.", disabled: false};
+  return {tooltip: "Notifications off", status: "Off.", disabled: false};
+}
+
 /**
  * The bell's state: the app's own preference and the browser's permission,
  * which can change outside the page. Behaviour is the owner's AT-16 retry
@@ -46,16 +57,22 @@ function supportOf(env: PermissionEnv): NotificationSupport {
  * denied, and a request that throws, rejects or cannot be confirmed leaves
  * the bell off with one failure the next click can retry.
  *
- * Decision: the app preference stays what the person chose; a transient
- * browser denial turns the bell off without rewriting it. Serves: coming back
- * on by itself after the permission returns. Evidence: the diagnosis showed
- * the page keeping a stale "blocked" and the request code having no failure
- * path. Alternative: rewriting the preference on every denial loses the
- * choice. Cost: two page listeners, no polling.
+ * Decision: the app preference stays what the person chose. Only a confirmed
+ * grant writes "on", and only a deliberate off while the permission is
+ * granted writes "off"; a browser denial, refusal or reset turns the bell off
+ * without rewriting it. Serves: coming back on by itself after the permission
+ * returns. Evidence: the diagnosis showed the page keeping a stale "blocked"
+ * and the request code having no failure path. Alternative: rewriting the
+ * preference on every denial loses the choice. Cost: two page listeners, no
+ * polling, and request fencing: one request at a time, and a counter so a
+ * late completion can never override a newer click or refresh.
  */
 export class NotificationBell {
   private state: NotificationState;
   private readonly listeners = new Set<(state: NotificationState) => void>();
+  // Bumped by every click and refresh; a request completes only if it is still the newest.
+  private intent = 0;
+  private pending: number | undefined;
   constructor(private readonly env: PermissionEnv) { this.state = this.observe(false); }
   current(): NotificationState { return this.state; }
   subscribe(listener: (state: NotificationState) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -76,25 +93,49 @@ export class NotificationBell {
 
   /** Reads the browser's permission again (page focus or return). A permission that now stands clears an old failure. */
   refresh(): void {
+    // A request in flight owns the answer; it reconciles when it completes.
+    if (this.pending !== undefined) return;
     const next = this.observe(this.state.requestFailed);
     this.set(next.support === "available" && this.env.api()?.permission === "granted" ? {...next, requestFailed: false} : next);
   }
 
   toggle(): void {
-    if (this.state.enabled) { this.set({...this.state, enabled: false}); this.env.writePreference(false); return; }
+    // A click while a request is open cancels it: the late answer is ignored.
+    if (this.pending !== undefined) {
+      this.intent++; this.pending = undefined;
+      this.set({...this.observe(false), enabled: false});
+      return;
+    }
     // Read the browser live: the last render may be out of date either way.
     const live = this.observe(false);
-    if (live.support !== "available") { this.set(live); return; }
+    if (live.enabled) {
+      // A deliberate off, while the permission really is granted.
+      this.intent++;
+      this.set({...live, enabled: false});
+      this.env.writePreference(false);
+      return;
+    }
+    if (live.support !== "available") { this.intent++; this.set(live); return; }
     this.env.prepare();
+    const mine = ++this.intent;
+    this.pending = mine;
     const settle = (permission: NotificationPermission | undefined) => {
+      if (this.pending !== mine || this.intent !== mine) return;
+      this.pending = undefined;
       // The answer counts only if the page's own reading agrees with it.
       const now = this.observe(false);
       const confirmed = permission === "granted" && this.env.api()?.permission === "granted" && now.support === "available";
-      if (permission === "granted" && !confirmed) { this.set({...now, enabled: false, requestFailed: now.support === "available"}); return; }
-      if (permission === undefined) { this.set({...now, enabled: false, requestFailed: now.support === "available"}); return; }
-      this.env.writePreference(confirmed);
-      this.set({enabled: confirmed, support: now.support, requestFailed: false});
-      if (confirmed) this.env.announce();
+      if (confirmed) {
+        this.env.writePreference(true);
+        this.set({enabled: true, support: now.support, requestFailed: false});
+        this.env.announce();
+        return;
+      }
+      // A refusal, a dismissed prompt or an answer the page cannot confirm
+      // leaves the stored choice alone; a failure is only a request that
+      // threw, rejected or could not be confirmed.
+      const failed = (permission === undefined || permission === "granted") && now.support === "available";
+      this.set({...now, enabled: false, requestFailed: failed});
     };
     let asked: Promise<NotificationPermission> | NotificationPermission;
     try { asked = this.env.api()!.requestPermission(); }

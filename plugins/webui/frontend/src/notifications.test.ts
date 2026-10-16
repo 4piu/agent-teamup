@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it} from "vitest";
-import {NotificationBell, type NotificationApi, type PermissionEnv} from "./notifications";
+import {bellView, NotificationBell, type NotificationApi, type PermissionEnv} from "./notifications";
 
 // The bell's state is the app's own preference plus the browser's permission,
 // which can change outside the page (owner's Safari report, AT-16).
@@ -192,5 +192,147 @@ describe("support that is not the browser's permission", () => {
     browser.api.permission = "denied";
     bell.refresh();
     expect(seen).toEqual([true]);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((accept, decline) => { resolve = accept; reject = decline; });
+  return {promise, resolve, reject};
+}
+
+describe("overlapping requests", () => {
+  it("one request at a time: a second click cancels the open one and a late grant is ignored", async () => {
+    const browser = fake("default");
+    const open = deferred<NotificationPermission>();
+    browser.api.next = () => open.promise;
+    const bell = new NotificationBell(browser.env);
+    bell.toggle();
+    expect(browser.api.requests).toBe(1);
+    bell.toggle(); // cancels; never a second request
+    expect(browser.api.requests).toBe(1);
+    expect(bell.current().enabled).toBe(false);
+    browser.api.permission = "granted";
+    open.resolve("granted");
+    await settle();
+    expect(bell.current().enabled).toBe(false);
+    expect(browser.preference.writes).toEqual([]);
+    expect(browser.announced).toBe(0);
+  });
+
+  it("a late rejection after a cancel changes nothing", async () => {
+    const browser = fake("default");
+    const open = deferred<NotificationPermission>();
+    browser.api.next = () => open.promise;
+    const bell = new NotificationBell(browser.env);
+    bell.toggle();
+    bell.toggle();
+    open.reject(new Error("late"));
+    await settle();
+    expect(bell.current()).toMatchObject({enabled: false, requestFailed: false});
+  });
+
+  it("a request that completes in order still applies, and a later explicit off wins", async () => {
+    const browser = fake("default");
+    const open = deferred<NotificationPermission>();
+    browser.api.next = () => open.promise;
+    const bell = new NotificationBell(browser.env);
+    bell.toggle();
+    browser.api.permission = "granted";
+    open.resolve("granted");
+    await settle();
+    expect(bell.current().enabled).toBe(true);
+    bell.toggle(); // deliberate off while granted
+    expect(bell.current().enabled).toBe(false);
+    expect(browser.preference.writes).toEqual([true, false]);
+  });
+
+  it("a refresh during an open request leaves the answer to the request", async () => {
+    const browser = fake("default");
+    const open = deferred<NotificationPermission>();
+    browser.api.next = () => open.promise;
+    const bell = new NotificationBell(browser.env);
+    bell.toggle();
+    bell.refresh();
+    browser.api.permission = "granted";
+    open.resolve("granted");
+    await settle();
+    expect(bell.current().enabled).toBe(true);
+  });
+});
+
+describe("reading the browser before a click means off", () => {
+  it("a stored-on choice with the permission denied outside the page reconciles without rewriting it", () => {
+    const browser = fake("granted", true);
+    const bell = new NotificationBell(browser.env);
+    expect(bell.current().enabled).toBe(true);
+    browser.api.permission = "denied"; // outside, no refresh yet
+    bell.toggle();
+    expect(bell.current()).toMatchObject({enabled: false, support: "denied"});
+    expect(browser.api.requests).toBe(0);
+    expect(browser.preference.writes).toEqual([]);
+    expect(browser.preference.on).toBe(true);
+  });
+
+  it("a stored-on choice with the permission reset to default asks again and keeps the choice on a refusal", async () => {
+    const browser = fake("granted", true);
+    const bell = new NotificationBell(browser.env);
+    browser.api.permission = "default";
+    browser.api.next = () => Promise.resolve<NotificationPermission>("default");
+    bell.toggle();
+    await settle();
+    expect(browser.api.requests).toBe(1);
+    expect(bell.current()).toMatchObject({enabled: false, requestFailed: false});
+    expect(browser.preference.writes).toEqual([]);
+  });
+
+  it("a refusal or dismissed prompt never rewrites a stored-on choice", async () => {
+    for (const answer of ["denied", "default"] as const) {
+      const browser = fake("default", true);
+      browser.api.next = () => { browser.api.permission = answer; return Promise.resolve<NotificationPermission>(answer); };
+      const bell = new NotificationBell(browser.env);
+      bell.toggle();
+      await settle();
+      expect(bell.current().enabled, answer).toBe(false);
+      expect(browser.preference.writes, answer).toEqual([]);
+      expect(browser.preference.on, answer).toBe(true);
+    }
+  });
+
+  it("only a confirmed grant writes on, and only a deliberate off while granted writes off", async () => {
+    const browser = fake("default");
+    browser.api.next = () => { browser.api.permission = "granted"; return Promise.resolve<NotificationPermission>("granted"); };
+    const bell = new NotificationBell(browser.env);
+    bell.toggle();
+    await settle();
+    bell.toggle();
+    expect(browser.preference.writes).toEqual([true, false]);
+  });
+});
+
+describe("what the bell says", () => {
+  const view = (patch: Partial<{enabled: boolean; support: "unsupported" | "insecure" | "denied" | "available"; requestFailed: boolean}>) =>
+    bellView({enabled: false, support: "available", requestFailed: false, ...patch});
+
+  it("blocked in the browser is its own explicit message, distinct from a failed request", () => {
+    expect(view({support: "denied"})).toEqual({tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings.", disabled: false});
+    expect(view({requestFailed: true})).toEqual({tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again.", disabled: false});
+    expect(view({support: "denied"}).status).not.toBe(view({requestFailed: true}).status);
+  });
+
+  it("only a permanent lack of support disables the bell; blocked and failed stay operable for recovery", () => {
+    expect(view({support: "denied"}).disabled).toBe(false);
+    expect(view({requestFailed: true}).disabled).toBe(false);
+    expect(view({}).disabled).toBe(false);
+    expect(view({support: "unsupported"}).disabled).toBe(true);
+    expect(view({support: "insecure"}).disabled).toBe(true);
+    expect(view({enabled: true, support: "unsupported"}).disabled).toBe(false);
+  });
+
+  it("every state has a distinct accessible status and the on and off texts are unchanged", () => {
+    const statuses = [view({}), view({enabled: true}), view({support: "denied"}), view({support: "insecure"}), view({support: "unsupported"}), view({requestFailed: true})].map((item) => item.status);
+    expect(new Set(statuses).size).toBe(statuses.length);
+    expect(view({}).tooltip).toBe("Notifications off");
+    expect(view({enabled: true}).tooltip).toBe("Notifications on");
   });
 });
