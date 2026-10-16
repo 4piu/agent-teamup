@@ -162,7 +162,7 @@ func (r *historyToolRoom) History(_ context.Context, query HistoryRequest, inbox
 func TestMailboxHistoryToolValidatesBeforeIOAndReadsOnlyHistory(t *testing.T) {
 	r := &historyToolRoom{}
 	p := renderTestPresentation()
-	for _, raw := range []string{`{"after_sequence":-1}`, `{"after_sequence":1,"at_or_before_sequence":2}`, `{"limit":101}`, `{"priority":"priority"}`, `{"unknown":1}`, `{}`, `{"after_sequence":0}`} {
+	for _, raw := range []string{`{"after_sequence":-1}`, `{"after_sequence":1,"at_or_before_sequence":2}`, `{"limit":101}`, `{"unknown":1}`, `{}`, `{"after_sequence":0}`} {
 		if raw == `{}` || raw == `{"after_sequence":0}` {
 			if err := ValidateMailboxHistoryTool([]byte(raw)); err != nil {
 				t.Fatal(err)
@@ -172,6 +172,10 @@ func TestMailboxHistoryToolValidatesBeforeIOAndReadsOnlyHistory(t *testing.T) {
 		if _, err := ExecuteMailboxHistoryTool(context.Background(), r, []byte(raw), p); err == nil || r.calls != 0 {
 			t.Fatalf("invalid arguments did IO: %s, %v", raw, err)
 		}
+	}
+	// The server owns the priority set: an unknown value is not judged here.
+	if err := ValidateMailboxHistoryTool([]byte(`{"priority":"priority"}`)); err != nil {
+		t.Fatalf("an unknown priority was refused locally: %v", err)
 	}
 	page := historyRenderPage()
 	r.page = map[string]any{"messages": page.Messages, "has_more": true, "next_at_or_before_sequence": 9}

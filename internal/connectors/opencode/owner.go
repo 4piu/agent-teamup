@@ -648,6 +648,9 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		if err == nil {
 			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.presentation.pendingList(), presentation)
 		}
+		if err == nil {
+			result, err = connectorchat.DecorateBuildNotice(result, a.room, presentation)
+		}
 	}
 
 	if err != nil {
@@ -659,6 +662,7 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		return nil, err
 	}
 	o.presentation.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(a.room, result.PresentedBuildNotice)
 	o.presentation.consumePresented(result.PresentedInstructions)
 	o.mu.Unlock()
 	connectorchat.ReportMailboxSeen(requestCtx, a.room, result)

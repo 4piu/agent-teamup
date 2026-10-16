@@ -219,3 +219,11 @@ process.stdout.write(JSON.stringify({ status: JSON.parse(status), appended, chil
 		t.Fatalf("reply targets not forwarded: %s", frames)
 	}
 }
+
+// The server owns the set of priorities: the plugin's tool schema carries no
+// enum for it.
+func TestPluginSchemaDoesNotValidatePriority(t *testing.T) {
+	if !bytes.Contains(pluginSource, []byte(`priority: { type: "string" }`)) || bytes.Contains(pluginSource, []byte(`"urgent", "normal", "low"`)) {
+		t.Fatal("the Amp plugin validates priority locally")
+	}
+}

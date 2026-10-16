@@ -84,6 +84,9 @@ func (connector *Connector) present(room mailboxRoom, base connectorchat.Rendere
 		if err != nil {
 			return nil, nil, err
 		}
+		if rendered, err = connectorchat.DecorateBuildNotice(rendered, room, p); err != nil {
+			return nil, nil, err
+		}
 	}
 	result, structured, err := connectorchat.MailboxMCPText(rendered.Text)
 	if err != nil {
@@ -93,6 +96,7 @@ func (connector *Connector) present(room mailboxRoom, base connectorchat.Rendere
 		policyRoom.ConsumePresentedRoomInstructions(rendered.PresentedRoomInstructions)
 	}
 	room.ConsumePresentedInstructions(rendered.PresentedInstructions)
+	connectorchat.ConsumePresentedBuildNotice(room, rendered.PresentedBuildNotice)
 	return result, structured, nil
 }
 

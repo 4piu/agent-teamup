@@ -766,6 +766,9 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		if err == nil {
 			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, bridge.presentation.pendingList(), presentation)
 		}
+		if err == nil {
+			result, err = connectorchat.DecorateBuildNotice(result, room, presentation)
+		}
 	}
 
 	if err != nil {
@@ -777,6 +780,7 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		return nil, err
 	}
 	bridge.presentation.roomPolicy.consume(room, result.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(room, result.PresentedBuildNotice)
 	bridge.presentation.consumePresented(result.PresentedInstructions)
 	bridge.mu.Unlock()
 	connectorchat.ReportMailboxSeen(requestCtx, room, result)

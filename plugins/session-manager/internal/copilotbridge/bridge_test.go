@@ -96,8 +96,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			if paths, _ := schema.Properties["attachment_paths"].(map[string]any); paths == nil || !strings.Contains(fmt.Sprint(paths["type"]), "array") {
 				t.Fatalf("send schema missing optional attachment_paths: %s", data)
 			}
-			if priority, _ := schema.Properties["priority"].(map[string]any); fmt.Sprint(priority["enum"]) != "[urgent normal low]" {
-				t.Fatalf("send schema has stale priority enum: %s", data)
+			// The server owns the priority set; the schema carries no enum.
+			if priority, _ := schema.Properties["priority"].(map[string]any); priority == nil || priority["enum"] != nil {
+				t.Fatalf("send schema validates priority locally: %s", data)
 			}
 			if !strings.Contains(tool.Description, "urgent requests") || !strings.Contains(tool.Description, "low waits") {
 				t.Fatalf("send description is stale: %s", tool.Description)

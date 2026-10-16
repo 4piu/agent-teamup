@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -40,8 +41,11 @@ type Room struct {
 	pendingInstructions     []connectorchat.Instruction
 	roomInstructions        *connectorchat.RoomInstructions
 	pendingRoomInstructions *connectorchat.RoomInstructions
-	roomInstructionsReady   chan struct{}
-	status                  AgentStatus
+	// pendingBuildNotice is set by an attach whose connector build the
+	// server reports as different, and spent by the next delivered result.
+	pendingBuildNotice    bool
+	roomInstructionsReady chan struct{}
+	status                AgentStatus
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
 	runtime connectorchat.RuntimePatch
@@ -397,6 +401,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	}
 	room.normalWake, room.priorityWake = nil, nil
 	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
+	room.pendingBuildNotice = room.options.ManagedContext == nil && response.Member.ConnectorBuildState == "different"
 	room.connected = true
 	if room.pendingRoomInstructions != nil {
 		room.signalRoomInstructionsLocked()
@@ -430,6 +435,11 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	pin := room.options.PinnedMember
 	room.mu.RUnlock()
 	body, err := connectorchat.BootstrapBodyWithAuthority(room.options.Profile, room.options.Subject, room.options.ManagedContext, pin)
+	if err == nil && room.options.ManagedContext == nil {
+		// An external connector reports its build at every attach, so the
+		// server can tell a session whose build differs from its own.
+		body, err = connectorchat.WithConnectorBuild(body, buildinfo.CurrentIdentity())
+	}
 	if err != nil {
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err

@@ -53,8 +53,8 @@ func TestGeneratedPluginGoldenBytes(t *testing.T) {
 		name, executable, roomID, digest string
 		bytes                            int
 	}{
-		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "e14a4f777ad61f045142754b0c3ca4eaa472407d95f372ce15862b5c01329d1a", 42860},
-		{"managed", managedCoreExecutable, "", "71871ca6516e3d0fba1a2a58cc32e962a10e5fcd2921cc1745792aff72fffd27", 42833},
+		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "f571494d20dbe6e3b8809ad3b44bc3db97ec33d3800988b2151935286b127d5c", 42790},
+		{"managed", managedCoreExecutable, "", "bd34724f21ab4bd7ef18e567ebc847f4db22a8409cd0f3c90e4c047cf41b2346", 42763},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := renderPlugin(test.executable, test.roomID)
@@ -115,5 +115,18 @@ func TestBootstrapProductionDependenciesAreStandardLibraryOnly(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(data)); got != "github.com/4piu/agent-teamup/opencodebootstrap" {
 		t.Fatalf("unexpected non-standard production dependencies: %s", got)
+	}
+}
+
+// The server owns the set of priorities: no tool schema of the generated
+// plugin carries a priority enum.
+func TestGeneratedPluginSchemasDoNotValidatePriority(t *testing.T) {
+	data, err := renderPlugin("/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	if strings.Count(source, `priority: { type: "string" }`) != 2 || strings.Contains(source, `"urgent", "normal", "low"`) {
+		t.Fatal("the generated plugin validates priority locally")
 	}
 }

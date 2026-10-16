@@ -1,6 +1,7 @@
 package piextension
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -170,7 +171,7 @@ if (!tools.get("history").parameters.properties.at_or_before_sequence || !tools.
 if (tools.get("acknowledge").parameters.properties.ids.minItems !== 1 || tools.get("acknowledge").parameters.properties.ids.maxItems !== 100) throw new Error("wrong acknowledgment batch bound");
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
-if (send.parameters.properties.priority.anyOf.map(item => item.const).join(",") !== "urgent,normal,low" || tools.get("history").parameters.properties.priority.anyOf.map(item => item.const).join(",") !== "urgent,normal,low") throw new Error("stale priority enum");
+for (const priority of [send.parameters.properties.priority, tools.get("history").parameters.properties.priority]) if (priority.type !== "string" || "enum" in priority || "anyOf" in priority) throw new Error("priority is validated locally");
 if (!tools.get("inbox").description.includes("complete:true") || !send.description.includes("urgent requests") || !send.description.includes("low waits")) throw new Error("stale mailbox descriptions");
 if (send.parameters.properties.recipient_member_ids.maxItems !== 128) throw new Error("send differs from the server recipient maximum");
 await events.get("session_start")({}, { cwd: process.cwd(), isIdle: () => true, sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
@@ -262,5 +263,13 @@ func TestMaterializeRejectsUnsafeDirectory(t *testing.T) {
 	}
 	if _, err := Materialize(directory); err == nil {
 		t.Fatal("non-private extension directory was accepted")
+	}
+}
+
+// The server owns the set of priorities: the extension's tool schemas carry
+// no literal union for it.
+func TestExtensionSchemaDoesNotValidatePriority(t *testing.T) {
+	if bytes.Contains(source, []byte(`Type.Literal("urgent")`)) || bytes.Count(source, []byte(`priority: Type.Optional(Type.String())`)) != 2 {
+		t.Fatal("the Pi extension validates priority locally")
 	}
 }

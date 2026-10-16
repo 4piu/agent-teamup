@@ -32,6 +32,7 @@ type MailboxPresentation struct {
 type RenderedMailbox struct {
 	RoomPolicyRead            bool // explicit whole room read, including uninitialized revision zero
 	PresentedRoomInstructions *PresentedRoomInstructions
+	PresentedBuildNotice      *BuildNotice
 	Text                      string
 	NextAfterSequence         int64
 	HasMore                   bool
@@ -189,9 +190,6 @@ func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error)
 		if message.ID == "" || message.SenderID == "" || message.ChannelID == "" || len(message.RecipientIDs) == 0 || message.Created.IsZero() || !utf8.ValidString(message.Content.Text) {
 			return nil, errors.New("Teamup message omitted its presentation identity, timestamp or recipients")
 		}
-		if message.Priority != "urgent" && message.Priority != "normal" && message.Priority != "low" {
-			return nil, errors.New("Teamup message has an unsupported priority")
-		}
 		for _, state := range message.ReadState {
 			if state.MemberID == "" || (state.State != "unread" && state.State != "acknowledged" && state.State != "closed") {
 				return nil, errors.New("Teamup message has invalid read state")
@@ -286,11 +284,16 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			if len(recipients) != 1 || recipients[0] != "you" {
 				fmt.Fprintf(&text, " → %s", strings.Join(recipients, ", "))
 			}
-			if message.Priority == "urgent" {
+			// The server owns the set of priorities: a value this build
+			// doesn't know renders as given rather than failing the page.
+			switch message.Priority {
+			case "urgent":
 				text.WriteString(" · PRIORITY")
-			}
-			if message.Priority == "low" {
+			case "low":
 				text.WriteString(" · LOW")
+			case "normal", "":
+			default:
+				fmt.Fprintf(&text, " · priority %q", utf8Excerpt(singleLine(message.Priority), 64))
 			}
 			if message.ReplyID != "" {
 				fmt.Fprintf(&text, " · re %s", message.ReplyID)

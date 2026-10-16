@@ -416,6 +416,9 @@ func (connector *Connector) present(room Room, rendered connectorchat.RenderedMa
 	if err == nil && !rendered.RoomPolicyRead {
 		decorated, err = connectorchat.DecorateMailboxInstructions(decorated, room.PendingInstructionUpdates(), presentation)
 	}
+	if err == nil && !rendered.RoomPolicyRead {
+		decorated, err = connectorchat.DecorateBuildNotice(decorated, room, presentation)
+	}
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, err
 	}
@@ -423,6 +426,7 @@ func (connector *Connector) present(room Room, rendered connectorchat.RenderedMa
 		room.ConsumePresentedInstructions(decorated.PresentedInstructions)
 	}
 	room.ConsumePresentedRoomInstructions(decorated.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(room, decorated.PresentedBuildNotice)
 	return decorated, nil
 }
 

@@ -427,6 +427,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"  const send = options.tools.find(tool => tool.name === 'teamup_send');",
 		"  if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes('reply_to_message_id')) throw new Error('optional reply target missing');",
 		"  if (Object.keys(send.parameters.properties).sort().join(',') !== 'attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_to_message_id,text' || send.parameters.additionalProperties !== false || send.parameters.properties.attachment_paths.type !== 'array' || send.parameters.required.includes('attachment_paths')) throw new Error('send schema changed: ' + JSON.stringify(send.parameters));",
+		"  if (send.parameters.properties.priority.type !== 'string' || 'enum' in send.parameters.properties.priority) throw new Error('send schema validates priority locally: ' + JSON.stringify(send.parameters.properties.priority));",
 		"  const listeners = new Map();",
 		"  const session = { sessionId: '" + testCopilotSession + "', log: async () => {}, on: (name, callback) => { listeners.set(name, callback); return () => {}; } };",
 		"  setTimeout(async () => {",

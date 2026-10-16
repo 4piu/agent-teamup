@@ -60,7 +60,9 @@ func TestToolSendRejectsReplacedSelectors(t *testing.T) {
 			t.Fatalf("replaced selector accepted: %s", field)
 		}
 	}
-	if _, _, err := EncodeSend(SendRequest{IdempotencyKey: "stable", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "hello", Priority: "high"}); err == nil {
-		t.Fatal("invalid priority accepted")
+	// The server owns the priority set: an unknown value reaches it unchanged
+	// (see TestEncodeSendAndHistoryForwardAnyPriorityUnchanged).
+	if _, _, err := EncodeSend(SendRequest{IdempotencyKey: "stable", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "hello", Priority: "high"}); err != nil {
+		t.Fatalf("an unknown priority was refused locally: %v", err)
 	}
 }

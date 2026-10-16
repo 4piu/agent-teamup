@@ -206,9 +206,6 @@ func validateCommandFields(line []byte, command controlCommand) error {
 			command.Text == "" || len(command.Text) > 4096 || !utf8.ValidString(command.Text) {
 			return errors.New("invalid send_message fields")
 		}
-		if _, ok := fields["priority"]; ok && command.Priority != "urgent" && command.Priority != "normal" && command.Priority != "low" {
-			return errors.New("invalid send_message priority")
-		}
 		if _, ok := fields["reply_to_message_id"]; ok && !publicFixtureID("msg", command.ReplyToMessageID) {
 			return errors.New("invalid send_message reply_to_message_id")
 		}

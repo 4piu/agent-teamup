@@ -1035,6 +1035,11 @@ func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p con
 		if err != nil {
 			return connectorchat.RenderedMailbox{}, nil, err
 		}
+		if cache.policySource != nil {
+			if rendered, err = connectorchat.DecorateBuildNotice(rendered, cache.policySource, p); err != nil {
+				return connectorchat.RenderedMailbox{}, nil, err
+			}
+		}
 	}
 	// Construct the actual single-text result before committing either queue.
 	output, _, err := connectorchat.MailboxMCPText(rendered.Text)
@@ -1042,6 +1047,7 @@ func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p con
 		return connectorchat.RenderedMailbox{}, nil, err
 	}
 	cache.consumePolicy(rendered.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(cache.policySource, rendered.PresentedBuildNotice)
 	for _, shown := range rendered.PresentedInstructions {
 		pending, exists := cache.pending[shown.ChannelID]
 		if exists && pending.Removed == shown.Removed && (shown.Revision > pending.Revision || shown.Revision == pending.Revision && shown.Text == pending.Text) {

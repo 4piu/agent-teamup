@@ -26,6 +26,9 @@ type BootstrapResponse struct {
 	Member struct {
 		ID             string `json:"id"`
 		AuthorityEpoch int64  `json:"authority_epoch"`
+		// ConnectorBuildState is the server's reading of this connector's
+		// reported build: same, different or unknown (also absent).
+		ConnectorBuildState string `json:"connector_build_state"`
 	} `json:"member"`
 	ChannelIDs   []string      `json:"channel_ids"`
 	Instructions []Instruction `json:"instructions"`

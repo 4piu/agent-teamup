@@ -227,7 +227,7 @@ const sendFields = {
 	recipient_member_ids: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 128 }),
 	text: Type.String({ minLength: 1, maxLength: MAXIMUM_INPUT }),
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
-	priority: Type.Optional(Type.Union([Type.Literal("urgent"), Type.Literal("normal"), Type.Literal("low")])),
+	priority: Type.Optional(Type.String()),
 	reply_to_message_id: Type.Optional(Type.String()),
 };
 
@@ -274,7 +274,7 @@ export default function teamup(pi: ExtensionAPI) {
 	register("history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Follow the returned continuation; use message for whole content. Reading history never acknowledges an inbox entry.", Type.Object({ ...page,
 		channel_id: Type.Optional(Type.String()), sender_member_id: Type.Optional(Type.String()), recipient_member_id: Type.Optional(Type.String()),
 		reply_to_message_id: Type.Optional(Type.String()),
-		priority: Type.Optional(Type.Union([Type.Literal("urgent"), Type.Literal("normal"), Type.Literal("low")])),
+		priority: Type.Optional(Type.String()),
 	}, { additionalProperties: false }));
 	register("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. An item with complete:true already contains its whole body: skip message for it and use message only for incomplete items. After replying or taking the action that handles one or more items, batch-acknowledge exactly those handled IDs in the same model response. Never acknowledge unhandled work.", Type.Object(mailboxPage, { additionalProperties: false }));
 	register("message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.", Type.Object({ id: Type.String() }, { additionalProperties: false }));

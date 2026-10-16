@@ -217,9 +217,6 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	if input.Priority == "" {
 		input.Priority = "normal"
 	}
-	if input.Priority != "urgent" && input.Priority != "normal" && input.Priority != "low" {
-		return nil, errors.New("priority must be urgent, normal or low")
-	}
 	response, err := room.Send(ctx, input)
 	if err != nil {
 		return nil, err

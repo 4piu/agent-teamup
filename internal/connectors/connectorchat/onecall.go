@@ -139,6 +139,9 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		if err != nil {
 			return err
 		}
+		if result, err = DecorateBuildNotice(result, room, p); err != nil {
+			return err
+		}
 	}
 	encoder := json.NewEncoder(output)
 	encoder.SetEscapeHTML(false)
@@ -147,6 +150,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	}
 	room.ConsumePresentedInstructions(result.PresentedInstructions)
 	room.ConsumePresentedRoomInstructions(result.PresentedRoomInstructions)
+	ConsumePresentedBuildNotice(room, result.PresentedBuildNotice)
 	ReportMailboxSeen(ctx, room, result)
 	return nil
 }

@@ -657,12 +657,23 @@ func (o *holdOwner) present(result holdResult) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The notice belongs to the current attachment's session.
+	var noticeRoom any
+	if o.active != nil && !o.active.retired {
+		noticeRoom = o.active.room
+	}
+	if !result.rendered.RoomPolicyRead {
+		if result.rendered, err = connectorchat.DecorateBuildNotice(result.rendered, noticeRoom, result.presentation); err != nil {
+			return nil, err
+		}
+	}
 	encoded, shown, err := result.decorate(o.presentation.pendingList())
 	if err != nil {
 		return nil, err
 	}
 	o.presentation.consumePresented(shown)
 	o.presentation.consumeRoomPolicy(result.rendered.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(noticeRoom, result.rendered.PresentedBuildNotice)
 	return encoded, nil
 }
 

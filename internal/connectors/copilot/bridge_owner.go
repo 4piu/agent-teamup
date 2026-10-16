@@ -539,6 +539,9 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		if err == nil {
 			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.pendingInstructions, presentation)
 		}
+		if err == nil {
+			result, err = connectorchat.DecorateBuildNotice(result, a.room, presentation)
+		}
 	}
 
 	if err != nil {
@@ -550,6 +553,7 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		return nil, err
 	}
 	o.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
+	connectorchat.ConsumePresentedBuildNotice(a.room, result.PresentedBuildNotice)
 	o.consumeSelectedLocked(result.PresentedInstructions)
 	o.mu.Unlock()
 	connectorchat.ReportMailboxSeen(ctx, a.room, result)

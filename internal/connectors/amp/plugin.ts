@@ -207,7 +207,7 @@ const page = { after_sequence: integer, at_or_before_sequence: integer, limit: {
 const sendFields = {
 	idempotency_key: { type: "string" }, channel_id: { type: "string" },
 	recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" },
-	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["urgent", "normal", "low"] },
+	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string" },
 	reply_to_message_id: { type: "string" },
 }
 
