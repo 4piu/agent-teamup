@@ -93,13 +93,13 @@ func (hold *holdProcess) tool(method, input string) (map[string]any, string) {
 	if message != "" {
 		return nil, message
 	}
-	// Join stays structured; receipts arrive as one rendered text block.
+	// All model-facing results, including join, are one rendered text block.
 	if text, ok := result.(string); ok {
 		receipt, _ := parseBlackboxToolText(hold.t, text)
 		return receipt, ""
 	}
-	receipt, _ := result.(map[string]any)
-	return receipt, ""
+	hold.t.Fatalf("hold tool result is not rendered text: %T", result)
+	return nil, ""
 }
 
 func (hold *holdProcess) write(frame map[string]any) {

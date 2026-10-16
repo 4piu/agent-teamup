@@ -9,6 +9,8 @@ import (
 const (
 	blackboxInstructionUpdatesHeading = "\n\n# Channel instruction updates\n"
 	blackboxMoreInstructionsPending   = "\n\nMore channel instruction changes are pending; call read_instructions."
+	blackboxRoomInstructionsHeading   = "\n\n# Room instructions\n"
+	blackboxRoomInstructionsPending   = "\n\nA room policy update is pending; call read_instructions with {\"room\":true} to read its whole body."
 )
 
 // parseBlackboxToolText splits a model-facing tool result text into its
@@ -17,8 +19,17 @@ const (
 // line; the updates section and the pending notice are optional.
 func parseBlackboxToolText(t *testing.T, text string) (map[string]any, []map[string]any) {
 	t.Helper()
-	body := strings.TrimSuffix(text, blackboxMoreInstructionsPending)
+	body := strings.ReplaceAll(strings.TrimSuffix(text, blackboxMoreInstructionsPending), blackboxRoomInstructionsPending, "")
 	receiptText, updatesText, hasUpdates := strings.Cut(body, blackboxInstructionUpdatesHeading)
+	if first, policyText, present := strings.Cut(receiptText, blackboxRoomInstructionsHeading); present {
+		var policy struct {
+			RoomInstructions map[string]any `json:"room_instructions"`
+		}
+		if err := json.Unmarshal([]byte(policyText), &policy); err != nil || policy.RoomInstructions == nil || len(policy.RoomInstructions) != 6 {
+			t.Fatalf("room policy is not one whole six-field record: %v; text=%q", err, policyText)
+		}
+		receiptText = first
+	}
 	if strings.HasPrefix(receiptText, "[oversized result:") {
 		_, receiptText, _ = strings.Cut(receiptText, "\n")
 	}

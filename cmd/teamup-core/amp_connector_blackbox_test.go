@@ -156,10 +156,17 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 			if !strings.Contains(message, "has not joined") {
 				t.Fatalf("unjoined status=%+v", frame)
 			}
-		} else if result, _ := frame["result"].(map[string]any); method == "join" && (result["outcome"] != "joined_ready" || result["access"] != "push") {
-			t.Fatalf("join=%+v", frame)
 		} else if frame["error"] != nil || frame["result"] == nil {
 			t.Fatalf("stream did not survive retired method: %+v", frame)
+		} else if method == "join" {
+			text, ok := frame["result"].(string)
+			if !ok {
+				t.Fatalf("join is not rendered text: %+v", frame)
+			}
+			result, _ := parseBlackboxToolText(t, text)
+			if result["outcome"] != "joined_ready" || result["access"] != "push" || result["room_instructions"] == nil {
+				t.Fatalf("join=%+v", result)
+			}
 		}
 	}
 	if len(memberships) == 0 {

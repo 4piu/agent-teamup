@@ -27,5 +27,24 @@ func (router *Router) joinResult(ctx context.Context, request *mcp.CallToolReque
 	if err != nil {
 		return nil, nil, err
 	}
-	return connectorchat.MailboxMCPText(rendered.Text)
+	result, structured, err := connectorchat.MailboxMCPText(rendered.Text)
+	if err == nil && output.RoomInstructions != nil {
+		router.mu.Lock()
+		current := router.active
+		if router.current != input.SessionID {
+			current = nil
+		}
+		router.mu.Unlock()
+		if current != nil {
+			current.presentMu.Lock()
+			room, boundErr := current.boundRoom()
+			if boundErr == nil {
+				if pending := room.PendingRoomInstructions(); pending != nil && pending.Instructions.Equal(*output.RoomInstructions) {
+					room.ConsumePresentedRoomInstructions(pending)
+				}
+			}
+			current.presentMu.Unlock()
+		}
+	}
+	return result, structured, err
 }
