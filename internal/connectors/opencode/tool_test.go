@@ -32,9 +32,19 @@ func (*fakeRoom) MarkSeen(context.Context, []string) (connectorchat.MailboxSeen,
 func (room *fakeRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
 	return room.attachment
 }
+
+// An uninitialized room has a valid revision-zero policy but no pending body.
+func (*fakeRoom) ReadRoomInstructions(context.Context) (*connectorchat.PresentedRoomInstructions, error) {
+	return &connectorchat.PresentedRoomInstructions{Instructions: connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000"}, SessionGeneration: 1}, nil
+}
+func (*fakeRoom) PendingRoomInstructions() *connectorchat.PresentedRoomInstructions { return nil }
+func (*fakeRoom) ConsumePresentedRoomInstructions(*connectorchat.PresentedRoomInstructions) bool {
+	return false
+}
+
 func (*fakeRoom) Connected() bool { return true }
 func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
-	return map[string]any{"through_sequence": json.Number("0"), "instructions": room.attachment.Instructions,
+	return map[string]any{"through_sequence": json.Number("0"), "room_instructions": connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000"}, "instructions": room.attachment.Instructions,
 		"cohorts": []any{map[string]any{"channel_id": "chn_00000000000000000000000004", "member_ids": []string{room.attachment.MemberID}}}}, nil
 }
 func (*fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
