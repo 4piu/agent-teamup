@@ -101,10 +101,10 @@ func TestLateBootstrapAfterCloseDeletesItsSession(t *testing.T) {
 func TestPreFenceCommitIsDeletedByClose(t *testing.T) {
 	room := testRoom((&recordingClient{}).client())
 	replacement := &recordingClient{}
-	response := connectorchat.BootstrapResponse{SessionHandle: "ses_new"}
+	response := connectorchat.BootstrapResponse{RoomInstructions: roomPolicyFixture(1, "base policy"), SessionHandle: "ses_new"}
 	response.Member.ID = "mem_test"
 	response.Member.AuthorityEpoch = 1
-	if err := room.commitSession(replacement.client(), response, connectorchat.ContextSnapshot{}, room.currentSession()); err != nil {
+	if err := room.commitSession(replacement.client(), response, connectorchat.ContextSnapshot{RoomInstructions: roomPolicyFixture(1, "base policy")}, room.currentSession()); err != nil {
 		t.Fatal(err)
 	}
 	if err := room.Close(context.Background()); err != nil {
@@ -148,7 +148,7 @@ func TestLateBootstrapDeleteFailureIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := &recordingClient{deleteErr: errors.New("server unreachable")}
-	err := room.commitSession(late.client(), connectorchat.BootstrapResponse{SessionHandle: "ses_late"}, connectorchat.ContextSnapshot{}, room.currentSession())
+	err := room.commitSession(late.client(), connectorchat.BootstrapResponse{SessionHandle: "ses_late"}, connectorchat.ContextSnapshot{RoomInstructions: roomPolicyFixture(1, "base policy")}, room.currentSession())
 	if !errors.Is(err, errClosed) || !strings.Contains(err.Error(), "delete late Teamup session") || !errors.Is(err, late.deleteErr) {
 		t.Fatalf("late delete failure = %v", err)
 	}

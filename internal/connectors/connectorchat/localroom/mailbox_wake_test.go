@@ -48,11 +48,11 @@ func receiveMailboxWake(t *testing.T, room *Room) connectorchat.MailboxWake {
 
 func replaceMailboxSession(t *testing.T, room *Room) {
 	t.Helper()
-	response := connectorchat.BootstrapResponse{SessionHandle: "handle_replacement"}
+	response := connectorchat.BootstrapResponse{RoomInstructions: roomPolicyFixture(1, "base policy"), SessionHandle: "handle_replacement"}
 	response.Session.ID = "ses_replacement"
 	attachment := room.Attachment()
 	response.Member.ID, response.Member.AuthorityEpoch = attachment.MemberID, attachment.AuthorityEpoch
-	if err := room.commitSession(&http.Client{}, response, connectorchat.ContextSnapshot{}, room.currentSession()); err != nil {
+	if err := room.commitSession(&http.Client{}, response, connectorchat.ContextSnapshot{RoomInstructions: roomPolicyFixture(1, "base policy")}, room.currentSession()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -288,16 +288,19 @@ func TestMailboxWakeWaitEndsOnCallerLifetimeFenceAndClose(t *testing.T) {
 
 func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 	const logicalID = "ses_00000000000000000000000002"
+	policyReady := make(chan struct{})
+	var policyJSON string
 	endpoint := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-policyReady
 		if r.Method != http.MethodDelete && r.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive {
 			t.Errorf("background request was not passive: %s %s", r.Method, r.URL)
 		}
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/sessions/agent":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"session_handle":"handle_not_the_session_id","session":{"id":%q},"member":{"id":%q,"authority_epoch":1}}`, logicalID, dormantMember)
+			fmt.Fprintf(w, `{"room_instructions":`+policyJSON+`,"session_handle":"handle_not_the_session_id","session":{"id":%q},"member":{"id":%q,"authority_epoch":1}}`, logicalID, dormantMember)
 		case "GET /v1/snapshot":
-			fmt.Fprint(w, `{"through_sequence":7}`)
+			fmt.Fprint(w, `{"room_instructions":`+policyJSON+`,"through_sequence":7}`)
 		case "PUT /v1/session/agent-status", "DELETE /v1/session":
 			w.WriteHeader(http.StatusNoContent)
 		case "GET /v1/events":
@@ -314,6 +317,8 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
+	policyJSON = strings.Replace(roomPolicyFixtureJSON, roomPolicyFixtureID, endpoint.ProjectID, 1)
+	close(policyReady)
 	options := testOptions()
 	options.ProjectRoot, options.ExpectedRoomID = endpoint.ProjectRoot, endpoint.ProjectID
 	room, err := NewWithSetup(context.Background(), connectorchat.Passive(context.Background()), options)

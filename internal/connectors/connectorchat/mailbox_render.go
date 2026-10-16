@@ -30,16 +30,17 @@ type MailboxPresentation struct {
 // presented to the model: it already carries the continuation and read hints.
 // PresentedIDs is not an acknowledgment and must never be used as one.
 type RenderedMailbox struct {
-	Text                     string
-	NextAfterSequence        int64
-	HasMore                  bool
-	PresentedIDs             []string
-	Oversized                bool
-	EncodedBytes             int
-	HistoryContinuation      *HistoryRequest
-	SnapshotContinuation     *SnapshotCursor
-	InstructionsContinuation *ReadInstructionsRequest
-	PresentedInstructions    []Instruction
+	PresentedRoomInstructions *PresentedRoomInstructions
+	Text                      string
+	NextAfterSequence         int64
+	HasMore                   bool
+	PresentedIDs              []string
+	Oversized                 bool
+	EncodedBytes              int
+	HistoryContinuation       *HistoryRequest
+	SnapshotContinuation      *SnapshotCursor
+	InstructionsContinuation  *ReadInstructionsRequest
+	PresentedInstructions     []Instruction
 }
 
 type renderedEntry struct {

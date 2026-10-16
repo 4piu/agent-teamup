@@ -89,11 +89,14 @@ func TestBootstrapRetryOptInNeverRetriesAfterIssuance(t *testing.T) {
 					return responseWith(503, `{"error":{"code":"server_stopping"}}`), nil
 				}
 				if path == "/v1/sessions/agent" {
-					return responseWith(201, `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`), nil
+					return responseWith(201, `{"room_instructions":`+roomPolicyFixtureJSON+`,"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`), nil
 				}
 				if request.Method == "DELETE" {
 					deletes++
 					return responseWith(204, ""), nil
+				}
+				if path == "/v1/snapshot" {
+					return responseWith(200, `{"room_instructions":`+roomPolicyFixtureJSON+`}`), nil
 				}
 				return responseWith(200, `{}`), nil
 			})}

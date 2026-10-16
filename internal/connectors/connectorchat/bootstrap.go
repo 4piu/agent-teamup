@@ -18,8 +18,9 @@ type Profile struct {
 }
 
 type BootstrapResponse struct {
-	SessionHandle string `json:"session_handle"`
-	Session       struct {
+	RoomInstructions *RoomInstructions `json:"room_instructions"`
+	SessionHandle    string            `json:"session_handle"`
+	Session          struct {
 		ID string `json:"id"`
 	} `json:"session"`
 	Member struct {
@@ -31,9 +32,10 @@ type BootstrapResponse struct {
 }
 
 type ContextSnapshot struct {
-	Members         []Member `json:"members"`
-	ThroughSequence int64    `json:"through_sequence"`
-	Cohorts         []struct {
+	RoomInstructions *RoomInstructions `json:"room_instructions"`
+	Members          []Member          `json:"members"`
+	ThroughSequence  int64             `json:"through_sequence"`
+	Cohorts          []struct {
 		ChannelID string   `json:"channel_id"`
 		MemberIDs []string `json:"member_ids"`
 	} `json:"cohorts"`

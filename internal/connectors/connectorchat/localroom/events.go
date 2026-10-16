@@ -154,8 +154,8 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 		if durable.EventType == "" {
 			return errors.New("Teamup durable event omitted its event type")
 		}
-		if strings.HasPrefix(durable.EventType, "channel.") {
-			if err := room.refreshContext(ctx, source); err != nil {
+		if strings.HasPrefix(durable.EventType, "channel.") || durable.EventType == "room.instructions.updated" {
+			if err := room.refreshContext(connectorchat.Passive(ctx), source); err != nil {
 				return err
 			}
 		}
@@ -171,12 +171,13 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 }
 
 func (room *Room) refreshContext(ctx context.Context, source session) error {
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
 	var snapshot connectorchat.ContextSnapshot
 	if err := request(ctx, source.client, http.MethodGet, "/v1/snapshot", nil, source.handle, nil, &snapshot); err != nil {
 		return err
 	}
-	room.applyContext(snapshot, source.generation)
-	return nil
+	return room.applyContext(snapshot, source.generation)
 }
 
 // RefreshContext rereads this member's channels and instructions with the
@@ -188,21 +189,23 @@ func (room *Room) RefreshContext(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	room.applyContext(snapshot, generation)
-	return nil
+	return room.applyContext(snapshot, generation)
 }
 
 // applyContext records a snapshot read on session generation, unless the room
 // has since closed or moved to another session.
-func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generation uint64) {
-	attachment := room.Attachment()
-	channels, instructions := connectorchat.AssignedContext(snapshot, attachment.MemberID)
+func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generation uint64) error {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.closed || room.session.generation != generation {
-		return
+		return nil
 	}
+	if err := room.recordRoomInstructionsLocked(snapshot.RoomInstructions); err != nil {
+		return err
+	}
+	channels, instructions := connectorchat.AssignedContext(snapshot, room.attachment.MemberID)
 	room.recordInstructionChangesLocked(instructions)
 	room.attachment.ChannelIDs = channels
 	room.attachment.Instructions = instructions
+	return nil
 }

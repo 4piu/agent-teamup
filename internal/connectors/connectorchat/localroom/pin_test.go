@@ -35,7 +35,7 @@ func TestBootstrapCarriesPinnedIncarnationBeforeAnyRoomUse(t *testing.T) {
 					member = "mem_00000000000000000000000004"
 					epoch = 1
 				}
-				encoded, _ := json.Marshal(map[string]any{"session_handle": "ses_fixture", "member": map[string]any{"id": member, "authority_epoch": epoch}})
+				encoded, _ := json.Marshal(map[string]any{"room_instructions": roomPolicyFixture(1, "base policy"), "session_handle": "ses_fixture", "member": map[string]any{"id": member, "authority_epoch": epoch}})
 				return responseWith(http.StatusCreated, string(encoded)), nil
 			}}
 			room := &Room{options: options, connectSession: func(context.Context, Options) (*http.Client, error) { return server.client(), nil }}

@@ -31,14 +31,16 @@ type Room struct {
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
-	statusMu            sync.Mutex
-	nextRetry           time.Time
-	retryDelay          time.Duration
-	connected           bool
-	eventCursor         int64
-	cursorSet           bool
-	pendingInstructions []connectorchat.Instruction
-	status              AgentStatus
+	statusMu                sync.Mutex
+	nextRetry               time.Time
+	retryDelay              time.Duration
+	connected               bool
+	eventCursor             int64
+	cursorSet               bool
+	pendingInstructions     []connectorchat.Instruction
+	roomInstructions        *connectorchat.RoomInstructions
+	pendingRoomInstructions *connectorchat.RoomInstructions
+	status                  AgentStatus
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
 	runtime connectorchat.RuntimePatch
@@ -331,6 +333,26 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		room.noteReconnectFailure()
 		return errors.New("Teamup reattachment returned a different member for the pinned native conversation")
 	}
+	if room.session.generation != current.generation {
+		room.mu.Unlock()
+		_ = room.closeSession(client, response.SessionHandle)
+		return errors.New("Teamup bootstrap completed on a stale session generation")
+	}
+	policy, policyErr := room.bootstrapRoomInstructions(response, snapshot)
+	if policyErr == nil {
+		// Validate room affinity before observing a new membership pin. Local
+		// state is committed below only after the pin itself is accepted.
+		if room.options.ExpectedRoomID != "" && policy.RoomID != room.options.ExpectedRoomID || room.roomInstructions != nil && policy.RoomID != room.roomInstructions.RoomID {
+			policyErr = errors.New("Teamup bootstrap policy belongs to a different room")
+		}
+		if room.roomInstructions != nil && policy.Revision == room.roomInstructions.Revision && !policy.Equal(*room.roomInstructions) {
+			policyErr = errors.New("Teamup bootstrap changed policy without a revision")
+		}
+	}
+	if policyErr != nil {
+		room.mu.Unlock()
+		return errors.Join(policyErr, room.closeSession(client, response.SessionHandle))
+	}
 	pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
 	if room.options.ManagedContext == nil {
 		if room.options.PinnedMember != nil && *room.options.PinnedMember != pin {
@@ -344,6 +366,12 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 			return err
 		}
 		room.options.PinnedMember = &pin
+	}
+	// Already validated above; older bootstrap/snapshot policy cannot regress
+	// a newer local observation. This does not consume a presentation.
+	if err := room.recordRoomInstructionsLocked(policy); err != nil {
+		room.mu.Unlock()
+		return errors.Join(err, room.closeSession(client, response.SessionHandle))
 	}
 	oldClient := room.session.client
 	channels, instructions := connectorchat.AssignedContext(snapshot, response.Member.ID)
@@ -417,6 +445,14 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		_ = room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+	}
+	if response.RoomInstructions == nil {
+		cleanup := room.closeSession(client, response.SessionHandle)
+		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap omitted room policy"), cleanup)
+	}
+	if room.options.ExpectedRoomID != "" && response.RoomInstructions.RoomID != room.options.ExpectedRoomID {
+		cleanup := room.closeSession(client, response.SessionHandle)
+		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap policy belongs to a different room"), cleanup)
 	}
 	if pin != nil && (pin.MemberID != response.Member.ID || pin.AuthorityEpoch != response.Member.AuthorityEpoch) {
 		cleanup := room.closeSession(client, response.SessionHandle)

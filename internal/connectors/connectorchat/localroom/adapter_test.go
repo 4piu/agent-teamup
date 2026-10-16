@@ -174,7 +174,7 @@ func TestRefreshContextFollowsIntentAndRecordsChanges(t *testing.T) {
 			t.Errorf("refresh request: %s %s", request.Method, request.URL.Path)
 		}
 		intents = append(intents, request.Header.Get(connectorchat.IntentHeader))
-		return responseWith(http.StatusOK, `{"through_sequence":3,"members":[],"channels":[],"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"new"}]}`), nil
+		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"through_sequence":3,"members":[],"channels":[],"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"new"}]}`), nil
 	})})
 	for _, ctx := range []context.Context{context.Background(), connectorchat.Passive(context.Background())} {
 		if err := room.RefreshContext(ctx); err != nil {
@@ -220,7 +220,7 @@ func TestRefreshContextRejectsAnOldSessionResponse(t *testing.T) {
 		room.session.handle = "ses_replacement"
 		room.attachment.Instructions = []connectorchat.Instruction{{ChannelID: "chn_a", Revision: 9, Text: "current"}}
 		room.mu.Unlock()
-		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"old"}]}`), nil
+		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"old"}]}`), nil
 	})})
 	if err := room.RefreshContext(connectorchat.Passive(context.Background())); err != nil {
 		t.Fatal(err)
@@ -239,7 +239,7 @@ func TestRefreshContextCannotMutateAfterFence(t *testing.T) {
 	var room *Room
 	room = testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		room.Fence()
-		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"late"}]}`), nil
+		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"late"}]}`), nil
 	})})
 	_ = room.RefreshContext(connectorchat.Passive(context.Background()))
 	if updates := room.TakeInstructionUpdates(); len(updates) != 0 {
@@ -265,7 +265,7 @@ func TestRefreshContextAppliesTheRetryingSessionResponse(t *testing.T) {
 		if got := request.Header.Get("Authorization"); got != "TeamupSession ses_replacement" {
 			t.Errorf("retry used session %q", got)
 		}
-		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":9,"text":"replacement"}]}`), nil
+		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":9,"text":"replacement"}]}`), nil
 	})})
 	if err := room.RefreshContext(context.Background()); err != nil {
 		t.Fatal(err)

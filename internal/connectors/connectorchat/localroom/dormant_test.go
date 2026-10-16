@@ -102,9 +102,9 @@ func (core *fakeCore) client() *http.Client {
 			core.sessions++
 			handle := fmt.Sprintf("ses_%d", core.sessions)
 			core.mu.Unlock()
-			return responseWith(http.StatusCreated, `{"session_handle":"`+handle+`","member":{"id":"mem_00000000000000000000000004","authority_epoch":1},"channel_ids":[],"instructions":[]}`), nil
+			return responseWith(http.StatusCreated, `{"room_instructions":`+roomPolicyFixtureJSON+`,"session_handle":"`+handle+`","member":{"id":"mem_00000000000000000000000004","authority_epoch":1},"channel_ids":[],"instructions":[]}`), nil
 		case "GET /v1/snapshot":
-			return responseWith(http.StatusOK, `{"through_sequence":0,"members":[],"channels":[],"cohorts":[],"instructions":[]}`), nil
+			return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"through_sequence":0,"members":[],"channels":[],"cohorts":[],"instructions":[]}`), nil
 		case "GET /v1/events":
 			return responseWith(http.StatusOK, "event: live.snapshot\ndata: {}\n\n"), nil
 		case "DELETE /v1/session":

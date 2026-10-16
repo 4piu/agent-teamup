@@ -86,7 +86,7 @@ func TestRoomChatAndMailboxRequestsUsePinnedSession(t *testing.T) {
 		var response string
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
-			response = `{"through_sequence":7,"members":[]}`
+			response = `{"room_instructions":` + roomPolicyFixtureJSON + `,"through_sequence":7,"members":[]}`
 		case request.Method == http.MethodGet && request.URL.Path == "/v1/messages":
 			response = `{"messages":[]}`
 		case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":

@@ -22,6 +22,7 @@ const (
 
 // JoinResult reports an explicit join. It carries no session or handle.
 type JoinResult struct {
+	RoomInstructions   *connectorchat.RoomInstructions
 	Outcome            JoinOutcome
 	Replayed           bool
 	MemberID           string
@@ -70,6 +71,7 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 	}
 	defer client.CloseIdleConnections()
 	var response struct {
+		RoomInstructions   json.RawMessage `json:"room_instructions"`
 		Outcome            JoinOutcome     `json:"outcome"`
 		Replayed           *bool           `json:"replayed"`
 		Member             json.RawMessage `json:"member"`
@@ -97,7 +99,22 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 	if json.Unmarshal(response.Member, &member) != nil || json.Unmarshal(response.EnrollmentRevision, &revision) != nil {
 		return JoinResult{}, errors.New("invalid Teamup join response")
 	}
+	if len(response.RoomInstructions) == 0 {
+		return JoinResult{}, errors.New("Teamup join omitted room policy context")
+	}
+	var policy *connectorchat.RoomInstructions
+	if err := json.Unmarshal(response.RoomInstructions, &policy); err != nil {
+		return JoinResult{}, err
+	}
+	if response.Outcome == JoinEnrolled {
+		if policy == nil || options.ExpectedRoomID != "" && policy.RoomID != options.ExpectedRoomID {
+			return JoinResult{}, errors.New("Teamup join returned missing or wrong-room policy")
+		}
+	} else if policy != nil {
+		return JoinResult{}, errors.New("unsuccessful Teamup join returned policy context")
+	}
 	result := JoinResult{Outcome: response.Outcome, Replayed: *response.Replayed}
+	result.RoomInstructions = policy
 	if response.Outcome == JoinRefusedDismissed {
 		if member != nil || revision != nil {
 			return JoinResult{}, errors.New("refused Teamup join returned an incarnation")

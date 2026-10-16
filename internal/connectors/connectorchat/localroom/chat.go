@@ -22,7 +22,26 @@ import (
 // attachment directory, for agent presentations. The core's API carries no
 // local path; the connector knows its project root.
 func (room *Room) Snapshot(ctx context.Context) (map[string]any, error) {
-	snapshot, err := room.getObject(ctx, "/v1/snapshot")
+	var snapshot map[string]any
+	generation, err := room.doOnSession(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot)
+	if err == nil {
+		policyJSON, encodeErr := json.Marshal(snapshot["room_instructions"])
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		var policy *connectorchat.RoomInstructions
+		if decodeErr := json.Unmarshal(policyJSON, &policy); decodeErr != nil {
+			return nil, decodeErr
+		}
+		room.mu.Lock()
+		if !room.closed && room.session.generation == generation {
+			err = room.recordRoomInstructionsLocked(policy)
+		}
+		room.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err == nil {
 		if dir := room.attachmentsDir(ctx); dir != "" {
 			snapshot["attachments_dir"] = dir
