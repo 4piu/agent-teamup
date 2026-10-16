@@ -51,12 +51,11 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const [notice, setNotice] = useState<Notice>();
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
-  // A withdraw whose response was lost keeps its key for an exact retry.
-  const [withdrawKey, setWithdrawKey] = useState<string>();
   const batch = message.question_batch;
   const answerer = batch?.answerer_member_id === viewerID;
-  // Terminal cleanup: a closed or answered batch takes its draft and records with it.
-  useEffect(() => { if (answerer) cleanupClosed(store, message.id, batch); }, [answerer, store, message.id, batch?.state, batch?.sequence]);
+  // Terminal cleanup: a closed or answered batch takes its draft, records and
+  // any uncertain Withdraw with it, whoever is looking.
+  useEffect(() => { cleanupClosed(store, message.id, batch); }, [store, message.id, batch?.state, batch?.sequence]);
   if (!batch) return null;
 
   const open = batch.state === "open";
@@ -65,6 +64,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const pending = answering ? store.pending(message.id) : [];
   const draft = store.draft(message.id);
   const keepsAfterReload = store.persistent;
+  // An uncertain Withdraw survives a reload: only its exact retry is offered.
+  const withdrawKey = asker && open ? store.pendingWithdraw(message.id)?.key : undefined;
 
   const report = (outcome: SubmitOutcome | undefined) => {
     if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); return; }
@@ -90,11 +91,12 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     setWithdrawing(true); setNotice(undefined);
     try {
       const result = await controller.withdrawQuestionBatch(message.id, key);
-      setWithdrawKey(undefined);
+      store.clearWithdraw(message.id);
       controller.recordQuestionResult(message.id, result);
     } catch (error) {
       const failure = classifyQuestionFailure(error);
-      setWithdrawKey(failure.kind === "uncertain" ? key : undefined);
+      // Only a lost response keeps the key; every definite outcome ends it.
+      if (failure.kind !== "uncertain") store.clearWithdraw(message.id);
       if (failure.kind === "closed" || failure.kind === "gone") void controller.refreshQuestionMessage(message.id).catch(() => undefined);
       setNotice(failure.kind === "uncertain" ? undefined : failure.kind === "refused" ? {tone: "error", text: failure.message}
         : failure.kind === "gone" ? {tone: "error", text: "These questions were deleted with their channel."}
@@ -115,12 +117,12 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     <span>{notice.text}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>;
   const withdrawControls = asker && open && <div className="question-actions">
     {withdrawKey ? <>
-      <span className="result-unknown" role="status">Withdraw outcome unknown.</span>
+      <span className="result-unknown" role="status">{withdrawing ? "Withdrawing…" : "Withdraw outcome unknown."}</span>
       <button type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</button></>
       : <button type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</button>}
   </div>;
   const confirm = confirmWithdraw && <ActionDialog title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
-    onConfirm={() => { setConfirmWithdraw(false); void withdraw(crypto.randomUUID()); }}><p>The answerer can no longer answer them.</p></ActionDialog>;
+    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></ActionDialog>;
 
   // Compact for everyone but the answerer of an open batch, inline (E4).
   if (variant === "inline" && !answering) {

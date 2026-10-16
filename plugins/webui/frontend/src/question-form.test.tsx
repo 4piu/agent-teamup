@@ -131,6 +131,17 @@ describe("everyone else and closed batches", () => {
     expect(answerer).not.toContain("Withdraw questions");
   });
 
+  it("a reload offers only an exact retry of an uncertain Withdraw, never a fresh Withdraw", () => {
+    const asker = (seed?: (store: QuestionStore) => void) => markup(message({answerer_member_id: "mem_codex"}, "mem_human"), {storage: new MemoryStorage(), variant: "detail", viewer: "mem_human", seed});
+    const fresh = asker();
+    expect(fresh).toContain("Withdraw questions");
+    expect(fresh).not.toContain("Retry withdraw");
+    const reloaded = asker((store) => { store.addPendingWithdraw("msg_q"); });
+    expect(reloaded).toContain("Withdraw outcome unknown.");
+    expect(reloaded).toContain("Retry withdraw");
+    expect(reloaded).not.toContain("Withdraw questions");
+  });
+
   it("renders nothing for a message without a batch", () => {
     const plain = {...message(), question_batch: null};
     expect(markup(plain, {storage: new MemoryStorage()})).toBe("");

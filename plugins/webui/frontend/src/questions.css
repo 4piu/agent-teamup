@@ -22,7 +22,7 @@
 .question-number { color: var(--muted); }
 .question-choice { display: flex; align-items: flex-start; gap: .45rem; min-height: 24px; cursor: pointer; }
 .question-choice input { margin: .2rem 0 0; flex: none; width: 1rem; height: 1rem; }
-.question-recommended { flex: none; border: 1px solid var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: .7rem; font-weight: 650; padding: 0 .4rem; white-space: nowrap; align-self: center; }
+.question-recommended { flex: none; border: 1px solid var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: .7rem; font-weight: 650; padding: 0 .4rem; white-space: nowrap; align-self: flex-start; margin-top: .1rem; }
 .question-text { width: 100%; min-height: 2.6rem; resize: vertical; border: 1px solid var(--line); border-radius: .45rem; background: var(--panel); color: var(--ink); font: inherit; padding: .4rem .5rem; box-sizing: border-box; }
 .question-link { border: 0; background: none; padding: 0; color: var(--accent-ink); font: inherit; font-size: .85rem; text-decoration: underline; cursor: pointer; justify-self: start; min-height: 24px; }
 .question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
@@ -66,3 +66,8 @@
 .questions-nav .question-badge { margin-left: auto; }
 .question-badge-anchor { position: relative; display: inline-flex; }
 .question-badge-anchor .question-badge { position: absolute; top: -.35rem; right: -.45rem; pointer-events: none; }
+
+/* The primary actions here (Submit answers, Retry exact submission) sit in the
+   conversation, not a dialog, where .primary has no style of its own. */
+.question-actions .primary { background: var(--accent); color: var(--panel); border: 1px solid var(--accent); border-radius: .4rem; padding: .35rem .8rem; font: inherit; cursor: pointer; }
+.question-actions .primary:disabled { opacity: .6; cursor: not-allowed; }

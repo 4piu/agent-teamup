@@ -254,6 +254,33 @@ test("an empty queue says so, and only the asker is offered Withdraw, behind a c
   expect((await posts(request, "withdraw")).map((entry) => entry.outcome)).toEqual(["committed"]);
 });
 
+test("a lost Withdraw response survives a reload and is retried with the same key and body", async ({page, request}) => {
+  await seed(request, [asked("msg_w1", {sender_member_id: "human_self", recipient_member_ids: ["human_peer"]}, {answerer_member_id: "human_peer"})]);
+  await script(request, [{operation: "withdraw", outcome: "lose"}]);
+  await load(page);
+  await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
+  await page.getByRole("button", {name: "Withdraw questions"}).click();
+  await page.getByRole("dialog", {name: "Withdraw these questions?"}).getByRole("button", {name: "Withdraw", exact: true}).click();
+  await expect(page.getByText("Withdraw outcome unknown.")).toBeVisible();
+  expect((await stored(page)).filter((key) => key.startsWith("qa-withdraw:"))).toHaveLength(1);
+  const first = await posts(request, "withdraw");
+  expect(first).toHaveLength(1);
+  // A reload: only the exact retry is offered, never a new Withdraw.
+  await page.reload();
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
+  await expect(page.getByText("Withdraw outcome unknown.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Withdraw questions"})).toHaveCount(0);
+  await page.getByRole("button", {name: "Retry withdraw"}).click();
+  await expect(page.getByText("Withdrawn by you.")).toBeVisible();
+  const sent = await posts(request, "withdraw");
+  expect(sent).toHaveLength(2);
+  expect(sent[1].key).toBe(sent[0].key);
+  expect(sent[1].body).toBe("{}");
+  expect(sent.map((entry) => entry.outcome)).toEqual(["committed", "replayed"]);
+  expect(await stored(page)).toEqual([]);
+});
+
 test("the waiting count carries its own question-mark badge and accessible name", async ({page, request}) => {
   await seed(request, [asked("msg_q1")]);
   await load(page);

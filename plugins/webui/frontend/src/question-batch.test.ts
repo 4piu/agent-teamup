@@ -247,3 +247,44 @@ describe("browser records (contract E7)", () => {
     expect(tab.pending("msg_q")).toEqual([]);
   });
 });
+
+describe("an uncertain Withdraw (contract E7, same rule as Submit)", () => {
+  it("keeps one key under its own record, across a reload in another page", () => {
+    const storage = new MemoryStorage();
+    const record = store(storage).addPendingWithdraw("msg_q");
+    expect([...storage.items.keys()]).toEqual(["qa-withdraw:prj_test:mem_human:msg_q"]);
+    const reloaded = store(storage);
+    expect(reloaded.pendingWithdraw("msg_q")).toEqual(record);
+    expect(reloaded.holds("msg_q")).toBe(true);
+    expect(reloaded.pendingWithdraw("msg_other")).toBeUndefined();
+    expect(new QuestionStore(() => storage, "prj_other", "mem_human").pendingWithdraw("msg_q")).toBeUndefined();
+  });
+
+  it("is ended by a definite result or a terminal copy, and by nothing else", () => {
+    const storage = new MemoryStorage();
+    const tab = store(storage);
+    tab.setDraft("msg_q", {q3: {choice_ids: [], text: "draft"}});
+    tab.addPendingWithdraw("msg_q");
+    // A draft write never touches it.
+    tab.setDraft("msg_q", {q3: {choice_ids: [], text: "edited"}});
+    expect(tab.pendingWithdraw("msg_q")).toBeDefined();
+    expect(cleanupClosed(tab, "msg_q", batch())).toBe(false);
+    expect(tab.pendingWithdraw("msg_q")).toBeDefined();
+    tab.clearWithdraw("msg_q");
+    expect(tab.pendingWithdraw("msg_q")).toBeUndefined();
+    expect(tab.draft("msg_q").q3.text).toBe("edited");
+    tab.addPendingWithdraw("msg_q");
+    expect(cleanupClosed(tab, "msg_q", batch({state: "withdrawn", sequence: 30}))).toBe(true);
+    expect(tab.pendingWithdraw("msg_q")).toBeUndefined();
+    expect(storage.items.size).toBe(0);
+  });
+
+  it("stays in this page, and says so, when storage refuses writes", () => {
+    const storage = new MemoryStorage();
+    storage.refuseWrites = true;
+    const tab = store(storage);
+    const record = tab.addPendingWithdraw("msg_q");
+    expect(tab.persistent).toBe(false);
+    expect(tab.pendingWithdraw("msg_q")).toEqual(record);
+  });
+});

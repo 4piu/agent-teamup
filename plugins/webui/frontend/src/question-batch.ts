@@ -203,19 +203,49 @@ export class QuestionStore {
     this.notify();
   }
 
-  /** Terminal cleanup: the draft and every frozen submission for the message. */
-  clear(messageID: string): void {
-    for (const record of this.pending(messageID)) this.remove(this.pendingPrefix(messageID) + record.key);
-    this.remove(this.draftKey(messageID));
+  /**
+   * An uncertain Withdraw: its key, kept until a definite result or a
+   * terminal copy. A reload offers only an exact retry under this key; the
+   * body is always `{}`, so the key alone identifies the operation.
+   */
+  pendingWithdraw(messageID: string): {key: string; created_at: string} | undefined {
+    const raw = this.read(this.withdrawKey(messageID));
+    if (raw === null) return undefined;
+    try {
+      const value = JSON.parse(raw) as {key?: unknown; created_at?: unknown};
+      return typeof value.key === "string" && typeof value.created_at === "string" ? {key: value.key, created_at: value.created_at} : undefined;
+    } catch { return undefined; }
+  }
+
+  /** Freezes one Withdraw under a fresh key. Call before sending its request. */
+  addPendingWithdraw(messageID: string): {key: string; created_at: string} {
+    const record = {key: crypto.randomUUID(), created_at: new Date().toISOString()};
+    this.write(this.withdrawKey(messageID), JSON.stringify(record));
+    this.notify();
+    return record;
+  }
+
+  /** A definite Withdraw result (done, refused, closed or gone). */
+  clearWithdraw(messageID: string): void {
+    this.remove(this.withdrawKey(messageID));
     this.notify();
   }
 
-  /** Whether the message has anything stored: a draft or a frozen submission. */
+  /** Terminal cleanup: the draft, every frozen submission and any uncertain Withdraw for the message. */
+  clear(messageID: string): void {
+    for (const record of this.pending(messageID)) this.remove(this.pendingPrefix(messageID) + record.key);
+    this.remove(this.draftKey(messageID));
+    this.remove(this.withdrawKey(messageID));
+    this.notify();
+  }
+
+  /** Whether the message has anything stored: a draft, a frozen submission or an uncertain Withdraw. */
   holds(messageID: string): boolean {
-    return this.read(this.draftKey(messageID)) !== null || this.pending(messageID).length > 0;
+    return this.read(this.draftKey(messageID)) !== null || this.pending(messageID).length > 0 || this.pendingWithdraw(messageID) !== undefined;
   }
 
   private draftKey(messageID: string): string { return `qa-draft:${this.projectID}:${this.memberID}:${messageID}`; }
+  private withdrawKey(messageID: string): string { return `qa-withdraw:${this.projectID}:${this.memberID}:${messageID}`; }
   private pendingPrefix(messageID: string): string { return `qa-pending:${this.projectID}:${this.memberID}:${messageID}:`; }
 
   private available(): StorageLike | undefined {
