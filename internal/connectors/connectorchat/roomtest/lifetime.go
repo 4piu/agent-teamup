@@ -4,6 +4,7 @@ package roomtest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -71,6 +72,7 @@ type Reply struct {
 // It records only method, path and the synthetic fixture handle.
 type Wire struct {
 	mu            sync.Mutex
+	fixtureRoomID string
 	replies       map[string]Reply
 	counts        map[string]int
 	gates         []*Gate
@@ -188,12 +190,20 @@ func (wire *Wire) Client(role string) *http.Client {
 		wire.requests = append(wire.requests, Request{Role: role, Method: request.Method, Path: request.URL.Path, Intent: request.Header.Get(connectorchat.IntentHeader), Body: string(body),
 			Authorization: request.Header.Get("Authorization"), IdempotencyKey: request.Header.Get("Idempotency-Key")})
 		reply, configured := wire.replies[k]
+		fixtureRoomID := wire.fixtureRoomID
 		wire.mu.Unlock()
 		if !configured {
 			reply = Reply{Status: 200, Body: `{}`}
 			if request.Method == "POST" && request.URL.Path == "/v1/sessions/agent" {
-				reply.Body = `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1},"channel_ids":[],"instructions":[]}`
+				reply = bootstrapReply(connectorchat.PinnedMember{MemberID: "mem_test", AuthorityEpoch: 1})
 			}
+		}
+		if !configured && request.Method == "GET" && request.URL.Path == "/v1/snapshot" {
+			data, _ := json.Marshal(map[string]any{"room_instructions": fixtureRoomPolicy()})
+			reply.Body = string(data)
+		}
+		if fixtureRoomID != "" && reply.Status >= 200 && reply.Status < 300 && (request.URL.Path == "/v1/snapshot" || request.URL.Path == "/v1/sessions/agent") {
+			reply.Body = bindFixtureRoomPolicy(reply.Body, fixtureRoomID)
 		}
 		if reply.Gate != nil {
 			reply.Gate.wait()
@@ -368,7 +378,7 @@ func RunLifetime(t *testing.T, factory Factory, sentinels Sentinels) {
 		t.Run(name, func(t *testing.T) {
 			fixture := makeFixture(t, factory, !initial)
 			gate := fixture.wire.Gate()
-			fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`, Gate: gate})
+			fixture.wire.Set("new", "POST", "/v1/sessions/agent", lateBootstrapReply(gate))
 			result := fixture.async(func() error {
 				if initial {
 					_, err := fixture.Initialize(context.Background())
@@ -403,7 +413,7 @@ func RunLifetime(t *testing.T, factory Factory, sentinels Sentinels) {
 	t.Run("failed_late_cleanup", func(t *testing.T) {
 		fixture := makeFixture(t, factory, true)
 		gate := fixture.wire.Gate()
-		fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`, Gate: gate})
+		fixture.wire.Set("new", "POST", "/v1/sessions/agent", lateBootstrapReply(gate))
 		failure := errors.New("late cleanup failure")
 		fixture.wire.Set("new", "DELETE", "/v1/session", Reply{Err: failure})
 		result := fixture.async(func() error { return fixture.Establish(context.Background()) })
@@ -538,4 +548,31 @@ func RunLifetime(t *testing.T, factory Factory, sentinels Sentinels) {
 			})
 		}
 	}
+}
+
+// The central lifecycle fixtures explicitly use an uninitialized typed policy.
+// A Unix fixture binds this placeholder to its actual test-owned project ID.
+const fixturePolicyRoomID = "prj_00000000000000000000000000"
+
+func fixtureRoomPolicy() connectorchat.RoomInstructions {
+	return connectorchat.RoomInstructions{RoomID: fixturePolicyRoomID}
+}
+func bindFixtureRoomPolicy(body, roomID string) string {
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &envelope) != nil {
+		return body
+	}
+	var policy connectorchat.RoomInstructions
+	if json.Unmarshal(envelope["room_instructions"], &policy) != nil || policy.RoomID != fixturePolicyRoomID {
+		return body
+	}
+	policy.RoomID = roomID
+	envelope["room_instructions"], _ = json.Marshal(policy)
+	data, _ := json.Marshal(envelope)
+	return string(data)
+}
+func lateBootstrapReply(gate *Gate) Reply {
+	reply := bootstrapReply(connectorchat.PinnedMember{MemberID: "mem_test", AuthorityEpoch: 1})
+	reply.Status, reply.Gate = 200, gate
+	return reply
 }

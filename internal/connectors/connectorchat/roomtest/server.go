@@ -106,6 +106,9 @@ func NewWireServer(t *testing.T, wire *Wire, role string) *Server {
 			<-r.Context().Done()
 		}
 	}))
+	wire.mu.Lock()
+	wire.fixtureRoomID = server.ProjectID
+	wire.mu.Unlock()
 	t.Cleanup(wire.ReleaseAll)
 	return server
 }

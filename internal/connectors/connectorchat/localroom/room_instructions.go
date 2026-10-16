@@ -72,6 +72,7 @@ func (room *Room) recordRoomInstructionsLocked(policy *connectorchat.RoomInstruc
 	if copy.Revision > 0 {
 		pending := copy.Clone()
 		room.pendingRoomInstructions = &pending
+		room.signalRoomInstructionsLocked()
 	}
 	return nil
 }
@@ -128,4 +129,58 @@ func (room *Room) ReadRoomInstructions(ctx context.Context) (*connectorchat.Pres
 		return nil, fmt.Errorf("refresh room policy: %w", err)
 	}
 	return &connectorchat.PresentedRoomInstructions{Instructions: policy, SessionGeneration: generation}, nil
+}
+
+// signalRoomInstructionsLocked coalesces a local observation, never policy
+// content or a delivery obligation. The caller holds room.mu.
+func (room *Room) signalRoomInstructionsLocked() {
+	if room.roomInstructionsReady == nil {
+		room.roomInstructionsReady = make(chan struct{}, 1)
+	}
+	select {
+	case room.roomInstructionsReady <- struct{}{}:
+	default:
+	}
+}
+
+// WaitRoomInstructionsChange waits for a local policy observation and returns
+// the latest still-unpresented body with its current session generation. It
+// performs no network work and does not consume pending presentation state.
+// Multiple changes can coalesce; an already presented observation is skipped.
+func (room *Room) WaitRoomInstructionsChange(ctx context.Context) (*connectorchat.PresentedRoomInstructions, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		room.mu.Lock()
+		if room.closed {
+			room.mu.Unlock()
+			return nil, errClosed
+		}
+		if room.roomInstructionsReady == nil {
+			room.roomInstructionsReady = make(chan struct{}, 1)
+		}
+		ready, fenced := room.roomInstructionsReady, room.fenced
+		room.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-fenced:
+			return nil, errClosed
+		case <-ready:
+			if pending := room.PendingRoomInstructions(); pending != nil {
+				return pending, nil
+			}
+		}
+	}
+}
+
+// IsCurrentRoomInstructions checks local eligibility for a best-effort hint:
+// exact pending policy, current session, connected and not fenced. Native idle
+// and Pause admission remain the adapter/manager's responsibility. It does not
+// fetch, consume policy, claim persistence or establish a connection.
+func (room *Room) IsCurrentRoomInstructions(shown *connectorchat.PresentedRoomInstructions) bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return shown != nil && !room.closed && room.connected && room.session.generation == shown.SessionGeneration && room.pendingRoomInstructions != nil && room.pendingRoomInstructions.Equal(shown.Instructions)
 }

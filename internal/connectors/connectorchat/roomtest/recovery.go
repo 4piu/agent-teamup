@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -15,7 +14,8 @@ import (
 var recoveryPin = connectorchat.PinnedMember{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 4}
 
 func bootstrapReply(pin connectorchat.PinnedMember) Reply {
-	return Reply{Status: 201, Body: fmt.Sprintf(`{"session_handle":"ses_new","member":{"id":%q,"authority_epoch":%d},"channel_ids":[],"instructions":[]}`, pin.MemberID, pin.AuthorityEpoch)}
+	data, _ := json.Marshal(map[string]any{"session_handle": "ses_new", "member": map[string]any{"id": pin.MemberID, "authority_epoch": pin.AuthorityEpoch}, "channel_ids": []string{}, "instructions": []connectorchat.Instruction{}, "room_instructions": fixtureRoomPolicy()})
+	return Reply{Status: 201, Body: string(data)}
 }
 
 func recoveryFixture(t *testing.T, factory Factory) *fixture {

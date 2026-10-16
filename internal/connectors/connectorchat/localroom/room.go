@@ -40,6 +40,7 @@ type Room struct {
 	pendingInstructions     []connectorchat.Instruction
 	roomInstructions        *connectorchat.RoomInstructions
 	pendingRoomInstructions *connectorchat.RoomInstructions
+	roomInstructionsReady   chan struct{}
 	status                  AgentStatus
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
@@ -397,6 +398,9 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	room.normalWake, room.priorityWake = nil, nil
 	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
 	room.connected = true
+	if room.pendingRoomInstructions != nil {
+		room.signalRoomInstructionsLocked()
+	}
 	room.mu.Unlock()
 	if oldClient != nil {
 		oldClient.CloseIdleConnections()
