@@ -914,6 +914,14 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 //   - "native readiness removed before start retains queued message" and
 //     "crash before start leaves pending without effect" are replaced by the
 //     pull-only and crash-before-wake subtests.
+//
+// Wake coverage is committed before the single enqueue, and the harness
+// projects run with normal_delay_ms 0, so each admission is its own batch that
+// is covered at once. A restart, reattach or crash never re-announces covered
+// mail: it stays unread and readable, and only the next batch or an explicit
+// read surfaces it. The earlier reset-repair, outstanding-wake suppression and
+// coalescing subcases are rewritten to that rule; each one proves the absence
+// of a repair wake by the stream order of the next admission's wake.
 func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external connector crash matrix")
@@ -953,7 +961,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "start", 3, 0)
 	})
 
-	t.Run("crash before wake effect then reattach wakes once with reset", func(t *testing.T) { // D
+	t.Run("crash before wake effect leaves covered mail unread until the next batch", func(t *testing.T) { // D
 		fixture, memberID, room, _ := setup(t, "crash-before-wake", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_wake_effect"})
 		messageID := stringField(t, admittedMessage(t, room.send("before-1", "normal", "held wake", memberID), memberID), "id")
@@ -969,18 +977,17 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			t.Fatalf("crash changed the entry: %#v", state)
 		}
 		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
-		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "reset", "queue", 1, 0)
 		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
 			t.Fatalf("reattached inbox=%v", ids)
 		}
-		// Barrier: the next admission wakes again, and nothing else was
-		// submitted in between.
-		fixture.acknowledge("alpha", messageID)
-		room.send("before-2", "normal", "after reset", memberID)
-		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 1, 0)
+		// Barrier: the held wake was covered before it reached the connector,
+		// so reattaching submits nothing. The next admission's wake is the first
+		// native submission, and it counts both unread messages.
+		room.send("before-2", "normal", "after crash", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "queue", 2, 0)
 	})
 
-	t.Run("crash after wake effect wakes again after restart", func(t *testing.T) { // D, at-least-once
+	t.Run("crash after wake effect is not repeated after restart", func(t *testing.T) { // D
 		fixture, memberID, room, project := setup(t, "crash-after-wake", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "after_wake_effect"})
 		messageID := stringField(t, admittedMessage(t, room.send("after-1", "normal", "woken once", memberID), memberID), "id")
@@ -990,12 +997,15 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		room.detach(memberID)
 		restarted := harness.startFixture(t, project, project+"-ledger")
 		reconnectAndPublish(t, restarted, "alpha", memberID, "queue")
-		wakes := waitWakes(t, restarted, "alpha", 2) // the persisted effect plus a new reset wake
-		assertWake(t, wakes[0], "normal", "admission", "queue", 1, 0)
-		assertWake(t, wakes[1], "normal", "reset", "queue", 1, 0)
 		if ids := inboxIDs(t, restarted.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
 			t.Fatalf("restarted inbox=%v", ids)
 		}
+		// Barrier: the persisted effect is the only submission so far; the next
+		// admission's wake follows it directly, with no repair wake between.
+		room.send("after-2", "normal", "next batch", memberID)
+		wakes := waitWakes(t, restarted, "alpha", 2)
+		assertWake(t, wakes[0], "normal", "admission", "queue", 1, 0)
+		assertWake(t, wakes[1], "normal", "admission", "queue", 2, 0)
 	})
 
 	t.Run("crash after inbox read before acknowledge rereads the same ID", func(t *testing.T) { // D
@@ -1009,7 +1019,8 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture.do("alpha", "crash", nil)
 		room.detach(memberID)
 		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
-		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "reset", "queue", 1, 0)
+		// No wake repairs the unacknowledged read; the same ID is read again
+		// explicitly.
 		reread := inboxMessages(t, fixture.readInbox("alpha"))
 		if len(reread) != 1 || reread[0]["id"] != messageID || reread[0]["content"].(map[string]any)["text"] != text {
 			t.Fatalf("reread=%#v", reread)
@@ -1020,6 +1031,10 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		if state := readState(t, room.message(messageID), memberID); state["state"] != "acknowledged" {
 			t.Fatalf("read state=%#v", state)
 		}
+		// Barrier: the next admission's wake directly follows the first one,
+		// so reattaching submitted no repair wake.
+		room.send("read-2", "normal", "after acknowledge", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 1, 0)
 	})
 
 	t.Run("exact send replay creates no second entry or wake", func(t *testing.T) { // J
@@ -1027,7 +1042,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		first := admittedMessage(t, room.send("replay-key", "normal", "replayed once", memberID), memberID)
 		messageID := stringField(t, first, "id")
 		waitWakes(t, fixture, "alpha", 1)
-		fixture.readInbox("alpha") // ends the outstanding wake, so a new entry would wake again
+		fixture.readInbox("alpha")
 		replay := room.send("replay-key", "normal", "replayed once", memberID)
 		replayMessage, _ := replay["message"].(map[string]any)
 		if replay["idempotency_replayed"] != true || replayMessage["id"] != messageID ||
@@ -1071,7 +1086,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("priority wake is independent of an outstanding normal wake", func(t *testing.T) { // I
+	t.Run("priority and normal admissions each wake with their own kind", func(t *testing.T) { // I
 		fixture, memberID, room, _ := setup(t, "priority-independent", "queue")
 		publishRoutes(t, fixture, "alpha", "busy", "queue")
 		room.send("normal-1", "normal", "normal first", memberID)
@@ -1082,27 +1097,35 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		if ids, _ := wake["priority_ids"].([]any); len(ids) != 1 || ids[0] != priority {
 			t.Fatalf("priority wake did not name the entry: %#v", wake)
 		}
-		room.send("priority-2", "urgent", "second correction", memberID) // coalesces into the outstanding priority wake
-		room.send("normal-2", "normal", "normal second", memberID)       // coalesces into the outstanding normal wake
+		// With no delay each admission is its own batch, so nothing coalesces
+		// into an earlier wake; every wake counts all unread mail so far.
+		room.send("priority-2", "urgent", "second correction", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 3)[2], "priority", "admission", "queue", 3, 2)
+		room.send("normal-2", "normal", "normal second", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 4)[3], "normal", "admission", "queue", 4, 2)
 		inbox := fixture.readInbox("alpha")
 		if len(inboxIDs(t, inbox)) != 4 || inbox["unread_priority"] != json.Number("2") {
 			t.Fatalf("inbox=%#v", inbox)
 		}
 		room.send("priority-3", "urgent", "after read", memberID)
-		assertWake(t, waitWakes(t, fixture, "alpha", 3)[2], "priority", "admission", "queue", 5, 3)
+		assertWake(t, waitWakes(t, fixture, "alpha", 5)[4], "priority", "admission", "queue", 5, 3)
 	})
 
-	t.Run("normal wakes coalesce until the inbox is read", func(t *testing.T) { // B
+	t.Run("each normal admission wakes and a read changes no count", func(t *testing.T) { // B
 		fixture, memberID, room, _ := setup(t, "normal-coalesce", "start", "queue")
 		for index := 1; index <= 3; index++ {
 			room.send(fmt.Sprintf("coalesce-%d", index), "normal", fmt.Sprintf("normal %d", index), memberID)
 		}
-		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "start", 1, 0)
+		// With no delay each admission is its own batch and wakes at once.
+		wakes := waitWakes(t, fixture, "alpha", 3)
+		for index := range wakes {
+			assertWake(t, wakes[index], "normal", "admission", "start", index+1, 0)
+		}
 		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 3 {
 			t.Fatalf("inbox=%v", ids)
 		}
 		room.send("coalesce-4", "normal", "after read", memberID)
-		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "start", 4, 0)
+		assertWake(t, waitWakes(t, fixture, "alpha", 4)[3], "normal", "admission", "start", 4, 0)
 	})
 
 	t.Run("priority wake steers a busy turn", func(t *testing.T) { // F
@@ -1143,7 +1166,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		room.api.request(http.MethodDelete, "/v1/session", nil, operator)
 	})
 
-	t.Run("core restart keeps unread mail and reattach wakes", func(t *testing.T) { // C
+	t.Run("core restart keeps unread mail and reattach does not repeat the wake", func(t *testing.T) { // C
 		project := harness.project(t, "core-restart")
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "core-restart-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
@@ -1154,11 +1177,14 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		harness.run(t, project, "server", "ensure")
 		fixture.do("alpha", "crash", nil) // the old server's handle is gone
 		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
-		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "reset", "queue", 1, 0)
 		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
 			t.Fatalf("inbox after core restart=%v", ids)
 		}
 		restarted := newMailboxRoom(t, harness, project)
+		// Barrier: the covered mail is not announced again; the next
+		// admission's wake directly follows the first and counts both.
+		restarted.send("restart-2", "normal", "after restart", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 2, 0)
 		if state := readState(t, restarted.message(messageID), memberID); state["state"] != "unread" {
 			t.Fatalf("restart changed the entry: %#v", state)
 		}
