@@ -41,7 +41,7 @@ for (const theme of ["light","dark"] as const) {
     }
     await retry.focus();await retry.press("Tab");await page.keyboard.press("Shift+Tab");await expect(retry).toBeFocused();expect(await retry.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
     const focus=await retry.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
-    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.locator(".validation-error").filter({has:retry}),viewport);
+    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.locator(".validation-error").filter({has:page.getByRole("button",{name:"Try again",exact:true})}),viewport);
     await dialog.screenshot({path:info.outputPath(`actual-dialog-${theme}.png`)});await page.screenshot({path:info.outputPath(`actual-dialog-${theme}-full.png`)});
     await cancel.click();await expect(dialog).toHaveCount(0);
   });
