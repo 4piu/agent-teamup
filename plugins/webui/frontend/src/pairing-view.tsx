@@ -6,9 +6,9 @@ import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {useTheme} from "./theme";
 
-type Props = {entry: ProjectEntry; initialError?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
+type Props = {entry: ProjectEntry; initialError?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
-export function PairingView({entry, initialError = "", fetcher = fetch, onComplete}: Props) {
+export function PairingView({entry, initialError = "", retryLocator, fetcher = fetch, onComplete}: Props) {
   useTheme();
   const [defaultName] = useState(() => normalizedBrowserName(defaultBrowserName(navigator)));
   const [code, setCode] = useState("");
@@ -30,13 +30,13 @@ export function PairingView({entry, initialError = "", fetcher = fetch, onComple
     window.addEventListener("pageshow", pageshow);
     return () => {document.removeEventListener("visibilitychange", visibility, true);window.removeEventListener("pagehide", pagehide);window.removeEventListener("pageshow", pageshow);};
   }, []);
-  const connect = async (path: string) => {
+  const connect = async (path: string): Promise<BrowserAccess> => {
     await proveLocator(path, entry, fetcher);
     active.current?.dispose();
     const next = new BrowserAccess(entry, path, fetcher, document.visibilityState === "visible");
     active.current = next;
     await next.start();
-    setAccess(next);
+    return next;
   };
   const remember = (path: string) => {
     try {browserStorage().setItem(locatorKey(entry), path);}
@@ -63,15 +63,19 @@ export function PairingView({entry, initialError = "", fetcher = fetch, onComple
       // Retain the successful receipt before any proof/network/storage failure.
       // Serves: repair without redeeming twice. Alternative: repeat pairing
       // creates another row. Evidence: pairing consumes its code. Cost: one path.
-      setReceipt(path);remember(path);await connect(path);
+      setReceipt(path);remember(path);setAccess(await connect(path));
     });
   };
   const returnToProject = () => void run(async () => {
     const path = receipt ?? readLocator(browserStorage(), entry);
     if (!path) throw new Error("The earlier pairing response is unavailable. Enter the current code to pair again.");
-    setReceipt(path);await connect(path);
-    onComplete(active.current!);
+    setReceipt(path);onComplete(await connect(path));
   });
+  if (retryLocator) return <main className="pairing-page"><section className="pairing-form" aria-label="Return to project">
+    <h1>Teamup</h1>
+    {error && <p role="alert" className="pairing-error">{error}</p>}
+    <button type="button" disabled={pending} onClick={() => void run(async () => onComplete(await connect(retryLocator)))}>{pending ? "Connecting…" : "Try again"}</button>
+  </section></main>;
   if (access) return <DeviceNaming access={access} defaultName={defaultName} notice={notice} onComplete={onComplete} />;
   return <main className="pairing-page"><form className="pairing-form" onSubmit={event => {event.preventDefault();submit();}}>
     <h1>Teamup</h1>

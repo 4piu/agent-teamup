@@ -12,3 +12,11 @@ it("verification exposes one native raw code field and no device-name field befo
     expect(markup).not.toContain('Windows - Chrome');
   } finally {vi.unstubAllGlobals();}
 });
+it("a proof-only retry exposes no code redemption action", () => {
+  vi.stubGlobal("navigator", {userAgent:"Windows Chrome/123 Safari/4"});
+  try {
+    const markup = renderToStaticMarkup(<PairingView entry={{projectID:"p",publicPrefix:"/public/"}} retryLocator={`/public/c/${"n".repeat(43)}/`} initialError="Could not return to the project. Try again." onComplete={() => {}} />);
+    expect(markup).toContain('aria-label="Return to project"');expect(markup).toContain('>Try again</button>');
+    expect(markup).not.toContain('aria-label="Enter code"');expect(markup).not.toContain('>Verify</button>');
+  } finally {vi.unstubAllGlobals();}
+});

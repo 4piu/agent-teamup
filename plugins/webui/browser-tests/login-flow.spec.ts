@@ -61,3 +61,16 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
 });
+test("remembered public entry retries a lost proof without offering another pair", async ({page}) => {
+  const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  let proofs=0,pairs=0;page.on("request",request=>{const path=new URL(request.url()).pathname;if(path.endsWith("/pair"))pairs++;});
+  await page.route("**/browser-session",async route=>{if(++proofs===1)await route.abort("failed");else await route.continue();});
+  await page.reload();await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toHaveCount(0);expect(new URL(page.url()).pathname).toBe(prefix);expect(proofs).toBe(1);expect(pairs).toBe(0);
+  await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(proofs).toBe(2);expect(pairs).toBe(0);expect(new URL(page.url()).pathname).toBe(prefix);
+});
+test("explicit authenticated entry retries its lost proof at the public address without pairing", async ({page}) => {
+  const state=await fixture(page.request);const paired=await page.request.post(`${mock}${prefix}pair`,{headers:{Origin:mock},data:{code:state.code,name:"Existing trusted browser"}});expect(paired.ok()).toBe(true);const path=(await paired.json()).authenticated_path;
+  let proofs=0,pairs=0;page.on("request",request=>{if(new URL(request.url()).pathname.endsWith("/pair"))pairs++;});await page.route("**/browser-session",async route=>{if(++proofs===1)await route.abort("failed");else await route.continue();});
+  await page.goto(`${mock}${path}`);await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toHaveCount(0);expect(new URL(page.url()).pathname).toBe(prefix);expect(proofs).toBe(1);expect(pairs).toBe(0);
+  await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(proofs).toBe(2);expect(pairs).toBe(0);expect(new URL(page.url()).pathname).toBe(prefix);
+});
