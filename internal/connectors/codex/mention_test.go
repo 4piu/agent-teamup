@@ -81,7 +81,7 @@ func TestCodexForwardsMentions(t *testing.T) {
 		router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) {
 			return room, nil
 		}, func(context.Context, string, string) (localroom.JoinResult, error) {
-			return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1}, nil
+			return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 		})
 		routerTestCleanup(t, router)
 		client := connectRouterMCP(t, router)

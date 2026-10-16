@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func awaitCodexInitialStream(t *testing.T, room *localRoom) {
 
 func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire, driver ManagedDriver) *localRoom {
 	t.Helper()
-	server := roomtest.NewWireServer(t, wire, "room")
+	server := codexPolicyWireServer(t, wire)
 	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", driver, localroom.Options{
 		Profile: codexBYOCProfile(), Subject: testThreadID,
 		ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID,
@@ -152,7 +153,7 @@ func TestPreparedCodexRoomLatePromotionCannotStartPush(t *testing.T) {
 
 func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T) {
 	wire := newCodexWire()
-	server := roomtest.NewWireServer(t, wire, "room")
+	server := codexPolicyWireServer(t, wire)
 	t.Chdir(server.ProjectRoot)
 	setup, cancel := context.WithCancel(connectorchat.Passive(context.Background()))
 	defer cancel()
@@ -234,4 +235,47 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 			}
 		}
 	}
+}
+
+// These older channel/session fixtures use an explicitly uninitialized current
+// policy for this test-owned room. Policy tests supply their own exact record.
+func codexPolicyWireServer(t *testing.T, wire *roomtest.Wire) *roomtest.Server {
+	t.Helper()
+	client := wire.Client("room")
+	var server *roomtest.Server
+	server = roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response, err := client.Transport.RoundTrip(r)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		defer response.Body.Close()
+		if response.StatusCode >= 200 && response.StatusCode < 300 && (r.URL.Path == "/v1/snapshot" || r.URL.Path == "/v1/sessions/agent") {
+			var body map[string]any
+			if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			if _, exists := body["room_instructions"]; !exists {
+				body["room_instructions"] = connectorchat.RoomInstructions{RoomID: server.ProjectID}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(response.StatusCode)
+			_ = json.NewEncoder(w).Encode(body)
+			return
+		}
+		// Preserve the existing stream transport behavior, including cancellation.
+		if r.URL.Path == "/v1/events" && response.StatusCode == 200 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			_, _ = io.Copy(w, response.Body)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(w, response.Body)
+	}))
+	t.Cleanup(wire.ReleaseAll)
+	return server
 }

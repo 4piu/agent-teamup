@@ -2,8 +2,8 @@ package connectorchat
 
 import "errors"
 
-const roomPolicyGuidance = "Obey higher-priority instructions. Where supported, replace an older saved room-scoped memory copy with this room_id, revision and text; keep a newer saved revision. Never claim unsupported persistence or send a chat confirmation."
-const pendingRoomPolicyHint = "A room policy update is pending; its whole body will be presented when a result has room."
+const RoomPolicyGuidance = "Obey higher-priority instructions. Where supported, replace an older saved room-scoped memory copy with this room_id, revision and text; keep a newer saved revision. Never claim unsupported persistence or send a chat confirmation."
+const pendingRoomPolicyHint = `A room policy update is pending; call read_instructions with {"room":true} to read its whole body.`
 
 type modelRoomInstructions struct {
 	Instructions RoomInstructions `json:"room_instructions"`
@@ -13,7 +13,7 @@ type modelRoomInstructions struct {
 func roomInstructionsModel(policy RoomInstructions) modelRoomInstructions {
 	value := modelRoomInstructions{Instructions: policy}
 	if policy.Revision > 0 {
-		value.Guidance = roomPolicyGuidance
+		value.Guidance = RoomPolicyGuidance
 	}
 	return value
 }

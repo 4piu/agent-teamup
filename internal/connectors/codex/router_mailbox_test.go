@@ -192,7 +192,7 @@ func TestRouterExplicitNewerInstructionDoesNotReappearOnItsEvent(t *testing.T) {
 	room.attachment.Instructions, room.updates = []Instruction{old}, []Instruction{old}
 	cache.capture(room)
 	p := connectorchat.MailboxPresentation{MaxBytes: 8192, EncodedSize: connectorchat.MailboxMCPTextSizer(nil, codexMCPImplementation())}
-	_, err := cache.present(connectorchat.RenderedMailbox{Text: "explicit new read", PresentedInstructions: []Instruction{newer}}, p)
+	_, _, err := cache.present(connectorchat.RenderedMailbox{Text: "explicit new read", PresentedInstructions: []Instruction{newer}}, p)
 	if err != nil {
 		t.Fatal(err)
 	}

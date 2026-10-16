@@ -3,6 +3,8 @@ package connectorchat
 import (
 	"context"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,6 +24,7 @@ type SnapshotRequest struct {
 }
 
 type ReadInstructionsRequest struct {
+	Room           bool   `json:"room,omitempty" jsonschema:"read the whole current room policy only; mutually exclusive with channel_id, revision and after_channel_id"`
 	ChannelID      string `json:"channel_id,omitempty" jsonschema:"read one whole assigned channel instruction; use its full channel ID"`
 	Revision       *int64 `json:"revision,omitempty" jsonschema:"expected revision from an instruction reference; a change or removal is reported explicitly"`
 	AfterChannelID string `json:"after_channel_id,omitempty" jsonschema:"continuation for a page of assigned instructions; mutually exclusive with channel_id"`
@@ -61,7 +64,7 @@ func MailboxToolDescription(name string) string { return mailboxToolDescriptions
 
 var mailboxToolDescriptions = map[string]string{
 	"room_snapshot":     "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.",
-	"read_instructions": "Read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.",
+	"read_instructions": "Use room:true to read the whole current room policy only (no channel_id, revision or after_channel_id). Otherwise read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.",
 	"history":           "Read filtered Teamup room history with explicit excerpts and full message IDs. Optional query searches words, quoted phrases and trailing-star prefixes; all terms must match (8192 UTF-8 bytes maximum). Matches appear as ⟦text⟧ in a search excerpt. Follow the returned continuation with the same query and filters; use message for whole content. Reading history never acknowledges an inbox entry.",
 	"inbox":             "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.",
 	"message":           "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.",
@@ -72,7 +75,7 @@ var mailboxToolDescriptions = map[string]string{
 
 func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
 	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: mailboxToolDescriptions["room_snapshot"]}, handlers.RoomSnapshot)
-	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: mailboxToolDescriptions["read_instructions"]}, handlers.ReadInstructions)
+	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: mailboxToolDescriptions["read_instructions"], InputSchema: ReadInstructionsToolSchema()}, handlers.ReadInstructions)
 	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: mailboxToolDescriptions["history"]}, handlers.History)
 	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: mailboxToolDescriptions["inbox"]}, handlers.Inbox)
 	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: mailboxToolDescriptions["message"]}, handlers.Message)
@@ -95,4 +98,16 @@ func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
 // result with their encoder before calling this helper.
 func MailboxMCPText(text string) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+}
+
+// ReadInstructionsToolSchema rejects mixed selectors before typed decoding can
+// erase explicitly empty fields. All read entry points also validate values.
+func ReadInstructionsToolSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[ReadInstructionsRequest](nil)
+	if err != nil {
+		panic(err)
+	}
+	var enabled any = true
+	schema.Not = &jsonschema.Schema{Required: []string{"room"}, Properties: map[string]*jsonschema.Schema{"room": {Const: &enabled}}, AnyOf: []*jsonschema.Schema{{Required: []string{"channel_id"}}, {Required: []string{"revision"}}, {Required: []string{"after_channel_id"}}}}
+	return schema
 }

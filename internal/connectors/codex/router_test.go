@@ -542,7 +542,7 @@ func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
 		joins++
 		enrolled = true
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	client := connectRouterMCP(t, router)
@@ -718,7 +718,7 @@ func TestRouterCompletedCleanupFailureDoesNotGateNewPush(t *testing.T) {
 		}
 	}
 	router.enroll = func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	}
 	_, joined, err := router.join(context.Background(), routerRequest(secondRouterThread), connectorchat.JoinRequest{IdempotencyKey: "repeat"})
 	if err != nil || joined.AttachmentCleanup != "" {
@@ -746,7 +746,7 @@ func TestRouterDelayedCleanupIsReportedOnceByJoin(t *testing.T) {
 		}
 		return b2, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() {
@@ -803,7 +803,7 @@ func TestRouterPullOnlyJoinAndSendKeepTheirOutcomeDespiteCleanupFailure(t *testi
 		}
 		return b2, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() {
@@ -956,7 +956,7 @@ func TestRouterCloseCancelsJoinAndPreservesCommittedEnrollment(t *testing.T) {
 		case <-ctx.Done():
 		case <-release:
 		}
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember(testThreadID), EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember(testThreadID), EnrollmentRevision: 1, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() { close(release) })
@@ -1191,7 +1191,7 @@ func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
 	initial := []Instruction{{ChannelID: codexMailboxChannel, Text: "first ack", Revision: 1}}
 	a.attachment.Instructions, a.updates = initial, initial
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return a, nil }, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "join"}); err != nil {
@@ -1211,7 +1211,7 @@ func TestRouterWrongJoinMemberCannotSelectOrPush(t *testing.T) {
 		}
 		return b, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember("wrong"), EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember("wrong"), EnrollmentRevision: 1, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
@@ -1235,7 +1235,7 @@ func TestRouterWrongJoinMemberCannotSelectOrPush(t *testing.T) {
 func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	a := newRouterTestRoom(testThreadID)
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return a, nil }, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	client := connectRouterMCP(t, router)

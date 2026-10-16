@@ -60,7 +60,7 @@ func TestThreadSlotPermanentRefusalRequiresFreshJoin(t *testing.T) {
 				if !replayed {
 					pin = fresh
 				}
-				return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: pin.MemberID, AuthorityEpoch: pin.AuthorityEpoch, Replayed: replayed}, nil
+				return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: pin.MemberID, AuthorityEpoch: pin.AuthorityEpoch, Replayed: replayed, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 			})
 			routerTestCleanup(t, router)
 			_, slot, done, err := router.begin(context.Background(), routerRequest(testThreadID))
@@ -140,7 +140,7 @@ func TestThreadSlotPinSurvivesReplacementAndRejectsJoinReplay(t *testing.T) {
 	router := newBYOCRouter(context.Background(), nil, factory, func(context.Context, string, string) (localroom.JoinResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: newPin.MemberID, AuthorityEpoch: newPin.AuthorityEpoch, Replayed: replayed}, nil
+		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: newPin.MemberID, AuthorityEpoch: newPin.AuthorityEpoch, Replayed: replayed, RoomInstructions: codexTestPolicy(1, "initial room policy")}, nil
 	})
 	routerTestCleanup(t, router)
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {

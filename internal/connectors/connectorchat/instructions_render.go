@@ -2,6 +2,7 @@ package connectorchat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 
@@ -24,6 +25,9 @@ type modelInstructions struct {
 }
 
 func validateInstructionsRequest(query ReadInstructionsRequest) error {
+	if query.Room && (query.ChannelID != "" || query.Revision != nil || query.AfterChannelID != "") {
+		return errors.New("room:true cannot accompany channel_id, revision or after_channel_id")
+	}
 	if query.ChannelID != "" {
 		if identity.Validate(query.ChannelID, "chn") != nil || query.AfterChannelID != "" {
 			return errors.New("channel_id must be a full channel ID and cannot accompany after_channel_id")
@@ -146,6 +150,18 @@ func ValidateMailboxInstructionsTool(raw []byte) error {
 	if err := decodeOneCallInput(raw, &query); err != nil {
 		return err
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	if value, exists := fields["room"]; exists && string(value) == "null" {
+		return errors.New("room must be a Boolean")
+	}
+	if query.Room {
+		for _, key := range []string{"channel_id", "revision", "after_channel_id"} {
+			if _, exists := fields[key]; exists {
+				return errors.New("room:true cannot accompany channel selectors")
+			}
+		}
+	}
 	return validateInstructionsRequest(query)
 }
 
@@ -162,6 +178,22 @@ func ExecuteMailboxInstructionsTool(ctx context.Context, room MailboxInstruction
 	}
 	var query ReadInstructionsRequest
 	_ = decodeOneCallInput(raw, &query)
+	if query.Room {
+		reader, ok := room.(RoomInstructionsReader)
+		if !ok {
+			return RenderedMailbox{}, errors.New("this room does not provide room policy reads")
+		}
+		shown, err := reader.ReadRoomInstructions(ctx)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		if shown == nil {
+			return RenderedMailbox{}, errors.New("room policy read returned no policy")
+		}
+		result, err := RenderRoomInstructions(*shown, p)
+		result.RoomPolicyRead = true
+		return result, err
+	}
 	document, err := room.Snapshot(ctx)
 	if err != nil {
 		return RenderedMailbox{}, err
@@ -192,4 +224,10 @@ func ExecuteMailboxInstructionsTool(ctx context.Context, room MailboxInstruction
 		return RenderedMailbox{}, errors.New("Teamup instruction response belongs to a different channel")
 	}
 	return RenderInstructionsPage([]Instruction{*instruction}, query, p)
+}
+
+// RoomInstructionsReader is asserted only for an explicit room read. Adapters
+// without this capability fail visibly rather than returning channel content.
+type RoomInstructionsReader interface {
+	ReadRoomInstructions(context.Context) (*PresentedRoomInstructions, error)
 }

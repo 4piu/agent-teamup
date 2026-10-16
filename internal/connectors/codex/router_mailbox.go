@@ -114,10 +114,10 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 func (router *byocRouter) present(slot *threadSlot, room pushRoom, base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (*mcp.CallToolResult, any, error) {
 	// slot.gate spans the whole call. cache.mu additionally serializes against
 	// retirement's capture, without holding it across network work.
-	rendered, err := slot.cache.present(base, p)
+	rendered, output, err := slot.cache.present(base, p)
 	if err != nil {
 		return nil, nil, err
 	}
 	room.ConsumePresentedInstructions(rendered.PresentedInstructions)
-	return connectorchat.MailboxMCPText(rendered.Text)
+	return output, nil, nil
 }

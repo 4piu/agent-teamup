@@ -83,7 +83,13 @@ func (connector *Connector) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attach",
 		Description: "Attach this exact Codex root thread to its Teamup room. Normally invoked by the trusted SessionStart hook; room tools can safely attach on first use if the hook raced MCP startup.",
-	}, connector.attach)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in attachInput) (*mcp.CallToolResult, any, error) {
+		result, value, err := connector.attach(ctx, req, in)
+		if result != nil || err != nil {
+			return result, nil, err
+		}
+		return nil, value, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "status",
 		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
@@ -105,10 +111,12 @@ type attachInput struct {
 }
 
 type attachOutput struct {
-	Attached       bool   `json:"attached"`
-	MemberID       string `json:"member_id"`
-	AuthorityEpoch int64  `json:"authority_epoch"`
-	NativeSubject  string `json:"native_subject"`
+	Attached         bool                            `json:"attached"`
+	MemberID         string                          `json:"member_id"`
+	AuthorityEpoch   int64                           `json:"authority_epoch"`
+	NativeSubject    string                          `json:"native_subject"`
+	RoomInstructions *connectorchat.RoomInstructions `json:"room_instructions,omitempty"`
+	Guidance         string                          `json:"guidance,omitempty"`
 }
 
 func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
@@ -132,10 +140,49 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 		return nil, attachOutput{}, err
 	}
 	attachment := room.Attachment()
+	value := attachOutput{Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject}
+	if connector.managed {
+		p, err := connector.receiptPresentation(ctx, request)
+		if err != nil {
+			return nil, value, err
+		}
+		policyRoom, ok := room.(roomPolicyRoom)
+		if !ok {
+			return nil, value, errors.New("managed Codex room does not provide room policy")
+		}
+		connector.presentMu.Lock()
+		defer connector.presentMu.Unlock()
+		pending := policyRoom.PendingRoomInstructions()
+		connector.mu.Lock()
+		initial := !connector.onboarded
+		connector.mu.Unlock()
+		if pending == nil && initial {
+			current := policyRoom.CurrentRoomInstructions()
+			if current == nil {
+				return nil, value, errors.New("managed Codex room omitted current room policy")
+			}
+			pending = &connectorchat.PresentedRoomInstructions{Instructions: current.Clone(), SessionGeneration: policyRoom.SessionGeneration()}
+		}
+		if pending != nil {
+			value.RoomInstructions = &pending.Instructions
+			if pending.Instructions.Revision > 0 {
+				value.Guidance = connectorchat.RoomPolicyGuidance
+			}
+		}
+		base, err := connectorchat.RenderMailboxReceipt(value, p)
+		if err != nil {
+			return nil, value, err
+		}
+		result, _, err := connectorchat.MailboxMCPText(base.Text)
+		if err != nil {
+			return nil, value, err
+		}
+		policyRoom.ConsumePresentedRoomInstructions(pending)
+		connector.markOnboarded()
+		return result, value, nil
+	}
 	connector.markOnboarded()
-	return nil, attachOutput{
-		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
-	}, nil
+	return nil, value, nil
 }
 
 type statusInput struct{}

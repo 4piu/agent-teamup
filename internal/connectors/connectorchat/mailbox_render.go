@@ -30,6 +30,7 @@ type MailboxPresentation struct {
 // presented to the model: it already carries the continuation and read hints.
 // PresentedIDs is not an acknowledgment and must never be used as one.
 type RenderedMailbox struct {
+	RoomPolicyRead            bool // explicit whole room read, including uninitialized revision zero
 	PresentedRoomInstructions *PresentedRoomInstructions
 	Text                      string
 	NextAfterSequence         int64

@@ -11,6 +11,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type roomPolicyRoom interface {
+	connectorchat.RoomInstructionsReader
+	CurrentRoomInstructions() *connectorchat.RoomInstructions
+	PendingRoomInstructions() *connectorchat.PresentedRoomInstructions
+	ConsumePresentedRoomInstructions(*connectorchat.PresentedRoomInstructions) bool
+	SessionGeneration() uint64
+}
+
 type mailboxRoom interface {
 	Room
 	connectorchat.RenderedToolRoom
@@ -58,12 +66,34 @@ func (connector *Connector) receiptResult(room Room, value any, p connectorchat.
 func (connector *Connector) present(room mailboxRoom, base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (*mcp.CallToolResult, any, error) {
 	connector.presentMu.Lock()
 	defer connector.presentMu.Unlock()
-	rendered, err := connectorchat.DecorateMailboxInstructions(base, room.PendingInstructionUpdates(), p)
+	rendered := base
+	var err error
+	policyRoom, hasPolicy := room.(roomPolicyRoom)
+	if hasPolicy {
+		// An explicit room read is already the requested whole actual version. Do
+		// not append a newer policy and relabel its consumption metadata.
+		if !base.RoomPolicyRead && base.PresentedRoomInstructions == nil {
+			rendered, err = connectorchat.DecorateRoomInstructions(rendered, policyRoom.PendingRoomInstructions(), p)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if !base.RoomPolicyRead {
+		rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), p)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	result, structured, err := connectorchat.MailboxMCPText(rendered.Text)
 	if err != nil {
 		return nil, nil, err
 	}
+	if hasPolicy {
+		policyRoom.ConsumePresentedRoomInstructions(rendered.PresentedRoomInstructions)
+	}
 	room.ConsumePresentedInstructions(rendered.PresentedInstructions)
-	return connectorchat.MailboxMCPText(rendered.Text)
+	return result, structured, nil
 }
 
 func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallToolRequest, method string, input any) (*mcp.CallToolResult, any, error) {

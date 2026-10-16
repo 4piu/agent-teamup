@@ -470,6 +470,7 @@ func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, pres
 	if err := roomFenceError(attachment.room); err != nil {
 		return nil, err
 	}
+	slot.cache.activate(attachment.room)
 	value, err = effect(opCtx, attachment.room)
 	slot.cache.capture(attachment.room)
 	if err == nil && value != nil {
@@ -703,7 +704,13 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	server := mcp.NewServer(&implementation, &mcp.ServerOptions{
 		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival. A wake-up is only a hint: read inbox, then acknowledge explicit IDs after handling them. Send returns at durable admission. Channel instruction changes arrive with successful ordinary results where they fit."})
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart hook entry: explains join, and on start, resume or clear makes a best-effort passive reattach of an enrolled thread. It never enrolls, and compaction never reattaches."}, router.attach)
-	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
+	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, func(ctx context.Context, req *mcp.CallToolRequest, in connectorchat.JoinRequest) (*mcp.CallToolResult, any, error) {
+		result, value, err := router.join(ctx, req, in)
+		if result != nil || err != nil {
+			return result, nil, err
+		}
+		return nil, value, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
 		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave,
@@ -770,15 +777,17 @@ func reattachingSource(source string) bool {
 }
 
 type codexJoinOutput struct {
-	Outcome            string `json:"outcome"`
-	Replayed           bool   `json:"replayed"`
-	MemberID           string `json:"member_id,omitempty"`
-	AuthorityEpoch     int64  `json:"authority_epoch,omitempty"`
-	EnrollmentRevision int64  `json:"enrollment_revision"`
-	Access             string `json:"access,omitempty"`
-	PresenceScope      string `json:"presence_scope,omitempty"`
-	Reason             string `json:"reason,omitempty"`
-	AttachmentCleanup  string `json:"attachment_cleanup,omitempty"`
+	Outcome            string                          `json:"outcome"`
+	Replayed           bool                            `json:"replayed"`
+	MemberID           string                          `json:"member_id,omitempty"`
+	AuthorityEpoch     int64                           `json:"authority_epoch,omitempty"`
+	EnrollmentRevision int64                           `json:"enrollment_revision"`
+	Access             string                          `json:"access,omitempty"`
+	PresenceScope      string                          `json:"presence_scope,omitempty"`
+	Reason             string                          `json:"reason,omitempty"`
+	AttachmentCleanup  string                          `json:"attachment_cleanup,omitempty"`
+	RoomInstructions   *connectorchat.RoomInstructions `json:"room_instructions,omitempty"`
+	Guidance           string                          `json:"guidance,omitempty"`
 }
 
 func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.JoinRequest) (*mcp.CallToolResult, codexJoinOutput, error) {
@@ -810,6 +819,24 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 	case localroom.JoinEnrolled:
 	default:
 		return nil, codexJoinOutput{}, errors.New("unknown Teamup enrollment outcome")
+	}
+	if result.RoomInstructions == nil {
+		return nil, value, errors.New("enrolled join omitted current room policy")
+	}
+	if err := result.RoomInstructions.Validate(); err != nil {
+		return nil, value, err
+	}
+	policy, err := router.projectSettings(ctx)
+	if err != nil {
+		return nil, value, err
+	}
+	if err := policy.Validate(); err != nil {
+		return nil, value, err
+	}
+	p := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation())}
+	value.RoomInstructions = result.RoomInstructions
+	if result.RoomInstructions.Revision > 0 {
+		value.Guidance = connectorchat.RoomPolicyGuidance
 	}
 	changed, err := slot.pins.ApplyJoin(connectorchat.PinnedMember{MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch}, result.Replayed)
 	if err != nil {
@@ -851,7 +878,22 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 		}
 		value.AttachmentCleanup = cleanup.Error()
 	}
-	return nil, value, nil
+	base, renderErr := connectorchat.RenderMailboxReceipt(value, p)
+	if renderErr != nil {
+		return nil, value, renderErr
+	}
+	output, _, renderErr := connectorchat.MailboxMCPText(base.Text)
+	if renderErr != nil {
+		return nil, value, renderErr
+	}
+	slot.cache.mu.Lock()
+	shown := &connectorchat.PresentedRoomInstructions{Instructions: result.RoomInstructions.Clone()}
+	if pending := slot.cache.policyPending; pending != nil && pending.Instructions.Equal(shown.Instructions) {
+		shown.SessionGeneration = pending.SessionGeneration
+	}
+	slot.cache.consumePolicy(shown)
+	slot.cache.mu.Unlock()
+	return output, value, nil
 }
 
 func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
@@ -909,25 +951,33 @@ func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallTool
 // Presentation survives replacing a Room. Full assigned context detects
 // removals; update batches preserve events arriving between snapshots.
 type instructionCache struct {
-	mu      sync.Mutex
-	pin     connectorchat.PinnedMember
-	known   map[string]Instruction
-	pending map[string]Instruction
+	mu            sync.Mutex
+	pin           connectorchat.PinnedMember
+	known         map[string]Instruction
+	pending       map[string]Instruction
+	policySource  roomPolicyRoom
+	policyKnown   *connectorchat.RoomInstructions
+	policyPending *connectorchat.PresentedRoomInstructions
 }
 
 func (cache *instructionCache) capture(room mailboxRoom) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	if source, ok := room.(roomPolicyRoom); ok && cache.policySource != nil && source != cache.policySource {
+		return
+	}
 	attachment := room.Attachment()
 	pin := connectorchat.PinnedMember{MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch}
 	if cache.pin != pin {
 		cache.known, cache.pending = nil, nil
+		cache.policyKnown, cache.policyPending = nil, nil
 		cache.pin = pin
 	}
 	if cache.known == nil {
 		cache.known = make(map[string]Instruction)
 		cache.pending = make(map[string]Instruction)
 	}
+	cache.capturePolicy(room)
 	current := make(map[string]Instruction)
 	for _, value := range room.Attachment().Instructions {
 		current[value.ChannelID] = value
@@ -963,7 +1013,7 @@ func (cache *instructionCache) merge(value Instruction) {
 	}
 }
 
-func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
+func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, *mcp.CallToolResult, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	values := make([]Instruction, 0, len(cache.pending))
@@ -971,10 +1021,26 @@ func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p con
 		values = append(values, value)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ChannelID < values[j].ChannelID })
-	rendered, err := connectorchat.DecorateMailboxInstructions(base, values, p)
-	if err != nil {
-		return connectorchat.RenderedMailbox{}, err
+	rendered := base
+	var err error
+	if !base.RoomPolicyRead && base.PresentedRoomInstructions == nil {
+		rendered, err = connectorchat.DecorateRoomInstructions(rendered, cache.policyPending, p)
+		if err != nil {
+			return connectorchat.RenderedMailbox{}, nil, err
+		}
 	}
+	if !base.RoomPolicyRead {
+		rendered, err = connectorchat.DecorateMailboxInstructions(rendered, values, p)
+		if err != nil {
+			return connectorchat.RenderedMailbox{}, nil, err
+		}
+	}
+	// Construct the actual single-text result before committing either queue.
+	output, _, err := connectorchat.MailboxMCPText(rendered.Text)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, nil, err
+	}
+	cache.consumePolicy(rendered.PresentedRoomInstructions)
 	for _, shown := range rendered.PresentedInstructions {
 		pending, exists := cache.pending[shown.ChannelID]
 		if exists && pending.Removed == shown.Removed && (shown.Revision > pending.Revision || shown.Revision == pending.Revision && shown.Text == pending.Text) {
@@ -984,7 +1050,7 @@ func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p con
 			cache.known[shown.ChannelID] = shown
 		}
 	}
-	return rendered, nil
+	return rendered, output, nil
 }
 
 func (router *byocRouter) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
@@ -1009,4 +1075,58 @@ func (router *byocRouter) questionWithdraw(ctx context.Context, request *mcp.Cal
 
 func (router *byocRouter) questionBatches(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.QuestionBatchesRequest) (*mcp.CallToolResult, any, error) {
 	return router.mailboxEntry(ctx, request, connectorchat.ToolQuestionBatches, input)
+}
+
+// Decision: select a source when the slot's foreground call starts. Serves:
+// transient-borrow retention without late retirement capture replacing a new
+// source. Evidence: retirement runs outside slot.gate. Alternatives: accept any
+// capture (stale generations can clear new pending state), or durable receipts.
+// Cost: one in-process source reference; no checkpoint or delivery proof.
+func (cache *instructionCache) activate(room mailboxRoom) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.policySource, _ = room.(roomPolicyRoom)
+}
+
+// capturePolicy runs under cache.mu; late capture from another source cannot
+// change the active source or its pending token. Equal bootstrap state does not
+// requeue an already shown policy from a previous pull-only borrow.
+func (cache *instructionCache) capturePolicy(room mailboxRoom) {
+	source, ok := room.(roomPolicyRoom)
+	if !ok || source != cache.policySource {
+		return
+	}
+	current := source.CurrentRoomInstructions()
+	if current == nil {
+		return
+	}
+	if cache.policyKnown != nil && cache.policyKnown.RoomID != current.RoomID {
+		cache.policyKnown, cache.policyPending = nil, nil
+	}
+	if cache.policyKnown == nil || current.Revision > cache.policyKnown.Revision {
+		copy := current.Clone()
+		cache.policyKnown = &copy
+		if current.Revision > 0 {
+			cache.policyPending = &connectorchat.PresentedRoomInstructions{Instructions: current.Clone(), SessionGeneration: source.SessionGeneration()}
+		}
+	} else if cache.policyPending != nil {
+		cache.policyPending.SessionGeneration = source.SessionGeneration()
+	}
+}
+
+func (cache *instructionCache) consumePolicy(shown *connectorchat.PresentedRoomInstructions) {
+	if shown == nil {
+		return
+	}
+	pending := cache.policyPending
+	if pending != nil && cache.policySource != nil && shown.SessionGeneration == pending.SessionGeneration && cache.policySource.SessionGeneration() == shown.SessionGeneration && pending.Instructions.Equal(shown.Instructions) {
+		cache.policySource.ConsumePresentedRoomInstructions(shown)
+		cache.policyPending = nil
+	}
+	// A newer actual explicit read may precede its event or next bootstrap. Keep
+	// its actual version, never stamp it onto a different pending body.
+	if cache.policyKnown == nil || cache.policyKnown.RoomID == shown.Instructions.RoomID && cache.policyKnown.Revision < shown.Instructions.Revision {
+		copy := shown.Instructions.Clone()
+		cache.policyKnown = &copy
+	}
 }

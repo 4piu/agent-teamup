@@ -366,9 +366,10 @@ func joinCodexMCP(t *testing.T, client *mcp.ClientSession, subject, key string) 
 	if err != nil || result == nil || result.IsError {
 		t.Fatalf("explicit Codex join: %v %+v", err, result)
 	}
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
+	data := []byte(externalMailboxMCPText(t, result))
+	if strings.HasPrefix(string(data), "[oversized result:") {
+		_, tail, _ := strings.Cut(string(data), "\n")
+		data = []byte(tail)
 	}
 	var value struct {
 		Outcome       string `json:"outcome"`
