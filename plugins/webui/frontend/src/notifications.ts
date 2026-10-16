@@ -13,6 +13,96 @@ export function notificationSupport(): NotificationSupport {
   return Notification.permission === "denied" ? "denied" : "available";
 }
 
+/** The browser's Notification API as this code uses it. */
+export interface NotificationApi {
+  permission: NotificationPermission;
+  requestPermission(): Promise<NotificationPermission> | NotificationPermission;
+}
+/** Everything the permission logic reads or does, so tests can stand in for the browser. */
+export interface PermissionEnv {
+  api(): NotificationApi | undefined;
+  secure(): boolean;
+  readPreference(): boolean;
+  writePreference(on: boolean): void;
+  /** Prepares sound on the click's own gesture. */
+  prepare(): void;
+  /** The test notification shown right after a grant. */
+  announce(): void;
+}
+export interface NotificationState {enabled: boolean; support: NotificationSupport; requestFailed: boolean}
+
+function supportOf(env: PermissionEnv): NotificationSupport {
+  const api = env.api();
+  if (!api) return "unsupported";
+  if (!env.secure()) return "insecure";
+  return api.permission === "denied" ? "denied" : "available";
+}
+
+/**
+ * The bell's state: the app's own preference and the browser's permission,
+ * which can change outside the page. Behaviour is the owner's AT-16 retry
+ * report: the browser's permission is read again whenever the page returns
+ * (never polled), a click always reads it live and never asks while it is
+ * denied, and a request that throws, rejects or cannot be confirmed leaves
+ * the bell off with one failure the next click can retry.
+ *
+ * Decision: the app preference stays what the person chose; a transient
+ * browser denial turns the bell off without rewriting it. Serves: coming back
+ * on by itself after the permission returns. Evidence: the diagnosis showed
+ * the page keeping a stale "blocked" and the request code having no failure
+ * path. Alternative: rewriting the preference on every denial loses the
+ * choice. Cost: two page listeners, no polling.
+ */
+export class NotificationBell {
+  private state: NotificationState;
+  private readonly listeners = new Set<(state: NotificationState) => void>();
+  constructor(private readonly env: PermissionEnv) { this.state = this.observe(false); }
+  current(): NotificationState { return this.state; }
+  subscribe(listener: (state: NotificationState) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+
+  /** The state the browser shows right now, with the stored choice. */
+  private observe(requestFailed: boolean): NotificationState {
+    const support = supportOf(this.env);
+    const enabled = this.env.readPreference() && support === "available" && this.env.api()?.permission === "granted";
+    return {enabled, support, requestFailed};
+  }
+  private set(next: NotificationState): void {
+    const before = this.state;
+    this.state = next;
+    if (before.enabled !== next.enabled || before.support !== next.support || before.requestFailed !== next.requestFailed) {
+      for (const listener of this.listeners) listener(next);
+    }
+  }
+
+  /** Reads the browser's permission again (page focus or return). A permission that now stands clears an old failure. */
+  refresh(): void {
+    const next = this.observe(this.state.requestFailed);
+    this.set(next.support === "available" && this.env.api()?.permission === "granted" ? {...next, requestFailed: false} : next);
+  }
+
+  toggle(): void {
+    if (this.state.enabled) { this.set({...this.state, enabled: false}); this.env.writePreference(false); return; }
+    // Read the browser live: the last render may be out of date either way.
+    const live = this.observe(false);
+    if (live.support !== "available") { this.set(live); return; }
+    this.env.prepare();
+    const settle = (permission: NotificationPermission | undefined) => {
+      // The answer counts only if the page's own reading agrees with it.
+      const now = this.observe(false);
+      const confirmed = permission === "granted" && this.env.api()?.permission === "granted" && now.support === "available";
+      if (permission === "granted" && !confirmed) { this.set({...now, enabled: false, requestFailed: now.support === "available"}); return; }
+      if (permission === undefined) { this.set({...now, enabled: false, requestFailed: now.support === "available"}); return; }
+      this.env.writePreference(confirmed);
+      this.set({enabled: confirmed, support: now.support, requestFailed: false});
+      if (confirmed) this.env.announce();
+    };
+    let asked: Promise<NotificationPermission> | NotificationPermission;
+    try { asked = this.env.api()!.requestPermission(); }
+    catch { settle(undefined); return; }
+    Promise.resolve(asked).then(settle, () => settle(undefined));
+  }
+}
+
 function readPreference(): boolean {
   try { return window.localStorage.getItem(storageKey) === "on"; } catch { return false; }
 }
@@ -29,15 +119,26 @@ let soundOn = typeof window === "undefined" ? true : (() => { try { return windo
  * start of the text for a message in the open channel, and the channel for
  * new unread messages elsewhere; clicking one brings the tab forward.
  */
-export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; toggle: () => void; sound: boolean; toggleSound: () => void} {
+export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void} {
   const [sound, setSound] = useState(soundOn);
   const toggleSound = useCallback(() => {
     soundOn = !soundOn; setSound(soundOn);
     try { window.localStorage.setItem(soundKey, soundOn ? "on" : "off"); } catch { /* this tab only */ }
     if (soundOn) { prepareChime(); chime(); }
   }, []);
-  const [enabled, setEnabled] = useState(() => typeof window !== "undefined" && readPreference() && notificationSupport() === "available" && Notification.permission === "granted");
-  const [support, setSupport] = useState(notificationSupport);
+  const controller = useRef<NotificationBell>(undefined);
+  controller.current ??= new NotificationBell(browserEnv);
+  const [{enabled, support, requestFailed}, setPermission] = useState(() => controller.current!.current());
+  useEffect(() => {
+    const bell = controller.current!;
+    const stop = bell.subscribe(setPermission);
+    // Permission can change in the browser's own settings while this page is
+    // open: read it again when the person comes back, never on a timer.
+    const back = () => { if (document.visibilityState === "visible") bell.refresh(); };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => { stop(); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, []);
   const seen = useRef(new Set<string>());
   const unreadByChannel = useRef<Record<string, number>>(undefined);
   const selfID = room.snapshot?.caller.member_id;
@@ -52,22 +153,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     return remove;
   }, [sound]);
 
-  const toggle = useCallback(() => {
-    if (enabled) { setEnabled(false); writePreference(false); return; }
-    if (notificationSupport() !== "available") { setSupport(notificationSupport()); return; }
-    // Browsers allow sound only after a user gesture: prepare it on this click.
-    prepareChime();
-    void Notification.requestPermission().then((permission) => {
-      setSupport(notificationSupport());
-      const on = permission === "granted";
-      setEnabled(on);
-      writePreference(on);
-      // A test notification right away shows whether the browser and the
-      // system actually let them through (owner, 2026-10-13: Safari showed
-      // nothing).
-      if (on) show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", "teamup-test");
-    });
-  }, [enabled]);
+  const toggle = useCallback(() => controller.current!.toggle(), []);
 
   // Messages in the open channel: only live arrivals from others to me. The
   // chime plays whether or not the tab is in front (owner, 2026-10-13);
@@ -102,8 +188,19 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     }
   }, [room.inbox, room.selectedChannelID, room.snapshot, enabled]);
 
-  return {enabled, support, toggle, sound, toggleSound};
+  return {enabled, support, requestFailed, toggle, sound, toggleSound};
 }
+
+const browserEnv: PermissionEnv = {
+  api: () => typeof Notification === "undefined" ? undefined : Notification,
+  secure: () => typeof window !== "undefined" && window.isSecureContext,
+  readPreference,
+  writePreference,
+  prepare: prepareChime,
+  // A test notification right away shows whether the browser and the system
+  // actually let them through (owner, 2026-10-13: Safari showed nothing).
+  announce: () => show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", "teamup-test")
+};
 
 function show(title: string, body: string, tag: string): void {
   try {

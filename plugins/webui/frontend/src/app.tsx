@@ -435,11 +435,14 @@ export function App({controller, browserAccess}: AppProps) {
         label="Notifications" aria-describedby="notifications-state"
         data-tooltip={notifications.enabled ? "Notifications on" : notifications.support === "insecure" ? "Notifications need a loopback or HTTPS address"
           : notifications.support === "denied" ? "Notifications are blocked in this browser's site settings"
-          : notifications.support === "unsupported" ? "This browser cannot show notifications" : "Notifications off"}
-        onClick={() => { if (notifications.support === "available" || notifications.enabled) notifications.toggle(); }} />
+          : notifications.support === "unsupported" ? "This browser cannot show notifications"
+          : notifications.requestFailed ? "Couldn't turn notifications on. Click to try again." : "Notifications off"}
+        // A click always reaches the hook, which reads the browser live: the last
+        // render may show "blocked" after the permission was granted outside the page.
+        onClick={() => notifications.toggle()} />
       {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
-      <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support === "available" ? "Off." : "Unavailable here."}</span>
+      <span id="notifications-state" className="visually-hidden">{notifications.enabled ? "On." : notifications.support !== "available" ? "Unavailable here." : notifications.requestFailed ? "Off. The last request failed; try again." : "Off."}</span>
       <div className="mobile-actions">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
