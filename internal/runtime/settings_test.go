@@ -229,6 +229,23 @@ func TestDurationSettersPreserveCompleteConfigAndValidate(t *testing.T) {
 	if got, err := DormantProbeInterval(selected.Root); err != nil || got != 500*time.Millisecond {
 		t.Fatalf("probe interval = %v, %v", got, err)
 	}
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetDormantProbeInterval(context.Background(), selected.Root, 750*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields = map[string]any{}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["dormant_probe_interval_ms"] != float64(750) || len(fields) != 3 {
+		t.Fatalf("a duration setter expanded a sparse config: %s", data)
+	}
 	for _, bad := range []time.Duration{time.Second, 25 * time.Hour} {
 		if _, err := SetIdleTimeout(context.Background(), selected.Root, bad); err == nil {
 			t.Fatalf("idle timeout %s accepted", bad)
