@@ -1052,19 +1052,19 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		publishRoutes(t, fixture, "alpha", "busy", "queue")
 		room.send("normal-1", "normal", "normal first", memberID)
 		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "queue", 1, 0)
-		priority := stringField(t, admittedMessage(t, room.send("priority-1", "priority", "correction", memberID), memberID), "id")
+		priority := stringField(t, admittedMessage(t, room.send("priority-1", "urgent", "correction", memberID), memberID), "id")
 		wake := waitWakes(t, fixture, "alpha", 2)[1]
 		assertWake(t, wake, "priority", "admission", "queue", 2, 1)
 		if ids, _ := wake["priority_ids"].([]any); len(ids) != 1 || ids[0] != priority {
 			t.Fatalf("priority wake did not name the entry: %#v", wake)
 		}
-		room.send("priority-2", "priority", "second correction", memberID) // coalesces into the outstanding priority wake
-		room.send("normal-2", "normal", "normal second", memberID)         // coalesces into the outstanding normal wake
+		room.send("priority-2", "urgent", "second correction", memberID) // coalesces into the outstanding priority wake
+		room.send("normal-2", "normal", "normal second", memberID)       // coalesces into the outstanding normal wake
 		inbox := fixture.readInbox("alpha")
 		if len(inboxIDs(t, inbox)) != 4 || inbox["unread_priority"] != json.Number("2") {
 			t.Fatalf("inbox=%#v", inbox)
 		}
-		room.send("priority-3", "priority", "after read", memberID)
+		room.send("priority-3", "urgent", "after read", memberID)
 		assertWake(t, waitWakes(t, fixture, "alpha", 3)[2], "priority", "admission", "queue", 5, 3)
 	})
 
@@ -1084,7 +1084,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 	t.Run("priority wake steers a busy turn", func(t *testing.T) { // F
 		fixture, memberID, room, _ := setup(t, "priority-steer", "start", "queue", "steer")
 		publishRoutes(t, fixture, "alpha", "busy", "start", "queue", "steer")
-		priority := stringField(t, admittedMessage(t, room.send("steer-1", "priority", "stop and fix", memberID), memberID), "id")
+		priority := stringField(t, admittedMessage(t, room.send("steer-1", "urgent", "stop and fix", memberID), memberID), "id")
 		wake := waitWakes(t, fixture, "alpha", 1)[0]
 		assertWake(t, wake, "priority", "admission", "steer", 1, 1)
 		if ids, _ := wake["priority_ids"].([]any); len(ids) != 1 || ids[0] != priority {

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -43,6 +44,13 @@ func (scheduler *reminderScheduler) fireAll() int {
 		callback()
 	}
 	return len(callbacks)
+}
+
+func mustWakeExec(t *testing.T, db *sql.DB, statement string) {
+	t.Helper()
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type wakeRoom struct {
@@ -150,6 +158,194 @@ func TestLowCoveredByReadDoesNotWakeLater(t *testing.T) {
 	}
 }
 
+func TestLowReadCoverageIsItemScopedAndFailsClosed(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "scoped-read-sender")
+	for _, key := range []string{"scoped-1", "scoped-2", "scoped-3"} {
+		if _, err := room.sendFrom(t, sender, key, "low"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := room.repo.ListInbox(room.ctx, room.agent.Member.ID, InboxFilter{Limit: 1})
+	if err != nil || len(page.Messages) != 1 {
+		t.Fatalf("paged inbox=%+v, %v", page, err)
+	}
+	first := page.Messages[0].ID
+	if err := room.repo.NoteInboxRead(room.ctx, room.agent.Member.ID, room.agent.Issued.Session.ID, []string{first}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=1", 1)
+	second := page.Messages[0].ID
+	all, err := room.repo.ListInbox(room.ctx, room.agent.Member.ID, InboxFilter{})
+	if err != nil || len(all.Messages) != 3 {
+		t.Fatalf("full inbox=%+v, %v", all, err)
+	}
+	second = all.Messages[1].ID
+	if _, err := room.repo.GetMessageFor(room.ctx, room.agent.Member.ID, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.NoteInboxRead(room.ctx, room.agent.Member.ID, room.agent.Issued.Session.ID, []string{second}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=1", 2)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=0", 1)
+
+	mustWakeExec(t, room.store.DB(), `CREATE TRIGGER fail_low_cover BEFORE UPDATE OF low_woken ON mailbox_entries BEGIN SELECT RAISE(ABORT, 'cover failed'); END`)
+	if err := room.repo.NoteInboxRead(room.ctx, room.agent.Member.ID, room.agent.Issued.Session.ID, []string{all.Messages[2].ID}); err == nil {
+		t.Fatal("failed durable read coverage reported success")
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=0", 1)
+}
+
+func TestLowWakeClaimFailureDoesNotEmit(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "claim-failure-sender")
+	if _, err := room.sendFrom(t, sender, "claim-failure", "low"); err != nil {
+		t.Fatal(err)
+	}
+	mustWakeExec(t, room.store.DB(), `CREATE TRIGGER fail_low_claim BEFORE UPDATE OF low_woken ON mailbox_entries BEGIN SELECT RAISE(ABORT, 'claim failed'); END`)
+	room.clock.Advance(time.Minute)
+	room.scheduler.fireAll()
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("wake emitted without durable claim: %+v", wakes)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=0", 1)
+	mustWakeExec(t, room.store.DB(), `DROP TRIGGER fail_low_claim`)
+	room.repo.mu.Lock()
+	room.repo.resetWakeLocked(room.ctx, room.agent.Member.ID, WakeReasonReset)
+	room.repo.mu.Unlock()
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].Kind != WakeNormal {
+		t.Fatalf("retry after claim failure=%+v", wakes)
+	}
+}
+
+func TestLowOfflineAndPausedResetOnlyWhenOverdue(t *testing.T) {
+	t.Run("registration", func(t *testing.T) {
+		room := newWakeRoom(t, time.Minute)
+		room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+		sender := mustAttachAgent(t, room.roomFixture, "offline-low-sender")
+		room.repo.UnregisterLive(room.stream)
+		if _, err := room.sendFrom(t, sender, "offline-low", "low"); err != nil {
+			t.Fatal(err)
+		}
+		early, _, err := room.repo.RegisterLive(room.ctx, room.agent.Issued.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wakes, _ := room.repo.DrainLive(early); len(wakes) != 0 {
+			t.Fatalf("early registration woke: %+v", wakes)
+		}
+		room.repo.UnregisterLive(early)
+		mustWakeExec(t, room.store.DB(), `UPDATE messages SET created_at_us=created_at_us-60000000 WHERE priority='low'`)
+		due, _, err := room.repo.RegisterLive(room.ctx, room.agent.Issued.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer room.repo.UnregisterLive(due)
+		events, err := room.repo.DrainLive(due)
+		if err != nil || len(events) != 1 || events[0].Wake == nil || events[0].Wake.Reason != WakeReasonReset {
+			t.Fatalf("due registration=%+v, %v", events, err)
+		}
+	})
+	t.Run("unpause-not-due", func(t *testing.T) {
+		room := newWakeRoom(t, time.Minute)
+		room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+		sender := mustAttachAgent(t, room.roomFixture, "paused-low-sender")
+		actor := installManagedServiceFixture(t, room.roomFixture)
+		if _, err := room.repo.ManagedFence(room.ctx, actor, room.agent.Member.ID, ManagedFenceRequest{OperationToken: "low-pause"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.sendFrom(t, sender, "paused-low", "low"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.repo.ManagedRelease(room.ctx, actor, room.agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "low-pause"}); err != nil {
+			t.Fatal(err)
+		}
+		if wakes := room.wakes(t); len(wakes) != 0 {
+			t.Fatalf("early unpause woke: %+v", wakes)
+		}
+	})
+	t.Run("unpause-due", func(t *testing.T) {
+		room := newWakeRoom(t, time.Minute)
+		room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+		sender := mustAttachAgent(t, room.roomFixture, "paused-due-low-sender")
+		actor := installManagedServiceFixture(t, room.roomFixture)
+		if _, err := room.repo.ManagedFence(room.ctx, actor, room.agent.Member.ID, ManagedFenceRequest{OperationToken: "low-pause-due"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.sendFrom(t, sender, "paused-due-low", "low"); err != nil {
+			t.Fatal(err)
+		}
+		mustWakeExec(t, room.store.DB(), `UPDATE messages SET created_at_us=created_at_us-60000000 WHERE priority='low'`)
+		if _, err := room.repo.ManagedRelease(room.ctx, actor, room.agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "low-pause-due"}); err != nil {
+			t.Fatal(err)
+		}
+		if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].Reason != WakeReasonReset {
+			t.Fatalf("due unpause=%+v", wakes)
+		}
+	})
+}
+
+func TestLowReminderDisabledWaitsForCoveringWake(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "disabled-low-sender")
+	if _, err := room.sendFrom(t, sender, "disabled-low", "low"); err != nil {
+		t.Fatal(err)
+	}
+	if fired := room.scheduler.fireAll(); fired != 0 {
+		t.Fatalf("disabled reminder armed %d timers", fired)
+	}
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("disabled low woke: %+v", wakes)
+	}
+	room.send(t, "cover-low", "normal")
+	if wakes := room.wakes(t); len(wakes) != 1 {
+		t.Fatalf("covering wake=%+v", wakes)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=1", 1)
+}
+
+func TestLowRestartUsesDurableCreatedAtExactlyOnce(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "restart-low-sender")
+	if _, err := room.sendFrom(t, sender, "restart-low", "low"); err != nil {
+		t.Fatal(err)
+	}
+	mustWakeExec(t, room.store.DB(), `UPDATE messages SET created_at_us=created_at_us-60000000 WHERE priority='low'`)
+	selected := room.repo.settings
+	scheduler := &reminderScheduler{interval: time.Minute}
+	restarted, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Settings: &selected, Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := restarted.ReattachAgentSession(room.ctx, testAgentRequest("wake-agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, _, err := restarted.RegisterLive(room.ctx, replacement.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.UnregisterLive(stream)
+	events, err := restarted.DrainLive(stream)
+	if err != nil || len(events) != 1 || events[0].Wake == nil || events[0].Wake.Reason != WakeReasonReset {
+		t.Fatalf("restart wake=%+v, %v", events, err)
+	}
+	restarted.UnregisterLive(stream)
+	again, _, err := restarted.RegisterLive(room.ctx, replacement.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.UnregisterLive(again)
+	if events, err := restarted.DrainLive(again); err != nil || len(events) != 0 {
+		t.Fatalf("restart repeated low wake=%+v, %v", events, err)
+	}
+}
+
 func TestNormalWakeCoalesceAndHumanBypass(t *testing.T) {
 	room := newWakeRoom(t, 0)
 	room.repo.settings.WakeCoalesceMS = 1000
@@ -198,7 +394,13 @@ func (room *wakeRoom) readInbox(t *testing.T) InboxPage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room.repo.NoteInboxRead(room.agent.Member.ID, room.agent.Issued.Session.ID)
+	ids := make([]string, 0, len(page.Messages))
+	for _, message := range page.Messages {
+		ids = append(ids, message.ID)
+	}
+	if err := room.repo.NoteInboxRead(room.ctx, room.agent.Member.ID, room.agent.Issued.Session.ID, ids); err != nil {
+		t.Fatal(err)
+	}
 	return page
 }
 
@@ -241,7 +443,9 @@ func TestWakeCoalescesUntilInboxRead(t *testing.T) {
 		t.Fatalf("wake after read = %#v", got)
 	}
 	// A read by another session does not end the outstanding wake-up.
-	room.repo.NoteInboxRead(room.agent.Member.ID, "ses_00000000000000000000000000")
+	if err := room.repo.NoteInboxRead(room.ctx, room.agent.Member.ID, "ses_00000000000000000000000000", nil); err != nil {
+		t.Fatal(err)
+	}
 	room.send(t, "busy-4", "normal")
 	if got := room.wakes(t); len(got) != 0 {
 		t.Fatalf("foreign read ended the wake-up: %#v", got)

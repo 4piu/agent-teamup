@@ -287,7 +287,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if busyMember := waitOnlineAgentStatus(t, harness, project, "busy"); busyMember != memberID {
 		t.Fatal("busy native identity changed")
 	}
-	admittedMessage(t, sendAdmission(t, harness, project, memberID, "priority"), memberID)
+	admittedMessage(t, sendAdmission(t, harness, project, memberID, "urgent"), memberID)
 	waitFixtureEventCount(t, codexHome, "turn_steered", 1)
 	retained = waitManagedBindingTurn(t, harness, project, serviceID, bindingID, "idle", "r7a-inspect-after-finish-steer")
 	retainedRevision, _ := numberAsInt64(retained["revision"])

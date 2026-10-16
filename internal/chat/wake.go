@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/waketrace"
@@ -164,21 +166,41 @@ WHERE recipient_member_id=? AND state='unread' AND priority='low' AND low_woken=
 	}
 }
 
-// NoteInboxRead ends the outstanding wake-ups of a member whose current
-// session read its inbox. Reads by other sessions change nothing.
-func (r *Repository) NoteInboxRead(memberID, sessionID string) {
+// NoteInboxRead durably covers only the low messages actually returned to the
+// member's current session, then ends its outstanding wake-ups. Reads by other
+// sessions change nothing.
+func (r *Repository) NoteInboxRead(ctx context.Context, memberID, sessionID string, messageIDs []string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current, ok := r.live.currentSession(memberID)
 	if !ok || current != sessionID {
-		return
+		return nil
+	}
+	if len(messageIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(messageIDs)), ",")
+		arguments := make([]any, 0, len(messageIDs)+1)
+		arguments = append(arguments, memberID)
+		for _, id := range messageIDs {
+			arguments = append(arguments, id)
+		}
+		tx, err := r.store.BeginWrite(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback() //nolint:errcheck
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE mailbox_entries SET low_woken=1
+WHERE recipient_member_id=? AND state='unread' AND priority='low' AND message_id IN (%s)`, placeholders), arguments...); err != nil {
+			return fmt.Errorf("cover low inbox entries: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit low inbox coverage: %w", err)
+		}
 	}
 	if state := r.wakes[memberID]; state != nil {
 		state.normal, state.priority = false, false
 		r.stopCoalesceLocked(state)
 	}
-	_, _ = r.store.DB().Exec(`UPDATE mailbox_entries SET low_woken = 1
-WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'low'`, memberID)
+	return nil
 }
 
 // settleWakeIfReadLocked ends a member's outstanding wake-ups once nothing is
@@ -249,10 +271,14 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 	if frame.PriorityIDs == nil {
 		frame.PriorityIDs = []string{}
 	}
+	// Claim every unread low entry before attempting the covering wake. If the
+	// durable claim fails, no frame is emitted and the entries remain eligible.
+	if _, err := r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken=1
+WHERE recipient_member_id=? AND state='unread' AND priority='low'`, memberID); err != nil {
+		return false
+	}
 	emitted := r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
 	if emitted {
-		_, _ = r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken = 1
-WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'low'`, memberID)
 		waketrace.Emit(waketrace.Record{Component: "server", Stage: "emitted", MemberID: memberID, SessionID: sessionID,
 			Kind: kind, Reason: reason, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority})
 	}

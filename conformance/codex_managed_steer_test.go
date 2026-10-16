@@ -92,7 +92,7 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	}()
 
 	memberID := waitOnlineAgentStatus(t, harness, project, "busy")
-	steerAdmission := sendAdmission(t, harness, project, memberID, "priority")
+	steerAdmission := sendAdmission(t, harness, project, memberID, "urgent")
 	steered := admittedMessage(t, steerAdmission, memberID)
 	waitFixtureEventCount(t, codexHome, "turn_steered", 1)
 	waitFixtureEventCount(t, codexHome, "mailbox_read", 1)
@@ -144,7 +144,7 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	// The fixture agent's earlier inbox reads reset the wake bucket. A new
 	// priority hint finishes the busy turn; the retained normal hint then starts
 	// on idle without resubmitting its content or acknowledging any entry.
-	admittedMessage(t, sendAdmission(t, harness, project, memberID, "priority"), memberID)
+	admittedMessage(t, sendAdmission(t, harness, project, memberID, "urgent"), memberID)
 	waitFixtureEventCount(t, codexHome, "turn_steered", 2)
 	waitFixtureEventCount(t, codexHome, "turn_accepted", 3)
 	waitFixtureEventCount(t, codexHome, "mailbox_read", 4)

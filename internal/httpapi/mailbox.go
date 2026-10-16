@@ -99,8 +99,15 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, mapError(err))
 		return
 	}
-	// The current session's inbox read ends outstanding wake-ups.
-	server.repository.NoteInboxRead(memberID, snapshot.ID)
+	messageIDs := make([]string, 0, len(page.Messages))
+	for _, message := range page.Messages {
+		messageIDs = append(messageIDs, message.ID)
+	}
+	// The current session covers only the low entries actually returned.
+	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
 	messages := make([]messageDocument, 0, len(page.Messages))
 	for _, message := range page.Messages {
 		messages = append(messages, messageToDocument(message))

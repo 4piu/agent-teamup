@@ -65,7 +65,7 @@ func (client *chatAPIClient) prepareChat(ctx context.Context, options *chatOptio
 		case "3":
 			options.values["priority"] = []string{"low"}
 		default:
-			return errors.New("choose priority 1 or 2")
+			return errors.New("choose priority 1, 2 or 3")
 		}
 	}
 	if one(*options, "text") == "" && one(*options, "text-file") == "" {

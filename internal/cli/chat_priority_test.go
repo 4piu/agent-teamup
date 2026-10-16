@@ -122,6 +122,15 @@ func TestGuidedChatRetainsTextAfterBufferedChoices(t *testing.T) {
 	}
 }
 
+func TestGuidedChatPriorityErrorListsEveryChoice(t *testing.T) {
+	client := &chatAPIClient{}
+	options, _ := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "ready"})
+	err := client.prepareChat(context.Background(), &options, chatSession{}, strings.NewReader("4\n"), io.Discard, true)
+	if err == nil || err.Error() != "choose priority 1, 2 or 3" {
+		t.Fatalf("priority error = %v", err)
+	}
+}
+
 func TestCanonicalRosterHumanOutput(t *testing.T) {
 	var output bytes.Buffer
 	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "presence": "online", "delivery_paused": true, "control_mode": "managed", "activity": map[string]any{"status": "busy", "historical": false, "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}}
