@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -604,6 +605,15 @@ type AgentBootstrapRequest struct {
 	// PinnedMember is a BYOC reconnect's pinned incarnation. It is never sent
 	// together with ManagedOwner.
 	PinnedMember *PinnedMember `json:"pinned_member,omitempty"`
+	// ConnectorBuild is the build of an external connector, reported at
+	// attach. A managed route runs this server's build and never sends it.
+	ConnectorBuild *ConnectorBuildReport `json:"connector_build,omitempty"`
+}
+
+// ConnectorBuildReport is {revision, dirty} from internal/buildinfo.
+type ConnectorBuildReport struct {
+	Revision string `json:"revision"`
+	Dirty    *bool  `json:"dirty"`
 }
 
 type PinnedMember struct {
@@ -708,6 +718,19 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		}
 		pinned = &chat.PinnedMember{MemberID: body.PinnedMember.MemberID, AuthorityEpoch: body.PinnedMember.AuthorityEpoch}
 	}
+	var connectorBuild *buildinfo.Identity
+	if body.ConnectorBuild != nil {
+		if body.ManagedOwner != nil {
+			writeError(writer, invalidRequest(errors.New("connector_build and managed_owner are exclusive")))
+			return
+		}
+		report := body.ConnectorBuild
+		if report.Dirty == nil || !validBuildRevision(report.Revision) {
+			writeError(writer, invalidRequest(errors.New("invalid connector_build")))
+			return
+		}
+		connectorBuild = &buildinfo.Identity{Revision: report.Revision, Dirty: *report.Dirty}
+	}
 	var managedOwner *chat.ManagedServiceActor
 	if body.ManagedOwner != nil {
 		actor, _, ok := server.managedFenceActor(writer, request)
@@ -724,7 +747,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
 			DisplayName: body.DisplayName, Description: body.Description,
 			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
-			ManagedOwner: managedOwner, PinnedMember: pinned,
+			ManagedOwner: managedOwner, PinnedMember: pinned, ConnectorBuild: connectorBuild,
 		}
 		if managedOwner == nil {
 			// BYOC bootstrap only reattaches an enrolled member; it never enrolls.

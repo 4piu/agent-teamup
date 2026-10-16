@@ -114,7 +114,7 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		switch filter.Priority {
 		case "urgent", "normal", "low":
 		default:
-			return MessagePage{}, fmt.Errorf("%w: invalid priority filter", ErrInvalidRequest)
+			return MessagePage{}, fmt.Errorf("%w: %s", ErrInvalidRequest, PriorityRefusal)
 		}
 	}
 	var expression string

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 )
 
 var (
@@ -37,6 +39,16 @@ type liveHub struct {
 	nextToken      uint64
 	subscribers    map[uint64]*liveSubscriber
 	sessionStreams map[string]int
+	// serverBuild is this process's build; connectorBuilds are what each
+	// member's current external connector reported when it attached.
+	serverBuild     buildinfo.Identity
+	connectorBuilds map[string]connectorBuildRecord
+}
+
+// connectorBuildRecord is one attach's report, good only for that session.
+type connectorBuildRecord struct {
+	sessionID string
+	build     buildinfo.Identity
 }
 
 type liveMemberState struct {
@@ -107,7 +119,35 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		statuses: make(map[string]*agentStatusRecord),
 		runtime:  LiveRuntime{State: "ready"}, subscribers: make(map[uint64]*liveSubscriber),
 		sessionStreams: make(map[string]int),
+		serverBuild:    buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
 	}, nil
+}
+
+// setConnectorBuild records what an attaching external connector reported
+// for this session. A nil report (an old or managed connector) clears any
+// earlier one, so a reconnect never inherits the previous session's build.
+func (hub *liveHub) setConnectorBuild(memberID, sessionID string, build *buildinfo.Identity) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if build == nil {
+		delete(hub.connectorBuilds, memberID)
+		return
+	}
+	hub.connectorBuilds[memberID] = connectorBuildRecord{sessionID: sessionID, build: *build}
+}
+
+// connectorBuildStateLocked is "same", "different" or "unknown" for an online
+// agent's current session, and empty for anyone else: the state describes a
+// live connector, not a past one.
+func (hub *liveHub) connectorBuildStateLocked(member Member) string {
+	if member.Kind != MemberAgent || member.Membership != MemberActive || !member.Online || member.CurrentSessionID == "" {
+		return ""
+	}
+	record, found := hub.connectorBuilds[member.ID]
+	if !found || record.sessionID != member.CurrentSessionID {
+		return buildinfo.CompareIdentity(hub.serverBuild, nil)
+	}
+	return buildinfo.CompareIdentity(hub.serverBuild, &record.build)
 }
 
 func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string, active bool, metadata ...Member) {
@@ -263,6 +303,7 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	}
 	canonical.Activity = hub.memberActivityLocked(canonical)
 	canonical.Runtime = hub.memberRuntimeLocked(canonical)
+	canonical.ConnectorBuildState = hub.connectorBuildStateLocked(canonical)
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && !record.historical(state) {
 		status := hub.statusProjectionLocked(memberID)

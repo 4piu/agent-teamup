@@ -462,13 +462,13 @@ type messagePriority string
 func (value *messagePriority) UnmarshalJSON(data []byte) error {
 	var text string
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		return errors.New("priority must be urgent, normal or low")
+		return errors.New(chat.PriorityRefusal)
 	}
 	if err := json.Unmarshal(data, &text); err != nil {
 		return err
 	}
 	if text != "urgent" && text != "normal" && text != "low" {
-		return errors.New("priority must be urgent, normal or low")
+		return errors.New(chat.PriorityRefusal)
 	}
 	*value = messagePriority(text)
 	return nil

@@ -401,7 +401,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	switch request.Priority {
 	case "urgent", "normal", "low":
 	default:
-		return preparedMessageRequest{}, errors.New("invalid message priority")
+		return preparedMessageRequest{}, errors.New(PriorityRefusal)
 	}
 	if request.ReplyToMessageID != "" {
 		if err := identity.Validate(request.ReplyToMessageID, "msg"); err != nil {

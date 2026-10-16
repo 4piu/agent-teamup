@@ -121,6 +121,7 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 		}
 		return AgentAttachment{}, err
 	}
+	r.live.setConnectorBuild(attachment.Member.ID, issued.Session.ID, request.ConnectorBuild)
 	r.applyOnlineAfterCommitLocked(ctx, &attachment.Member)
 	attachment.Issued = issued
 	return attachment, nil

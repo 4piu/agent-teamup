@@ -5,12 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"io"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
+
+// PriorityRefusal is the server's refusal for a priority outside the
+// accepted set. A connector from an older build reaches it with a retired
+// value it hard-coded, and passes server errors through to its agent, so
+// the text names the reconnect step as well as the accepted values.
+const PriorityRefusal = "priority must be urgent, normal or low. If you didn't choose this value, your Teamup connector is from an older build; reconnect its MCP server"
 
 var (
 	ErrNotFound              = errors.New("chat resource not found")
@@ -164,6 +171,10 @@ type Member struct {
 	ConnectorNamespace    string
 	ConnectorSubjectValue string
 	CurrentSessionID      string
+	// ConnectorBuildState is how the current session's connector build
+	// relates to this server's: "same", "different" or "unknown". Empty for a
+	// human and for an agent that isn't online.
+	ConnectorBuildState string
 	// HumanStatus is the human's own status; nil for an agent.
 	HumanStatus *HumanStatus
 }
@@ -247,6 +258,9 @@ type AgentSessionRequest struct {
 	Description    string
 	AdapterID      string
 	AdapterVersion string
+	// ConnectorBuild is the build an external connector reported at attach;
+	// nil for a managed route and for a connector that predates the report.
+	ConnectorBuild *buildinfo.Identity
 }
 
 type AgentAttachment struct {

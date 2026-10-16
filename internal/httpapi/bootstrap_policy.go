@@ -24,6 +24,12 @@ func ValidateAgentBootstrapIdentity(request AgentBootstrapRequest) error {
 	return validateAdapterName(request.SubjectNamespace, maxSubjectNamespaceBytes, true)
 }
 
+// validBuildRevision bounds a reported revision: it is only compared, never
+// interpreted, and a build that isn't stamped reports a short placeholder.
+func validBuildRevision(value string) bool {
+	return value != "" && len(value) <= 128 && utf8.ValidString(value) && value == strings.TrimSpace(value)
+}
+
 func validateAdapterName(value string, maximum int, allowSlash bool) error {
 	if value == "" || len(value) > maximum || !utf8.ValidString(value) || value != strings.TrimSpace(value) {
 		return errors.New("must be a non-empty bounded UTF-8 name without surrounding whitespace")

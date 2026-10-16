@@ -46,6 +46,7 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	r.live.mu.Lock()
 	member.Activity = r.live.memberActivityLocked(*member)
 	member.Runtime = r.live.memberRuntimeLocked(*member)
+	member.ConnectorBuildState = r.live.connectorBuildStateLocked(*member)
 	r.live.mu.Unlock()
 	member.DeliveryPaused = false
 	if member.Kind == MemberHuman {

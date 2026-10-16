@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -111,6 +112,14 @@ func (r *Repository) applyOnlineAfterCommitLocked(ctx context.Context, member *M
 	}
 	_ = r.projectMemberLocked(ctx, r.store.DB(), member)
 	r.live.replaceMember(member.ID, member.Online, validAgentSession(*member), member.Membership == MemberActive, *member)
+}
+
+// SetServerBuild names the build connector reports are compared with. It
+// defaults to this process's own build; tests and embedders may replace it.
+func (r *Repository) SetServerBuild(build buildinfo.Identity) {
+	r.live.mu.Lock()
+	r.live.serverBuild = build
+	r.live.mu.Unlock()
 }
 
 func (r *Repository) syncAllLiveMembersLocked(ctx context.Context) error {
