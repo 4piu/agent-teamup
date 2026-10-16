@@ -444,6 +444,8 @@ createServer(async (request, response) => {
     const stepIndex = qaScript.findIndex((step) => step.operation === operation && (!step.message_id || step.message_id === messageID));
     const step = stepIndex >= 0 ? qaScript.splice(stepIndex, 1)[0] : undefined;
     if (step?.outcome === "hold") await new Promise((resolve) => qaHeld.push(resolve));
+    // A reply lost before anything committed: the request arrived, nothing changed, the answer never completes.
+    if (step?.outcome === "drop") { entry.outcome = "dropped"; response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"}); response.write('{"message_id":', () => response.destroy()); return; }
     const bump = (event) => { snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1}; const value = {sequence: snapshot.through_sequence, event_type: event, resource_type: "message", resource_id: messageID};
       for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(value)}\n\n`); return snapshot.through_sequence; };
     const close = (state, patch = {}) => { const sequence = bump("message.question_batch.updated");

@@ -254,18 +254,22 @@ test("an empty queue says so, and only the asker is offered Withdraw, behind a c
   expect((await posts(request, "withdraw")).map((entry) => entry.outcome)).toEqual(["committed"]);
 });
 
-test("a lost Withdraw response survives a reload and is retried with the same key and body", async ({page, request}) => {
-  await seed(request, [asked("msg_w1", {sender_member_id: "human_self", recipient_member_ids: ["human_peer"]}, {answerer_member_id: "human_peer"})]);
-  await script(request, [{operation: "withdraw", outcome: "lose"}]);
+const askerBatch = () => asked("msg_w1", {sender_member_id: "human_self", recipient_member_ids: ["human_peer"]}, {answerer_member_id: "human_peer"});
+async function loseWithdraw(page: Page) {
   await load(page);
   await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
   await page.getByRole("button", {name: "Withdraw questions"}).click();
   await page.getByRole("dialog", {name: "Withdraw these questions?"}).getByRole("button", {name: "Withdraw", exact: true}).click();
   await expect(page.getByText("Withdraw outcome unknown.")).toBeVisible();
+}
+
+test("a Withdraw whose reply was lost before it committed survives a reload and is retried with the same key and body", async ({page, request}) => {
+  await seed(request, [askerBatch()]);
+  await script(request, [{operation: "withdraw", outcome: "drop"}]);
+  await loseWithdraw(page);
   expect((await stored(page)).filter((key) => key.startsWith("qa-withdraw:"))).toHaveLength(1);
-  const first = await posts(request, "withdraw");
-  expect(first).toHaveLength(1);
-  // A reload: only the exact retry is offered, never a new Withdraw.
+  expect(await posts(request, "withdraw")).toHaveLength(1);
+  // A reload: the batch is still open, so only the exact retry is offered, never a new Withdraw.
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
@@ -277,8 +281,24 @@ test("a lost Withdraw response survives a reload and is retried with the same ke
   expect(sent).toHaveLength(2);
   expect(sent[1].key).toBe(sent[0].key);
   expect(sent[1].body).toBe("{}");
-  expect(sent.map((entry) => entry.outcome)).toEqual(["committed", "replayed"]);
+  expect(sent.map((entry) => entry.outcome)).toEqual(["dropped", "committed"]);
   expect(await stored(page)).toEqual([]);
+});
+
+test("a Withdraw whose reply was lost after it committed shows Withdrawn after a reload and sends nothing more", async ({page, request}) => {
+  await seed(request, [askerBatch()]);
+  await script(request, [{operation: "withdraw", outcome: "lose"}]);
+  await loseWithdraw(page);
+  expect((await stored(page)).filter((key) => key.startsWith("qa-withdraw:"))).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
+  // The terminal copy ends the uncertainty: no retry is offered and the stored key is gone.
+  await expect(page.getByText("Withdrawn by you.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Retry withdraw"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Withdraw questions"})).toHaveCount(0);
+  expect(await stored(page)).toEqual([]);
+  expect(await posts(request, "withdraw")).toHaveLength(1);
 });
 
 test("the waiting count carries its own question-mark badge and accessible name", async ({page, request}) => {
