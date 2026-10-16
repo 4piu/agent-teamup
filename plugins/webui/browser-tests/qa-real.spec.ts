@@ -95,7 +95,7 @@ test.beforeAll(async () => {
   teamup("server", "up", "-d");
   const binding = JSON.parse(readFileSync(join(project, ".teamup", "project.json"), "utf8")) as {project_id: string};
   roomID = binding.project_id;
-  
+
   const launchPath = join(artifacts, "launch-url");
   const opener = join(binaryDirectory, "xdg-open");
   writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
