@@ -113,11 +113,15 @@ on-demand server awake (for any idle timeout setting) and starts it again if
 it has stopped; with no tab connected, the server can stop as usual.
 On a remote machine (SSH, VS Code Remote), forward the printed port and open
 `127.0.0.1:<port>`; with the default binding, other host names are refused.
-By default its listener uses an ephemeral IPv4 loopback port, so the address
-can change after a restart.
-`teamup webui --listen HOST:PORT` binds that address instead, for example a
-fixed `127.0.0.1:7326` you forward once, which paired browsers can return to
-after a restart. A specific address accepts only itself (and the name you
+By default its listener chooses an available IPv4 loopback port on first
+start, saves it in `.teamup/plugin-config/teamup.webui/active/listen.json`,
+and reuses it after restarts. To choose another default, stop the Web UI and edit that
+file to contain `{"port":7326}` with an integer from 1 through 65535. An
+occupied port or an invalid or unreadable file fails visibly; the server
+does not choose a replacement port. Changing the port may require pairing again.
+`teamup webui --listen HOST:PORT` overrides the address for that run only,
+without reading or changing the saved default, including when you explicitly
+choose port `0`. A specific address accepts only itself (and the name you
 gave) as the host; a wildcard such as `0.0.0.0:7326` accepts any host name on
 that port. For a non-loopback address it prints a warning: plain HTTP is not
 confidential, so anyone on the network path can read or alter traffic,

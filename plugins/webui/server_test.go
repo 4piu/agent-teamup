@@ -1153,7 +1153,8 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	text := output.String()
 	link := regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:(\d+)/) · pairing code [0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4} \(until \d\d:\d\d:\d\d\)\n`).FindStringSubmatch(text)
 	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil || strings.Contains(text, "\x1b") ||
-		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") {
+		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") ||
+		!strings.Contains(text, "default port is saved and reused") || strings.Contains(text, "port changes each start") {
 		t.Fatalf("startup output = %q", text)
 	}
 	cancel()

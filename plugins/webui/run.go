@@ -81,7 +81,7 @@ func writeStartup(instance *launcher) {
 			instance.notice("It accepts any host name on port %s: from another machine, use this machine's address.", instance.port)
 		}
 	case instance.public == nil && instance.options.Listen == "":
-		instance.notice("On a remote machine (SSH, VS Code Remote), forward port %s and open 127.0.0.1:%s; other host names are refused. This port changes each start, so a paired browser returns only with a stable --listen HOST:PORT.", instance.port, instance.port)
+		instance.notice("On a remote machine (SSH, VS Code Remote), forward port %s and open 127.0.0.1:%s; other host names are refused. This project's default port is saved and reused after a restart.", instance.port, instance.port)
 	case instance.public != nil && instance.public.scheme == "http":
 		instance.notice("Warning: the public address uses plain HTTP. Anyone on the network path can read or alter traffic, including pairing codes and browser credentials.")
 	}

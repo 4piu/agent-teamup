@@ -48,9 +48,10 @@ type Options struct {
 	// place rather than printing a line per change.
 	Output   io.Writer
 	Terminal bool
-	// Listen is the HOST:PORT to bind. Empty binds an unguessable port on
-	// IPv4 loopback. A wildcard host (0.0.0.0, [::]) accepts any host name on
-	// that port; any other address accepts only itself as the Host.
+	// Listen is the HOST:PORT to bind for this run, without reading or changing
+	// the saved default. Empty reuses the saved IPv4 loopback port, choosing
+	// and saving an available port on first start. A wildcard host accepts any
+	// host name on that port; any other address accepts only itself as the Host.
 	Listen string
 	// PublicURL is the address a path-based reverse proxy serves this Web UI
 	// at. When set, its origin is the only accepted Host and Origin, and its
@@ -271,20 +272,12 @@ func (launcher *launcher) start() (<-chan error, error) {
 	return serveErrors, nil
 }
 
-// bind opens the listener: by default an unguessable port on exact IPv4
+// bind opens the listener: by default the saved port on exact IPv4
 // loopback, otherwise exactly the address the user asked for. A port in use
 // by anything else stays a bind error; no other address is chosen.
 func (launcher *launcher) bind() (net.Listener, error) {
 	if launcher.options.Listen == "" {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("listen on IPv4 loopback: %w", err)
-		}
-		if address, ok := listener.Addr().(*net.TCPAddr); !ok || !address.IP.Equal(net.IPv4(127, 0, 0, 1)) {
-			_ = listener.Close()
-			return nil, errors.New("listener did not bind exact IPv4 loopback")
-		}
-		return listener, nil
+		return launcher.bindDefault()
 	}
 	if _, _, err := net.SplitHostPort(launcher.options.Listen); err != nil {
 		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", launcher.options.Listen, err)
