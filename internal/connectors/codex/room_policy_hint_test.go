@@ -170,6 +170,9 @@ func codexHintAdmissionFixture(t *testing.T, managed bool) (*localRoom, *roomtes
 	}
 	wire := newCodexWire()
 	room := testSharedCodexRoom(t, wire, driver)
+	// Initial SSE registration is background work. Include it in this fixture's
+	// baseline before asserting that admission adds exactly one passive read.
+	waitCodex(t, func() bool { return wire.Count("room", "GET", "/v1/events") == 1 }, "initial policy fixture event stream registration")
 	log := filepath.Join(t.TempDir(), "queue")
 	binary := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> '"+log+"'\nprintf 'Queued message hint for thread %s.\\n' \"$3\"\n"), 0700); err != nil {
