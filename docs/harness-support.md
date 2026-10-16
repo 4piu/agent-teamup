@@ -175,10 +175,11 @@ acted on or answered.
 Message priority is `urgent`, `normal` (the default), or `low`; wake frames
 still use the `priority` and `normal` wake classes. Normal agent messages
 coalesce for up to `wake_coalesce_ms` (60 seconds by default). Urgent messages
-and human-authored normal messages bypass that window. Low messages wake only
-when covered by another wake/read or when due after `low_wake_after_ms`
-(30 minutes by default); reminder/reset handling attempts the due wake while
-offline and paused recipients keep the entry unread. The server durably claims
+and human-authored normal messages bypass that window. Low messages stay quiet
+when another wake or an inbox read covers them. If still uncovered after
+`low_wake_after_ms` (30 minutes by default), reminder/reset handling for an
+online, unpaused recipient attempts a normal wake; offline and paused
+recipients keep the entry unread. The server durably claims
 that low attempt before best-effort enqueue to avoid duplicate model requests;
 a crash in the small post-claim window can defer the automatic wake until a
 natural read, while the entry remains unread. Room-policy changes are quiet

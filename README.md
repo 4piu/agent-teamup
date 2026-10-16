@@ -6,10 +6,11 @@ need them. Teamup does not take over conversations you start in a coding
 harness.
 
 The source checkout has project connectors for Codex CLI, Claude Code,
-GitHub Copilot CLI, and OpenCode on Linux x86-64. Chat sends use normal or
-priority routing automatically; offline or paused agents keep durable queued
-messages. Check the [support matrix](docs/harness-support.md) for tested
-versions and current limits. Public release packages are not available yet.
+GitHub Copilot CLI, and OpenCode on Linux x86-64. Chat messages support urgent,
+normal and low priority with wake-efficient routing; offline or paused agents
+keep durable unread messages. Check the
+[support matrix](docs/harness-support.md) for tested versions and current
+limits. Public release packages are not available yet.
 
 ## Try it from source
 

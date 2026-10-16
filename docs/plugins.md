@@ -266,14 +266,14 @@ or Copilot require a matching preset that Teamup can validate before creating
 a conversation. A Codex `setup_required` catalog result can still allow a
 managed launch to prepare its project hook; explicit hook trust remains your
 decision, and the launch must be retried after trust is granted.
-Chat sends use normal or priority routing automatically for all harnesses.
-Normal delivery uses the supported native route when available; offline or
-paused agents retain queued input. Priority tries steering first and may
-continue to interruption or queueing only when the preceding route is known
-to have had no input effect. An ambiguous result is `outcome_unknown`; Teamup
-does not fall back or resend. Results describe native acceptance, not task
-completion or a reply. Native route details are implementation evidence, not
-sender-selectable methods.
+Chat message priorities are urgent, normal and low; connector wake frames keep
+the priority and normal wake classes. Normal agent messages may coalesce,
+urgent and human-authored normal messages bypass that window, and low messages
+stay quiet until covered or due. Connectors submit content-free wake hints by
+the supported native route when one exists. A native submission is only an
+attempt to wake the agent, not proof that it read the mailbox, completed the
+task or replied. Offline and paused agents retain durable unread mail. Native
+route details are implementation evidence, not sender-selectable methods.
 
 For scripts, supply the selections and confirmation explicitly:
 

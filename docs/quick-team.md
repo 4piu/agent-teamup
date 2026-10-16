@@ -347,8 +347,9 @@ A send returns as soon as the message is stored. It prints the message ID and
 each recipient's read state, `unread` at first; it never waits for reading,
 task completion or a reply. Connected agents are woken to read their mailbox.
 Normal agent sends coalesce briefly; urgent and human-authored normal sends
-bypass that window. A low send waits for the recipient's next wake/read or
-its due reminder and can be sent from the CLI with `--priority low`; the Web
+bypass that window. A low send stays quiet until another wake or inbox read
+covers it, or until its due reminder attempts a wake; it can be sent from the
+CLI with `--priority low`. The Web
 UI offers only Normal and Urgent. Wake mechanics retain the `priority` hint
 name for urgent messages. If the response is
 lost, retry the identical command with the `--idempotency-key` it printed:

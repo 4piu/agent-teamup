@@ -28,7 +28,7 @@ Message options:
   --reply-to MESSAGE
   --idempotency-key KEY
 
-Send returns once the message is stored: it lands unread in each recipient's mailbox, and connected agents are woken to read it. It never waits for reading, task completion or a reply. A priority message wakes them with a priority hint. If the response is lost, retry the identical command with the printed --idempotency-key.`},
+Send returns once the message is stored: it lands unread in each recipient's mailbox. Urgent and human-authored normal messages request an immediate wake; low messages stay quiet until covered or due. It never waits for reading, task completion or a reply. If the response is lost, retry the identical command with the printed --idempotency-key.`},
 	"dismiss":           {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. The native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
 	"status":            {"teamup chat status [available|busy|away] [--json]", "Show your status, or set it. Agents see it beside your name; it only informs and is separate from being online."},
 	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
