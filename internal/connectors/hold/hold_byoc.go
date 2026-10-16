@@ -690,6 +690,9 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 	if err != nil {
 		return nil, err
 	}
+	if shown := result.rendered.PresentedRoomInstructions; shown != nil {
+		shown.SourceIdentity = a.room
+	}
 	o.mu.Lock()
 	o.presentation.capture(a.room)
 	o.mu.Unlock()
@@ -939,15 +942,17 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 type holdPresentation struct {
 	knownRoomPolicy   *connectorchat.RoomInstructions
 	pendingRoomPolicy *connectorchat.PresentedRoomInstructions
-	roomPolicySource  holdRoom
 	policyErr         error
 	known             map[string]connectorchat.Instruction
 	pending           map[string]connectorchat.Instruction
 }
 
 func (p *holdPresentation) capture(room holdRoom) {
-	p.roomPolicySource = room
-	p.captureRoomPolicy(room.CurrentRoomInstructions(), room.PendingRoomInstructions())
+	pending := room.PendingRoomInstructions()
+	if pending != nil {
+		pending.SourceIdentity = room
+	}
+	p.captureRoomPolicy(room.CurrentRoomInstructions(), pending)
 	if p.known == nil {
 		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}
 	}

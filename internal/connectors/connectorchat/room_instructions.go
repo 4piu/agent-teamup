@@ -115,11 +115,14 @@ func equalPolicyString(a, b *string) bool {
 type PresentedRoomInstructions struct {
 	Instructions      RoomInstructions
 	SessionGeneration uint64
+	// SourceIdentity is optional adapter-local bookkeeping. A session counter
+	// alone cannot distinguish replacement Room instances with equal counters.
+	SourceIdentity any `json:"-"`
 }
 
 func (value *PresentedRoomInstructions) Clone() *PresentedRoomInstructions {
 	if value == nil {
 		return nil
 	}
-	return &PresentedRoomInstructions{Instructions: value.Instructions.Clone(), SessionGeneration: value.SessionGeneration}
+	return &PresentedRoomInstructions{Instructions: value.Instructions.Clone(), SessionGeneration: value.SessionGeneration, SourceIdentity: value.SourceIdentity}
 }

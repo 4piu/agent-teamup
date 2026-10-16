@@ -125,11 +125,11 @@ func (p *holdPresentation) consumeRoomPolicy(shown *connectorchat.PresentedRoomI
 	if shown == nil {
 		return
 	}
-	if p.pendingRoomPolicy != nil && p.pendingRoomPolicy.SessionGeneration == shown.SessionGeneration && p.pendingRoomPolicy.Instructions.Equal(shown.Instructions) {
+	if p.pendingRoomPolicy != nil && p.pendingRoomPolicy.SourceIdentity == shown.SourceIdentity && p.pendingRoomPolicy.SessionGeneration == shown.SessionGeneration && p.pendingRoomPolicy.Instructions.Equal(shown.Instructions) {
 		// The local room's idle-hint signal must agree with owner presentation;
 		// otherwise a policy already shown at join can still start a turn.
-		if p.roomPolicySource != nil {
-			p.roomPolicySource.ConsumePresentedRoomInstructions(shown)
+		if source, ok := shown.SourceIdentity.(holdRoom); ok {
+			source.ConsumePresentedRoomInstructions(shown)
 		}
 		p.pendingRoomPolicy = nil
 	}
