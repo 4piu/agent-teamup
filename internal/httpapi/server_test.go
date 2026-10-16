@@ -677,7 +677,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 		return `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker","idempotency_key":"` + key + `"}`
 	}
 	refusedJoin := fixture.request(http.MethodPost, "/v1/sessions/agent:join", joinBody("rejoin-1"), "", nil)
-	if refusedJoin.Code != http.StatusOK || refusedJoin.Body.String() != `{"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":null}`+"\n" {
+	if refusedJoin.Code != http.StatusOK || refusedJoin.Body.String() != `{"room_instructions":null,"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":null}`+"\n" {
 		t.Fatalf("join with rejoin off=%d %q", refusedJoin.Code, refusedJoin.Body.String())
 	}
 	settings := fixture.request(http.MethodGet, "/v1/room/settings", "", operator, nil)

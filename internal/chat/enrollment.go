@@ -35,6 +35,7 @@ type JoinRequest struct {
 }
 
 type JoinResult struct {
+	RoomInstructions   *RoomInstructions
 	Outcome            JoinOutcome
 	Member             Member
 	EnrollmentRevision int64
@@ -67,92 +68,105 @@ func (r *Repository) EnrollAgent(ctx context.Context, request JoinRequest) (Join
 	defer r.mu.Unlock()
 	var result JoinResult
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
-		var storedFingerprint []byte
-		var outcome string
-		var memberID sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT payload_fingerprint, outcome, member_id FROM agent_join_intents
+		resolve := func() error {
+			var storedFingerprint []byte
+			var outcome string
+			var memberID sql.NullString
+			err := tx.QueryRowContext(ctx, `SELECT payload_fingerprint, outcome, member_id FROM agent_join_intents
 WHERE connector_namespace = ? AND connector_subject_value = ? AND idempotency_key = ?`,
-			request.Subject.Namespace, request.Subject.Value, request.IdempotencyKey).Scan(&storedFingerprint, &outcome, &memberID)
-		switch {
-		case err == nil:
-			if string(storedFingerprint) != string(fingerprint[:]) {
-				return ErrIdempotencyConflict
-			}
-			result.Replayed = true
-			if outcome == "refused_dismissed" {
-				result.Outcome = JoinRefusedDismissed
-				return nil
-			}
-			if outcome == "refused_managed" {
-				result.Outcome = JoinManagedOwned
-				if memberID.Valid {
-					return r.fillJoinMemberTx(ctx, tx, memberID.String, &result)
+				request.Subject.Namespace, request.Subject.Value, request.IdempotencyKey).Scan(&storedFingerprint, &outcome, &memberID)
+			switch {
+			case err == nil:
+				if string(storedFingerprint) != string(fingerprint[:]) {
+					return ErrIdempotencyConflict
 				}
-				return nil
+				result.Replayed = true
+				if outcome == "refused_dismissed" {
+					result.Outcome = JoinRefusedDismissed
+					return nil
+				}
+				if outcome == "refused_managed" {
+					result.Outcome = JoinManagedOwned
+					if memberID.Valid {
+						return r.fillJoinMemberTx(ctx, tx, memberID.String, &result)
+					}
+					return nil
+				}
+				if err := r.fillJoinMemberTx(ctx, tx, memberID.String, &result); err != nil {
+					return err
+				}
+				result.Outcome, err = currentJoinOutcomeTx(ctx, tx, result.Member)
+				return err
+			case !errors.Is(err, sql.ErrNoRows):
+				return fmt.Errorf("read join intent: %w", err)
 			}
-			if err := r.fillJoinMemberTx(ctx, tx, memberID.String, &result); err != nil {
+			now := r.now().UnixMicro()
+			existing, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
+			if err != nil && !errors.Is(err, ErrNotFound) {
 				return err
 			}
-			result.Outcome, err = currentJoinOutcomeTx(ctx, tx, result.Member)
-			return err
-		case !errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("read join intent: %w", err)
-		}
-		now := r.now().UnixMicro()
-		existing, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if errors.Is(err, ErrNotFound) {
-			retired, err := subjectHasRetiredRowsTx(ctx, tx, request.Subject)
-			if err != nil {
-				return err
-			}
-			if retired {
-				allowed, err := allowDismissedRejoinTx(ctx, tx)
+			if errors.Is(err, ErrNotFound) {
+				retired, err := subjectHasRetiredRowsTx(ctx, tx, request.Subject)
 				if err != nil {
 					return err
 				}
-				if !allowed {
-					result.Outcome = JoinRefusedDismissed
-					return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_dismissed", "", 0, now)
+				if retired {
+					allowed, err := allowDismissedRejoinTx(ctx, tx)
+					if err != nil {
+						return err
+					}
+					if !allowed {
+						result.Outcome = JoinRefusedDismissed
+						return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_dismissed", "", 0, now)
+					}
 				}
 			}
-		}
-		if err == nil {
-			if managed, err := isManagedTx(ctx, tx, existing.ID); err != nil {
-				return err
-			} else if managed {
-				result.Outcome = JoinManagedOwned
-				if err := r.fillJoinMemberTx(ctx, tx, existing.ID, &result); err != nil {
+			if err == nil {
+				if managed, err := isManagedTx(ctx, tx, existing.ID); err != nil {
 					return err
+				} else if managed {
+					result.Outcome = JoinManagedOwned
+					if err := r.fillJoinMemberTx(ctx, tx, existing.ID, &result); err != nil {
+						return err
+					}
+					return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_managed", existing.ID, result.EnrollmentRevision, now)
 				}
-				return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_managed", existing.ID, result.EnrollmentRevision, now)
 			}
-		}
-		// Only retired rows remain only if the room allows rejoin (checked above).
-		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, true)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET
+			// Only retired rows remain only if the room allows rejoin (checked above).
+			member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, true)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET
 byoc_enrolled_at_us = coalesce(byoc_enrolled_at_us, ?),
 byoc_enrollment_revision = byoc_enrollment_revision + 1
 WHERE member_id = ?`, now, member.ID); err != nil {
-			return fmt.Errorf("enroll agent: %w", err)
+				return fmt.Errorf("enroll agent: %w", err)
+			}
+			if err := r.fillJoinMemberTx(ctx, tx, member.ID, &result); err != nil {
+				return err
+			}
+			result.Outcome = JoinEnrolled
+			// Opt-in is a durable membership-policy change: one event per newly
+			// applied intent (never on replay or refusal). The resource revision is
+			// the member's; the enrollment counter stays in the private payload.
+			if err := r.appendEvent(ctx, tx, Actor{}, "member.enrolled", "member", member.ID, &result.Member.Revision,
+				map[string]int64{"enrollment_revision": result.EnrollmentRevision}); err != nil {
+				return err
+			}
+			return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "applied", member.ID, result.EnrollmentRevision, now)
 		}
-		if err := r.fillJoinMemberTx(ctx, tx, member.ID, &result); err != nil {
+		if err := resolve(); err != nil {
 			return err
 		}
-		result.Outcome = JoinEnrolled
-		// Opt-in is a durable membership-policy change: one event per newly
-		// applied intent (never on replay or refusal). The resource revision is
-		// the member's; the enrollment counter stays in the private payload.
-		if err := r.appendEvent(ctx, tx, Actor{}, "member.enrolled", "member", member.ID, &result.Member.Revision,
-			map[string]int64{"enrollment_revision": result.EnrollmentRevision}); err != nil {
-			return err
+		if result.Outcome == JoinEnrolled {
+			policy, err := readRoomInstructions(ctx, tx, r.store.ProjectID())
+			if err != nil {
+				return err
+			}
+			result.RoomInstructions = &policy
 		}
-		return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "applied", member.ID, result.EnrollmentRevision, now)
+		return nil
 	})
 	if err != nil {
 		return JoinResult{}, err

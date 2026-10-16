@@ -29,15 +29,16 @@ type callerDocument struct {
 }
 
 type snapshotDocument struct {
-	Project         map[string]string        `json:"project"`
-	ThroughSequence int64                    `json:"through_sequence"`
-	Members         []memberDocument         `json:"members"`
-	Channels        []channelDocument        `json:"channels"`
-	Cohorts         []cohortDocument         `json:"cohorts"`
-	Instructions    []instructionDocument    `json:"instructions"`
-	EnabledServices []enabledServiceDocument `json:"enabled_services"`
-	Caller          callerDocument           `json:"caller"`
-	Live            chat.LiveSnapshot        `json:"live"`
+	RoomInstructions roomInstructionsDocument `json:"room_instructions"`
+	Project          map[string]string        `json:"project"`
+	ThroughSequence  int64                    `json:"through_sequence"`
+	Members          []memberDocument         `json:"members"`
+	Channels         []channelDocument        `json:"channels"`
+	Cohorts          []cohortDocument         `json:"cohorts"`
+	Instructions     []instructionDocument    `json:"instructions"`
+	EnabledServices  []enabledServiceDocument `json:"enabled_services"`
+	Caller           callerDocument           `json:"caller"`
+	Live             chat.LiveSnapshot        `json:"live"`
 }
 
 type enabledServiceDocument struct {
@@ -75,7 +76,8 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	document := snapshotDocument{
-		Project: map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
+		RoomInstructions: roomInstructionsToDocument(durable.RoomInstructions),
+		Project:          map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
 		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),

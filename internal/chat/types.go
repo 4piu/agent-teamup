@@ -188,6 +188,17 @@ type Channel struct {
 	ArchivedAt  time.Time
 }
 
+// RoomInstructions is the current policy. Revision zero represents an absent
+// record, with empty text/author and a zero update time.
+type RoomInstructions struct {
+	RoomID         string
+	Text           string
+	Revision       int64
+	AuthorRole     string
+	AuthorMemberID string
+	UpdatedAt      time.Time
+}
+
 type Instruction struct {
 	ChannelID      string
 	Text           string
@@ -239,10 +250,11 @@ type AgentSessionRequest struct {
 }
 
 type AgentAttachment struct {
-	Member       Member
-	Issued       session.Issued
-	ChannelIDs   []string
-	Instructions []Instruction
+	RoomInstructions RoomInstructions
+	Member           Member
+	Issued           session.Issued
+	ChannelIDs       []string
+	Instructions     []Instruction
 }
 
 type CohortUpdate struct {
@@ -376,13 +388,14 @@ type EnabledService struct {
 // DurableSnapshot is one SQLite read-transaction view. Transport layers must
 // still project internal member continuity/session fields away.
 type DurableSnapshot struct {
-	ProjectID       string
-	ThroughSequence int64
-	Members         []Member
-	Channels        []Channel
-	Cohorts         []ChannelCohort
-	Instructions    []Instruction
-	EnabledServices []EnabledService
+	RoomInstructions RoomInstructions
+	ProjectID        string
+	ThroughSequence  int64
+	Members          []Member
+	Channels         []Channel
+	Cohorts          []ChannelCohort
+	Instructions     []Instruction
+	EnabledServices  []EnabledService
 }
 
 // PublicDurableEvent is the allowlisted, secret-free durable replay envelope.

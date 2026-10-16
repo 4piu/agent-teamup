@@ -24,6 +24,10 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		Members:   []Member{}, Channels: []Channel{},
 		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, EnabledServices: []EnabledService{},
 	}
+	snapshot.RoomInstructions, err = readRoomInstructions(ctx, tx, r.store.ProjectID())
+	if err != nil {
+		return DurableSnapshot{}, err
+	}
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&snapshot.ThroughSequence); err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot watermark: %w", err)
 	}

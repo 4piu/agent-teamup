@@ -56,6 +56,9 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 ) VALUES(?, 'global', 1, 'active', ?, ?)`, channelID, now.UnixMicro(), now.UnixMicro()); err != nil {
 			return fmt.Errorf("create global channel: %w", err)
 		}
+		if err := initializeRoomInstructionsTx(ctx, tx, now); err != nil {
+			return err
+		}
 		one := int64(1)
 		if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", humanID, &one, nil); err != nil {
 			return err

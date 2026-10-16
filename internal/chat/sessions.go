@@ -109,6 +109,10 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 			return err
 		}
 		attachment.ChannelIDs, attachment.Instructions, err = onboardingStateTx(ctx, tx, member.ID)
+		if err != nil {
+			return err
+		}
+		attachment.RoomInstructions, err = readRoomInstructions(ctx, tx, r.store.ProjectID())
 		return err
 	})
 	if err != nil {

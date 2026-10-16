@@ -244,6 +244,8 @@ func (server *Server) Register(outer *http.ServeMux) {
 	// preserve the public colon-action spelling while parsing that segment.
 	mux.HandleFunc("POST /v1/members/{member_action}", server.memberActionRoute)
 	mux.HandleFunc("PUT /v1/members/{member_id}/profile", server.authenticatedNoQuery(server.updateProfile))
+	mux.HandleFunc("GET /v1/room/instructions", server.roomReadAuthenticatedNoQuery(server.getRoomInstructions))
+	mux.HandleFunc("PUT /v1/room/instructions", server.authenticatedNoQuery(server.putRoomInstructions))
 	mux.HandleFunc("GET /v1/channels", server.roomReadAuthenticatedNoQuery(server.listChannels))
 	mux.HandleFunc("POST /v1/channels", server.authenticatedNoQuery(server.createChannel))
 	mux.HandleFunc("GET /v1/channels/{channel_id}", server.roomReadAuthenticatedNoQuery(server.getChannel))
@@ -297,6 +299,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	// Methodless twins let the public API keep a JSON error envelope for method
 	// mismatches; the method-qualified patterns above remain more specific.
 	for _, pattern := range []string{
+		"/v1/room/instructions",
 		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session/service-context", "/v1/session",
 		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
@@ -629,11 +632,12 @@ type operatorBootstrapResponse struct {
 }
 
 type agentBootstrapResponse struct {
-	SessionHandle string                `json:"session_handle"`
-	Session       sessionDocument       `json:"session"`
-	Member        memberDocument        `json:"member"`
-	ChannelIDs    []string              `json:"channel_ids"`
-	Instructions  []instructionDocument `json:"instructions"`
+	RoomInstructions roomInstructionsDocument `json:"room_instructions"`
+	SessionHandle    string                   `json:"session_handle"`
+	Session          sessionDocument          `json:"session"`
+	Member           memberDocument           `json:"member"`
+	ChannelIDs       []string                 `json:"channel_ids"`
+	Instructions     []instructionDocument    `json:"instructions"`
 }
 
 func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *http.Request) {
@@ -739,11 +743,12 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		return
 	}
 	response := agentBootstrapResponse{
-		SessionHandle: string(attachment.Issued.Handle),
-		Session:       sessionToDocument(attachment.Issued.Session),
-		Member:        memberToDocument(attachment.Member),
-		ChannelIDs:    nonNilStrings(attachment.ChannelIDs),
-		Instructions:  instructionsToDocuments(attachment.Instructions),
+		RoomInstructions: roomInstructionsToDocument(attachment.RoomInstructions),
+		SessionHandle:    string(attachment.Issued.Handle),
+		Session:          sessionToDocument(attachment.Issued.Session),
+		Member:           memberToDocument(attachment.Member),
+		ChannelIDs:       nonNilStrings(attachment.ChannelIDs),
+		Instructions:     instructionsToDocuments(attachment.Instructions),
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)
@@ -762,10 +767,11 @@ type agentJoinRequest struct {
 // agentJoinResponse carries no member for refused_dismissed: the subject has
 // only retired rows and no member was admitted for this key.
 type agentJoinResponse struct {
-	Outcome            string          `json:"outcome"`
-	Replayed           bool            `json:"replayed"`
-	Member             *memberDocument `json:"member"`
-	EnrollmentRevision *int64          `json:"enrollment_revision"`
+	RoomInstructions   *roomInstructionsDocument `json:"room_instructions"`
+	Outcome            string                    `json:"outcome"`
+	Replayed           bool                      `json:"replayed"`
+	Member             *memberDocument           `json:"member"`
+	EnrollmentRevision *int64                    `json:"enrollment_revision"`
 }
 
 // agentJoinHandler records an explicit BYOC enrollment. It never issues a
@@ -812,6 +818,10 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		return
 	}
 	response := agentJoinResponse{Outcome: string(result.Outcome), Replayed: result.Replayed}
+	if result.RoomInstructions != nil {
+		policy := roomInstructionsToDocument(*result.RoomInstructions)
+		response.RoomInstructions = &policy
+	}
 	if result.Outcome != chat.JoinRefusedDismissed {
 		member := memberToDocument(result.Member)
 		revision := result.EnrollmentRevision
