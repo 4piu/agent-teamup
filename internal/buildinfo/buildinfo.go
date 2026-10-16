@@ -1,6 +1,8 @@
 // Package buildinfo exposes metadata injected when the teamup executable is built.
 package buildinfo
 
+import "runtime/debug"
+
 const Name = "teamup"
 
 // These values may be replaced with -ldflags at release build time.
@@ -36,11 +38,46 @@ type Identity struct {
 }
 
 // CurrentIdentity names this build. A release build is stamped with its full
-// commit; anything else (an unstamped dev build, a local build with a
-// shortened or marked commit) is Dirty, because its revision does not pin
-// the source it was built from.
+// commit. A development build isn't stamped, so Go's embedded VCS settings
+// (vcs.revision, vcs.modified) name its tree. A revision that no source can
+// pin to one clean tree is Dirty, and Dirty never compares as same or
+// different.
 func CurrentIdentity() Identity {
-	return Identity{Revision: Commit, Dirty: !cleanRevision(Commit)}
+	var settings []debug.BuildSetting
+	if info, ok := debug.ReadBuildInfo(); ok {
+		settings = info.Settings
+	}
+	return identityFrom(Commit, settings)
+}
+
+// identityFrom interprets the ldflag commit and the embedded VCS settings.
+//
+//   - A stamped full commit is the revision. If the build also embeds VCS
+//     settings, a modified tree or a different revision makes it Dirty: the
+//     stamp then doesn't name the tree that was built. A release built with
+//     -buildvcs=false has none, and the stamp stands alone.
+//   - An unstamped build takes vcs.revision when it is a full commit and the
+//     tree is explicitly unmodified. Anything else is Dirty.
+func identityFrom(commit string, settings []debug.BuildSetting) Identity {
+	var revision, modified string
+	for _, setting := range settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value
+		}
+	}
+	if cleanRevision(commit) {
+		if revision != "" && (revision != commit || modified != "false") {
+			return Identity{Revision: commit, Dirty: true}
+		}
+		return Identity{Revision: commit}
+	}
+	if cleanRevision(revision) {
+		return Identity{Revision: revision, Dirty: modified != "false"}
+	}
+	return Identity{Revision: commit, Dirty: true}
 }
 
 func cleanRevision(value string) bool {

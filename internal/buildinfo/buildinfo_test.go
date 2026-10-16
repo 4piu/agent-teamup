@@ -1,6 +1,9 @@
 package buildinfo
 
-import "testing"
+import (
+	"runtime/debug"
+	"testing"
+)
 
 func TestCurrent(t *testing.T) {
 	got := Current()
@@ -36,15 +39,39 @@ func TestCompareIdentity(t *testing.T) {
 	}
 }
 
-func TestCurrentIdentityIsDirtyUnlessStamped(t *testing.T) {
-	saved := Commit
-	defer func() { Commit = saved }()
-	Commit = "unknown"
-	if got := CurrentIdentity(); !got.Dirty || got.Revision != "unknown" {
-		t.Fatalf("unstamped = %+v", got)
+func TestIdentityFromTheStampAndTheEmbeddedVCSSettings(t *testing.T) {
+	rev, other := "0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98"
+	vcs := func(revision, modified string) []debug.BuildSetting {
+		return []debug.BuildSetting{{Key: "-buildmode", Value: "exe"}, {Key: "vcs", Value: "git"}, {Key: "vcs.revision", Value: revision}, {Key: "vcs.modified", Value: modified}}
 	}
-	Commit = "0123456789abcdef0123456789abcdef01234567"
-	if got := CurrentIdentity(); got.Dirty || got.Revision != Commit {
-		t.Fatalf("stamped = %+v", got)
+	for name, test := range map[string]struct {
+		commit   string
+		settings []debug.BuildSetting
+		want     Identity
+	}{
+		"release, no VCS settings":          {rev, nil, Identity{Revision: rev}},
+		"release, same clean tree":          {rev, vcs(rev, "false"), Identity{Revision: rev}},
+		"release, modified tree":            {rev, vcs(rev, "true"), Identity{Revision: rev, Dirty: true}},
+		"release, revision disagrees":       {rev, vcs(other, "false"), Identity{Revision: rev, Dirty: true}},
+		"dev, clean checkout":               {"unknown", vcs(rev, "false"), Identity{Revision: rev}},
+		"dev, modified checkout":            {"unknown", vcs(rev, "true"), Identity{Revision: rev, Dirty: true}},
+		"dev, modified flag missing":        {"unknown", []debug.BuildSetting{{Key: "vcs.revision", Value: rev}}, Identity{Revision: rev, Dirty: true}},
+		"dev, no VCS settings":              {"unknown", nil, Identity{Revision: "unknown", Dirty: true}},
+		"dev, short embedded revision":      {"unknown", vcs("abc1234", "false"), Identity{Revision: "unknown", Dirty: true}},
+		"short stamp, clean embedded":       {"abc1234", vcs(rev, "false"), Identity{Revision: rev}},
+		"short stamp, no VCS settings":      {"abc1234", nil, Identity{Revision: "abc1234", Dirty: true}},
+		"uppercase stamp is not a revision": {"0123456789ABCDEF0123456789ABCDEF01234567", nil, Identity{Revision: "0123456789ABCDEF0123456789ABCDEF01234567", Dirty: true}},
+	} {
+		if got := identityFrom(test.commit, test.settings); got != test.want {
+			t.Errorf("%s = %+v, want %+v", name, got, test.want)
+		}
+	}
+	// A clean checkout's dev build is comparable with a stamped server.
+	devClean := identityFrom("unknown", vcs(rev, "false"))
+	if got := CompareIdentity(Identity{Revision: rev}, &devClean); got != "same" {
+		t.Fatalf("dev build of the same clean revision = %q", got)
+	}
+	if got := CompareIdentity(Identity{Revision: other}, &devClean); got != "different" {
+		t.Fatalf("dev build of another clean revision = %q", got)
 	}
 }

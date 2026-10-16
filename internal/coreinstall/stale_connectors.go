@@ -30,8 +30,10 @@ type staleConnector struct {
 // its old code, and an old one cannot report its build, so process start
 // time is the only evidence that reaches it.
 //
-// A managed route is skipped: it carries --binding-id or --driver-socket and
-// runs under the session manager, which restarts it with the new build.
+// A managed route is skipped: it carries --binding-id or --driver-socket, or
+// is `hold --session-id` (a managed hold child; BYOC Amp and Pi use
+// `hold --thread-id`). The session manager restarts managed routes with the
+// new build.
 func staleExternalConnectors(procRoot, core string, upgraded time.Time) ([]staleConnector, error) {
 	boot, err := bootTime(procRoot)
 	if err != nil {
@@ -67,6 +69,9 @@ func staleExternalConnectors(procRoot, core string, upgraded time.Time) ([]stale
 
 func externalConnectorCommand(args []string, core string) bool {
 	if len(args) < 3 || filepath.Clean(args[0]) != filepath.Clean(core) || args[1] != "connector" {
+		return false
+	}
+	if len(args) >= 5 && args[3] == "hold" && (args[4] == "--session-id" || strings.HasPrefix(args[4], "--session-id=")) {
 		return false
 	}
 	for _, arg := range args[2:] {

@@ -188,7 +188,8 @@ What an old connector can show:
   the source-checkout installer) prints each external connector process of the project's core that started
   before the upgrade (by process start time), with its PID, and the
   reconnect step. It lists, and never stops, them. Managed routes (they carry
-  `--binding-id` or `--driver-socket`) aren't listed. A process may also have
+  `--binding-id` or `--driver-socket`, or run as `hold --session-id`) aren't
+  listed; Amp and Pi BYOC connectors (`hold --thread-id`) are. A process may also have
   exited between the listing and your reading it.
 
 A connector installed from the current build reports its build when it
