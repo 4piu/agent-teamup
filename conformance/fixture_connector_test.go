@@ -170,6 +170,27 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 	return project
 }
 
+func setProjectIntSetting(t *testing.T, project, name string, value int64) {
+	t.Helper()
+	path := filepath.Join(project, ".teamup", "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err = json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	document[name] = value
+	data, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type fixtureProcess struct {
 	t       *testing.T
 	command *exec.Cmd
@@ -1151,6 +1172,9 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "core-alpha")
+	// This flow verifies native wake/read/ack routing rather than the normal
+	// coalescing timer, so keep each admission observable without a 60s wait.
+	setProjectIntSetting(t, project, "wake_coalesce_ms", 0)
 	stateDir := filepath.Join(harness.root, "core-alpha-ledger")
 	fixture := harness.startFixture(t, project, stateDir)
 	alphaID := attachAndPublish(t, fixture, "alpha", "start", "queue", "steer")
