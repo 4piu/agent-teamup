@@ -63,5 +63,8 @@ func sendToolSchema[T any]() *jsonschema.Schema {
 			occurrence.Minimum = &one
 		}
 	}
+	if priority := schema.Properties["priority"]; priority != nil {
+		priority.Enum = []any{"urgent", "normal", "low"}
+	}
 	return schema
 }

@@ -79,7 +79,7 @@ func (r *Repository) flushWakesLocked(ctx context.Context) {
 
 func (r *Repository) admitWakeLocked(ctx context.Context, wake pendingWake) {
 	state := r.wakeStateLocked(wake.memberID)
-	if wake.kind == "low" && r.settings.LowWakeAfterMS > 0 && !wake.bypass {
+	if wake.kind == "low" && r.settings.LowWakeAfterMS > 0 {
 		r.armReminderLocked(wake.memberID, state)
 		return
 	}
@@ -271,13 +271,11 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 	if frame.PriorityIDs == nil {
 		frame.PriorityIDs = []string{}
 	}
-	// Claim every unread low entry before attempting the covering wake. If the
-	// durable claim fails, no frame is emitted and the entries remain eligible.
-	if _, err := r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken=1
-WHERE recipient_member_id=? AND state='unread' AND priority='low'`, memberID); err != nil {
-		return false
-	}
-	emitted := r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
+	emitted := r.live.emitToSessionAfter(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame}, func() bool {
+		_, err := r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken=1
+WHERE recipient_member_id=? AND state='unread' AND priority='low'`, memberID)
+		return err == nil
+	})
 	if emitted {
 		waketrace.Emit(waketrace.Record{Component: "server", Stage: "emitted", MemberID: memberID, SessionID: sessionID,
 			Kind: kind, Reason: reason, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority})

@@ -71,6 +71,21 @@ func TestRenderMailboxPreservesMixedSequenceAndChannelDateSegments(t *testing.T)
 	}
 }
 
+func TestRenderMailboxCompleteAccountsForExpandedMentions(t *testing.T) {
+	p := renderTestPresentation()
+	p.ExcerptBytes = 8
+	p.Members = append(p.Members, Member{ID: "mem_named", DisplayName: "A Very Long Current Name"})
+	message := renderTestMessage("msg_expand", 1, "chn_a", "2026-10-11T00:00:00Z", "@x")
+	message["mentions"] = []any{mention(0, 2, "member", "mem_named", "x", "active")}
+	result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}}, MailboxRequest{}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Text, "[complete: false]") || !strings.Contains(result.Text, "[excerpt: true") {
+		t.Fatal(result.Text)
+	}
+}
+
 func TestRenderMailboxContinuationStopsAtLastPresentedMixedItem(t *testing.T) {
 	p := renderTestPresentation()
 	first := renderTestMessage("msg_first", 10, "chn_a", "2026-10-11T00:00:00Z", "first")

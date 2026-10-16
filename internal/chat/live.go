@@ -493,9 +493,45 @@ func (hub *liveHub) emitToSessionLocked(sessionID string, event LiveEvent) bool 
 }
 
 func (hub *liveHub) emitToSession(sessionID string, event LiveEvent) bool {
+	return hub.emitToSessionAfter(sessionID, event, nil)
+}
+
+// emitToSessionAfter holds stream admission stable while before records any
+// durable state that the accepted enqueue covers.
+func (hub *liveHub) emitToSessionAfter(sessionID string, event LiveEvent, before func() bool) bool {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	return hub.emitToSessionLocked(sessionID, event)
+	encoded, err := json.Marshal(event)
+	if err != nil {
+		return false
+	}
+	var targets []*liveSubscriber
+	for _, subscriber := range hub.subscribers {
+		if subscriber.terminal != nil || subscriber.sessionID != sessionID {
+			continue
+		}
+		if len(subscriber.buffer)+1 > hub.config.MaxBufferEvents || subscriber.bytes+len(encoded) > hub.config.MaxBufferBytes {
+			subscriber.buffer = nil
+			subscriber.bytes = 0
+			hub.terminateSubscriberLocked(subscriber, ErrLiveOverflow)
+			continue
+		}
+		targets = append(targets, subscriber)
+	}
+	if len(targets) == 0 || (before != nil && !before()) {
+		return false
+	}
+	hub.nextSequence++
+	sequence := hub.nextSequence
+	for _, subscriber := range targets {
+		subscriber.buffer = append(subscriber.buffer, bufferedLiveEvent{sequence: sequence, event: cloneLiveEvent(event), bytes: len(encoded), sessionScoped: true})
+		subscriber.bytes += len(encoded)
+		select {
+		case subscriber.wake <- struct{}{}:
+		default:
+		}
+	}
+	return true
 }
 
 // currentSession reports the member's current live session, if online.

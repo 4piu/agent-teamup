@@ -227,7 +227,7 @@ const sendFields = {
 	recipient_member_ids: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 128 }),
 	text: Type.String({ minLength: 1, maxLength: MAXIMUM_INPUT }),
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
-	priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
+	priority: Type.Optional(Type.Union([Type.Literal("urgent"), Type.Literal("normal"), Type.Literal("low")])),
 	reply_to_message_id: Type.Optional(Type.String()),
 };
 
@@ -274,11 +274,11 @@ export default function teamup(pi: ExtensionAPI) {
 	register("history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Follow the returned continuation; use message for whole content. Reading history never acknowledges an inbox entry.", Type.Object({ ...page,
 		channel_id: Type.Optional(Type.String()), sender_member_id: Type.Optional(Type.String()), recipient_member_id: Type.Optional(Type.String()),
 		reply_to_message_id: Type.Optional(Type.String()),
-		priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
+		priority: Type.Optional(Type.Union([Type.Literal("urgent"), Type.Literal("normal"), Type.Literal("low")])),
 	}, { additionalProperties: false }));
-	register("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.", Type.Object(mailboxPage, { additionalProperties: false }));
+	register("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. An item with complete:true already contains its whole body and needs no message read; use message for incomplete items, then acknowledge only IDs actually handled.", Type.Object(mailboxPage, { additionalProperties: false }));
 	register("message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.", Type.Object({ id: Type.String() }, { additionalProperties: false }));
-	register("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", Type.Object(sendFields, { additionalProperties: false }));
+	register("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. priority defaults to normal; urgent requests a separate best-effort wake-up, while low waits for another wake/read or its due reminder. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", Type.Object(sendFields, { additionalProperties: false }));
 	register("acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.", Type.Object({ ids: Type.Array(Type.String(), { minItems: 1, maxItems: 100 }) }, { additionalProperties: false }));
 	register("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", Type.Object({idempotency_key:Type.String({pattern:"^[A-Za-z0-9._~-]{1,128}$"})}, {additionalProperties:false}));
 

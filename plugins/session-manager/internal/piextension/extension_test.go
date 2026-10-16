@@ -170,6 +170,8 @@ if (!tools.get("history").parameters.properties.at_or_before_sequence || !tools.
 if (tools.get("acknowledge").parameters.properties.ids.minItems !== 1 || tools.get("acknowledge").parameters.properties.ids.maxItems !== 100) throw new Error("wrong acknowledgment batch bound");
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+if (send.parameters.properties.priority.anyOf.map(item => item.const).join(",") !== "urgent,normal,low" || tools.get("history").parameters.properties.priority.anyOf.map(item => item.const).join(",") !== "urgent,normal,low") throw new Error("stale priority enum");
+if (!tools.get("inbox").description.includes("complete:true") || !send.description.includes("urgent requests") || !send.description.includes("low waits")) throw new Error("stale mailbox descriptions");
 if (send.parameters.properties.recipient_member_ids.maxItems !== 128) throw new Error("send differs from the server recipient maximum");
 await events.get("session_start")({}, { cwd: process.cwd(), isIdle: () => true, sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
 if (process.env.TEAMUP_TEST_CLOSE_DURING_WAKE === "1") {

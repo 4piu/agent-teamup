@@ -328,6 +328,7 @@ const instructions = tools.get("read_instructions").input;
 if (instructions.not.properties.room.const !== true || instructions.not.anyOf.map(item => item.required[0]).sort().join(",") !== "after_channel_id,channel_id,revision") throw new Error("room selector exclusions missing");
 const send = tools.get("send");
 if (!send.input.properties.reply_to_message_id || send.input.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+if (send.input.properties.priority.enum.join(",") !== "urgent,normal,low" || tools.get("history").input.properties.priority.enum.join(",") !== "urgent,normal,low") throw new Error("stale priority enum");
 const sendTargets = [];
 for (const target of ["", "msg_parent"]) {
   const sent = await send.execute({ idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) }, { sessionID: rootID, signal: new AbortController().signal });

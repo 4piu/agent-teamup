@@ -221,6 +221,36 @@ func TestLowWakeClaimFailureDoesNotEmit(t *testing.T) {
 	}
 }
 
+func TestLowWakeOverflowDoesNotClaimCoverage(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	room.repo.live.mu.Lock()
+	room.repo.live.config.MaxBufferEvents = 1
+	room.repo.live.mu.Unlock()
+	room.send(t, "fill-buffer", "normal")
+	sender := mustAttachAgent(t, room.roomFixture, "overflow-low-sender")
+	if _, err := room.sendFrom(t, sender, "overflow-low", "low"); err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(time.Minute)
+	room.scheduler.fireAll()
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE priority='low' AND low_woken=0", 1)
+}
+
+func TestHumanLowDoesNotBypassDeferral(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	room.send(t, "human-low", "low")
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("human low woke on admission: %+v", wakes)
+	}
+	room.clock.Advance(time.Minute)
+	room.scheduler.fireAll()
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].Kind != WakeNormal {
+		t.Fatalf("due human low wake=%+v", wakes)
+	}
+}
+
 func TestLowOfflineAndPausedResetOnlyWhenOverdue(t *testing.T) {
 	t.Run("registration", func(t *testing.T) {
 		room := newWakeRoom(t, time.Minute)
