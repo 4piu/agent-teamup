@@ -98,6 +98,10 @@ type wakeFixtureResult struct {
 }
 
 func runWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
+	return runWakeSourceFixture(t, wakeFakeConnector, wakeDriver, wakes, expectedCalls, env...)
+}
+
+func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -106,7 +110,7 @@ func runWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string
 	root := t.TempDir()
 	frames := filepath.Join(root, "frames.ndjson")
 	fakeTeamup := filepath.Join(root, "teamup")
-	if err := os.WriteFile(fakeTeamup, []byte(wakeFakeConnector), 0o700); err != nil {
+	if err := os.WriteFile(fakeTeamup, []byte(connectorSource), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	body, err := renderPluginBody(fakeTeamup, "prj_00000000000000000000000000")
@@ -117,7 +121,7 @@ func runWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string
 	if err := os.WriteFile(plugin, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(driver, []byte(wakeDriver), 0o600); err != nil {
+	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

@@ -744,12 +744,15 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		bridge.mu.Unlock()
 		return nil, err
 	}
-	withPolicy, err := connectorchat.DecorateRoomInstructions(base, bridge.presentation.roomPolicy.pending, presentation)
-	if err != nil {
-		bridge.mu.Unlock()
-		return nil, err
+	result := base
+	if !base.RoomPolicyRead {
+		var withPolicy connectorchat.RenderedMailbox
+		withPolicy, err = connectorchat.DecorateRoomInstructions(base, bridge.presentation.roomPolicy.pending, presentation)
+		if err == nil {
+			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, bridge.presentation.pendingList(), presentation)
+		}
 	}
-	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, bridge.presentation.pendingList(), presentation)
+
 	if err != nil {
 		bridge.mu.Unlock()
 		return nil, err

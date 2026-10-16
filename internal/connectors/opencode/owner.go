@@ -622,12 +622,15 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		o.mu.Unlock()
 		return nil, err
 	}
-	withPolicy, err := connectorchat.DecorateRoomInstructions(base, o.presentation.roomPolicy.pending, presentation)
-	if err != nil {
-		o.mu.Unlock()
-		return nil, err
+	result := base
+	if !base.RoomPolicyRead {
+		var withPolicy connectorchat.RenderedMailbox
+		withPolicy, err = connectorchat.DecorateRoomInstructions(base, o.presentation.roomPolicy.pending, presentation)
+		if err == nil {
+			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.presentation.pendingList(), presentation)
+		}
 	}
-	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, o.presentation.pendingList(), presentation)
+
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err

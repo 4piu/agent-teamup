@@ -69,7 +69,9 @@ func TestCopilotJoinPresentsReturnedPolicyWholeWithoutPolicyRead(t *testing.T) {
 	old := copilotProjectSettings
 	copilotProjectSettings = func(context.Context, string) (settings.Settings, error) {
 		p := settings.Defaults()
-		p.MaxToolResultBytes = 1024
+		p.MaxToolResultBytes = 8192
+		p.MaxMessageBytes = 1024
+		p.MaxMessageAttachments = 1
 		return p, nil
 	}
 	t.Cleanup(func() { copilotProjectSettings = old })
@@ -81,5 +83,48 @@ func TestCopilotJoinPresentsReturnedPolicyWholeWithoutPolicyRead(t *testing.T) {
 	defer wire.mu.Unlock()
 	if wire.policyReads != 0 {
 		t.Fatal("join issued policy GET")
+	}
+}
+
+func TestCopilotExplicitRoomReadIsOneWholeGETWithoutChannels(t *testing.T) {
+	o, r, wire, _ := ownerWithRoom(t)
+	policy := testRoomPolicy(8, strings.Repeat("whole <&> é ", 3000))
+	policy.RoomID = r.CurrentRoomInstructions().RoomID
+	wire.mu.Lock()
+	wire.policy = policy
+	before := wire.calls
+	wire.mu.Unlock()
+	old := copilotProjectSettings
+	copilotProjectSettings = func(context.Context, string) (settings.Settings, error) {
+		p := settings.Defaults()
+		p.MaxToolResultBytes = 8192
+		p.MaxMessageBytes = 1024
+		p.MaxMessageAttachments = 1
+		return p, nil
+	}
+	t.Cleanup(func() { copilotProjectSettings = old })
+	text := ownerCall(t, o, "chat.instructions", json.RawMessage(`{"room":true}`)).(string)
+	if !strings.Contains(text, policy.Text) || !strings.Contains(text, "oversized result") || strings.Contains(text, "Channel instruction updates") {
+		t.Fatal("room read is not whole/room-only")
+	}
+	wire.mu.Lock()
+	reads, calls := wire.policyReads, wire.calls
+	wire.mu.Unlock()
+	if reads != 1 || calls-before != 1 {
+		t.Fatalf("explicit room read made extra calls: reads=%d total=%d", reads, calls-before)
+	}
+	if r.PendingRoomInstructions() != nil {
+		t.Fatal("explicit body not consumed")
+	}
+	o.mu.Lock()
+	channels := len(o.pendingInstructions)
+	o.mu.Unlock()
+	if channels != 1 {
+		t.Fatal("room read drained channel context")
+	}
+	for _, raw := range []string{`{"room":true,"channel_id":""}`, `{"room":true,"revision":null}`, `{"room":null}`} {
+		if _, err := o.dispatch(context.Background(), "chat.instructions", json.RawMessage(raw)); err == nil {
+			t.Fatal("invalid selector accepted", raw)
+		}
 	}
 }

@@ -525,12 +525,15 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		o.mu.Unlock()
 		return nil, err
 	}
-	withPolicy, err := connectorchat.DecorateRoomInstructions(base, o.roomPolicy.pending, presentation)
-	if err != nil {
-		o.mu.Unlock()
-		return nil, err
+	result := base
+	if !base.RoomPolicyRead {
+		var withPolicy connectorchat.RenderedMailbox
+		withPolicy, err = connectorchat.DecorateRoomInstructions(base, o.roomPolicy.pending, presentation)
+		if err == nil {
+			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.pendingInstructions, presentation)
+		}
 	}
-	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, o.pendingInstructions, presentation)
+
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err

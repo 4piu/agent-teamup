@@ -284,7 +284,11 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	}
 	// Acknowledging renders only its receipt, so it reads no names.
 	snapshot := map[string]any{}
-	if method != "acknowledge" {
+	var query connectorchat.ReadInstructionsRequest
+	if method == "read_instructions" {
+		_ = json.Unmarshal(payload, &query)
+	}
+	if method != "acknowledge" && !query.Room {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
 			return connectorchat.RenderedMailbox{}, err
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
@@ -124,22 +123,11 @@ func joinRoomPolicy(value map[string]any, policy *connectorchat.RoomInstructions
 	if policy == nil {
 		return nil
 	}
-	rendered, err := connectorchat.RenderRoomInstructions(connectorchat.PresentedRoomInstructions{Instructions: policy.Clone()},
-		connectorchat.MailboxPresentation{MaxBytes: 1 << 30, EncodedSize: func(text string) (int, error) { return len(text), nil }})
-	if err != nil {
+	if err := policy.Validate(); err != nil {
 		return err
 	}
-	// Preserve the single join receipt's structured shape and include the shared
-	// renderer's exact memory guidance without a second HTTP read.
-	var body struct {
-		Guidance string `json:"guidance"`
-	}
-	decoder := json.NewDecoder(strings.NewReader(rendered.Text))
-	if err := decoder.Decode(&body); err != nil {
-		return err
-	}
-	if body.Guidance != "" {
-		value["guidance"] = body.Guidance
+	if policy.Revision > 0 {
+		value["guidance"] = connectorchat.RoomPolicyGuidance
 	}
 	return nil
 }

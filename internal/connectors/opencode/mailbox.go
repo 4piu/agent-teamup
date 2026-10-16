@@ -163,7 +163,13 @@ func mailboxTool(ctx context.Context, room persistentRoom, policy settings.Setti
 	// is passive, so the agent's explicit handling registers use first.
 	snapshot := map[string]any{}
 	var err error
-	if tool == "acknowledge" {
+	var query connectorchat.ReadInstructionsRequest
+	if tool == "read_instructions" {
+		_ = json.Unmarshal(payload, &query)
+	}
+	if query.Room {
+		// No snapshot/Ensure is needed for one explicit room-policy GET.
+	} else if tool == "acknowledge" {
 		err = room.EnsureConnected(ctx)
 	} else {
 		snapshot, err = room.Snapshot(ctx)

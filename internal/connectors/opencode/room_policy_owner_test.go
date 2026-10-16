@@ -86,3 +86,28 @@ func TestOpenCodeJoinReturnedPolicyAndOtherOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeExplicitRoomReadDoesNotPresentPendingChannels(t *testing.T) {
+	o, _ := newOwnerFixture(t, true)
+	source := &policyTestSource{}
+	source.set(testRoomPolicy(9, "only room guidance"), 1)
+	room := &policyOwnedRoom{newOwnerRoom("mem_00000000000000000000000004", initialInstructions), source}
+	o.factory = func(context.Context, context.Context) (ownedRoom, error) { return room, nil }
+	value, err := o.dispatch(context.Background(), "chat.read_instructions", json.RawMessage(`{"room":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := value.(string)
+	if !strings.Contains(text, "only room guidance") || strings.Contains(text, "Channel instruction updates") {
+		t.Fatal(text)
+	}
+	if source.reads != 1 || source.PendingRoomInstructions() != nil {
+		t.Fatal("read/consume mismatch")
+	}
+	o.mu.Lock()
+	channels := len(o.presentation.pendingList())
+	o.mu.Unlock()
+	if channels != 1 {
+		t.Fatal("room read drained channel context")
+	}
+}

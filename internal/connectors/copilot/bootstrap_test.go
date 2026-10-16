@@ -586,6 +586,14 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 }
 
 func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
+	runCopilotNativePolicyFixture(t, false)
+}
+
+func TestGeneratedCopilotExtensionPolicyHintsGateIdleWithoutRetry(t *testing.T) {
+	runCopilotNativePolicyFixture(t, true)
+}
+
+func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is unavailable")
@@ -619,6 +627,11 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		"  else if (frame.kind === 'request') respond(frame.id, {});",
 		"});",
 	}, "\n") + "\n"
+	if policyHints {
+		bridge = strings.Replace(bridge, "event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.' });", "event('room.instructions.changed', {prompt:'unknown policy hint'}); event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.' });", 1)
+		bridge = strings.Replace(bridge, "signals.push(frame.payload); respond(frame.id, { recorded: true });", "signals.push(frame.payload); respond(frame.id, { recorded: true }); event('room.instructions.changed', {prompt:'policy hint '+signals.length});", 1)
+	}
+
 	if err := os.WriteFile(fakeTeamup, []byte(bridge), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -654,6 +667,11 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		"  return session;",
 		"}",
 	}, "\n") + "\n"
+	if policyHints {
+		fakeSDK = strings.Replace(fakeSDK, "return 'native-message-' + sends.length;", "if (input.prompt.startsWith('policy hint')) throw new Error('uncertain policy enqueue'); return 'native-message-' + sends.length;", 1)
+		fakeSDK = strings.Replace(fakeSDK, "}, 0);", "}, 0); if (sends.length===1) setTimeout(()=>{listeners.get('assistant.turn_start')?.({type:'assistant.turn_start'});setTimeout(()=>listeners.get('session.idle')?.({type:'session.idle'}),25);},30);", 1)
+	}
+
 	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -682,8 +700,15 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	if err := json.Unmarshal(sdkData, &sends); err != nil {
 		t.Fatal(err)
 	}
-	if len(sends) != 2 || sends[0]["prompt"] != "Teamup: 1 unread; from Alice. Read inbox." || sends[1]["prompt"] != "Teamup: 2 unread; from Alice. Read inbox." {
+	wantSends := 2
+	if policyHints {
+		wantSends = 3
+	}
+	if len(sends) != wantSends || sends[0]["prompt"] != "Teamup: 1 unread; from Alice. Read inbox." || sends[1]["prompt"] != "Teamup: 2 unread; from Alice. Read inbox." {
 		t.Fatalf("session.send inputs = %s", sdkData)
+	}
+	if policyHints && sends[2]["prompt"] != "policy hint 5" {
+		t.Fatalf("unknown/busy/unavailable hint submitted or idle hint retried: %s", sdkData)
 	}
 	for _, send := range sends {
 		if send["source"] != "agent-teamup" || send["mode"] != "enqueue" || len(send) != 3 {
@@ -700,7 +725,11 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	if err := json.Unmarshal(bridgeData, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Signals) != 3 || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
+	wantSignals := 3
+	if policyHints {
+		wantSignals = 5
+	}
+	if len(result.Signals) != wantSignals || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
 		t.Fatalf("native signals = %s", bridgeData)
 	}
 }
