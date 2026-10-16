@@ -14,7 +14,8 @@ export async function pairFromTerminal(page: Page, entryURL: string, terminalOut
     const codes = [...terminalOutput().matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
     if (!codes.length) throw new Error("The disposable launcher did not print a pairing code.");
     await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(codes.at(-1)![1]);
+    await page.getByRole("button",{name:"Verify",exact:true}).click();
     await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Disposable browser");
-    await page.getByRole("button",{name:"Pair",exact:true}).click();
+    await page.getByRole("button",{name:"Save and continue",exact:true}).click();
   }
 }
