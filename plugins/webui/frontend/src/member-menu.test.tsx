@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it, vi} from "vitest";
-import {ChangeModelForm, managedActions, MemberMenu, ModelListResult, modelListState} from "./member-menu";
+import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, ModelListResult, modelListState} from "./member-menu";
 import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
@@ -49,9 +49,20 @@ it("an unknown model list result says so with Try again", () => {
   expect(markup).not.toContain("Loading the model list");
 });
 
-it("only a pending model list read shows Loading", () => {
-  expect(form([options(5, "dispatched")])).toContain('placeholder="Loading the model list…"');
+it("a pending model list read shows only a non-editable loading status", () => {
+  const pending = form([options(5, "dispatched")]);
+  expect(pending).toContain("Loading the model list…");
+  expect(pending).not.toContain("<input");
+  expect(pending).not.toContain("<select");
   expect(form([options(5, "succeeded", {result: listed})])).toContain("Sonnet 5.5");
+});
+
+it("a successful configure names the confirmed model and offers Close", () => {
+  const configured = {...options(8, "succeeded", {result: {effective_settings: {model: "claude-sonnet-5-5"}}}), operation_id: "worker.configure"};
+  const markup = renderToStaticMarkup(<ChangeModelResult command={configured} onClose={() => {}} />);
+  expect(markup).toContain("Model set to <strong>claude-sonnet-5-5</strong>. It applies from the worker&#x27;s next turn.");
+  expect(markup).toContain(">Close</button>");
+  expect(markup).not.toContain("requested-alias");
 });
 
 it("the newest model list attempt decides, over a stale older success", () => {

@@ -22,25 +22,32 @@ type InspectResult struct {
 }
 
 type BindingSummary struct {
-	BindingID              string  `json:"binding_id"`
-	OriginCommandID        string  `json:"origin_command_id"`
-	Revision               int64   `json:"revision"`
-	BindingState           string  `json:"binding_state"`
-	PauseState             string  `json:"pause_state"`
-	ProfileID              string  `json:"profile_id"`
-	MemberID               *string `json:"member_id"`
-	ConversationState      string  `json:"conversation_state"`
-	ControllerState        string  `json:"controller_state"`
-	TurnState              string  `json:"turn_state"`
-	AttachmentState        string  `json:"attachment_state"`
-	AvailabilityCode       string  `json:"availability_code"`
-	AvailabilityObservedAt *string `json:"availability_observed_at"`
-	CreatedAt              string  `json:"created_at"`
-	UpdatedAt              string  `json:"updated_at"`
-	LastAcquiredAt         *string `json:"last_acquired_at"`
-	LastReleasedAt         *string `json:"last_released_at"`
-	LastOnlineAt           *string `json:"last_online_at"`
-	LastFailureAt          *string `json:"last_failure_at"`
+	BindingID              string                    `json:"binding_id"`
+	OriginCommandID        string                    `json:"origin_command_id"`
+	Revision               int64                     `json:"revision"`
+	BindingState           string                    `json:"binding_state"`
+	PauseState             string                    `json:"pause_state"`
+	ProfileID              string                    `json:"profile_id"`
+	MemberID               *string                   `json:"member_id"`
+	EffectiveSettings      *EffectiveSettingsSummary `json:"effective_settings,omitempty"`
+	ConversationState      string                    `json:"conversation_state"`
+	ControllerState        string                    `json:"controller_state"`
+	TurnState              string                    `json:"turn_state"`
+	AttachmentState        string                    `json:"attachment_state"`
+	AvailabilityCode       string                    `json:"availability_code"`
+	AvailabilityObservedAt *string                   `json:"availability_observed_at"`
+	CreatedAt              string                    `json:"created_at"`
+	UpdatedAt              string                    `json:"updated_at"`
+	LastAcquiredAt         *string                   `json:"last_acquired_at"`
+	LastReleasedAt         *string                   `json:"last_released_at"`
+	LastOnlineAt           *string                   `json:"last_online_at"`
+	LastFailureAt          *string                   `json:"last_failure_at"`
+}
+
+type EffectiveSettingsSummary struct {
+	Model           *string `json:"model"`
+	ReasoningEffort *string `json:"reasoning_effort"`
+	ObservedAt      string  `json:"observed_at"`
 }
 
 type ListResult struct {
@@ -108,10 +115,17 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 			value := binding.MemberID
 			member = &value
 		}
+		var effective *EffectiveSettingsSummary
+		if binding.EffectiveSettings.ObservedAt != nil {
+			effective = &EffectiveSettingsSummary{
+				Model: binding.EffectiveSettings.Model, ReasoningEffort: binding.EffectiveSettings.ReasoningEffort,
+				ObservedAt: *binding.EffectiveSettings.ObservedAt,
+			}
+		}
 		result.Bindings = append(result.Bindings, BindingSummary{
 			BindingID: binding.ID, OriginCommandID: binding.OriginCommandID,
 			Revision: binding.Revision, BindingState: binding.BindingState, PauseState: binding.PauseState,
-			ProfileID: binding.ProfileID, MemberID: member,
+			ProfileID: binding.ProfileID, MemberID: member, EffectiveSettings: effective,
 			ConversationState: binding.ConversationState, ControllerState: binding.ControllerState,
 			TurnState: binding.TurnState, AttachmentState: binding.AttachmentState,
 			AvailabilityCode:       binding.AvailabilityCode,

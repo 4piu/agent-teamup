@@ -1,8 +1,24 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {MemberRuntimeSummary} from "./member-runtime";
+import {MemberRuntimeSummary, nextTurnSetting} from "./member-runtime";
 
 describe("member runtime summary", () => {
+  const runtime = (model: string | null, effort: string | null = null, observed_at = "2026-10-16T12:00:00Z") => model === null ? null : ({
+    harness: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, subagents: null, compaction: null, title: null, branch: null, limits: [],
+    model: {id: model, effort, observed_at, source: "test", historical: false},
+  });
+  it("separates a newer applied next-turn setting from the observed turn model", () => {
+    const applied = {model: "gpt-next", reasoning_effort: "high", observed_at: "2026-10-16T12:01:00Z"};
+    expect(nextTurnSetting(runtime("gpt-old"), applied)).toBe("gpt-next · high");
+    expect(renderToStaticMarkup(<MemberRuntimeSummary runtime={runtime("gpt-old")} effective={applied} />)).toContain("Next turn: gpt-next · high");
+    expect(nextTurnSetting(runtime("gpt-next", "high", "2026-10-16T12:02:00Z"), applied)).toBeUndefined();
+    expect(nextTurnSetting(runtime("gpt-old", null, "2026-10-16T12:02:00Z"), applied)).toBeUndefined();
+    expect(nextTurnSetting(runtime("gpt-old"), undefined)).toBeUndefined();
+  });
+  it("shows a durable applied setting when no runtime model has been observed", () => {
+    const applied = {model: "gpt-next", reasoning_effort: null, observed_at: "2026-10-16T12:01:00Z"};
+    expect(renderToStaticMarkup(<MemberRuntimeSummary runtime={null} effective={applied} />)).toContain("Next turn: gpt-next");
+  });
   it("keeps historical qualifiers in tooltips and offers details without repeated labels", () => {
     const at = "2026-10-11T23:00:00Z";
     const markup = renderToStaticMarkup(<MemberRuntimeSummary runtime={{

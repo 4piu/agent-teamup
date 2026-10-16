@@ -585,6 +585,13 @@ function serviceCommand(input) {
       requested_settings: {model: null, reasoning_effort: null}, effective_settings: {model: "unknown", reasoning_effort: "unknown"},
       timestamps: {created_at: current.created_at, last_online_at: current.updated_at}}; break;
     case "worker.configure-options": result = {requested: null, effective: null, models: [{model: "opencode/big-pickle", display_name: "Big Pickle", reasoning_efforts: ["low", "high"]}]}; break;
+    case "worker.configure": {
+      const model = args.model === "opencode/alias" ? "opencode/canonical" : args.model;
+      const effective_settings = {model, reasoning_effort: args.reasoning_effort || null, observed_at: "2026-10-12T12:01:00Z"};
+      result = {binding_id: current.binding_id, revision: current.revision + 1, effective_settings};
+      change({effective_settings});
+      break;
+    }
     case "controller.pause": result = change({pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline"}); break;
     case "controller.acquire": result = change({pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"}); break;
     default: result = current ? change({}) : {};

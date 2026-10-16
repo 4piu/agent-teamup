@@ -1,4 +1,6 @@
-import type {Member, MemberRuntime, RuntimeLimitWindow} from "./types";
+import {useEffect, useState} from "react";
+import type {RoomController} from "./state";
+import type {Member, MemberRuntime, RuntimeLimitWindow, WorkerBindingSummary} from "./types";
 
 /** A usage limit at or above this share is called out in the row itself. */
 const limitWarningPercent = 80;
@@ -15,11 +17,19 @@ const harnessNames: Record<string, string> = {"claude-code": "Claude Code", code
  * from an earlier session retain that distinction in a tooltip, not a label
  * repeated beside every value.
  */
-export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
-  if (!runtime) return null;
+export function BoundMemberRuntimeSummary({member, controller}: {member: Member; controller: RoomController}) {
+  const [bindings, setBindings] = useState(() => controller.runtime.current().bindings);
+  useEffect(() => controller.runtime.subscribe((runtime) => setBindings(runtime.bindings)), [controller]);
+  return <MemberRuntimeSummary runtime={member.runtime} effective={bindings.find((binding) => binding.member_id === member.id)?.effective_settings} />;
+}
+
+export function MemberRuntimeSummary({runtime, effective}: {runtime: Member["runtime"]; effective?: WorkerBindingSummary["effective_settings"]}) {
+  const next = nextTurnSetting(runtime, effective);
+  if (!runtime && !next) return null;
   const formatTime = shortWhen;
-  const glance = glanceOf(runtime, formatTime);
-  const more = moreOf(runtime, formatTime);
+  const glance = runtime ? glanceOf(runtime, formatTime) : [];
+  if (next) glance.push({content: `Next turn: ${next}`});
+  const more = runtime ? moreOf(runtime, formatTime) : [];
   if (glance.length === 0 && more.length === 0) return null;
   return <>
     {glance.length > 0 && <span className="runtime-glance">
@@ -32,6 +42,16 @@ export function MemberRuntimeSummary({runtime}: {runtime: Member["runtime"]}) {
         <div key={label} className="fact" data-historical={last}><dt>{label}</dt><dd title={last ? "Last observation from an earlier session." : undefined}>{value}</dd></div>)}</dl>
     </details>}
   </>;
+}
+
+export function nextTurnSetting(runtime: Member["runtime"], effective?: WorkerBindingSummary["effective_settings"]): string | undefined {
+  if (!effective) return undefined;
+  const observed = runtime?.model;
+  if (observed && Date.parse(effective.observed_at) <= Date.parse(observed.observed_at)) return undefined;
+  const modelChanged = effective.model !== null && effective.model !== observed?.id;
+  const effortChanged = effective.reasoning_effort !== null && effective.reasoning_effort !== observed?.effort;
+  if (!modelChanged && !effortChanged) return undefined;
+  return [effective.model ?? observed?.id, effective.reasoning_effort ?? observed?.effort].filter(Boolean).join(" · ");
 }
 
 /**

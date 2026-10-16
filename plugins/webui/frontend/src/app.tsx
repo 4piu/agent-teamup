@@ -4,7 +4,7 @@ import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
-import {MemberRuntimeSummary} from "./member-runtime";
+import {BoundMemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
@@ -698,7 +698,7 @@ export function App({controller, browserAccess}: AppProps) {
               {condition.presence !== "online" && condition.last_online_at ? ` · last online ${formatTime(condition.last_online_at)}` : ""}
               {condition.delivery_paused ? " · delivery paused" : ""}</span>
             {condition.activity?.reason && <span className="activity-reason">{condition.activity.reason.summary}{condition.activity.reason.retry_at ? ` · until ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
-            <MemberRuntimeSummary runtime={condition.runtime} />
+            <BoundMemberRuntimeSummary member={condition} controller={controller} />
 
           </div>
         </li>;

@@ -533,15 +533,17 @@ export class RuntimeController {
     if (!this.sameListContext(context)) return;
     if (command.state !== "succeeded") { this.listAccumulator = undefined; this.listContext = undefined; this.patch({provenanceKnown: false, listRefreshing: false}); return; }
     const result = command.result;
+    const decodedBindings = Array.isArray(result?.bindings) ? result.bindings.map(decodeBindingSummary) : undefined;
+    const decodedResult = result && decodedBindings ? {...result, bindings: decodedBindings} : result;
     const operation = managerOperation(managerService(this.state.plugins, this.state.services), "worker.list");
-    const resultValidation = result && operation ? validateServiceObject(JSON.stringify(result), [{
+    const resultValidation = decodedResult && operation ? validateServiceObject(JSON.stringify(decodedResult), [{
       label: `${operation.id} result`,
       schema: operation.result_schema, maximum_bytes: 262144
     }]) : {errors: ["The worker.list result cannot be validated against the current service catalog."]};
-    if (resultValidation.errors.length > 0 || !result || !Array.isArray(result.bindings) || !result.bindings.every(isBindingSummary) || !this.listAccumulator || !(result.next_cursor === null || (typeof result.next_cursor === "string" && result.next_cursor.length > 0))) {
+    if (resultValidation.errors.length > 0 || !result || !decodedBindings || decodedBindings.some((binding) => !binding) || !this.listAccumulator || !(result.next_cursor === null || (typeof result.next_cursor === "string" && result.next_cursor.length > 0))) {
       this.listAccumulator = undefined; this.listContext = undefined; this.patch({provenanceKnown: false, listRefreshing: false}); return;
     }
-    this.listAccumulator.push(...result.bindings);
+    this.listAccumulator.push(...decodedBindings as WorkerBindingSummary[]);
     if (typeof result.next_cursor === "string" && result.next_cursor) { void this.refreshWorkers(result.next_cursor, context.generation); return; }
     const unique = new Map(this.listAccumulator.map((binding) => [binding.binding_id, binding]));
     this.listAccumulator = undefined;
@@ -601,14 +603,25 @@ function mergeCommands(current: ServiceCommand[], incoming: ServiceCommand[]): S
   }
   return [...byID.values()].sort((left, right) => right.creation_sequence - left.creation_sequence);
 }
-function isBindingSummary(value: unknown): value is WorkerBindingSummary {
-  if (typeof value !== "object" || value === null) return false;
+export function decodeBindingSummary(value: unknown): WorkerBindingSummary | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
   const binding = value as Partial<WorkerBindingSummary>;
-  return typeof binding.binding_id === "string" && typeof binding.origin_command_id === "string" && Number.isSafeInteger(binding.revision) &&
+  const valid = typeof binding.binding_id === "string" && typeof binding.origin_command_id === "string" && Number.isSafeInteger(binding.revision) &&
     typeof binding.binding_state === "string" && typeof binding.pause_state === "string" && ["none", "fencing", "pausing", "paused", "resuming", "error"].includes(binding.pause_state) &&
     typeof binding.profile_id === "string" && (typeof binding.member_id === "string" || binding.member_id === null) &&
     typeof binding.conversation_state === "string" && typeof binding.controller_state === "string" && typeof binding.turn_state === "string" &&
     typeof binding.attachment_state === "string" && typeof binding.availability_code === "string" &&
     (typeof binding.availability_observed_at === "string" || binding.availability_observed_at === null) && typeof binding.created_at === "string" && typeof binding.updated_at === "string";
+  if (!valid) return undefined;
+  const decoded = {...binding} as WorkerBindingSummary;
+  const effective = binding.effective_settings;
+  const setting = (candidate: unknown, maximum: number) => candidate === null || (typeof candidate === "string" && candidate.length > 0 && candidate.length <= maximum);
+  const effectiveKeys = typeof effective === "object" && effective !== null ? Object.keys(effective) : [];
+  if (typeof effective !== "object" || effective === null || effectiveKeys.length !== 3 ||
+      !effectiveKeys.every((key) => ["model", "reasoning_effort", "observed_at"].includes(key)) ||
+      !setting(effective.model, 256) || !setting(effective.reasoning_effort, 128) ||
+      typeof effective.observed_at !== "string" || !Number.isFinite(Date.parse(effective.observed_at))) delete decoded.effective_settings;
+  else decoded.effective_settings = {model: effective.model, reasoning_effort: effective.reasoning_effort, observed_at: effective.observed_at};
+  return decoded;
 }
 function describe(error: unknown): string { return error instanceof Error ? error.message : "Runtime request failed."; }

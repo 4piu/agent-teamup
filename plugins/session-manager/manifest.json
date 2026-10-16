@@ -340,6 +340,16 @@
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
                 "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
                 "member_id": {"type": ["string", "null"]},
+                "effective_settings": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["model", "reasoning_effort", "observed_at"],
+                  "properties": {
+                    "model": {"type": ["string", "null"], "minLength": 1, "maxLength": 256},
+                    "reasoning_effort": {"type": ["string", "null"], "minLength": 1, "maxLength": 128},
+                    "observed_at": {"type": "string", "format": "date-time"}
+                  }
+                },
                 "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
                 "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
                 "turn_state": {"enum": ["idle", "working", "unknown"]},

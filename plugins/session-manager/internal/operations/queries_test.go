@@ -1,7 +1,9 @@
 package operations
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -73,6 +75,28 @@ func TestListUsesOpaqueCursorAndNonNullArray(t *testing.T) {
 	empty, err := List(context.Background(), queryFixture{}, ListInput{Limit: 50})
 	if err != nil || empty.Bindings == nil || len(empty.Bindings) != 0 || empty.NextCursor != nil {
 		t.Fatalf("empty=%+v err=%v", empty, err)
+	}
+}
+
+func TestListProjectsEffectiveSettingsOnlyWhenObserved(t *testing.T) {
+	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
+	observed := now.Add(time.Minute).Format(time.RFC3339Nano)
+	model, effort := "gpt-6.1", "high"
+	base := store.Binding{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", Revision: 3,
+		BindingState: "managed", ConversationState: "available", ControllerState: "ready", TurnState: "idle",
+		AttachmentState: "online", AvailabilityCode: "ready", CreatedAt: now, UpdatedAt: now}
+	withSettings := base
+	withSettings.EffectiveSettings = store.Settings{Model: &model, ReasoningEffort: &effort, ObservedAt: &observed}
+	result, err := List(context.Background(), queryFixture{bindings: []store.Binding{withSettings, base}}, ListInput{Limit: 2})
+	if err != nil || len(result.Bindings) != 2 {
+		t.Fatalf("list=%+v err=%v", result, err)
+	}
+	if got := result.Bindings[0].EffectiveSettings; got == nil || got.Model == nil || *got.Model != model || got.ReasoningEffort == nil || *got.ReasoningEffort != effort || got.ObservedAt != observed {
+		t.Fatalf("effective settings=%+v", got)
+	}
+	encoded, err := json.Marshal(result.Bindings[1])
+	if err != nil || bytes.Contains(encoded, []byte(`"effective_settings"`)) {
+		t.Fatalf("unset projection=%s err=%v", encoded, err)
 	}
 }
 

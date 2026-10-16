@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerOutdated, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
+import {correlateBindings, decodeBindingSummary, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerOutdated, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
 import {canAttemptWorkerLaunch, CommandHistory, RuntimeSections, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
@@ -41,6 +41,18 @@ const command = (id: string, state: ServiceCommand["state"], result?: Record<str
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((accept) => { resolve = accept; }); return {promise, resolve}; }
+
+it("decodes optional effective settings and drops malformed observations", () => {
+  const worker = binding("bnd_1", "mem_a");
+  expect(decodeBindingSummary(worker)?.effective_settings).toBeUndefined();
+  expect(decodeBindingSummary({...worker, effective_settings: {model: "gpt-6.1", reasoning_effort: "high", observed_at: now}})?.effective_settings)
+    .toEqual({model: "gpt-6.1", reasoning_effort: "high", observed_at: now});
+  for (const effective_settings of [null, {}, {model: "", reasoning_effort: null, observed_at: now},
+    {model: "gpt-6.1", reasoning_effort: null, observed_at: "not-a-time"},
+    {model: "gpt-6.1", reasoning_effort: "high", observed_at: now, sandbox: "workspace-write"}]) {
+    expect(decodeBindingSummary({...worker, effective_settings})?.effective_settings).toBeUndefined();
+  }
+});
 
 describe("manager catalog and exact operation shapes", () => {
   it("requires enabled fresh ready operator worker.list and exact operation versions", () => {
@@ -171,6 +183,19 @@ describe("managed Pause controls", () => {
 });
 
 describe("runtime command observation", () => {
+  it("accepts worker.list while dropping effective settings with undeclared fields", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = {...binding("bnd_1", "mem_a"), effective_settings: {
+      model: "gpt-6.1", reasoning_effort: "high", observed_at: now, sandbox: "workspace-write",
+    }};
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    expect(controller.current().provenanceKnown).toBe(true);
+    expect(controller.current().bindings).toHaveLength(1);
+    expect(controller.current().bindings[0]?.effective_settings).toBeUndefined();
+    controller.close();
+  });
+
   it("rechecks retirement after the list resolves but before the waiting action resumes", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     const worker = binding("bnd_1", "mem_a");

@@ -215,6 +215,11 @@ export interface WorkerBindingSummary {
   pause_state: "none" | "fencing" | "pausing" | "paused" | "resuming" | "error";
   profile_id: string;
   member_id: string | null;
+  effective_settings?: {
+    model: string | null;
+    reasoning_effort: string | null;
+    observed_at: string;
+  };
   conversation_state: string;
   controller_state: string;
   turn_state: string;
