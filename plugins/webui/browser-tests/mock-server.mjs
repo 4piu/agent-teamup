@@ -283,7 +283,10 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/qa-seed" && request.method === "POST") {
     for (const message of await body(request)) {
       snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
-      history.push({attachments: [], read_state: [], reply_to_message_id: null, priority: "normal", created_at: now, ...message, accepted_sequence: message.accepted_sequence ?? snapshot.through_sequence});
+      const sequence = snapshot.through_sequence;
+      // An open batch's state sequence is its message's acceptance sequence.
+      history.push({attachments: [], read_state: [], reply_to_message_id: null, priority: "normal", created_at: now, ...message, accepted_sequence: message.accepted_sequence ?? sequence,
+        question_batch: message.question_batch ? {sequence, ...message.question_batch} : null});
       const event = {sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id};
       for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     }

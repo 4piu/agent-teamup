@@ -1,0 +1,287 @@
+import {openPaired} from "./auth-helpers";
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+
+// Q&A in the browser (AT-25, contract §3-§6), against the mock room.
+// Decision: drive the real inline form and the Questions view and count what
+// reached the mock's ledger. Serves: proof that nothing submits by accident,
+// that a draft is shared and survives navigation, that a lost response is
+// retried only as itself, and that the server's terminal answer wins.
+// Evidence: unit tests cover the state and the stores; only a browser shows
+// the focus, the keyboard and the two views over one draft. Alternative:
+// unit tests only. Cost: a mock with Q&A routes, no real-core claim (the real
+// core has its own opt-in spec).
+const mock = "http://127.0.0.1:4179";
+const questions = [
+  {id: "q1", prompt: "Which default?", multi_select: false, choices: [{id: "a", label: "last_state", recommended: true}, {id: "b", label: "off", recommended: false}]},
+  {id: "q2", prompt: "Which platforms?", multi_select: true, choices: [{id: "x", label: "Linux", recommended: false}, {id: "y", label: "Linux", recommended: false}, {id: "z", label: "macOS", recommended: false}]},
+  {id: "q3", prompt: "Anything else?", multi_select: false, choices: []}
+];
+const openBatch = (patch: Record<string, unknown> = {}) => ({answerer_member_id: "human_self", state: "open", questions, answers: null, closed_by_member_id: null, closed_at: null,
+  reply_status: null, reply_message_id: null, ...patch});
+const asked = (id: string, patch: Record<string, unknown> = {}, batch: Record<string, unknown> = {}) => ({id, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
+  content: {format: "text/plain", text: "Please decide"}, question_batch: openBatch(batch), ...patch});
+
+const seed = (request: APIRequestContext, messages: unknown[]) => request.post(`${mock}/test/qa-seed`, {data: messages});
+const script = (request: APIRequestContext, steps: unknown[]) => request.post(`${mock}/test/qa-script`, {data: steps});
+type Entry = {operation: string; message_id?: string; key?: string; body?: string; outcome?: string; reply_created?: boolean; state?: string; after?: number; returned?: number};
+const ledger = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/qa-ledger`)).json()) as {ledger: Entry[]; replies: number};
+const posts = async (request: APIRequestContext, operation: "submit" | "withdraw") => (await ledger(request)).ledger.filter((entry) => entry.operation === operation);
+const stored = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("qa-")));
+
+async function load(page: Page) {
+  await openPaired(page);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+}
+async function openQuestions(page: Page) {
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: /^Questions/}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("Questions");
+}
+const inline = (page: Page) => page.getByRole("region", {name: "Questions for you"});
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await script(request, []);
+});
+test.afterAll(async ({request}) => { await script(request, []); await request.post(`${mock}/test/reset`); });
+
+test("the answerer's inline form starts empty, and neither selecting, typing nor Enter submits", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await load(page);
+  const form = inline(page);
+  await expect(form).toBeVisible();
+  await expect(form.getByRole("radio")).toHaveCount(2);
+  await expect(form.getByRole("checkbox")).toHaveCount(3);
+  await expect(form.getByText("Recommended", {exact: true})).toBeVisible();
+  for (const radio of await form.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+  for (const box of await form.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+  await expect(form.getByRole("button", {name: "Clear selection"})).toHaveCount(0);
+  await form.getByRole("radio", {name: /last_state/}).check();
+  await form.getByRole("checkbox", {name: "macOS"}).check();
+  const text = form.getByRole("textbox", {name: "Answer to question 3"});
+  await text.fill("first line");
+  await text.press("Enter");
+  await text.pressSequentially("second line");
+  await expect(text).toHaveValue("first line\nsecond line");
+  expect((await posts(request, "submit")).length).toBe(0);
+  // Clear selection empties a single choice, and typing never clears one.
+  await form.getByRole("button", {name: "Clear selection"}).click();
+  await expect(form.getByRole("radio", {name: /last_state/})).not.toBeChecked();
+  await expect(form.getByRole("button", {name: "Clear selection"})).toHaveCount(0);
+  await form.getByRole("radio", {name: /off/}).check();
+  await form.getByRole("textbox", {name: "Your own answer to question 1"}).fill("because");
+  await expect(form.getByRole("radio", {name: /off/})).toBeChecked();
+  expect((await posts(request, "submit")).length).toBe(0);
+});
+
+test("an incomplete Submit names the missing question, focuses it and keeps every other answer", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /last_state/}).check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("kept");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await expect(form.getByRole("alert")).toContainText("Question 2 needs an answer.");
+  await expect(form.getByRole("checkbox").first()).toBeFocused();
+  await expect(form.getByRole("radio", {name: /last_state/})).toBeChecked();
+  await expect(form.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("kept");
+  expect((await posts(request, "submit")).length).toBe(0);
+});
+
+test("the inline card and the Questions detail share one draft", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /off/}).check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("typed inline");
+  await openQuestions(page);
+  await page.locator(".question-row-main").filter({hasText: "Remote Boss"}).click();
+  const detail = inline(page);
+  await expect(detail.getByRole("radio", {name: /off/})).toBeChecked();
+  await expect(detail.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("typed inline");
+  await detail.getByRole("checkbox", {name: "Linux"}).first().check();
+  await detail.getByRole("textbox", {name: "Answer to question 3"}).fill("edited in detail");
+  // Back to the channel: the inline card shows the edit, and still nothing was sent.
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  const again = inline(page);
+  await expect(again.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("edited in detail");
+  await expect(again.getByRole("checkbox", {name: "Linux"}).first()).toBeChecked();
+  expect((await posts(request, "submit")).length).toBe(0);
+  expect((await stored(page)).filter((key) => key.startsWith("qa-draft:"))).toHaveLength(1);
+});
+
+test("a complete Submit answers once, sends one reply and moves the batch to Answered", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /last_state/}).check();
+  await form.getByRole("checkbox", {name: "macOS"}).check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("  Keep the CLI wording.\nSecond line.  ");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  const row = page.getByRole("button", {name: /3 questions for you/});
+  await expect(row).toContainText("answered");
+  const sent = await posts(request, "submit");
+  expect(sent).toHaveLength(1);
+  expect(JSON.parse(sent[0].body!)).toEqual({answers: [
+    {question_id: "q1", choice_ids: ["a"], text: ""}, {question_id: "q2", choice_ids: ["z"], text: ""}, {question_id: "q3", choice_ids: [], text: "  Keep the CLI wording.\nSecond line.  "}]});
+  expect((await ledger(request)).replies).toBe(1);
+  expect(await stored(page)).toEqual([]);
+  await openQuestions(page);
+  await expect(page.getByText("No questions waiting for you.")).toBeVisible();
+  await page.getByRole("button", {name: "Answered", exact: true}).click();
+  await page.locator(".question-row-main").filter({hasText: "Remote Boss"}).click();
+  await expect(page.getByText("Answered by you.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Open the reply"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
+});
+
+test("a lost response is retried only as itself: one key, one body, one reply", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await script(request, [{operation: "submit", outcome: "lose"}]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /off/}).check();
+  await form.getByRole("checkbox", {name: "Linux"}).first().check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("done");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await expect(form.getByText("Submission outcome unknown.")).toBeVisible();
+  await expect(form.getByRole("textbox")).toHaveCount(0);
+  expect((await stored(page)).filter((key) => key.startsWith("qa-pending:"))).toHaveLength(1);
+  await form.getByRole("button", {name: "Retry exact submission"}).click();
+  await expect(page.getByRole("button", {name: /3 questions for you/})).toContainText("answered");
+  const sent = await posts(request, "submit");
+  expect(sent).toHaveLength(2);
+  expect(sent[1].key).toBe(sent[0].key);
+  expect(sent[1].body).toBe(sent[0].body);
+  expect(sent.map((entry) => entry.outcome)).toEqual(["committed", "replayed"]);
+  expect((await ledger(request)).replies).toBe(1);
+  expect(await stored(page)).toEqual([]);
+});
+
+test("a batch closed elsewhere shows the server's state and drops the draft at once", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await script(request, [{operation: "submit", outcome: "closed", state: "withdrawn"}]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /last_state/}).check();
+  await form.getByRole("checkbox", {name: "Linux"}).first().check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("too late");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await expect(page.getByRole("button", {name: /3 questions for you/})).toContainText("withdrawn");
+  expect(await stored(page)).toEqual([]);
+  expect((await ledger(request)).replies).toBe(0);
+});
+
+test("a refusal leaves the batch open with the draft kept and Submit available", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await script(request, [{operation: "submit", outcome: "archived"}]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /off/}).check();
+  await form.getByRole("checkbox", {name: "Linux"}).first().check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("kept");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await expect(form.getByRole("alert")).toContainText("channel_archived");
+  await expect(form.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("kept");
+  await expect(form.getByRole("button", {name: "Submit answers", exact: true})).toBeEnabled();
+  expect((await stored(page)).filter((key) => key.startsWith("qa-pending:"))).toEqual([]);
+  expect((await ledger(request)).replies).toBe(0);
+});
+
+test("a dismissed asker gets the answers saved with an explicit no-reply outcome", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  snapshot.members = snapshot.members.map((member: {id: string}) => member.id === "human_peer" ? {...member, membership: "dismissed", dismissed_at: "2026-09-21T12:00:00Z"} : member);
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await load(page);
+  await openQuestions(page);
+  await page.locator(".question-row-main").click();
+  const detail = inline(page);
+  await expect(page.locator(".question-inactive")).toContainText("no longer active");
+  await detail.getByRole("radio", {name: /off/}).check();
+  await detail.getByRole("checkbox", {name: "Linux"}).first().check();
+  await detail.getByRole("textbox", {name: "Answer to question 3"}).fill("done");
+  await detail.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await expect(detail).toContainText("Answers saved; asker is no longer active.");
+  await expect(detail.getByRole("button", {name: "Open the reply"})).toHaveCount(0);
+  expect((await ledger(request)).replies).toBe(0);
+});
+
+test("the queue pages oldest first from the server, with the exact count and no history scan", async ({page, request}) => {
+  await seed(request, Array.from({length: 55}, (_, index) => asked(`msg_p${String(index + 1).padStart(2, "0")}`, {content: {format: "text/plain", text: `Question ${index + 1}`}})));
+  await load(page);
+  // The count shows wherever the person can see it: the banner on a phone, the Questions entry on a desktop.
+  await expect(page.getByRole("img", {name: "55 questions waiting for your answer"}).filter({visible: true}).first()).toBeVisible();
+  await openQuestions(page);
+  const rows = page.locator(".question-row");
+  await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toHaveAttribute("data-question-id", "msg_p01");
+  await expect(rows.nth(49)).toHaveAttribute("data-question-id", "msg_p50");
+  await page.locator(".scroll-more").scrollIntoViewIfNeeded();
+  await expect(rows).toHaveCount(55);
+  await expect(rows.last()).toHaveAttribute("data-question-id", "msg_p55");
+  const queue = (await ledger(request)).ledger.filter((entry) => entry.operation === "queue" && entry.state === "open");
+  const afters = queue.map((entry) => entry.after);
+  expect(afters).toContain(0);
+  expect(afters.some((after) => (after ?? 0) > 0)).toBe(true);
+  // Only the Questions endpoint was read for the queue: no history paging for it.
+  expect(queue.every((entry) => (entry.returned ?? 0) <= 50)).toBe(true);
+});
+
+test("an empty queue says so, and only the asker is offered Withdraw, behind a confirmation", async ({page, request}) => {
+  await seed(request, [asked("msg_w1", {sender_member_id: "human_self", recipient_member_ids: ["human_peer"]}, {answerer_member_id: "human_peer"})]);
+  await load(page);
+  await openQuestions(page);
+  await expect(page.getByText("No questions waiting for you.")).toBeVisible();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  const row = page.getByRole("button", {name: /3 questions for Remote Boss/});
+  await expect(row).toHaveAttribute("aria-expanded", "false");
+  await row.click();
+  await page.getByRole("button", {name: "Withdraw questions"}).click();
+  const dialog = page.getByRole("dialog", {name: "Withdraw these questions?"});
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await posts(request, "withdraw")).length).toBe(0);
+  await page.getByRole("button", {name: "Withdraw questions"}).click();
+  await page.getByRole("dialog", {name: "Withdraw these questions?"}).getByRole("button", {name: "Withdraw", exact: true}).click();
+  await expect(page.getByText("Withdrawn by you.")).toBeVisible();
+  expect((await posts(request, "withdraw")).map((entry) => entry.outcome)).toEqual(["committed"]);
+});
+
+test("the waiting count carries its own question-mark badge and accessible name", async ({page, request}) => {
+  await seed(request, [asked("msg_q1")]);
+  await load(page);
+  const chips = page.getByRole("img", {name: "1 question waiting for your answer"}).filter({visible: true});
+  if (page.viewportSize()!.width < 600) {
+    await expect(chips).toHaveCount(1);
+    await expect(chips.first()).toHaveText("?1");
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+    await expect(chips).toHaveCount(2);
+  } else {
+    await expect(chips).toHaveCount(1);
+    await expect(chips.first()).toHaveText("?1");
+  }
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the inline card, the list and the detail have no axe violations in ${colorScheme}`, async ({page, request}) => {
+    await page.emulateMedia({colorScheme});
+    await seed(request, [asked("msg_q1"), asked("msg_q2", {}, {answerer_member_id: "human_peer"}),
+      asked("msg_q3", {}, {state: "answered", sequence: 99, closed_by_member_id: "human_self", closed_at: "2026-09-21T12:00:00Z", reply_status: "sent", reply_message_id: "msg_gone",
+        answers: [{question_id: "q1", choice_ids: ["a"], text: ""}, {question_id: "q2", choice_ids: ["x"], text: ""}, {question_id: "q3", choice_ids: [], text: "done"}]})]);
+    await load(page);
+    const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+    const check = async (name: string) => expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations, name).toEqual([]);
+    await expect(inline(page)).toBeVisible();
+    await check("inline");
+    await openQuestions(page);
+    await expect(page.locator(".question-row")).toHaveCount(1);
+    await check("list");
+    await page.locator(".question-row-main").click();
+    await expect(inline(page)).toBeVisible();
+    await check("detail");
+  });
+}

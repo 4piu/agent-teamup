@@ -2,7 +2,7 @@ import {defineConfig, devices} from "@playwright/test";
 
 export default defineConfig({
   testDir: "./browser-tests",
-  testIgnore: "real-room.spec.ts",
+  testIgnore: ["real-room.spec.ts", "qa-real.spec.ts"],
   timeout: 30_000,
   expect: {timeout: 5_000},
   fullyParallel: false,

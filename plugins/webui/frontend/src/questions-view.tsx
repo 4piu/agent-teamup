@@ -125,7 +125,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   if (selected) {
     const message = controller.currentQuestion(selected);
     const asker = memberByID.get(message.sender_member_id);
-    return <section className="questions-view" aria-labelledby="question-detail-heading">
+    return <section className="questions-view messages-region" aria-labelledby="question-detail-heading">
       <div className="question-detail-bar">
         <button type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</button>
       </div>
@@ -146,7 +146,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const items = results?.items.map((item) => controller.currentQuestion(item))
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
-  return <section className="questions-view" aria-label="Questions" aria-busy={busy}>
+  return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
     <div className="segmented" role="group" aria-label="Show">
       <button type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <span className="question-count-badge" aria-label={`, ${results!.total} waiting`}>{results!.total}</span>}</button>
