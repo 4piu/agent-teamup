@@ -271,6 +271,7 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
 
 export type ModelListState = {state: "none"} | {state: "pending"} | {state: "succeeded"; result?: Record<string, unknown>}
   | {state: "failed"; reason: string; commandID: string} | {state: "unknown"; commandID: string};
+type ModelListRefusal = Extract<ModelListState, {state: "failed" | "unknown"}>;
 
 /**
  * The worker's model list as its newest read says, in any state.
@@ -295,6 +296,22 @@ export function modelListState(commands: ServiceCommand[], serviceID: string | u
     case "outcome_unknown": return {state: "unknown", commandID: newest.command_id};
     default: return {state: "pending"};
   }
+}
+
+export function ModelListResult({refused, loading, listError, dismissed, onTryAgain, onDismiss}: {
+  refused?: ModelListRefusal; loading: boolean; listError?: string; dismissed?: string;
+  onTryAgain: () => void; onDismiss: (commandID: string) => void;
+}) {
+  // A local rejection belongs to the current attempt, so it replaces the
+  // older service command's terminal result rather than competing with it.
+  if (listError) return <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
+    <button type="button" onClick={onTryAgain}>Try again</button></div>;
+  if (!refused || loading || dismissed === refused.commandID) return null;
+  return <div className={`dialog-result ${refused.state === "failed" ? "result-failure" : "result-unknown"}`} role="alert">
+    <p>{refused.state === "failed" ? `Could not load the model list: ${refused.reason}` : "The model list result is unknown."}</p>
+    {/* Try again and dismiss stay together when the row wraps. */}
+    <span className="dialog-result-actions"><button type="button" onClick={onTryAgain}>Try again</button>
+      <IconButton icon="close" label="Dismiss model list error" onClick={() => onDismiss(refused.commandID)} /></span></div>;
 }
 
 /** The model and effort for future turns, chosen from the worker's own list. */
@@ -355,13 +372,8 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
       : <label>Model<input value={model} onChange={(event) => setModel(event.target.value)} placeholder={loading ? "Loading the model list…" : "Model ID"} /></label>}
     {efforts.length > 0 && <label>Effort<select value={effort} onChange={(event) => setEffort(event.target.value)}>
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
-    {refused && !loading && dismissed !== refused.commandID && <div className={`dialog-result ${refused.state === "failed" ? "result-failure" : "result-unknown"}`} role="alert">
-      <p>{refused.state === "failed" ? `Could not load the model list: ${refused.reason}` : "The model list result is unknown."}</p>
-      {/* Try again and dismiss stay together when the row wraps. */}
-      <span className="dialog-result-actions"><button type="button" onClick={tryAgain}>Try again</button>
-        <IconButton icon="close" label="Dismiss model list error" onClick={() => setDismissed(refused.commandID)} /></span></div>}
-    {listError && <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
-      <button type="button" onClick={tryAgain}>Try again</button></div>}
+    <ModelListResult refused={refused} loading={loading} listError={listError} dismissed={dismissed}
+      onTryAgain={tryAgain} onDismiss={setDismissed} />
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;

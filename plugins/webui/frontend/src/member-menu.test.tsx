@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
-import {expect, it} from "vitest";
-import {ChangeModelForm, managedActions, MemberMenu, modelListState} from "./member-menu";
+import {expect, it, vi} from "vitest";
+import {ChangeModelForm, managedActions, MemberMenu, ModelListResult, modelListState} from "./member-menu";
 import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
@@ -68,6 +68,22 @@ it("a cancelled model list read is a refusal, naming why when known", () => {
   expect(modelListState([options(5, "cancelled")], "svc_manager", "bnd_claude")).toMatchObject({state: "failed", reason: "it was cancelled before it started"});
   expect(modelListState([options(5, "cancelled", {terminal_summary: "the session manager restarted before it started"})], "svc_manager", "bnd_claude"))
     .toMatchObject({state: "failed", reason: "the session manager restarted before it started"});
+});
+
+it("a definite local failure after Try again replaces the stale manager refusal", () => {
+  const retry = vi.fn();
+  const markup = renderToStaticMarkup(<ModelListResult
+    refused={{state: "failed", reason: "offline", commandID: "cmd_old"}}
+    loading={false}
+    listError="the retry was not admitted"
+    onTryAgain={retry}
+    onDismiss={() => {}}
+  />);
+  expect(markup).toContain("Could not load the model list: the retry was not admitted");
+  expect(markup).not.toContain("offline");
+  expect(markup.match(/role="alert"/g)).toHaveLength(1);
+  expect(markup.match(/>Try again<\/button>/g)).toHaveLength(1);
+  expect(retry).not.toHaveBeenCalled();
 });
 
 it("Change model stays offered whatever the worker's app", () => {
