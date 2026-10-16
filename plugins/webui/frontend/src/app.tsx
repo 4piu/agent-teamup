@@ -420,7 +420,8 @@ export function App({controller, browserAccess}: AppProps) {
     try {
       await controller.submitMessage(request, files);
       rememberRecipients(request.channel_id, request.recipient_member_ids);
-      setPriority(priorityAfterSend(request.priority, true, draftVersion.current === submittedVersion));
+      const unchanged = draftVersion.current === submittedVersion;
+      setPriority((current) => priorityAfterSend(current, true, unchanged));
       if (draftVersion.current === submittedVersion) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));

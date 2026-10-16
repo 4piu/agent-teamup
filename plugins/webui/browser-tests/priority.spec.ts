@@ -88,3 +88,38 @@ test("a Low message shows a Low marker, an Urgent one an Urgent marker, and Norm
     await page.screenshot({path: testInfo.outputPath(`low-message-${theme}.png`), animations: "disabled"});
   }
 });
+
+async function openChannel(page: Page, name: string) {
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
+  await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
+  if (page.viewportSize()!.width < 600) {
+    await expect.poll(() => page.locator("#channel-panel").evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  }
+}
+
+test("an older send finishing after a channel switch leaves the newer draft's priority and payload alone", async ({page, request}) => {
+  const text = page.getByRole("textbox", {name: "Message", exact: true});
+  await priority(page).selectOption("low");
+  await text.fill("Old low draft");
+  await request.post(`${mock}/test/hold-next-message-response`);
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect.poll(async () => (await lastMessage(request))?.priority).toBe("low");
+  // The reply is still pending; a newer draft starts in another channel.
+  await openChannel(page, "ops");
+  await priority(page).selectOption("urgent");
+  await text.fill("New urgent draft");
+  await request.post(`${mock}/test/release-message-response`);
+  // The old send settles: it must not touch the newer draft's choice or text.
+  await expect.poll(async () => (await (await request.get(`${mock}/test/message-attempts`)).json()).attempts.length).toBeGreaterThan(0);
+  await expect(priority(page)).toHaveValue("urgent");
+  await expect(page.locator("#priority-explanation")).toHaveText(texts.urgent);
+  await expect(text).toHaveValue("New urgent draft");
+  const retarget = page.getByRole("button", {name: /^Retarget draft/});
+  if (await retarget.count()) await retarget.click();
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect.poll(async () => (await lastMessage(request))?.content?.text).toBe("New urgent draft");
+  const sent = await lastMessage(request);
+  expect(sent.priority).toBe("urgent");
+  await expect(priority(page)).toHaveValue("normal");
+});

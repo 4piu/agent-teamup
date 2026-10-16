@@ -51,6 +51,7 @@ let mailboxCalls = [];
 let searchCalls = [];
 function emptyInbox() { return {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}; }
 let loseNextMessageResponse = false;
+let holdNextMessageResponse = false; let heldMessageReleases = [];
 let messageAdmissions = 0;
 let messageAttempts = [];
 let messagesByKey = new Map();
@@ -221,6 +222,8 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
   if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
   if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
+  if (url.pathname === "/test/hold-next-message-response" && request.method === "POST") { holdNextMessageResponse = true; return json(response, {ok: true}); }
+  if (url.pathname === "/test/release-message-response" && request.method === "POST") { for (const release of heldMessageReleases.splice(0)) release(); return json(response, {ok: true}); }
   if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
@@ -234,7 +237,7 @@ createServer(async (request, response) => {
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
+    for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
     searchCalls = [];
     return json(response, {ok: true});
   }
@@ -593,6 +596,7 @@ createServer(async (request, response) => {
         for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id})}\n\n`);
       }
     }
+    if (holdNextMessageResponse) { holdNextMessageResponse = false; await new Promise((resolve) => heldMessageReleases.push(resolve)); }
     if (loseNextMessageResponse) {
       loseNextMessageResponse = false;
       return json(response, {error: {code: "upstream_unavailable"}}, 502, {"X-Teamup-Proxy-Admission": "unknown"});
