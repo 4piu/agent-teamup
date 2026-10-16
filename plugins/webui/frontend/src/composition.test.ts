@@ -30,9 +30,9 @@ describe("service operation schema validation", () => {
     expect(validateServiceObject(`{"amount":0.31}`, [dynamicRef]).errors).not.toEqual([]);
   });
 });
-describe("normal/priority and canonical recipients",()=>{
+describe("message priority and canonical recipients",()=>{
   it("creates one mixed message with no native or offline controls",()=>{
-    for (const priority of ["normal","priority"] as const) {
+    for (const priority of ["urgent","normal","low"] as const) {
       expect(createMessageRequest({channelID:"chn_global",recipients:["human_off","agent_off","agent_paused"],priority,content:"one message"})).toEqual({
         channel_id:"chn_global",recipient_member_ids:["human_off","agent_off","agent_paused"],priority,
         content:{format:"text/markdown",text:"one message"},reply_to_message_id:null,selector_provenance:null

@@ -24,7 +24,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("empty and whitespace-only drafts never show retarget after addressing changes", async ({page}) => {
   for (const text of ["", " \n\t "]) {
     await input(page).fill(text);
-    await page.getByRole("checkbox", {name: "Priority", exact: true}).check();
+    await page.getByRole("combobox", {name: "Priority", exact: true}).selectOption("urgent");
     await channel(page, "webui");
     await expect(retarget(page)).toHaveCount(0);
     await expect(page.getByRole("button", {name: /^Retarget draft/})).toHaveCount(0);

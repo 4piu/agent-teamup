@@ -382,7 +382,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(page.getByLabel("Delivery method",{exact:true})).toHaveCount(0);
   await expect(page.getByLabel("Importance",{exact:true})).toHaveCount(0);
   await expect(page.getByRole("checkbox",{name:"Address as inbox history only"})).toHaveCount(0);
-  await page.getByRole("checkbox",{name:"Priority",exact:true}).check();
+  await page.getByRole("combobox",{name:"Priority",exact:true}).selectOption("urgent");
   await page.getByRole("textbox",{name:"Message"}).fill("Retain all queued recipients");
   await expect(page.getByRole("button",{name:"Send message"})).toBeEnabled();
   await page.getByRole("button",{name:"Send message"}).click();
@@ -392,7 +392,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(article.locator(".read-state")).toHaveCount(0);
   for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
   const body=await(await request.get("http://127.0.0.1:4179/test/last-message")).json();
-  expect(body.priority).toBe("priority");
+  expect(body.priority).toBe("urgent");
   expect(Object.keys(body).sort()).toEqual(["channel_id","content","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
 

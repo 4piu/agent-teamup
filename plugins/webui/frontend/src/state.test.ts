@@ -427,12 +427,12 @@ describe("message admission", () => {
   const request: MessageCreateRequest = {
     channel_id: "chn_global",
     recipient_member_ids: ["mem_human", "mem_agent"],
-    priority: "priority",
+    priority: "urgent",
     content: {format: "text/plain", text: "mixed recipients"},
     reply_to_message_id:null, selector_provenance:null
   };
   const admitted = (): MessageAdmissionResponse => ({
-    message: {id: "msg_new", accepted_sequence: 3, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_human", "mem_agent"], content: {format: "text/plain", text: "mixed recipients"}, priority: "priority", created_at: "2026-01-01T00:00:00Z"},
+    message: {id: "msg_new", accepted_sequence: 3, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_human", "mem_agent"], content: {format: "text/plain", text: "mixed recipients"}, priority: "urgent", created_at: "2026-01-01T00:00:00Z"},
     idempotency_replayed: false
   });
 
@@ -667,8 +667,8 @@ describe("canonical member updates and view-scoped submission",()=>{
   });
   it("retains an uncertain original key/body across navigation and reconnect",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1),{messages:[],has_more:false},{messages:[],has_more:false}];
-    const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"priority",content:{format:"text/plain",text:"retained"},reply_to_message_id:null,selector_provenance:null};
-    transport.messageResponses=[new TransportResponseLostError(),{message:{id:"msg_exact",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"priority",content:request.content,created_at:"2026-01-01T00:00:00Z"},idempotency_replayed:true}];
+    const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"urgent",content:{format:"text/plain",text:"retained"},reply_to_message_id:null,selector_provenance:null};
+    transport.messageResponses=[new TransportResponseLostError(),{message:{id:"msg_exact",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"urgent",content:request.content,created_at:"2026-01-01T00:00:00Z"},idempotency_replayed:true}];
     const controller=new RoomController(transport);await controller.start();
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     await controller.selectChannel("chn_build");

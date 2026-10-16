@@ -55,7 +55,7 @@ export function demoRoom() {
     const recipients = members.map((m) => m.id).filter((id) => id !== sender).slice(0, 2);
     const text = i === 20 || i === 55 ? long : i % 3 ? `Status update ${i}: finished step ${i}, all tests pass.` : `Short note ${i}`;
     return {id: `msg_${String(i).padStart(3, "0")}`, accepted_sequence: i + 1, sender_member_id: sender, channel_id: "chn_global",
-      recipient_member_ids: recipients, content: {format: "text/markdown", text}, priority: i % 17 === 0 ? "priority" : "normal",
+      recipient_member_ids: recipients, content: {format: "text/markdown", text}, priority: i % 17 === 0 ? "urgent" : "normal",
       reply_to_message_id: i % 5 === 0 && i ? `msg_${String(i - 1).padStart(3, "0")}` : null, created_at: at(i),
       read_state: recipients.map((member_id, index) => i === 78 && index === 1
         ? {member_id, state: "closed", closed_reason: "recipient_dismissed", closed_at: now}

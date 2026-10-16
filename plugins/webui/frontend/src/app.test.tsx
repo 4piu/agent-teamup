@@ -71,7 +71,7 @@ describe("room shell", () => {
         message("msg_group", 1, [{member_id: "mem_ada", state: "acknowledged", acknowledged_at: now}, {member_id: "mem_bob", state: "unread"},
           {member_id: "mem_cyd", state: "closed", closed_reason: "recipient_dismissed", closed_at: now}, {member_id: "mem_dee", state: "acknowledged", acknowledged_at: now}]),
         message("msg_untracked", 2, null),
-        message("msg_unread", 3, [{member_id: "mem_ada", state: "unread"}, {member_id: "mem_bob", state: "unread"}, {member_id: "mem_cyd", state: "unread"}, {member_id: "mem_dee", state: "unread"}])
+        {...message("msg_unread", 3, [{member_id: "mem_owner", state: "unread"}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />);
@@ -88,6 +88,7 @@ describe("room shell", () => {
     expect(markup).toContain("Busy");
     expect(markup).toContain("delivery paused");
     expect(markup).toContain("Resume room delivery");
+    expect(markup).toContain("Shown on your next read or wake.");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
   });

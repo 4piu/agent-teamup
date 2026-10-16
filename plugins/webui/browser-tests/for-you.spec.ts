@@ -7,7 +7,7 @@ const mock = "http://127.0.0.1:4179";
 function message(index: number, patch: Record<string, unknown> = {}) {
   return {id: `msg_for_${index}`, accepted_sequence: 100 + index, sender_member_id: "mem_codex",
     channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: ["human_self"],
-    content: {format: "text/plain", text: `For-you item ${index} <script>not markup</script>`}, priority: index % 3 ? "normal" : "priority",
+    content: {format: "text/plain", text: `For-you item ${index} <script>not markup</script>`}, priority: index % 3 ? "normal" : "urgent",
     reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: [{member_id: "human_self", state: "unread"}], ...patch};
 }
 const history = () => [

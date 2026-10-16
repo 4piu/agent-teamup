@@ -68,7 +68,8 @@ export function ForYou({snapshot, controller, memberByID, open}: {
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {snapshot.channels.find((channel) => channel.id === message.channel_id)?.name ?? "deleted channel"}</span>
               <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
-              {message.priority === "priority" && <span>Priority</span>}</span>
+              {message.priority === "urgent" && <span>Urgent</span>}
+              {message.priority === "low" && <span>Low</span>}</span>
             <span className="for-you-excerpt">{preview(message.content.text)}</span>
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
           </span>

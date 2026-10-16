@@ -80,7 +80,7 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
   await expect(jump).toHaveCount(0);
 });
 
-test("recipients are chips plus one picker; Priority is a checkbox; the text box is plain", async ({page, request}) => {
+test("recipients are chips plus one picker; priority offers Normal and Urgent; the text box is plain", async ({page, request}) => {
   await loadDemo(page);
   await clearDefaultRecipients(page);
   const picker = page.getByRole("button", {name: "Add recipient", exact: true});
@@ -96,10 +96,10 @@ test("recipients are chips plus one picker; Priority is a checkbox; the text box
   const text = page.getByRole("textbox", {name: "Message"});
   expect(await text.evaluate((element) => getComputedStyle(element).fontWeight)).toBe("400");
   await expect(page.getByText("Plain-text message")).toHaveCount(0);
-  await page.getByRole("checkbox", {name: "Priority"}).check();
-  await text.fill("Priority from a checkbox");
+  await page.getByRole("combobox", {name: "Priority"}).selectOption("urgent");
+  await text.fill("Urgent from the priority selector");
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.priority).toBe("priority");
+  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.priority).toBe("urgent");
 });
 
 test("Everyone adds every other member in one step", async ({page}) => {

@@ -3,7 +3,7 @@ import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "reac
 import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
-import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients} from "./composition";
+import {activityLabel, closedReasonLabel, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
@@ -65,7 +65,7 @@ export function App({controller, browserAccess}: AppProps) {
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
-  const [priority, setPriority] = useState<MessageCreateRequest["priority"]>("normal");
+  const [priority, setPriority] = useState<"normal" | "urgent">("normal");
   const [content, setContent] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
@@ -553,6 +553,7 @@ export function App({controller, browserAccess}: AppProps) {
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
                   attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
+                  lowUnread={message.priority === "low" && unreadFor(message, snapshot?.caller.member_id ?? "")}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
             })}</ol>}
@@ -618,10 +619,11 @@ export function App({controller, browserAccess}: AppProps) {
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
           onSelect={ids => {markDraft();setRecipientError(0);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        {/* Priority is on or off, so a checkbox; what it does is its tooltip. */}
         <label className="priority-field" data-tooltip={priorityExplanation}>
-          <input type="checkbox" disabled={composeLocked} checked={priority === "priority"} aria-describedby="priority-explanation"
-            onChange={(event) => { markDraft(); setPriority(event.target.checked ? "priority" : "normal"); }} />Priority</label>
+          Priority<select disabled={composeLocked} value={priority} aria-describedby="priority-explanation"
+            onChange={(event) => { markDraft(); setPriority(event.target.value as "normal" | "urgent"); }}>
+            <option value="normal">Normal</option><option value="urgent">Urgent</option>
+          </select></label>
         <span id="priority-explanation" className="visually-hidden">{priorityExplanation}</span>
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
@@ -874,7 +876,7 @@ function connectionLabel(state: RoomView["connection"]): string {
   }
 }
 
-const priorityExplanation = "Steers the agent if it can; otherwise queues.";
+const priorityExplanation = "Urgent requests a separate best-effort wake-up.";
 
 /**
  * What each reply shows of the message it answers: taken from the loaded

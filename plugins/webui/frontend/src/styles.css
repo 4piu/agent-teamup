@@ -136,7 +136,9 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .markdown pre code { background: none; padding: 0; white-space: pre; }
 .markdown a { color: var(--accent-ink); }
 .priority { border-radius: 2rem; padding: .1rem .45rem; background: #f3f4ef; color: var(--muted); font-size: .7rem; text-transform: capitalize; }
-.priority-priority { background: #ffead5; color: var(--warn); }
+.priority-urgent { background: #ffead5; color: var(--warn); }
+.priority-low, .low-explanation { color: var(--muted); }
+.low-explanation { font-size: .72rem; }
 .message-content { overflow-wrap: anywhere; line-height: 1.5; }
 .message-content.plain { white-space: pre-wrap; }
 /* A long message is folded visually; its full text stays in the document. */
@@ -345,7 +347,7 @@ button.danger:disabled { opacity: .6; }
   :root:not([data-theme="light"]) .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
   :root:not([data-theme="light"]) .instruction { background: #342f1b; border-color: #655c2e; }
   :root:not([data-theme="light"]) .priority { background: #303834; }
-  :root:not([data-theme="light"]) .priority-priority { background: #4b3321; color: #ffbf82; }
+  :root:not([data-theme="light"]) .priority-urgent { background: #4b3321; color: #ffbf82; }
   :root:not([data-theme="light"]) { --warn: #ffbf82; --error: #ff9b9b; --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d; }
   :root:not([data-theme="light"]) .channel-button[data-current="true"] { color: var(--accent); }
   :root:not([data-theme="light"]) .unread-badge { color: #0c2d24; }
@@ -356,7 +358,7 @@ button.danger:disabled { opacity: .6; }
 :root[data-theme="dark"] .notice.error { background: #371e1e; border-color: #713434; color: #ffc4c4; }
 :root[data-theme="dark"] .instruction { background: #342f1b; border-color: #655c2e; }
 :root[data-theme="dark"] .priority { background: #303834; }
-:root[data-theme="dark"] .priority-priority { background: #4b3321; color: #ffbf82; }
+:root[data-theme="dark"] .priority-urgent { background: #4b3321; color: #ffbf82; }
 :root[data-theme="dark"] { --warn: #ffbf82; --error: #ff9b9b; --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d; }
 :root[data-theme="dark"] .channel-button[data-current="true"] { color: var(--accent); }
 :root[data-theme="dark"] .unread-badge { color: #0c2d24; }

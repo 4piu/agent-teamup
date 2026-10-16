@@ -236,7 +236,7 @@ export interface Message {
   channel_id: string;
   recipient_member_ids: string[];
   content: {format: string; text: string};
-  priority: "normal" | "priority";
+  priority: MessagePriority;
   reply_to_message_id?: string | null;
   created_at: string;
   read_state?: ReadState[] | null;
@@ -289,11 +289,13 @@ export interface MessagePage {
 export interface MessageCreateRequest {
   channel_id: string;
   recipient_member_ids: string[];
-  priority: "normal" | "priority";
+  priority: MessagePriority;
   content: {format: "text/plain" | "text/markdown"; text: string};
   reply_to_message_id: string | null;
   selector_provenance: Record<string, unknown> | null;
 }
+
+export type MessagePriority = "urgent" | "normal" | "low";
 
 export interface MessageAdmissionResponse {
   message: Message;

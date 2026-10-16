@@ -303,7 +303,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   recordPhase("startup-idle-confirmed", `member=${memberID}`);
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: recipient!.display_name});
-  await page.getByRole("checkbox", {name: "Priority", exact: true}).uncheck();
+  await page.getByRole("combobox", {name: "Priority", exact: true}).selectOption("normal");
   const taskText = `Acknowledge this Teamup message with the acknowledge tool, then reply with READY only. Teamup live gate ${bindingID}.`;
   await page.getByRole("textbox", {name: "Message"}).fill(taskText);
   const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");

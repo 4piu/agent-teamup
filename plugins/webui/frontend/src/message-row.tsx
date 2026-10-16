@@ -35,6 +35,7 @@ export interface MessageRowProps {
   onShowOriginal?: () => void;
   receipts: React.ReactNode;
   attachments?: React.ReactNode;
+  lowUnread?: boolean;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
 }
@@ -47,7 +48,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. One "Message actions"
  * button opens a small menu beside it with Reply, Reply all and Copy.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, composeLocked, onReply}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, lowUnread, composeLocked, onReply}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
@@ -74,7 +75,9 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     <header>
       <strong className="sender">{senderName}</strong>
       <span className="recipients" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
-      {message.priority === "priority" && <span className="priority priority-priority">Priority</span>}
+      {message.priority === "urgent" && <span className="priority priority-urgent">Urgent</span>}
+      {message.priority === "low" && <span className="priority priority-low">Low</span>}
+      {lowUnread && <span className="low-explanation">Shown on your next read or wake.</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
       <div className="actions-anchor" ref={anchor}>
         {/* Reply is common enough to sit beside the menu, not inside it;

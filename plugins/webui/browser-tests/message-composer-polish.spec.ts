@@ -138,7 +138,7 @@ test("styled plus supports real keyboard selection, dismissal and stable compose
   await expect(page.getByRole("dialog", {name:"Add recipient",exact:true})).toHaveCount(0);
   await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);
   await expect(picker).toBeFocused();
-  await page.keyboard.press("Tab"); await expect(page.getByRole("checkbox", {name: "Priority"})).toBeFocused();
+  await page.keyboard.press("Tab"); await expect(page.getByRole("combobox", {name: "Priority"})).toBeFocused();
   await page.keyboard.press("Shift+Tab"); await expect(picker).toBeFocused();
   await picker.click(); await page.keyboard.press("Escape");
   await expect(picker).toBeFocused();

@@ -134,9 +134,9 @@ test("the message list budgets two row controls, folds and two code-snippet stop
   expect(counts.focusable).toBeLessThanOrEqual(2 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
 });
 
-test("only priority messages carry a priority badge", async ({page}) => {
+test("only urgent messages carry an urgent badge", async ({page}) => {
   await loadDemo(page);
-  await expect(row(page, "msg_068").getByText("Priority", {exact: true})).toBeVisible();
+  await expect(row(page, "msg_068").getByText("Urgent", {exact: true})).toBeVisible();
   await expect(page.locator("#message-scroller").getByText("Normal", {exact: true})).toHaveCount(0);
 });
 
