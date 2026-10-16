@@ -1,7 +1,8 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
 import {createBrowserTransport, HTTPError, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
-import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot} from "./types";
+import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
+import {batch} from "./question-fixtures";
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;
@@ -1043,5 +1044,104 @@ describe("room instruction snapshot and envelope synchronization", () => {
     expect(controller.roomInstructions.current().value?.text).toBe("Remote");
     transport.responses.push(initial,page(1));await controller.refreshAfterActivation();
     expect(controller.roomInstructions.current().value?.text).toBe("Remote");expect(controller.current().snapshot?.room_instructions.text).toBe("Remote");controller.stop();
+  });
+});
+
+// Q&A batches (AT-25): every copy of a batch, from any source, moves forward
+// only by its sequence (contract D5), and the wire shapes are exact.
+describe("RoomController question batches", () => {
+  const question = (id: string, sequence: number, patch: Partial<QuestionBatch> = {}): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["mem_human"], content: {format: "text/plain", text: "Please decide"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: batch(patch)});
+  const queue = (items: Message[], total = items.length, hasMore = false): QuestionBatchPage => ({items, next_after_sequence: items.at(-1)?.accepted_sequence ?? 0, has_more: hasMore, total});
+  const answered = {state: "answered" as const, sequence: 20, answers: [], closed_by_member_id: "mem_human", closed_at: "2026-01-01T00:01:00Z", reply_status: "sent" as const, reply_message_id: "msg_reply"};
+  async function started(extra: unknown[] = []) {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(9), page(8), ...extra];
+    const controller = new RoomController(transport);
+    await controller.start();
+    transport.sources[0].emit("live.snapshot", live());
+    return {transport, controller};
+  }
+
+  it("an older open copy from any read never replaces a newer answered one", async () => {
+    const {controller} = await started([queue([question("msg_q", 5, answered)]), queue([question("msg_q", 5, {sequence: 10})])]);
+    const first = await controller.questionBatches({state: "answered"});
+    expect(first.items[0].question_batch?.state).toBe("answered");
+    const second = await controller.questionBatches({state: "open"});
+    expect(second.items[0].question_batch).toMatchObject({state: "answered", sequence: 20});
+    expect(controller.currentQuestion(question("msg_q", 5, {sequence: 10})).question_batch?.state).toBe("answered");
+  });
+
+  it("explicit single-message reads and a late older refetch also move forward only", async () => {
+    const {transport, controller} = await started([queue([question("msg_q", 5, answered)])]);
+    await controller.questionBatches({state: "answered"});
+    transport.messageReads.set("msg_q", [question("msg_q", 5, {sequence: 10})]);
+    const read = await controller.message("msg_q");
+    expect(read?.question_batch).toMatchObject({state: "answered", sequence: 20});
+  });
+
+  it("a mutation result takes the answers and terminal fields, and an older read cannot undo it", async () => {
+    const {transport, controller} = await started([queue([question("msg_q", 5)])]);
+    await controller.questionBatches({state: "open"});
+    const result: QuestionBatchResult = {message_id: "msg_q", state: "answered", sequence: 30, reply_status: "sent", reply_message_id: "msg_reply"};
+    transport.messageReads.set("msg_q", [question("msg_q", 5, {sequence: 10})]);
+    controller.recordQuestionResult("msg_q", result, [{question_id: "q1", choice_ids: ["a"], text: ""}]);
+    await settle();
+    const current = controller.currentQuestion(question("msg_q", 5));
+    expect(current.question_batch).toMatchObject({state: "answered", sequence: 30, reply_message_id: "msg_reply", answers: [{question_id: "q1", choice_ids: ["a"], text: ""}]});
+  });
+
+  it("a revision that changes a copy is announced to views, and a repeat of it is not", async () => {
+    const {controller} = await started([queue([question("msg_q", 5)]), queue([question("msg_q", 5)]), queue([question("msg_q", 5, {sequence: 40, state: "withdrawn"})])]);
+    const seen: Array<number | undefined> = [];
+    controller.subscribe((state) => seen.push(state.questionRevision));
+    await controller.questionBatches({state: "open"});
+    const first = seen.at(-1);
+    await controller.questionBatches({state: "open"});
+    expect(seen.at(-1)).toBe(first);
+    await controller.questionBatches({state: "open"});
+    expect(seen.at(-1)).toBeGreaterThan(first ?? 0);
+  });
+
+  it("the queue is asked with its state, cursor and limit, and its shape is checked", async () => {
+    const {transport, controller} = await started([queue([question("msg_q", 5)], 1), {items: "nope"}]);
+    await controller.questionBatches({state: "open", after: 7, limit: 25});
+    expect(transport.requests.at(-1)).toBe("/api/v1/members/mem_human/question-batches?state=open&after_sequence=7&limit=25");
+    await expect(controller.questionBatches({state: "open"})).rejects.toThrow("invalid question list");
+  });
+
+  it("the open count is the queue's total read with limit 1, coalescing overlapping reads", async () => {
+    const {transport, controller} = await started([queue([question("msg_q", 5)], 7), queue([], 3)]);
+    const first = controller.refreshQuestionCount();
+    const second = controller.refreshQuestionCount();
+    await Promise.all([first, second]);
+    expect(controller.current().questionCount).toBe(3);
+    expect(transport.requests.filter((path) => path.includes("question-batches?state=open&after_sequence=0&limit=1"))).toHaveLength(2);
+  });
+
+  it("submit and withdraw send the exact body and key, and an unreadable answer is uncertain", async () => {
+    const {transport, controller} = await started([
+      {message_id: "msg_q", state: "answered", sequence: 30, reply_status: "sent", reply_message_id: "msg_reply"},
+      {message_id: "msg_q", state: "withdrawn", sequence: 31}, {nonsense: true}]);
+    const payload = {answers: [{question_id: "q1", choice_ids: ["a"], text: "because"}]};
+    await controller.submitQuestionBatch("msg_q", "key-1", payload);
+    const submit = transport.calls.at(-1)!;
+    expect(submit.path).toBe("/api/v1/messages/msg_q/question-batch:submit");
+    expect(submit.init).toMatchObject({method: "POST", body: JSON.stringify(payload)});
+    expect((submit.init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-1");
+    await controller.withdrawQuestionBatch("msg_q", "key-2");
+    const withdraw = transport.calls.at(-1)!;
+    expect(withdraw.path).toBe("/api/v1/messages/msg_q/question-batch:withdraw");
+    expect(withdraw.init?.body).toBe("{}");
+    await expect(controller.submitQuestionBatch("msg_q", "key-3", payload)).rejects.toBeInstanceOf(TransportResponseLostError);
+  });
+
+  it("a source message found gone is dropped, remembered gone, and announced", async () => {
+    const {transport, controller} = await started([queue([question("msg_q", 5)])]);
+    await controller.questionBatches({state: "open"});
+    transport.messageReads.set("msg_q", [new HTTPError(404, {error: {code: "not_found"}})]);
+    expect(await controller.refreshQuestionMessage("msg_q")).toBeUndefined();
+    expect(controller.questionGone("msg_q")).toBe(true);
+    expect(controller.current().messages.some((message) => message.id === "msg_q")).toBe(false);
   });
 });

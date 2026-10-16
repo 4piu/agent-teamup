@@ -2,26 +2,11 @@ import {describe, expect, it} from "vitest";
 import {answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, newerBatch, QuestionStore, retryPending,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type StorageLike} from "./question-batch";
 import {HTTPError, TransportResponseLostError} from "./transport";
+import {batch, MemoryStorage} from "./question-fixtures";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 
-export const batch = (patch: Partial<QuestionBatch> = {}): QuestionBatch => ({answerer_member_id: "mem_human", state: "open", sequence: 10,
-  questions: [
-    {id: "q1", prompt: "Which default?", multi_select: false, choices: [{id: "a", label: "last_state", recommended: true}, {id: "b", label: "off", recommended: false}]},
-    {id: "q2", prompt: "Which platforms?", multi_select: true, choices: [{id: "x", label: "Linux", recommended: false}, {id: "y", label: "Linux", recommended: false}, {id: "z", label: "macOS", recommended: false}]},
-    {id: "q3", prompt: "Anything else?", multi_select: false, choices: []}
-  ], answers: null, closed_by_member_id: null, closed_at: null, reply_status: null, reply_message_id: null, ...patch});
-
-/** localStorage's shape over a Map, shared by several "tabs"; it can be told to refuse writes. */
-export class MemoryStorage implements StorageLike {
-  readonly items = new Map<string, string>();
-  refuseWrites = false;
-  get length(): number { return this.items.size; }
-  key(index: number): string | null { return [...this.items.keys()][index] ?? null; }
-  getItem(key: string): string | null { return this.items.get(key) ?? null; }
-  setItem(key: string, value: string): void { if (this.refuseWrites) throw new DOMException("quota", "QuotaExceededError"); this.items.set(key, value); }
-  removeItem(key: string): void { this.items.delete(key); }
-}
-
+// Two tabs share no clock counter: a gap keeps their creation order unambiguous.
+const gap = () => new Promise((resolve) => setTimeout(resolve, 5));
 const store = (storage: StorageLike | undefined) => new QuestionStore(() => storage, "prj_test", "mem_human");
 const payload = (text: string): AnswersPayload => ({answers: [{question_id: "q1", choice_ids: ["a"], text: ""}, {question_id: "q2", choice_ids: ["x"], text: ""},
   {question_id: "q3", choice_ids: [], text}]});
@@ -71,7 +56,7 @@ describe("answers", () => {
     const value = batch();
     expect(firstMissing(value, {})).toBe(0);
     expect(firstMissing(value, {q1: {choice_ids: ["a"], text: ""}, q2: {choice_ids: [], text: "both"}})).toBe(2);
-    for (const space of [" \t\n", "\u0085", " ", "　", " "]) {
+    for (const space of [" \t\n", "\u0085", "\u00a0", "\u3000", "\u2028"]) {
       expect(isBlank(space), JSON.stringify(space)).toBe(true);
       expect(firstMissing(value, {q1: {choice_ids: ["a"], text: ""}, q2: {choice_ids: ["x"], text: ""}, q3: {choice_ids: [], text: space}})).toBe(2);
     }
@@ -160,6 +145,7 @@ describe("browser records (contract E7)", () => {
     expect(sends[1].payload).toEqual(first.payload);
     // A second tab's deliberate Submit adds its own record; Retry exact
     // follows creation order and stops at the first definite outcome.
+    await gap();
     const second = store(storage).addPending("msg_q", payload("second"));
     expect(await retryPending(tab, double, "msg_q")).toMatchObject({kind: "answered"});
     expect(sends.slice(2).map((send) => send.key)).toEqual([first.key, second.key]);
@@ -195,6 +181,7 @@ describe("browser records (contract E7)", () => {
     const {double} = actions([new TransportResponseLostError(), new HTTPError(409, {error: {code: "channel_archived", message: "the channel is archived"}})], storage);
     await submitAnswers(tab, double, "msg_q", payload("first"));
     const [first] = tab.pending("msg_q");
+    await gap();
     const second = store(storage).addPending("msg_q", payload("second"));
     expect(await retryPending(tab, double, "msg_q")).toEqual({kind: "refused", message: "the channel is archived (409)"});
     expect(tab.pending("msg_q")).toEqual([second]);

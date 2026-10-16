@@ -57,3 +57,12 @@
 .question-inactive { color: var(--muted); font-weight: 500; }
 .question-detail-meta { margin: 0; display: flex; flex-wrap: wrap; gap: .2rem .7rem; align-items: center; color: var(--muted); font-size: .82rem; }
 .question-source { margin: 0; padding: .5rem .6rem; border-radius: .45rem; background: var(--row-hover); max-height: 14rem; overflow: auto; font-size: .9rem; }
+
+/* The count of questions waiting for this person: a question mark with the
+   number, on the Questions entry and on the phone Channels button. Never
+   merged with a channel's unread count. */
+.question-badge { display: inline-flex; align-items: center; background: var(--accent); color: var(--panel); border-radius: 999px; font-size: .7rem; font-weight: 750; line-height: 1; padding: .15rem .45rem; white-space: nowrap; }
+.questions-nav { display: flex; align-items: center; gap: .5rem; }
+.questions-nav .question-badge { margin-left: auto; }
+.question-badge-anchor { position: relative; display: inline-flex; }
+.question-badge-anchor .question-badge { position: absolute; top: -.35rem; right: -.45rem; pointer-events: none; }

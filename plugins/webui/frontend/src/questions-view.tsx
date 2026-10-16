@@ -70,7 +70,6 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const viewerID = snapshot.caller.member_id ?? "";
-  useQuestionCount(controller, snapshot, revision);
 
   const run = async (more: boolean) => {
     const base = current.current;

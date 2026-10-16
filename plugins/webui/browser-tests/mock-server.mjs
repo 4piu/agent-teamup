@@ -280,6 +280,29 @@ createServer(async (request, response) => {
     Object.assign(command, {revision: command.revision + 1, terminal_at: now, updated_at: now}, terminal);
     return json(response, {command});
   }
+  if (url.pathname === "/test/qa-seed" && request.method === "POST") {
+    for (const message of await body(request)) {
+      snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+      history.push({attachments: [], read_state: [], reply_to_message_id: null, priority: "normal", created_at: now, ...message, accepted_sequence: message.accepted_sequence ?? snapshot.through_sequence});
+      const event = {sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id};
+      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+    }
+    return json(response, {ok: true});
+  }
+  if (url.pathname === "/test/qa-script" && request.method === "POST") { for (const release of qaHeld.splice(0)) release(); qaScript = await body(request); qaLedger = []; qaOperations = new Map(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/qa-release" && request.method === "POST") { const release = qaHeld.shift(); release?.(); return json(response, {released: Boolean(release)}); }
+  if (url.pathname === "/test/qa-held") return json(response, {held: qaHeld.length});
+  if (url.pathname === "/test/qa-ledger") return json(response, {ledger: qaLedger, replies: history.filter((item) => item.reply_to_message_id && item.id.startsWith("msg_qa_reply_")).length});
+  if (url.pathname === "/test/qa-event" && request.method === "POST") {
+    // An outside change to a batch (another device or the asker): update the stored copy and announce it.
+    const {message_id, patch} = await body(request);
+    const message = history.find((item) => item.id === message_id);
+    if (!message?.question_batch) return json(response, {error: "unknown message"}, 404);
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    message.question_batch = {...message.question_batch, ...patch, sequence: snapshot.through_sequence};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.question_batch.updated", resource_type: "message", resource_id: message_id})}\n\n`);
+    return json(response, {ok: true, sequence: snapshot.through_sequence});
+  }
   if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/core-down" && request.method === "POST") { stopCore(); return json(response, {ok: true}); }
   if (url.pathname === "/test/core-stopping" && request.method === "POST") { stopCore("stopping"); return json(response, {ok: true}); }
@@ -388,6 +411,76 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
     const message = history.find((item) => item.id === path.slice("/api/v1/messages/".length));
     return message ? json(response, message) : json(response, {error: {code: "not_found"}}, 404);
+  }
+  // Q&A batches (AT-25): the answerer's queue, submit and withdraw with
+  // idempotent replay by key, and scripted outcomes. The mock keeps no rules
+  // beyond what a test needs to observe.
+  if (request.method === "GET" && path === "/api/v1/members/human_self/question-batches") {
+    const state = url.searchParams.get("state") ?? "open";
+    const after = Number(url.searchParams.get("after_sequence") ?? 0);
+    const limit = Math.min(Number(url.searchParams.get("limit") ?? 50), 100);
+    const all = history.filter((message) => message.question_batch?.answerer_member_id === "human_self" && message.question_batch.state === state)
+      .sort((left, right) => left.accepted_sequence - right.accepted_sequence);
+    const items = all.filter((message) => message.accepted_sequence > after);
+    const page = items.slice(0, limit);
+    qaLedger.push({operation: "queue", state, after, returned: page.length});
+    return json(response, {items: page, next_after_sequence: page.at(-1)?.accepted_sequence ?? after, has_more: items.length > page.length, total: all.length});
+  }
+  const qaAction = /^\/api\/v1\/messages\/([^/]+)\/question-batch:(submit|withdraw)$/.exec(path);
+  if (request.method === "POST" && qaAction) {
+    const [, messageID, operation] = [null, decodeURIComponent(qaAction[1]), qaAction[2]];
+    const key = request.headers["idempotency-key"] ?? null;
+    const text = await new Promise((resolve) => { const chunks = []; request.on("data", (chunk) => chunks.push(chunk)); request.on("end", () => resolve(Buffer.concat(chunks).toString())); });
+    const entry = {operation, message_id: messageID, key, body: text, outcome: null, reply_created: false};
+    qaLedger.push(entry);
+    const fail = (status, code, details = {}) => { entry.outcome = code; return json(response, {error: {code, message: code, details}}, status); };
+    const message = history.find((item) => item.id === messageID);
+    if (!message?.question_batch) { entry.outcome = "not_found"; return json(response, {error: {code: "not_found", message: "message not found", details: {}}}, 404); }
+    const known = key ? qaOperations.get(key) : undefined;
+    if (known) { if (known.digest !== text) return fail(409, "idempotency_conflict"); entry.outcome = "replayed"; return json(response, known.result); }
+    const stepIndex = qaScript.findIndex((step) => step.operation === operation && (!step.message_id || step.message_id === messageID));
+    const step = stepIndex >= 0 ? qaScript.splice(stepIndex, 1)[0] : undefined;
+    if (step?.outcome === "hold") await new Promise((resolve) => qaHeld.push(resolve));
+    const bump = (event) => { snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1}; const value = {sequence: snapshot.through_sequence, event_type: event, resource_type: "message", resource_id: messageID};
+      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(value)}\n\n`); return snapshot.through_sequence; };
+    const close = (state, patch = {}) => { const sequence = bump("message.question_batch.updated");
+      message.question_batch = {...message.question_batch, state, sequence, closed_by_member_id: "human_self", closed_at: now, ...patch}; return sequence; };
+    if (step?.outcome === "closed") { const sequence = close(step.state ?? "withdrawn", {closed_by_member_id: message.sender_member_id}); return fail(409, "question_batch_closed", {state: step.state ?? "withdrawn", sequence}); }
+    if (step?.outcome === "archived") return fail(409, "channel_archived");
+    if (step?.outcome === "invalid") return fail(400, "invalid_request");
+    if (step?.outcome === "gone") { history = history.filter((item) => item.id !== messageID); return fail(404, "not_found"); }
+    if (message.question_batch.state !== "open") return fail(409, "question_batch_closed", {state: message.question_batch.state, sequence: message.question_batch.sequence});
+    let result;
+    if (operation === "withdraw") {
+      const sequence = close("withdrawn");
+      result = {message_id: messageID, state: "withdrawn", sequence};
+    } else {
+      const sent = JSON.parse(text);
+      const answers = message.question_batch.questions.map((question) => { const given = sent.answers.find((item) => item.question_id === question.id);
+        return {question_id: question.id, choice_ids: question.choices.filter((choice) => given.choice_ids.includes(choice.id)).map((choice) => choice.id), text: given.text.trim() ? given.text : ""}; });
+      const asker = snapshot.members.find((member) => member.id === message.sender_member_id);
+      const unavailable = asker?.membership === "dismissed";
+      let replyID = null;
+      if (!unavailable) {
+        replyID = `msg_qa_reply_${history.length + 1}`;
+        snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+        const lines = message.question_batch.questions.map((question, index) => { const answer = answers[index];
+          const labels = question.choices.filter((choice) => answer.choice_ids.includes(choice.id)).map((choice) => choice.label).join(", ");
+          return `${index + 1}. ${question.prompt}\n${labels ? `   Choice: ${labels}\n` : ""}${answer.text ? `   Answer:\n${answer.text}\n` : ""}`; });
+        history.push({id: replyID, accepted_sequence: snapshot.through_sequence, sender_member_id: "human_self", channel_id: message.channel_id, recipient_member_ids: [message.sender_member_id],
+          content: {format: "text/markdown", text: `Answers to your questions:\n\n${lines.join("\n")}`}, priority: "normal", reply_to_message_id: messageID, created_at: now,
+          read_state: [{member_id: message.sender_member_id, state: "unread"}], attachments: [], question_batch: null});
+        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: replyID})}\n\n`);
+        entry.reply_created = true;
+      }
+      const sequence = close("answered", {answers, reply_status: unavailable ? "asker_unavailable" : "sent", reply_message_id: replyID});
+      result = {message_id: messageID, state: "answered", sequence, reply_status: unavailable ? "asker_unavailable" : "sent", reply_message_id: replyID};
+    }
+    if (key) qaOperations.set(key, {digest: text, result});
+    entry.outcome = "committed";
+    // A lost reply: the operation committed, but the answer never completes.
+    if (step?.outcome === "lose") { response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"}); response.write('{"message_id":', () => response.destroy()); return; }
+    return json(response, result);
   }
   if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") return json(response, inbox);
   if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:acknowledge") {
@@ -612,6 +705,10 @@ function serviceCommand(input) {
   return command;
 }
 let managerScript = [];
+let qaScript = [];
+let qaLedger = [];
+let qaOperations = new Map();
+const qaHeld = [];
 let managerPosts = [];
 const heldCommands = [];
 let queueNextList = false;

@@ -48,7 +48,7 @@ export function setText(draft: QuestionDraft, question: Question, text: string):
 
 // The server's whitespace (Go unicode.IsSpace), so a blank answer is judged
 // the same on both sides.
-const blank = /^[\t\n\v\f\r \u0085   -     　]*$/;
+const blank = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
 export const isBlank = (text: string) => blank.test(text);
 
 /** The draft's chosen IDs that exist, in the question's choice order. */
@@ -145,6 +145,9 @@ export class QuestionStore {
   private readonly removed = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private writesFailed = false;
+  // Creation times strictly increase within this page, so "oldest first" is
+  // creation order even for two submissions in one millisecond.
+  private lastCreatedMs = 0;
 
   constructor(private readonly storage: () => StorageLike | undefined, readonly projectID: string, readonly memberID: string) {}
 
@@ -188,7 +191,8 @@ export class QuestionStore {
 
   /** Freezes one Submit under a fresh key. Call before sending its request. */
   addPending(messageID: string, payload: AnswersPayload): PendingSubmission {
-    const record: PendingSubmission = {key: crypto.randomUUID(), payload: structuredClone(payload), created_at: new Date().toISOString()};
+    this.lastCreatedMs = Math.max(Date.now(), this.lastCreatedMs + 1);
+    const record: PendingSubmission = {key: crypto.randomUUID(), payload: structuredClone(payload), created_at: new Date(this.lastCreatedMs).toISOString()};
     this.write(this.pendingPrefix(messageID) + record.key, JSON.stringify(record));
     this.notify();
     return record;

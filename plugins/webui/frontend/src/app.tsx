@@ -21,6 +21,9 @@ import {WebUISettings} from "./settings-webui";
 import {ProjectName, ProjectRenameAction} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
+import {QuestionForm} from "./question-form";
+import {QuestionStore} from "./question-batch";
+import {QuestionsView, useQuestionCount} from "./questions-view";
 import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
@@ -50,7 +53,11 @@ export function App({controller, browserAccess}: AppProps) {
   }, [controller]);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [forYou, setForYou] = useState(false);
+  // Which destination the conversation pane shows: a channel, For you, or Questions.
+  const [view, setView] = useState<"channel" | "for-you" | "questions">("channel");
+  const forYou = view === "for-you";
+  // Either cross-channel view hides the conversation, its composer and its history.
+  const crossView = view !== "channel";
   // Decision: newer navigation owns pending opens and frame reveals.
   // Serves: preserve the reader's choice. Evidence: a delayed cross-channel
   // open could undo For you. Alternative: one-frame reveals miss delayed
@@ -110,7 +117,7 @@ export function App({controller, browserAccess}: AppProps) {
   const visible = useDocumentVisible();
   const membersVisible = useMembersPaneVisible(rosterOpen) && visible;
   // Acknowledge on presentation: what this view rendered while visible.
-  useEffect(() => { if (visible && !forYou) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, forYou]);
+  useEffect(() => { if (visible && !crossView) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, crossView]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -151,9 +158,9 @@ export function App({controller, browserAccess}: AppProps) {
   const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
   const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
-  const scroll = useConversationScroll(room.messages, room.messageChange, forYou ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const historyScroll = useHistoryOnScroll();
-  const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, forYou ? undefined : selected?.id);
+  const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
   const [topControls, setTopControls] = useState({paging: false, pagingBottom: 0, noticeHeight: 0});
   const [readingFocused, setReadingFocused] = useState(false);
   useLayoutEffect(() => {
@@ -163,7 +170,7 @@ export function App({controller, browserAccess}: AppProps) {
   });
   const measureTopControls = () => {
     const scroller = scroll.scrollerRef.current;
-    if (!scroller || forYou) return;
+    if (!scroller || crossView) return;
     const pane = scroller.parentElement!;
     const bounds = scroller.getBoundingClientRect();
     const paging = scroller.querySelector<HTMLElement>(".history-paging")?.getBoundingClientRect();
@@ -175,24 +182,24 @@ export function App({controller, browserAccess}: AppProps) {
   useLayoutEffect(() => {
     measureTopControls();
     const scroller = scroll.scrollerRef.current;
-    if (!scroller || forYou) return;
+    if (!scroller || crossView) return;
     const observer = new ResizeObserver(measureTopControls);
     observer.observe(scroller);
     for (const element of [scroller.querySelector(".history-paging"), scroller.parentElement?.querySelector(".floating-notice")]) if (element) observer.observe(element);
     return () => observer.disconnect();
-  }, [room.messages, room.hasMore, room.loadingOlder, room.connection, room.error, unreadError, forYou]);
+  }, [room.messages, room.hasMore, room.loadingOlder, room.connection, room.error, unreadError, crossView]);
   const noticeTop = Math.max(8, topControls.pagingBottom + 8);
   const unreadTop = noticeTop + (topControls.noticeHeight ? topControls.noticeHeight + 8 : 0);
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;
-    if (!entry || entry.reached || !scroller || forYou || entry.channelID !== controller.current().selectedChannelID) return;
+    if (!entry || entry.reached || !scroller || crossView || entry.channelID !== controller.current().selectedChannelID) return;
     const article = scroller.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
     if (!article) return;
     const box = scroller.getBoundingClientRect(), target = article.getBoundingClientRect();
     if (target.top >= box.top && target.top < box.bottom) controller.reachUnreadEntry(entry.id);
   };
-  useLayoutEffect(() => { checkUnreadBoundary(); }, [room.messages, room.unreadEntry, forYou]);
+  useLayoutEffect(() => { checkUnreadBoundary(); }, [room.messages, room.unreadEntry, crossView]);
   useEffect(() => {
     if (unreadError && room.unreadEntry?.id !== unreadError.entry.id) setUnreadError(undefined);
   }, [room.unreadEntry, unreadError]);
@@ -208,7 +215,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (unreadJump.current?.id === entry.id && unreadJump.current.channelID === channelID && unreadJump.current.request === messageNavigation.current) return unreadJump.current.promise;
     const request = ++messageNavigation.current;
     setUnreadError(undefined);
-    setForYou(false); setChannelsOpen(false);
+    setView("channel"); setChannelsOpen(false);
     const current = () => request === messageNavigation.current && controller.current().unreadEntry?.id === entry.id;
     const run = async () => {
       try {
@@ -259,6 +266,11 @@ export function App({controller, browserAccess}: AppProps) {
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
   const bell = bellView(notifications);
+  // Unsent answers and frozen submissions in this browser (contract E7); storage may be absent.
+  const questionStore = useMemo(() => snapshot?.caller.member_id ? new QuestionStore(() => window.localStorage, snapshot.project.project_id, snapshot.caller.member_id) : undefined,
+    [snapshot?.project.project_id, snapshot?.caller.member_id]);
+  useQuestionCount(controller, snapshot, room.questionRevision);
+  const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const panels = usePanelWidths();
@@ -282,7 +294,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (controller.current().selectedChannelID !== message.channel_id) return false;
     const shown = await showMessage(message.id, request);
     if (request !== messageNavigation.current) return undefined;
-    if (shown) { setSearchOpen(false); setForYou(false); }
+    if (shown) { setSearchOpen(false); setView("channel"); }
     return shown;
   };
   const openAttachmentMessage = async (entry: AttachmentEntry): Promise<boolean | undefined> => {
@@ -442,7 +454,9 @@ export function App({controller, browserAccess}: AppProps) {
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
       <span id="notifications-state" className="visually-hidden">{bell.status}</span>
       <div className="mobile-actions">
+		<span className="question-badge-anchor">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
+		{(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</span>
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
@@ -456,14 +470,17 @@ export function App({controller, browserAccess}: AppProps) {
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
-      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={forYou} aria-current={forYou ? "page" : undefined}
-        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setForYou(true); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
+      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
+      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
+        {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button>}
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
-          <button className="channel-button" data-current={!forYou && channel.id === selected?.id} aria-current={!forYou && channel.id === selected?.id ? "page" : undefined}
+          <button className="channel-button" data-current={view === "channel" && channel.id === selected?.id} aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
-              draftVersion.current++; messageNavigation.current++; setForYou(false); void openChannel(channel.id);
+              draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
@@ -500,12 +517,14 @@ export function App({controller, browserAccess}: AppProps) {
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{forYou ? "For you" : selected ? `# ${selected.name}` : "Messages"}</h2>
-        {!forYou && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{view === "for-you" ? "For you" : view === "questions" ? "Questions" : selected ? `# ${selected.name}` : "Messages"}</h2>
+        {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
-      {forYou && disconnectedNotice(room) && <p className="notice warning" role="status">{disconnectedNotice(room)}</p>}
-      {forYou && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} /> : <>
+      {crossView && disconnectedNotice(room) && <p className="notice warning" role="status">{disconnectedNotice(room)}</p>}
+      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} />
+        : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionRevision} controller={controller} store={questionStore} memberByID={memberByID}
+          open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : <>
       <div className="message-pane">
       {/* A lost connection floats over the top of the messages instead of
           pushing them down (owner, 2026-10-13). */}
@@ -554,6 +573,9 @@ export function App({controller, browserAccess}: AppProps) {
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
                   attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
+                  questions={message.question_batch && questionStore && snapshot?.caller.member_id ? <QuestionForm message={controller.currentQuestion(message)} viewerID={snapshot.caller.member_id}
+                    channelArchived={channelArchived(message.channel_id)} names={(id) => memberName(memberByID, id)} controller={controller} store={questionStore} variant="inline"
+                    openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : undefined}
                   lowUnread={message.priority === "low" && unreadFor(message, snapshot?.caller.member_id ?? "")}
                   composeLocked={composeLocked} onReply={prepareReply} />
               </li>;
