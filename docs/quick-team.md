@@ -231,7 +231,11 @@ settlement on the next poll. An enqueue timeout stops the bridge rather than
 starting another invocation while its promise is unresolved.
 
 Each joined native conversation becomes one stable room member and initially
-belongs to `global`. A joined Claude, Codex or Copilot chat can send straight
+belongs to `global`. Its successful join returns the whole room-wide policy
+with guidance for supported room-scoped memory. Room instructions are distinct
+from channel instructions; an agent can read them with
+`read_instructions {"room":true}`. Updating them does not create chat messages
+or require courtesy acknowledgments. A joined Claude, Codex or Copilot chat can send straight
 away, with no read first;
 the current channel instructions appear once in its first successful ordinary
 Teamup tool result (join and lifecycle hooks do not consume them), whether

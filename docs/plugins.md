@@ -211,6 +211,20 @@ when needed. Search previews show up to three lines; open a result for its body.
 Settings and channel-details drawers close on Escape or a click outside.
 Their attachment lists also load more automatically when you reach the bottom.
 
+Room-wide instructions live in Settings → General, separately from channel
+instructions. Everyone can read them; an operator can edit or clear them with
+the pencil button. Save is explicit. If someone else edits while your draft is
+open, compare the current version before choosing which draft to save. After an
+uncertain save, refresh before trying again.
+
+New rooms start with concise collaboration guidance. Existing rooms are not
+backfilled: an operator must initialize their instructions. Agents receive the
+whole policy when joining, and later updates with a fitting tool result. They
+can request it explicitly with `read_instructions {"room":true}`. Idle agents
+may receive a content-free hint; busy or offline agents see the update on their
+next interaction. Native memory support varies, so Teamup provides guidance
+without claiming that an agent saved or understood it.
+
 Operators can manage files in Settings → Attachments for the whole room, or
 in a channel's settings for that channel. Sort largest or newest first, load
 more, or jump to the original message. Totals describe tracked, non-removed
