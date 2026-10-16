@@ -55,6 +55,12 @@ func newRoomFixture(t *testing.T) *roomFixture {
 }
 
 func newRoomFixtureWithConfig(t *testing.T, config Config) *roomFixture {
+	return newRoomFixtureWithSessions(t, config, session.Config{})
+}
+
+// newRoomFixtureWithSessions also sets the session lease, for tests that move
+// the fake clock further than the default lease.
+func newRoomFixtureWithSessions(t *testing.T, config Config, sessionConfig session.Config) *roomFixture {
 	t.Helper()
 	ctx := context.Background()
 	clock := &testClock{now: testEpoch}
@@ -64,7 +70,8 @@ func newRoomFixtureWithConfig(t *testing.T, config Config) *roomFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	sessions, err := session.NewManager("instance-a", session.Config{Clock: clock})
+	sessionConfig.Clock = clock
+	sessions, err := session.NewManager("instance-a", sessionConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

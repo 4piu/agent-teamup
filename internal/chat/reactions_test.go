@@ -465,7 +465,7 @@ func TestDismissedReactorStays(t *testing.T) {
 // A reaction is a public event, and nothing else: no mailbox entry, no read
 // state change, and no wake.
 func TestReactionIsAnEventWithoutMailboxOrWake(t *testing.T) {
-	room := newWakeRoom(t, 0)
+	room := newWakeRoom(t)
 	sent := room.send(t, "wake-reaction", "urgent")
 	room.wakes(t)
 	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries")

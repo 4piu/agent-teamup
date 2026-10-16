@@ -91,6 +91,9 @@ func readConfig(path string) (projectConfig, error) {
 				config.AgentsAfterServerRestart, err = plugins.ParseAgentsAfterServerRestart(*value)
 			}
 		default:
+			if replacement, removed := removedSettings[name]; removed {
+				return projectConfig{}, fmt.Errorf("project config field %q was removed; %s", name, replacement)
+			}
 			target := settingField(config.Settings, name)
 			if target == nil {
 				return projectConfig{}, fmt.Errorf("unknown project config field %q", name)
@@ -146,6 +149,15 @@ func agentsAfterServerRestartReader(path string) func() (plugins.AgentsAfterServ
 	}
 }
 
+// removedSettings names each retired project config key with what replaces
+// it, so an old config is refused with a usable message instead of a bare
+// unknown field.
+var removedSettings = map[string]string{
+	"wake_reminder_interval_ms": "there is no periodic reminder wake any more; delete the key",
+	"wake_coalesce_ms":          "replaced by normal_delay_ms, amend_ms and max_amendments",
+	"low_wake_after_ms":         "replaced by low_delay_ms (-1 means never)",
+}
+
 // Keep the strict decoder's field allowlist explicit; these are project policy,
 // not permission to configure identity, fencing or native protocol limits.
 func settingField(s *settings.Settings, name string) *int64 {
@@ -182,12 +194,14 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.MaxAttachmentBytes
 	case "max_message_attachments":
 		return &s.MaxMessageAttachments
-	case "wake_reminder_interval_ms":
-		return &s.WakeReminderIntervalMS
-	case "wake_coalesce_ms":
-		return &s.WakeCoalesceMS
-	case "low_wake_after_ms":
-		return &s.LowWakeAfterMS
+	case "normal_delay_ms":
+		return &s.NormalDelayMS
+	case "low_delay_ms":
+		return &s.LowDelayMS
+	case "amend_ms":
+		return &s.AmendMS
+	case "max_amendments":
+		return &s.MaxAmendments
 	default:
 		return nil
 	}

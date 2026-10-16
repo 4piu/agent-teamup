@@ -617,7 +617,7 @@ func (server *Server) getMessage(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, mapError(err))
 		return
 	}
-	if err := server.repository.NoteInboxRead(request.Context(), actor.MemberID, snapshot.ID, []string{value.ID}); err != nil {
+	if err := server.repository.NoteInboxRead(request.Context(), actor.MemberID, snapshot.ID, []string{value.ID}, nil); err != nil {
 		writeError(writer, mapError(err))
 		return
 	}

@@ -398,7 +398,7 @@ func (r *Repository) AcknowledgeInbox(ctx context.Context, actor Actor, memberID
 			}
 			items = append(items, item)
 		}
-		r.queueSettleLocked(memberID)
+		r.queueBatchLocked(memberID)
 		return nil
 	})
 	return items, err
@@ -545,7 +545,7 @@ WHERE e.state = 'unread' AND `+where+` ORDER BY e.sequence, e.recipient_member_i
 WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, reason, now, value.messageID, value.recipientID); err != nil {
 			return 0, fmt.Errorf("close mailbox entry: %w", err)
 		}
-		r.queueSettleLocked(value.recipientID)
+		r.queueBatchLocked(value.recipientID)
 		if err := r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", value.messageID, nil,
 			readStateEventPayload(ReadState{MemberID: value.recipientID, State: EntryClosed, SeenAt: optionalMicro(value.seen), ClosedReason: reason, ClosedAt: &closedAt})); err != nil {
 			return 0, err
@@ -599,7 +599,7 @@ notice_id, owner_member_id, sequence, kind, identity_key, body_json, state, crea
 VALUES(?, ?, ?, 'delivery_closed', ?, ?, 'unread', ?)`, noticeID, ownerID, sequence, identityKey, string(encoded), now); err != nil {
 		return fmt.Errorf("insert notice: %w", err)
 	}
-	r.queueWakeLocked(ownerID, WakeNormal)
+	r.queueBatchLocked(ownerID)
 	return nil
 }
 

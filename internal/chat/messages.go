@@ -280,7 +280,7 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		return SendMessageResult{}, err
 	}
 	for _, recipientID := range prepared.recipients {
-		r.queueMessageWakeLocked(recipientID, request.Priority, admission.sender.Kind == MemberHuman)
+		r.queueBatchLocked(recipientID)
 	}
 	if admission.bridge == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(

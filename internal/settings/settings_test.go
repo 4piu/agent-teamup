@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 2048, 600000, 60000, 1800000}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -105,25 +105,17 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	}
 }
 
-func TestWakeReminderIntervalIsZeroOrBounded(t *testing.T) {
-	for value, valid := range map[int64]bool{0: true, 1: false, 59999: false, 60000: true, 86400000: true, 86400001: false, -1: false} {
-		s := Defaults()
-		s.WakeReminderIntervalMS = value
-		if err := s.Validate(); (err == nil) != valid {
-			t.Fatalf("wake_reminder_interval_ms=%d valid=%t err=%v", value, valid, err)
-		}
-	}
-}
-
-func TestWakeEconomySettingsAreZeroOrBounded(t *testing.T) {
+func TestNotificationBatchSettingsAreBounded(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		set  func(*Settings, int64)
 		bad  []int64
 		good []int64
 	}{
-		{"wake_coalesce_ms", func(s *Settings, v int64) { s.WakeCoalesceMS = v }, []int64{-1, 999, 600001}, []int64{0, 1000, 600000}},
-		{"low_wake_after_ms", func(s *Settings, v int64) { s.LowWakeAfterMS = v }, []int64{-1, 59999, 86400001}, []int64{0, 60000, 86400000}},
+		{"normal_delay_ms", func(s *Settings, v int64) { s.NormalDelayMS = v }, []int64{-1, 3600001}, []int64{0, 60000, 3600000}},
+		{"low_delay_ms", func(s *Settings, v int64) { s.LowDelayMS = v }, []int64{-2, 86400001}, []int64{-1, 0, 1800000, 86400000}},
+		{"amend_ms", func(s *Settings, v int64) { s.AmendMS = v }, []int64{-1, 600001}, []int64{0, 20000, 600000}},
+		{"max_amendments", func(s *Settings, v int64) { s.MaxAmendments = v }, []int64{-1, 101}, []int64{0, 3, 100}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.bad {

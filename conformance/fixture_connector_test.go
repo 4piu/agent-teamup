@@ -1173,8 +1173,8 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "core-alpha")
 	// This flow verifies native wake/read/ack routing rather than the normal
-	// coalescing timer, so keep each admission observable without a 60s wait.
-	setProjectIntSetting(t, project, "wake_coalesce_ms", 0)
+	// normal-delay countdown, so keep each admission observable without a 60s wait.
+	setProjectIntSetting(t, project, "normal_delay_ms", 0)
 	stateDir := filepath.Join(harness.root, "core-alpha-ledger")
 	fixture := harness.startFixture(t, project, stateDir)
 	alphaID := attachAndPublish(t, fixture, "alpha", "start", "queue", "steer")

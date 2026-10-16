@@ -45,7 +45,7 @@ func TestSendSizeLimitsNameTheSettingAndSpareReplays(t *testing.T) {
 func TestSendReceiptSizeRefusalRollsBackMailAndWake(t *testing.T) {
 	for _, text := range []string{strings.Repeat("\"", 16384), strings.Repeat("<&>", 4000), strings.Repeat("\x01", 9500)} {
 		t.Run(fmt.Sprintf("byte-%x", text[0]), func(t *testing.T) {
-			room := newWakeRoom(t, 0)
+			room := newWakeRoom(t)
 			beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 			request := basicMessageRequest(room.roomFixture, "oversized-receipt", []string{room.agent.Member.ID})
 			request.ContentText = text

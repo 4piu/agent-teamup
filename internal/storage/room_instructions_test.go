@@ -15,7 +15,7 @@ func TestRoomInstructionsMigrationDoesNotBackfillAndPreservesCurrent(t *testing.
 		t.Fatal(err)
 	}
 	current := openMigrationTestStore(t, testProjectA, path)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 23)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 24)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM room_instructions", 0)
 	mustExec(t, current.DB(), `INSERT INTO room_instructions VALUES(1, '', 7, 'operator', NULL, 12)`)
 	if err := current.Close(); err != nil {

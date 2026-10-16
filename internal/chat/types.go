@@ -108,8 +108,8 @@ const (
 	DefaultMaxLiveBufferBytes  = 1 << 20
 )
 
-// LiveTimer and LiveAfterFunc make timer scheduling (mailbox wake-up
-// reminders) deterministic in tests while production uses time.AfterFunc.
+// LiveTimer and LiveAfterFunc make timer scheduling (the mailbox wake
+// countdown) deterministic in tests while production uses time.AfterFunc.
 type LiveTimer interface {
 	Stop() bool
 }

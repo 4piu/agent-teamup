@@ -7,7 +7,7 @@ import (
 )
 
 func TestSeenKeepsUnreadEligibilityWakeStateAndFirstTime(t *testing.T) {
-	room := newWakeRoom(t, 0)
+	room := newWakeRoom(t)
 	first := room.send(t, "seen-first", "urgent")
 	room.wakes(t)
 	actor := ActorFromSession(room.agent.Issued.Session)
@@ -31,9 +31,19 @@ func TestSeenKeepsUnreadEligibilityWakeStateAndFirstTime(t *testing.T) {
 	if err != nil || !items[0].SeenAt.Equal(initial) {
 		t.Fatalf("repeat=%#v, %v", items, err)
 	}
+	// Seeing does not touch coverage; the second urgent entry is a new batch
+	// of one, announced by its own wake.
+	var coveredBefore int64
+	if err := room.store.DB().QueryRow("SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id = ?", first.Message.ID).Scan(&coveredBefore); err != nil || coveredBefore == 0 {
+		t.Fatalf("first entry coverage = %d, %v", coveredBefore, err)
+	}
 	room.send(t, "seen-second", "urgent")
-	if wakes := room.wakes(t); len(wakes) != 0 {
-		t.Fatalf("seen reset wake state: %#v", wakes)
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].UnreadTotal != 2 || wakes[0].Kind != WakePriority {
+		t.Fatalf("second urgent wakes: %#v", wakes)
+	}
+	var coveredAfter int64
+	if err := room.store.DB().QueryRow("SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id = ?", first.Message.ID).Scan(&coveredAfter); err != nil || coveredAfter != coveredBefore {
+		t.Fatalf("seen changed coverage %d -> %d, %v", coveredBefore, coveredAfter, err)
 	}
 	summary, err := room.repo.InboxSummary(room.ctx, room.agent.Member.ID)
 	if err != nil || summary.Counts.UnreadTotal != 2 || summary.Counts.UnreadPriority != 2 {

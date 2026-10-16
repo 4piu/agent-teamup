@@ -293,7 +293,7 @@ func (r *Repository) ShutdownSessions(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, state := range r.wakes {
-		r.stopReminderLocked(state)
+		r.stopBatchTimerLocked(state)
 	}
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		now := r.now().UnixMicro()

@@ -103,8 +103,12 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 	for _, message := range page.Messages {
 		messageIDs = append(messageIDs, message.ID)
 	}
-	// The current session covers only the low entries actually returned.
-	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs); err != nil {
+	noticeIDs := make([]string, 0, len(page.Notices))
+	for _, notice := range page.Notices {
+		noticeIDs = append(noticeIDs, notice.ID)
+	}
+	// The current session covers only the messages and notices actually returned.
+	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs, noticeIDs); err != nil {
 		writeError(writer, mapError(err))
 		return
 	}

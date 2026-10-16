@@ -8,6 +8,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		IdleTimeoutMS:          900000, DormantProbeIntervalMS: 3000,
 		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
 		MaxAttachmentBytes: 1 << 20, MaxMessageAttachments: 9,
-		WakeReminderIntervalMS: 120000,
+		NormalDelayMS: 90000, LowDelayMS: -1, AmendMS: 5000, MaxAmendments: 7,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
@@ -160,8 +161,11 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	for name, defaultValue := range fields {
 		t.Run(name, func(t *testing.T) {
 			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
-				if (name == "wake_reminder_interval_ms" || name == "wake_coalesce_ms" || name == "low_wake_after_ms") && value == "0" {
-					continue // 0 explicitly disables the corresponding wake timer.
+				if (name == "normal_delay_ms" || name == "amend_ms" || name == "max_amendments" || name == "low_delay_ms") && value == "0" {
+					continue // 0 is a valid delay, amendment or cap.
+				}
+				if name == "low_delay_ms" && value == "-1" {
+					continue // -1 means a low entry never wakes on its own.
 				}
 				checkRejected(t, `{"format_version":1,"on_demand":true,"`+name+`":`+value+`}`)
 			}
@@ -295,5 +299,43 @@ func TestAgentsAfterServerRestartSetting(t *testing.T) {
 		if _, err := read(); err == nil {
 			t.Fatalf("the server's reader accepted %s", document)
 		}
+	}
+}
+
+func TestRemovedWakeKeysAreRefusedWithTheirReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	for key, replacement := range map[string]string{
+		"wake_reminder_interval_ms": "no periodic reminder",
+		"wake_coalesce_ms":          "normal_delay_ms",
+		"low_wake_after_ms":         "low_delay_ms",
+	} {
+		contents := `{"format_version":1,"on_demand":true,"` + key + `":60000}`
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readConfig(path)
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(key)) || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), replacement) {
+			t.Fatalf("%s: err = %v", key, err)
+		}
+		actual, readErr := os.ReadFile(path)
+		if readErr != nil || string(actual) != contents {
+			t.Fatalf("%s: refused config was rewritten: %v", key, readErr)
+		}
+	}
+}
+
+func TestNotificationBatchKeysRoundTripAndKeepDefaultsWhenAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"low_delay_ms":-1,"normal_delay_ms":0}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := readConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := settings.Defaults()
+	want.LowDelayMS, want.NormalDelayMS = -1, 0
+	if *config.Settings != want {
+		t.Fatalf("settings = %+v, want %+v", *config.Settings, want)
 	}
 }

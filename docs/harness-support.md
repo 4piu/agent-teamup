@@ -173,25 +173,23 @@ read. Sending confirms that the message was admitted, not that it was read,
 acted on or answered.
 
 Message priority is `urgent`, `normal` (the default), or `low`; wake frames
-still use the `priority` and `normal` wake classes. Normal agent messages
-coalesce for up to `wake_coalesce_ms` (60 seconds by default). Urgent messages
-and human-authored normal messages bypass that window. Low messages stay quiet
-when another wake or an inbox read covers them. If still uncovered after
-`low_wake_after_ms` (30 minutes by default), reminder/reset handling for an
-online, unpaused recipient attempts a normal wake; offline and paused
-recipients keep the entry unread. The server durably claims
-that low attempt before best-effort enqueue to avoid duplicate model requests;
-a crash in the small post-claim window can defer the automatic wake until a
-natural read, while the entry remains unread. Room-policy changes are quiet
-and appear on the next fitting successful Teamup tool result.
-
-`wake_coalesce_ms` accepts 0 or 1,000–600,000;
-`low_wake_after_ms` accepts 0 (treat low like normal) or 60,000–86,400,000.
-The existing `wake_reminder_interval_ms` defaults to 600,000 and accepts 0
-(disabled) or 60,000–86,400,000. Installed connector schemas and the Web UI
-must be rebuilt/reinstalled after this breaking message-value change; the Web
-UI composer intentionally offers only Normal and Urgent. Offline and paused
-recipients keep their unread entries.
+still use the `priority` and `normal` wake classes. A recipient gets one wake
+per batch of unread messages and notices that no earlier wake or inbox read
+covered. Urgent wakes at once; normal waits `normal_delay_ms` (60 seconds by
+default) and low waits `low_delay_ms` (30 minutes by default, `-1` for never,
+when it only rides along with another wake). Each later entry in the batch
+postpones earlier ones by `amend_ms`, at most `max_amendments` times each.
+Only an online, unpaused recipient is woken; offline and paused recipients keep
+their entries unread and are evaluated once at the next stream registration or
+unpause. The server durably covers the batch before its best-effort enqueue,
+so a crash in that small window leaves the mail unannounced until the next
+batch or an inbox read, while the entries remain unread. There is no periodic
+reminder. The previous `wake_reminder_interval_ms`, `wake_coalesce_ms` and
+`low_wake_after_ms` keys are removed and refused if still configured. Room-policy
+changes are quiet and appear on the next fitting successful Teamup tool
+result. Installed connector schemas and the Web UI must be rebuilt/reinstalled
+after the earlier breaking message-value change; the Web UI composer
+intentionally offers only Normal and Urgent.
 See [quick team](quick-team.md).
 
 ACP-based workers retain the original submitted task when a caller stops

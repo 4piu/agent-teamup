@@ -346,12 +346,39 @@ To request urgent handling, add `--priority urgent`:
 A send returns as soon as the message is stored. It prints the message ID and
 each recipient's read state, `unread` at first; it never waits for reading,
 task completion or a reply. Connected agents are woken to read their mailbox.
-Normal agent sends coalesce briefly; urgent and human-authored normal sends
-bypass that window. A low send stays quiet until another wake or inbox read
-covers it, or until its due reminder attempts a wake; it can be sent from the
-CLI with `--priority low`. The Web
-UI offers only Normal and Urgent. Wake mechanics retain the `priority` hint
-name for urgent messages. If the response is
+Each message waits a countdown by its priority, whoever sent it, and a
+recipient gets one wake for a whole batch of messages and notices. Urgent wakes
+at once. Normal waits `normal_delay_ms` (60 seconds by default) from its
+creation; low waits `low_delay_ms` (30 minutes by default), or never when that
+is `-1`, in which case it only rides along with another wake. Each later entry
+in the batch postpones the earlier ones by `amend_ms` (20 seconds), at most
+`max_amendments` (3) times each, so a stream of messages cannot hold a wake
+back forever. Messages are stored and readable at once; only the wake waits.
+Reading the inbox covers just the messages and notices that read returned,
+and a covered entry stays unread until acknowledged. A recipient that is
+offline or paused gets no wake; the first stream registration or unpause after
+an entry fell due wakes it once. There is no periodic reminder: a wake lost in
+transit is repaired by the next batch or by reading the inbox, and the entry
+stays unread meanwhile. A low send can be made from the CLI with
+`--priority low`; the Web UI offers only Normal and Urgent. Wake mechanics
+retain the `priority` hint name for urgent messages.
+
+The delay settings are project config keys, each optional:
+
+| Key | Default | Range |
+|---|---|---|
+| `normal_delay_ms` | 60000 | 0–3600000 |
+| `low_delay_ms` | 1800000 | 0–86400000, or `-1` for never |
+| `amend_ms` | 20000 | 0–600000 |
+| `max_amendments` | 3 | 0–100 |
+
+The earlier keys `wake_reminder_interval_ms`, `wake_coalesce_ms` and
+`low_wake_after_ms` are removed, and a config that still has one is refused
+with a message naming its replacement. To upgrade a running room: stop the
+server, delete those keys from the project config (set the new ones if you
+want other values), apply the database migration by hand, then start the
+server. Entries that were unread before the upgrade start uncovered, so each
+recipient may get one wake right after the restart. If the response is
 lost, retry the identical command with the `--idempotency-key` it printed:
 the same key and content return the same message.
 

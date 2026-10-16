@@ -46,13 +46,11 @@ type Repository struct {
 	cutoffFault func(step string) error
 	settings    settings.Settings
 	gate        *activity.Gate
-	// wakes is each member's wake-up state; pendingWakes are triggers of
-	// the current write transaction, sent after it commits.
-	wakes        map[string]*wakeState
-	pendingWakes []pendingWake
-	// pendingSettles are members whose unread entries a transaction
-	// acknowledged or closed; they are settled only after it commits.
-	pendingSettles []string
+	// wakes is each member's batch timer; pendingBatches are the members
+	// whose batch the current write transaction changed, recomputed after it
+	// commits.
+	wakes          map[string]*wakeState
+	pendingBatches []string
 	// pendingUnlinks are attachment files a transaction removed or deleted
 	// with its rows; they are unlinked only after it commits.
 	pendingUnlinks []string
@@ -198,8 +196,7 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	r.inWrite = true
 	r.writeNow = r.clock.Now().UTC()
 	r.wroteEvent = false
-	r.pendingWakes = nil
-	r.pendingSettles = nil
+	r.pendingBatches = nil
 	r.pendingUnlinks = nil
 	defer func() {
 		r.inWrite = false
