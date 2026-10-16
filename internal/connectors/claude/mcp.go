@@ -408,8 +408,12 @@ func (connector *Connector) receiptResult(ctx context.Context, request *mcp.Call
 func (connector *Connector) present(room Room, rendered connectorchat.RenderedMailbox, presentation connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
 	connector.presentMu.Lock()
 	defer connector.presentMu.Unlock()
-	decorated, err := connectorchat.DecorateRoomInstructions(rendered, room.PendingRoomInstructions(), presentation)
-	if err == nil {
+	decorated := rendered
+	var err error
+	if !rendered.RoomPolicyRead && rendered.PresentedRoomInstructions == nil {
+		decorated, err = connectorchat.DecorateRoomInstructions(rendered, room.PendingRoomInstructions(), presentation)
+	}
+	if err == nil && !rendered.RoomPolicyRead {
 		decorated, err = connectorchat.DecorateMailboxInstructions(decorated, room.PendingInstructionUpdates(), presentation)
 	}
 	if err != nil {

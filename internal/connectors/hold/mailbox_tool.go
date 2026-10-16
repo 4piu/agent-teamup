@@ -141,6 +141,10 @@ func receiptResult(value any, presentation connectorchat.MailboxPresentation) (h
 // decorate adds the pending instruction changes that fit and returns the
 // encoded result with exactly the changes it presented.
 func (result holdResult) decorate(pending []connectorchat.Instruction) (json.RawMessage, []connectorchat.Instruction, error) {
+	if result.rendered.RoomPolicyRead {
+		encoded, err := encodeHoldJSON(result.rendered.Text)
+		return encoded, result.rendered.PresentedInstructions, err
+	}
 	rendered, err := connectorchat.DecorateMailboxInstructions(result.rendered, pending, result.presentation)
 	if err != nil {
 		return nil, nil, err

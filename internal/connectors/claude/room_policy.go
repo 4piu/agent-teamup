@@ -7,7 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const roomMemoryGuidance = "Obey higher-priority instructions. Where supported, replace an older saved room-scoped memory copy with this room_id, revision and text; keep a newer saved revision. Never claim unsupported persistence or send a chat confirmation."
+const roomMemoryGuidance = connectorchat.RoomPolicyGuidance
 
 // joinResult returns one whole text receipt, including first-join policy.
 // Unlike optional decoration, required join context is never withheld.

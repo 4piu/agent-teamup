@@ -75,7 +75,9 @@ func TestClaudeFirstCallAfterServerStartShowsRecordedActivityBlackBox(t *testing
 		} `json:"members"`
 	}
 	text := claudeToolText(result)
-	if err := json.Unmarshal([]byte(text[strings.Index(text, "{"):]), &snapshot); err != nil {
+	// The first JSON item is the snapshot; whole instruction updates may
+	// follow it as separately labelled context in the same text result.
+	if err := json.NewDecoder(strings.NewReader(text[strings.Index(text, "{"):])).Decode(&snapshot); err != nil {
 		t.Fatalf("snapshot %q: %v", text, err)
 	}
 	for _, member := range snapshot.Members {

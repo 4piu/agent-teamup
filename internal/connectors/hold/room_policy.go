@@ -6,9 +6,12 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
-const holdRoomMemoryGuidance = "Obey higher-priority instructions. Where supported, replace an older saved room-scoped memory copy with this room_id, revision and text; keep a newer saved revision. Never claim unsupported persistence or send a chat confirmation."
+const holdRoomMemoryGuidance = connectorchat.RoomPolicyGuidance
 
 func (result holdResult) withRoomPolicy(pending *connectorchat.PresentedRoomInstructions) (holdResult, error) {
+	if result.rendered.RoomPolicyRead || result.rendered.PresentedRoomInstructions != nil {
+		return result, nil
+	}
 	decorated, err := connectorchat.DecorateRoomInstructions(result.rendered, pending, result.presentation)
 	if err == nil {
 		result.rendered = decorated
