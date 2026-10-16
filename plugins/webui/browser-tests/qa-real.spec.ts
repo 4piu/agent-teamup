@@ -130,7 +130,12 @@ test.afterAll(async () => {
 test("a human answers an agent's question batch and the real core sends exactly one reply", async ({page}) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const api = (path: string) => new URL(`api/v1/${path}`, page.url()).href;
+  // Pairing intentionally leaves the visible URL at the public root. The
+  // browser-session cookie's scoped path is the authenticated client prefix
+  // used by the app transport, so use that same prefix for test-side reads.
+  const sessionCookie = (await page.context().cookies()).find((cookie) => cookie.name.startsWith("teamup_webui_"));
+  expect(sessionCookie?.path).toMatch(/\/c\/[^/]+\/$/);
+  const api = (path: string) => new URL(`${sessionCookie!.path}api/v1/${path}`, page.url()).href;
   const snapshot = await (await page.request.get(api("snapshot"))).json() as RoomSnapshot;
   const human = snapshot.caller.member_id!;
   const global = snapshot.channels.find((channel) => channel.global)!.id;
