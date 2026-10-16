@@ -13,7 +13,7 @@ const history = { query: { type: "string", description: "Search words, quoted ph
 const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, maxItems: 128, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" }, attachment_paths: { type: "array", items: { type: "string" }, description: "Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files." }, question_batch: {"additionalProperties": false, "description": "Optional questions for one recipient, answered all at once with question_batch_submit; they share max_message_bytes with the text.", "properties": {"answerer_member_id": {"type": "string"}, "questions": {"items": {"additionalProperties": false, "properties": {"choices": {"items": {"additionalProperties": false, "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "recommended": {"type": "boolean"}}, "required": ["id", "label"], "type": "object"}, "type": "array"}, "id": {"type": "string"}, "multi_select": {"type": "boolean"}, "prompt": {"type": "string"}}, "required": ["id", "prompt"], "type": "object"}, "minItems": 1, "type": "array"}}, "required": ["answerer_member_id", "questions"], "type": "object"}, mentions: {"description": "Optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence (counting from 1) when the same text appears more than once.", "items": {"additionalProperties": false, "properties": {"channel_id": {"type": "string"}, "member_id": {"type": "string"}, "occurrence": {"minimum": 1, "type": "integer"}, "text": {"type": "string"}}, "required": ["text"], "type": "object"}, "type": "array"} };
 const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } };
 const snapshotCursor = object({ kind: { type: "string", enum: ["member", "channel"] }, after_id: { type: "string" }, through_sequence: integer, after_cohort_member_id: { type: "string" } }, ["kind", "after_id", "through_sequence"]);
-const instructions = { channel_id: { type: "string" }, revision: { type: "integer", minimum: 1 }, after_channel_id: { type: "string" } };
+const instructions = { room: { type: "boolean" }, channel_id: { type: "string" }, revision: { type: "integer", minimum: 1 }, after_channel_id: { type: "string" } };
 const managedMode = process.env.TEAMUP_OPENCODE_MANAGED === "1";
 
 function boundedError(value) {
@@ -42,6 +42,7 @@ export default {
 	const childGenerations = new Map();
 	const managedContexts = new Map();
     const drainingSessions = new Set();
+    const nativeIdleSessions = new Set();
     // The latest wake-up submission per session; each awaits the previous.
     const nativeSubmissions = new Map();
     const starting = new Map();
@@ -173,6 +174,14 @@ export default {
             continue;
           }
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
+              frame.version === 1 && frame.kind === "event" && frame.method === "room.instructions.changed") {
+            if (!hasExactKeys(frame.payload, ["prompt"]) || typeof frame.payload.prompt !== "string" || !frame.payload.prompt) {
+              this.stop(new Error("Teamup connector sent an invalid room policy hint")); return;
+            }
+            submitWake(this.sessionID, frame.payload.prompt, "policy");
+            continue;
+          }
+          if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
               frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
             const wake = frame.payload;
             if (!hasExactKeys(wake, ["prompt", "kind"]) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
@@ -235,7 +244,10 @@ export default {
             // Identity and guidance only: channel instructions accompany the
             // first Teamup tool result.
             const onboard = await this.request("chat.onboard", {});
-            if (typeof onboard?.hint === "string") event.prompt.text = onboard.hint + "\n\n" + event.prompt.text;
+            if (typeof onboard?.hint === "string") {
+              const policy = onboard.room_instructions ? "\n\n" + JSON.stringify({room_instructions: onboard.room_instructions, guidance: onboard.guidance}) : "";
+              event.prompt.text = onboard.hint + policy + "\n\n" + event.prompt.text;
+            }
             this.onboarded = true;
             return;
           }
@@ -385,12 +397,12 @@ export default {
     // or uncertain submission is logged, never retried; unread mail stays in
     // the inbox and a later server wake-up repeats the hint.
     function submitWake(sessionID, prompt, kind) {
-      if (closing || drainingSessions.has(sessionID)) return;
+      if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
       const delivery = kind === "priority" ? "steer" : "queue";
       const previous = nativeSubmissions.get(sessionID) ?? Promise.resolve();
       const task = previous.then(async () => {
         // A drain fences submissions synchronously, including queued ones.
-        if (closing || drainingSessions.has(sessionID)) return;
+        if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
         await ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true });
       }).catch((error) => {
         if (!closing) console.warn("Teamup: OpenCode wake-up submission failed: " + boundedError(error?.message ?? error));
@@ -469,12 +481,15 @@ export default {
           const bridge = bridges.get(sessionID);
           if (!bridge) continue;
           if (event.type === "session.execution.started") {
+            nativeIdleSessions.delete(sessionID);
             bridge.signal("working");
             wantRuntime(bridge);
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
+            nativeIdleSessions.add(sessionID);
             bridge.signal("idle");
             wantRuntime(bridge);
           } else if (event.type === "session.deleted") {
+            nativeIdleSessions.delete(sessionID);
             void bridge.stop(new Error("The bound OpenCode session was deleted"));
           }
         }
@@ -547,7 +562,7 @@ export default {
       });
       if (!managedMode) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
       add("status", "Report this conversation's Teamup identity and presence. An unjoined conversation is told to join.", object({}));
-      add("read_instructions", "Read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", object(instructions));
+      add("read_instructions", "Use room:true to read the whole current room policy only (no channel_id, revision or after_channel_id). Otherwise read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", object(instructions));
       add("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", object({ cursor: snapshotCursor }));
       add("history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Optional query searches words, quoted phrases and trailing-star prefixes; all terms must match (8192 UTF-8 bytes maximum). Matches appear as ⟦text⟧ in a search excerpt. Follow the returned continuation with the same query and filters; use message for whole content. Reading history never acknowledges an inbox entry.", object(history));
       add("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.", object({ after_sequence: integer, channel_id: { type: "string" }, limit }));

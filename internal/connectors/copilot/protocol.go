@@ -420,8 +420,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 			requests.Add(1)
 			go func(frame Frame) {
 				defer requests.Done()
-				response := encodeBridgeResult(frame, owner.dispatch, bridgeCtx)
-				if encoder.Encode(response) != nil {
+				if writePolicyResponse(bridgeCtx, frame, owner.dispatch, encoder.Encode) != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
 						_ = closer.Close()

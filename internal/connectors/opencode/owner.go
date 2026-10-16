@@ -397,6 +397,13 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 	}
 	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID,
 		"authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+	policy := joined.RoomInstructions
+	if joined.Outcome != localroom.JoinEnrolled {
+		policy = nil
+	}
+	if err := joinRoomPolicy(value, policy); err != nil {
+		return nil, err
+	}
 	switch joined.Outcome {
 	case localroom.JoinEnrolled:
 	case localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned:
@@ -558,7 +565,24 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		}
 		return map[string]any{"changed": o.presentation.takeChanged()}, nil
 	case "chat.join":
-		return o.join(ctx, payload)
+		value, err := o.join(ctx, payload)
+		if err != nil {
+			return nil, err
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if err := presentBridgeOutput(ctx, value); err != nil {
+			return nil, err
+		}
+		if policy, ok := value["room_instructions"].(*connectorchat.RoomInstructions); ok && policy != nil && o.active != nil {
+			if err := o.presentation.roomPolicy.capture(o.active.room); err != nil {
+				return nil, err
+			}
+			if selected := o.presentation.roomPolicy.pending; selected != nil && selected.Instructions.Equal(*policy) {
+				o.presentation.roomPolicy.consume(o.active.room, selected)
+			}
+		}
+		return value, nil
 	case "session.signal":
 		// The plugin's signals are background work.
 		return o.signal(connectorchat.Passive(requestCtx), payload)
@@ -594,11 +618,25 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	if o.active == a {
 		o.presentation.capture(a.room)
 	}
-	result, err := connectorchat.DecorateMailboxInstructions(base, o.presentation.pendingList(), presentation)
+	if err := o.presentation.roomPolicy.capture(a.room); err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	withPolicy, err := connectorchat.DecorateRoomInstructions(base, o.presentation.roomPolicy.pending, presentation)
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err
 	}
+	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, o.presentation.pendingList(), presentation)
+	if err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	if err := presentBridgeOutput(ctx, result.Text); err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	o.presentation.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
 	o.presentation.consumePresented(result.PresentedInstructions)
 	o.mu.Unlock()
 	connectorchat.ReportMailboxSeen(requestCtx, a.room, result)
@@ -689,12 +727,16 @@ func waitOwnerDone(ctx context.Context, done <-chan struct{}) error {
 // instructionPresentation survives attachment replacement. The first capture
 // queues the full current settings; later ones queue changes and removals.
 type instructionPresentation struct {
-	known   map[string]connectorchat.Instruction
-	pending map[string]connectorchat.Instruction
-	changed bool
+	roomPolicy roomPolicyPresentation
+	known      map[string]connectorchat.Instruction
+	pending    map[string]connectorchat.Instruction
+	changed    bool
 }
 
 func (p *instructionPresentation) capture(room persistentRoom) {
+	// Capturing is non-draining, so an attachment replacement cannot lose a
+	// withheld room policy. Errors are returned at the output boundary.
+	_ = p.roomPolicy.capture(room)
 	first := p.known == nil
 	if first {
 		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}

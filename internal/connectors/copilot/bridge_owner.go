@@ -36,6 +36,7 @@ type bridgeOwner struct {
 	pendingInstructions []instruction
 	instructionsSeen    bool
 	instructionsChanged bool
+	roomPolicy          roomPolicyPresentation
 	factory             func(context.Context, context.Context) (*copilotRoom, error)
 	enroll              func(context.Context, string) (localroom.JoinResult, error)
 }
@@ -195,6 +196,11 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		o.mu.Unlock()
 		return nil, copilotEnrollmentHint(failure)
 	}
+	if err := o.roomPolicy.capture(room); err != nil {
+		o.mu.Unlock()
+		_ = room.Close(context.Background())
+		return nil, err
+	}
 	o.active = a
 	o.refusal = nil
 	o.syncInstructionsLocked(value.Instructions)
@@ -243,6 +249,7 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 		return
 	}
 	o.syncInstructionsLocked(a.room.Attachment().Instructions)
+	_ = o.roomPolicy.capture(a.room)
 	o.active = nil
 	a.room.Fence()
 	if cause := a.room.TerminalCause(); cause != nil {
@@ -293,6 +300,13 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 		return nil, err
 	}
 	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID, "authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+	policy := joined.RoomInstructions
+	if joined.Outcome != localroom.JoinEnrolled {
+		policy = nil
+	}
+	if err := joinRoomPolicy(value, policy); err != nil {
+		return nil, err
+	}
 	if joined.Outcome != localroom.JoinEnrolled {
 		return value, nil
 	}
@@ -384,6 +398,19 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		value, err := o.join(ctx, payload)
 		if err == nil {
 			o.decorate(value)
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if err := presentBridgeOutput(ctx, value); err != nil {
+				return nil, err
+			}
+			if policy, ok := value.(map[string]any)["room_instructions"].(*connectorchat.RoomInstructions); ok && policy != nil && o.active != nil {
+				if err := o.roomPolicy.capture(o.active.room); err != nil {
+					return nil, err
+				}
+				if selected := o.roomPolicy.pending; selected != nil && selected.Instructions.Equal(*policy) {
+					o.roomPolicy.consume(o.active.room, selected)
+				}
+			}
 		}
 		return value, err
 	case "chat.instruction_updates":
@@ -494,11 +521,25 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	if o.active == a {
 		o.syncInstructionsLocked(a.room.Attachment().Instructions)
 	}
-	result, err := connectorchat.DecorateMailboxInstructions(base, o.pendingInstructions, presentation)
+	if err := o.roomPolicy.capture(a.room); err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	withPolicy, err := connectorchat.DecorateRoomInstructions(base, o.roomPolicy.pending, presentation)
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err
 	}
+	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, o.pendingInstructions, presentation)
+	if err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	if err := presentBridgeOutput(ctx, result.Text); err != nil {
+		o.mu.Unlock()
+		return nil, err
+	}
+	o.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
 	o.consumeSelectedLocked(result.PresentedInstructions)
 	o.mu.Unlock()
 	connectorchat.ReportMailboxSeen(ctx, a.room, result)

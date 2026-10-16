@@ -3,6 +3,7 @@ package copilot
 import (
 	"context"
 	"encoding/json"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net/http"
 	"reflect"
@@ -17,6 +18,8 @@ type instructionTransport struct {
 	failSend     bool
 	sendPadding  string
 	calls        int
+	policy       *connectorchat.RoomInstructions
+	policyReads  int
 }
 
 func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -28,6 +31,12 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
 		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_00000000000000000000000040", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
+		if transport.policy != nil {
+			value.(map[string]any)["room_instructions"] = transport.policy
+		}
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/room/instructions":
+		transport.policyReads++
+		value = transport.policy
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if transport.failSend {
 			status, value = http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "test_failure"}}

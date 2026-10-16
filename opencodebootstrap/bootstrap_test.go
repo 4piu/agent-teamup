@@ -258,7 +258,7 @@ process.stdin.on("data", (chunk) => {
     } else if (frame.method === "bridge.identity") {
       response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" });
     } else if (frame.method === "chat.onboard") {
-      response(frame.id, { attached: true, hint: "managed onboard hint", attachment: { member_id: "mem_open", authority_epoch: 1 } });
+      response(frame.id, { attached: true, hint: "managed onboard hint", room_instructions: {room_id:"prj_00000000000000000000000000",text:"room policy first",revision:2,author_role:"operator",author_member_id:null,updated_at:"2026-10-16T00:00:00Z"}, guidance:"replace saved room memory", attachment: { member_id: "mem_open", authority_epoch: 1 } });
     } else if (frame.method === "chat.instruction_updates") {
       response(frame.id, { changed: false });
     } else if (frame.method === "chat.status") {
@@ -370,7 +370,7 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: status.
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode plugin result: %v\n%s", err, output)
 	}
-	if result.Prompt != "managed onboard hint\n\nhello" || result.Status != "Teamup status: mem_open" || !result.ChildRejected ||
+	if !strings.HasPrefix(result.Prompt, "managed onboard hint\n\n") || !strings.Contains(result.Prompt, "room policy first") || !strings.Contains(result.Prompt, "replace saved room memory") || !strings.HasSuffix(result.Prompt, "\n\nhello") || result.Status != "Teamup status: mem_open" || !result.ChildRejected ||
 		result.RPCID != "teamup" || result.Attached["member_id"] != "mem_open" || result.Attached["native_subject"] != testSessionID {
 		t.Fatalf("plugin result = %#v", result)
 	}

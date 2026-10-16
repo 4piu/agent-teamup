@@ -24,6 +24,7 @@ type sharedRoomOptions struct {
 	memberID     string
 	channelIDs   []string
 	instructions []instruction
+	roomPolicy   *connectorchat.RoomInstructions
 	// lifetime owns the room (default Background); setup bounds only its
 	// construction (default a passive Background).
 	lifetime context.Context
@@ -80,10 +81,14 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 	for _, channel := range options.channelIDs {
 		cohorts = append(cohorts, map[string]any{"channel_id": channel, "member_ids": []string{options.memberID}})
 	}
-	fallbackSnapshot, err := json.Marshal(map[string]any{"through_sequence": 0, "send_wait_timeout_ms": 1000,
-		"cohorts": cohorts, "instructions": options.instructions})
-	if err != nil {
-		t.Fatal(err)
+	fallbackSnapshot := map[string]any{"through_sequence": 0, "send_wait_timeout_ms": 1000,
+		"cohorts": cohorts, "instructions": options.instructions}
+	var roomID string
+	policy := func() *connectorchat.RoomInstructions {
+		if options.roomPolicy != nil {
+			return options.roomPolicy
+		}
+		return &connectorchat.RoomInstructions{RoomID: roomID}
 	}
 	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}, wakes: make(chan string, 8)}
 	server := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +112,8 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 			}
 			fixture.sessionID = fmt.Sprintf("ses_fixture%d", fixture.bootstraps)
 			bootstrap, _ := json.Marshal(map[string]any{
-				"session_handle": fixture.handle, "session": map[string]any{"id": fixture.sessionID},
+				"room_instructions": policy(),
+				"session_handle":    fixture.handle, "session": map[string]any{"id": fixture.sessionID},
 				"member":      map[string]any{"id": options.memberID, "authority_epoch": 1},
 				"channel_ids": options.channelIDs, "instructions": options.instructions,
 			})
@@ -153,7 +159,12 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		if response.StatusCode == http.StatusNotFound {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/v1/snapshot":
-				_, _ = w.Write(fallbackSnapshot)
+				document := make(map[string]any, len(fallbackSnapshot)+1)
+				for key, value := range fallbackSnapshot {
+					document[key] = value
+				}
+				document["room_instructions"] = policy()
+				_ = json.NewEncoder(w).Encode(document)
 				return
 			case r.Method == http.MethodPut && r.URL.Path == "/v1/session/agent-status":
 				_, _ = w.Write([]byte(`{}`))
@@ -164,8 +175,22 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 			}
 		}
 		w.WriteHeader(response.StatusCode)
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/snapshot" && response.StatusCode == http.StatusOK {
+			var document map[string]any
+			data, _ := io.ReadAll(response.Body)
+			if json.Unmarshal(data, &document) == nil && document != nil {
+				if _, present := document["room_instructions"]; !present {
+					document["room_instructions"] = policy()
+				}
+				_ = json.NewEncoder(w).Encode(document)
+			} else {
+				_, _ = w.Write(data)
+			}
+			return
+		}
 		_, _ = io.Copy(w, response.Body)
 	}))
+	roomID = server.ProjectID
 	room, err := newCopilotRoomWithSetup(options.lifetime, options.setup,
 		server.ProjectRoot, testCopilotSession, server.ProjectID)
 	if err != nil {

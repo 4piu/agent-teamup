@@ -466,8 +466,7 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 			handlers.Add(1)
 			go func(request bridgeFrame) {
 				defer handlers.Done()
-				response := encodeBridgeResult(request, func() (any, error) { return owner.dispatch(bridgeCtx, request.Method, request.Payload) })
-				if err := encoder.encode(response); err != nil {
+				if err := writePolicyResponse(bridgeCtx, request, owner.dispatch, encoder.encode); err != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
 						_ = closer.Close()
@@ -558,7 +557,7 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 			handlers.Add(1)
 			go func(request bridgeFrame) {
 				defer handlers.Done()
-				if err := encoder.encode(handleBridgeRequest(bridgeCtx, bridge, request)); err != nil {
+				if err := writePolicyResponse(bridgeCtx, request, bridge.dispatch, encoder.encode); err != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
 						_ = closer.Close()
@@ -679,10 +678,24 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		}
 		bridge.mu.Lock()
 		bridge.presentation.capture(room)
-		bridge.mu.Unlock()
 		attachment := room.Attachment()
-		return map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": map[string]any{
-			"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch}}, nil
+		defer bridge.mu.Unlock()
+		if err := bridge.presentation.roomPolicy.capture(room); err != nil {
+			return nil, err
+		}
+		value := map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": map[string]any{
+			"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch}}
+		selected := bridge.presentation.roomPolicy.pending.Clone()
+		if selected != nil {
+			if err := joinRoomPolicy(value, &selected.Instructions); err != nil {
+				return nil, err
+			}
+		}
+		if err := presentBridgeOutput(ctx, value); err != nil {
+			return nil, err
+		}
+		bridge.presentation.roomPolicy.consume(room, selected)
+		return value, nil
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
@@ -727,11 +740,25 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 	// pure measurement, so concurrent results never present one change twice.
 	bridge.mu.Lock()
 	bridge.presentation.capture(room)
-	result, err := connectorchat.DecorateMailboxInstructions(base, bridge.presentation.pendingList(), presentation)
+	if err := bridge.presentation.roomPolicy.capture(room); err != nil {
+		bridge.mu.Unlock()
+		return nil, err
+	}
+	withPolicy, err := connectorchat.DecorateRoomInstructions(base, bridge.presentation.roomPolicy.pending, presentation)
 	if err != nil {
 		bridge.mu.Unlock()
 		return nil, err
 	}
+	result, err := connectorchat.DecorateMailboxInstructions(withPolicy, bridge.presentation.pendingList(), presentation)
+	if err != nil {
+		bridge.mu.Unlock()
+		return nil, err
+	}
+	if err := presentBridgeOutput(ctx, result.Text); err != nil {
+		bridge.mu.Unlock()
+		return nil, err
+	}
+	bridge.presentation.roomPolicy.consume(room, result.PresentedRoomInstructions)
 	bridge.presentation.consumePresented(result.PresentedInstructions)
 	bridge.mu.Unlock()
 	connectorchat.ReportMailboxSeen(requestCtx, room, result)
