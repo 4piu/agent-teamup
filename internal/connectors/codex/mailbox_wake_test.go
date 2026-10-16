@@ -153,7 +153,9 @@ func TestCodexBYOCQueuesOnlyTheMailboxSummary(t *testing.T) {
 	binary := filepath.Join(root, "codex")
 	// Preserve each native argument, including whitespace, without using an
 	// external runtime or a model. The queue receipt is only a local result.
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + log + "'\nprintf 'Queued message test-submission for thread %s.\\n' \"$3\"\n"
+	// This binary has no app-server, so a tracked item cannot be listed and the
+	// second wake adds again.
+	script := "#!/bin/sh\n[ \"$1\" = queue ] || exit 1\nprintf '%s\\n' \"$@\" >> '" + log + "'\nprintf 'Queued message test-submission for thread %s.\\n' \"$3\"\n"
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

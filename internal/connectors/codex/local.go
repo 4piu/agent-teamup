@@ -30,6 +30,9 @@ type localRoom struct {
 	pushMu        sync.Mutex
 	pushStarted   bool
 
+	// The one waiting follow-up this BYOC session holds in the native queue.
+	hint queuedHint
+
 	// The admitted wake worker exclusively owns native activity observation.
 	lastStatusRefresh time.Time
 	nativeActivity    nativeActivity

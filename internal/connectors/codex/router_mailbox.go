@@ -103,6 +103,9 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 			return nil, err
 		}
 		connectorchat.ReportMailboxSeen(ctx, room, base)
+		if method == "inbox" || method == "message" || method == "acknowledge" {
+			settleQueuedHint(ctx, room)
+		}
 		return map[string]any{}, nil
 	})
 	if err != nil {

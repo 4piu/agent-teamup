@@ -142,7 +142,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		if current {
 			pending.atIdle = true
 			room.traceWake(pending, "queue_attempt", "")
-			outcome := runNativeQueue(ctx, room.codexBinary, room.subject, text)
+			outcome := room.queueHint(ctx, text)
 			room.traceWake(pending, "queue_result", outcome.state)
 		}
 		return true
