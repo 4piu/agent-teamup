@@ -326,14 +326,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 			}
 		})
 	}()
-	go func() {
-		defer close(a.policyDone)
-		runRoomPolicyHints(connectorchat.Passive(o.ctx), room, func() bool {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			return !o.closed && o.active == a && o.nativeIdle && o.nativeReadyLocked() && o.onPolicyHint != nil
-		}, func(prompt string) { o.onPolicyHint(prompt) })
-	}()
+	close(a.policyDone)
 	o.mu.Unlock()
 	return a, nil
 }

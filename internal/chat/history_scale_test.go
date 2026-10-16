@@ -49,7 +49,7 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	channels := []string{room.boot.Global.ID, firstChannel.ID, secondChannel.ID}
-	priorities := []string{"normal", "priority"}
+	priorities := []string{"normal", "urgent"}
 	expected := make([]Message, 0, r8HistoryMessages)
 	requests := make([]SendMessageRequest, 0, r8HistoryMessages)
 
@@ -95,8 +95,8 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	assertR8FilterCount(t, humanMessages, func(message Message) bool {
 		return containsString(message.RecipientIDs, room.boot.Human.ID)
 	}, expected)
-	priorityMessages := collectR8History(t, room.repo, MessageFilter{Priority: "priority", Limit: 100})
-	assertR8FilterCount(t, priorityMessages, func(message Message) bool { return message.Priority == "priority" }, expected)
+	priorityMessages := collectR8History(t, room.repo, MessageFilter{Priority: "urgent", Limit: 100})
+	assertR8FilterCount(t, priorityMessages, func(message Message) bool { return message.Priority == "urgent" }, expected)
 	firstInbox := collectR8Inbox(t, room.repo, firstAgent.ID)
 	assertR8FilterCount(t, firstInbox, func(message Message) bool {
 		return containsString(message.RecipientIDs, firstAgent.ID)

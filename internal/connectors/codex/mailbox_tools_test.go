@@ -33,7 +33,7 @@ func codexMailboxReply(t *testing.T, value any) roomtest.Reply {
 func codexMailboxDocument(body string) map[string]any {
 	return map[string]any{"id": codexMailboxMessage, "accepted_sequence": 7,
 		"sender_member_id": codexFixtureMember, "recipient_member_ids": []string{codexFixtureMember},
-		"channel_id": codexMailboxChannel, "priority": "normal", "created_at": "2026-10-11T00:00:00Z",
+		"channel_id": codexMailboxChannel, "priority": "normal", "complete": true, "created_at": "2026-10-11T00:00:00Z",
 		"content":    map[string]any{"format": "text/plain", "text": body},
 		"read_state": []any{map[string]any{"member_id": codexFixtureMember, "state": "unread"}}}
 }

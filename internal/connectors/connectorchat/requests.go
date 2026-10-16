@@ -38,8 +38,8 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 	if input.Limit < 0 || input.Limit > 100 {
 		return "", errors.New("limit must be between 1 and 100 when set")
 	}
-	if input.Priority != "" && input.Priority != "normal" && input.Priority != "priority" {
-		return "", errors.New("priority must be normal or priority")
+	if input.Priority != "" && input.Priority != "urgent" && input.Priority != "normal" && input.Priority != "low" {
+		return "", errors.New("priority must be urgent, normal or low")
 	}
 	query := url.Values{}
 	if input.AfterSequence != nil {
@@ -86,8 +86,8 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.Priority == "" {
 		input.Priority = "normal"
 	}
-	if input.Priority != "normal" && input.Priority != "priority" {
-		return nil, "", errors.New("priority must be normal or priority")
+	if input.Priority != "urgent" && input.Priority != "normal" && input.Priority != "low" {
+		return nil, "", errors.New("priority must be urgent, normal or low")
 	}
 	request := map[string]any{
 		"channel_id": input.ChannelID, "recipient_member_ids": input.RecipientMemberIDs,

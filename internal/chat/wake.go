@@ -28,17 +28,24 @@ type wakeState struct {
 	// reminderToken identifies the armed reminder, so a callback that was
 	// already queued when its timer stopped does nothing.
 	reminderToken uint64
+	coalesce      LiveTimer
+	coalesceToken uint64
 }
 
 type pendingWake struct {
 	memberID string
 	kind     string
+	bypass   bool
 }
 
 // queueWakeLocked records a wake-up trigger inside a write transaction. It is
 // sent only after the transaction commits.
 func (r *Repository) queueWakeLocked(memberID, kind string) {
 	r.pendingWakes = append(r.pendingWakes, pendingWake{memberID: memberID, kind: kind})
+}
+
+func (r *Repository) queueMessageWakeLocked(memberID, priority string, bypass bool) {
+	r.pendingWakes = append(r.pendingWakes, pendingWake{memberID: memberID, kind: priority, bypass: bypass})
 }
 
 // queueSettleLocked records, inside a write transaction, a member whose
@@ -64,8 +71,43 @@ func (r *Repository) flushWakesLocked(ctx context.Context) {
 		}
 	}
 	for _, wake := range pending {
-		r.wakeLocked(ctx, wake.memberID, wake.kind, WakeReasonAdmission)
+		r.admitWakeLocked(ctx, wake)
 	}
+}
+
+func (r *Repository) admitWakeLocked(ctx context.Context, wake pendingWake) {
+	state := r.wakeStateLocked(wake.memberID)
+	if wake.kind == "low" && r.settings.LowWakeAfterMS > 0 && !wake.bypass {
+		r.armReminderLocked(wake.memberID, state)
+		return
+	}
+	if wake.kind == "urgent" || wake.kind == "low" {
+		if wake.kind == "urgent" {
+			wake.kind = WakePriority
+		} else {
+			wake.kind = WakeNormal
+		}
+	}
+	if wake.kind == WakePriority || wake.bypass {
+		r.stopCoalesceLocked(state)
+		kind := wake.kind
+		if wake.bypass && kind != WakePriority {
+			kind = WakeNormal
+		}
+		r.wakeLocked(ctx, wake.memberID, kind, WakeReasonAdmission)
+		return
+	}
+	if r.settings.WakeCoalesceMS <= 0 {
+		r.wakeLocked(ctx, wake.memberID, wake.kind, WakeReasonAdmission)
+		return
+	}
+	if state.normal || state.priority || state.coalesce != nil {
+		return
+	}
+	state.coalesceToken++
+	token := state.coalesceToken
+	delay := time.Duration(r.settings.WakeCoalesceMS) * time.Millisecond
+	state.coalesce = r.live.config.AfterFunc(delay, func() { r.fireCoalesce(wake.memberID, token) })
 }
 
 func (r *Repository) wakeStateLocked(memberID string) *wakeState {
@@ -99,15 +141,19 @@ func (r *Repository) wakeLocked(ctx context.Context, memberID, kind, reason stri
 // is unread: on stream registration, unpause and the reminder.
 func (r *Repository) resetWakeLocked(ctx context.Context, memberID, reason string) {
 	state := r.wakeStateLocked(memberID)
+	r.stopCoalesceLocked(state)
 	state.normal, state.priority = false, false
-	kind := WakeNormal
-	summary, ok := r.wakeSummaryLocked(ctx, memberID)
-	if !ok || summary.Counts.UnreadTotal == 0 {
-		r.stopReminderLocked(state)
+	kind, eligible := r.wakeEligibilityLocked(ctx, memberID)
+	if !eligible {
+		var pendingLow bool
+		err := r.store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mailbox_entries
+WHERE recipient_member_id=? AND state='unread' AND priority='low' AND low_woken=0)`, memberID).Scan(&pendingLow)
+		if err == nil && pendingLow {
+			r.armReminderLocked(memberID, state)
+		} else {
+			r.stopReminderLocked(state)
+		}
 		return
-	}
-	if summary.Counts.UnreadPriority > 0 {
-		kind = WakePriority
 	}
 	if r.sendWakeLocked(ctx, memberID, kind, reason) {
 		// A priority reset also covers the unread normal entries; a normal
@@ -129,7 +175,10 @@ func (r *Repository) NoteInboxRead(memberID, sessionID string) {
 	}
 	if state := r.wakes[memberID]; state != nil {
 		state.normal, state.priority = false, false
+		r.stopCoalesceLocked(state)
 	}
+	_, _ = r.store.DB().Exec(`UPDATE mailbox_entries SET low_woken = 1
+WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'low'`, memberID)
 }
 
 // settleWakeIfReadLocked ends a member's outstanding wake-ups once nothing is
@@ -202,10 +251,30 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 	}
 	emitted := r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
 	if emitted {
+		_, _ = r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken = 1
+WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'low'`, memberID)
 		waketrace.Emit(waketrace.Record{Component: "server", Stage: "emitted", MemberID: memberID, SessionID: sessionID,
 			Kind: kind, Reason: reason, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority})
 	}
 	return emitted
+}
+
+func (r *Repository) wakeEligibilityLocked(ctx context.Context, memberID string) (string, bool) {
+	cutoff := r.now().Add(-time.Duration(r.settings.LowWakeAfterMS) * time.Millisecond).UnixMicro()
+	var priority, eligible bool
+	err := r.store.DB().QueryRowContext(ctx, `SELECT
+EXISTS(SELECT 1 FROM mailbox_entries WHERE recipient_member_id=?1 AND state='unread' AND priority='urgent'),
+EXISTS(SELECT 1 FROM mailbox_notices WHERE owner_member_id=?1 AND state='unread') OR
+EXISTS(SELECT 1 FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id
+ WHERE e.recipient_member_id=?1 AND e.state='unread' AND
+ (e.priority='normal' OR e.priority='urgent' OR ?2=0 OR (e.priority='low' AND e.low_woken=0 AND m.created_at_us<=?3)))`, memberID, r.settings.LowWakeAfterMS, cutoff).Scan(&priority, &eligible)
+	if err != nil || !eligible {
+		return "", false
+	}
+	if priority {
+		return WakePriority, true
+	}
+	return WakeNormal, true
 }
 
 // armReminderLocked starts the member's reminder if the setting enables one
@@ -226,6 +295,27 @@ func (r *Repository) stopReminderLocked(state *wakeState) {
 		state.reminder = nil
 	}
 	state.reminderToken++
+}
+
+func (r *Repository) stopCoalesceLocked(state *wakeState) {
+	if state.coalesce != nil {
+		state.coalesce.Stop()
+		state.coalesce = nil
+	}
+	state.coalesceToken++
+}
+
+func (r *Repository) fireCoalesce(memberID string, token uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.wakes[memberID]
+	if state == nil || state.coalesceToken != token {
+		return
+	}
+	state.coalesce = nil
+	if !r.drainRequested.Load() {
+		r.wakeLocked(context.Background(), memberID, WakeNormal, WakeReasonAdmission)
+	}
 }
 
 func (r *Repository) fireReminder(memberID string, token uint64) {

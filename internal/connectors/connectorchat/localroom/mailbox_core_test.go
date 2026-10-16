@@ -100,7 +100,7 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 		return result["message"].(map[string]any)["id"].(string)
 	}
 	normal := send("normal-unread", "normal")
-	priority := send("priority-unread", "priority")
+	priority := send("priority-unread", "urgent")
 	snapshot, err := room.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)

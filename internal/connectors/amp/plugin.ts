@@ -207,7 +207,7 @@ const page = { after_sequence: integer, at_or_before_sequence: integer, limit: {
 const sendFields = {
 	idempotency_key: { type: "string" }, channel_id: { type: "string" },
 	recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" },
-	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] },
+	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["urgent", "normal", "low"] },
 	reply_to_message_id: { type: "string" },
 }
 
@@ -256,7 +256,7 @@ export default function teamup(amp: PluginAPI) {
 	register("history", "Read bounded Teamup room history. Reading history never acknowledges an inbox entry.", { ...page, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" } })
 	register("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.", { after_sequence: integer, channel_id: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } })
 	register("message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.", { id: { type: "string" } }, ["id"])
-	register("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
+	register("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority defaults to normal; urgent requests a separate best-effort wake-up, while low waits for another wake/read or its due reminder. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
 	register("acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.", { ids: { type: "array", minItems: 1, maxItems: 100, items: { type: "string" } } }, ["ids"])
 	register("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["idempotency_key"])
 

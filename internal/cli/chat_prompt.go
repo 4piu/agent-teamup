@@ -52,7 +52,7 @@ func (client *chatAPIClient) prepareChat(ctx context.Context, options *chatOptio
 		options.values["to"] = ids
 	}
 	if one(*options, "priority") == "" {
-		_, _ = io.WriteString(output, "Priority: [1] normal  [2] priority (recipients are woken with a priority hint)\nChoice [1]: ")
+		_, _ = io.WriteString(output, "Priority: [1] normal  [2] urgent (immediate wake)  [3] low (deferred wake)\nChoice [1]: ")
 		line, err := readChatPromptLine(reader)
 		if err != nil {
 			return err
@@ -61,7 +61,9 @@ func (client *chatAPIClient) prepareChat(ctx context.Context, options *chatOptio
 		case "", "1":
 			options.values["priority"] = []string{"normal"}
 		case "2":
-			options.values["priority"] = []string{"priority"}
+			options.values["priority"] = []string{"urgent"}
+		case "3":
+			options.values["priority"] = []string{"low"}
 		default:
 			return errors.New("choose priority 1 or 2")
 		}

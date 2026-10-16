@@ -56,6 +56,7 @@ func newWakeRoom(t *testing.T, reminder time.Duration) *wakeRoom {
 	t.Helper()
 	selected := settings.Defaults()
 	selected.WakeReminderIntervalMS = reminder.Milliseconds()
+	selected.WakeCoalesceMS = 0
 	scheduler := &reminderScheduler{interval: reminder}
 	room := newRoomFixtureWithConfig(t, Config{Settings: &selected, Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
 	agent := mustAttachAgent(t, room, "wake-agent")
@@ -87,6 +88,108 @@ func (room *wakeRoom) send(t *testing.T, key, priority string) SendMessageResult
 	request := basicMessageRequest(room.roomFixture, key, []string{room.agent.Member.ID})
 	request.Priority = priority
 	return mustSend(t, room.roomFixture, request)
+}
+
+func (room *wakeRoom) sendFrom(t *testing.T, sender AgentAttachment, key, priority string) (SendMessageResult, error) {
+	t.Helper()
+	request := basicMessageRequest(room.roomFixture, key, []string{room.agent.Member.ID})
+	request.Priority = priority
+	return room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), request)
+}
+
+func (scheduler *reminderScheduler) fireOther(index int) {
+	scheduler.mu.Lock()
+	callback := scheduler.other[index].callback
+	scheduler.mu.Unlock()
+	callback()
+}
+
+func TestLowReminderCoverage(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "low-sender")
+	low, err := room.sendFrom(t, sender, "low", "low")
+	if err != nil || len(room.wakes(t)) != 0 {
+		t.Fatalf("low admission woke: %v", err)
+	}
+	room.repo.mu.Lock()
+	room.repo.resetWakeLocked(room.ctx, room.agent.Member.ID, WakeReasonReset)
+	room.repo.mu.Unlock()
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("not-due low reset woke=%+v", wakes)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", 1)
+	room.clock.Advance(time.Minute)
+	if fired := room.scheduler.fireAll(); fired != 1 {
+		t.Fatalf("reminders=%d", fired)
+	}
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].Kind != WakeNormal || wakes[0].Reason != WakeReasonReminder {
+		t.Fatalf("low reminder=%+v", wakes)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id='"+low.Message.ID+"' AND low_woken=1", 1)
+}
+
+func TestLowCoveredByReadDoesNotWakeLater(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	room.repo.settings.LowWakeAfterMS = time.Minute.Milliseconds()
+	sender := mustAttachAgent(t, room.roomFixture, "read-cover-sender")
+	if _, err := room.sendFrom(t, sender, "read-covered", "low"); err != nil {
+		t.Fatal(err)
+	}
+	page := room.readInbox(t)
+	if len(page.Messages) != 1 {
+		t.Fatalf("inbox=%+v", page)
+	}
+	room.clock.Advance(time.Minute)
+	room.scheduler.fireAll()
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("covered low woke=%+v", wakes)
+	}
+	if fired := room.scheduler.fireAll(); fired != 0 {
+		t.Fatalf("covered low kept reminder armed: %d", fired)
+	}
+}
+
+func TestNormalWakeCoalesceAndHumanBypass(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	room.repo.settings.WakeCoalesceMS = 1000
+	sender := mustAttachAgent(t, room.roomFixture, "coalesce-sender")
+	for _, key := range []string{"coalesce-1", "coalesce-2", "coalesce-3"} {
+		if _, err := room.sendFrom(t, sender, key, "normal"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("coalesce emitted early=%+v", wakes)
+	}
+	room.scheduler.fireOther(0)
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].UnreadTotal != 3 {
+		t.Fatalf("coalesced wakes=%+v", wakes)
+	}
+	room.readInbox(t)
+	room.send(t, "human-bypass", "normal")
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].UnreadTotal != 4 {
+		t.Fatalf("human bypass=%+v", wakes)
+	}
+}
+
+func TestPriorityBypassesAndCoversNormalCoalesceWindow(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	room.repo.settings.WakeCoalesceMS = 1000
+	sender := mustAttachAgent(t, room.roomFixture, "priority-bypass-sender")
+	if _, err := room.sendFrom(t, sender, "window-normal", "normal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.sendFrom(t, sender, "window-priority", "urgent"); err != nil {
+		t.Fatal(err)
+	}
+	if wakes := room.wakes(t); len(wakes) != 1 || wakes[0].Kind != WakePriority || wakes[0].UnreadTotal != 2 {
+		t.Fatalf("priority bypass=%+v", wakes)
+	}
+	room.scheduler.fireOther(0)
+	if wakes := room.wakes(t); len(wakes) != 0 {
+		t.Fatalf("stale coalesce emitted=%+v", wakes)
+	}
 }
 
 func (room *wakeRoom) readInbox(t *testing.T) InboxPage {
@@ -150,8 +253,8 @@ func TestWakeCoalescesUntilInboxRead(t *testing.T) {
 func TestPriorityWakeIsNotSuppressedByNormal(t *testing.T) {
 	room := newWakeRoom(t, 0)
 	room.send(t, "normal-first", "normal")
-	first := room.send(t, "priority-1", "priority")
-	room.send(t, "priority-2", "priority")
+	first := room.send(t, "priority-1", "urgent")
+	room.send(t, "priority-2", "urgent")
 	got := room.wakes(t)
 	if len(got) != 2 || got[0].Kind != WakeNormal || got[1].Kind != WakePriority ||
 		len(got[1].PriorityIDs) != 1 || got[1].PriorityIDs[0] != first.Message.ID || got[1].UnreadPriority != 1 {
@@ -172,7 +275,7 @@ func TestWakeGatedByPauseAndResetOnUnpauseAndRegistration(t *testing.T) {
 	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{OperationToken: "pause-wake"}); err != nil {
 		t.Fatal(err)
 	}
-	room.send(t, "while-paused", "priority")
+	room.send(t, "while-paused", "urgent")
 	if got := room.wakes(t); len(got) != 0 {
 		t.Fatalf("paused member woke: %#v", got)
 	}

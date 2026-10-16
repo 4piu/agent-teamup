@@ -22,7 +22,7 @@ func chatTestResponse(body string) *http.Response {
 }
 
 func TestSendUsesRequestBoundAndOriginalReplayBody(t *testing.T) {
-	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--to", "mem_h", "--text", "Hello", "--priority", "priority", "--idempotency-key", "original-key"})
+	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--to", "mem_h", "--text", "Hello", "--priority", "urgent", "--idempotency-key", "original-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestSendUsesRequestBoundAndOriginalReplayBody(t *testing.T) {
 		if err := json.Unmarshal(body, &message); err != nil {
 			t.Fatal(err)
 		}
-		if len(message) != 4 || message["priority"] != "priority" {
+		if len(message) != 4 || message["priority"] != "urgent" {
 			t.Errorf("request=%s", body)
 		}
 		return chatTestResponse(`{"message":{"id":"msg_x","read_state":[{"member_id":"mem_x","state":"unread"},{"member_id":"mem_h","state":"unread"}]},"idempotency_replayed":true}`), nil
@@ -98,7 +98,7 @@ func TestGuidedChatSelectsCanonicalMembersAndOnlyMissingFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if one(options, "channel") != "chn_global" || strings.Join(options.values["to"], ",") != "mem_busy,mem_h" || one(options, "priority") != "priority" || one(options, "text") != "first line\nsecond line\n" {
+	if one(options, "channel") != "chn_global" || strings.Join(options.values["to"], ",") != "mem_busy,mem_h" || one(options, "priority") != "urgent" || one(options, "text") != "first line\nsecond line\n" {
 		t.Fatalf("selected=%#v", options)
 	}
 	if !strings.Contains(output.String(), "presence=online; activity=busy; paused=true; Waiting for quota") || strings.Contains(output.String(), "gone") || strings.Contains(output.String(), "chn_old") {

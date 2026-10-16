@@ -591,10 +591,6 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	runCopilotNativePolicyFixture(t, false)
 }
 
-func TestGeneratedCopilotExtensionPolicyHintsGateIdleWithoutRetry(t *testing.T) {
-	runCopilotNativePolicyFixture(t, true)
-}
-
 func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 	node, err := exec.LookPath("node")
 	if err != nil {

@@ -44,6 +44,8 @@ type Settings struct {
 	// WakeReminderIntervalMS re-wakes a member whose entries stay unread after
 	// a wake-up; 0 disables it.
 	WakeReminderIntervalMS int64 `json:"wake_reminder_interval_ms"`
+	WakeCoalesceMS         int64 `json:"wake_coalesce_ms"`
+	LowWakeAfterMS         int64 `json:"low_wake_after_ms"`
 }
 
 // MaxMessageBytesCeiling is the largest max_message_bytes a configuration
@@ -72,6 +74,7 @@ func Defaults() Settings {
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 512,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		WakeReminderIntervalMS: 600000,
+		WakeCoalesceMS:         60000, LowWakeAfterMS: 1800000,
 	}
 }
 
@@ -112,6 +115,12 @@ func (s Settings) Validate() error {
 	}
 	if s.WakeReminderIntervalMS != 0 && (s.WakeReminderIntervalMS < 60000 || s.WakeReminderIntervalMS > 86400000) {
 		return fmt.Errorf("wake_reminder_interval_ms must be 0 or between 60000 and 86400000")
+	}
+	if s.WakeCoalesceMS != 0 && (s.WakeCoalesceMS < 1000 || s.WakeCoalesceMS > 600000) {
+		return fmt.Errorf("wake_coalesce_ms must be 0 or between 1000 and 600000")
+	}
+	if s.LowWakeAfterMS != 0 && (s.LowWakeAfterMS < 60000 || s.LowWakeAfterMS > 86400000) {
+		return fmt.Errorf("low_wake_after_ms must be 0 or between 60000 and 86400000")
 	}
 	if s.WatchDecisionDeadlineMS < s.WatchInlineObservationMS+1000 {
 		return fmt.Errorf("watch_decision_deadline_ms must be at least watch_inline_observation_ms + 1000")

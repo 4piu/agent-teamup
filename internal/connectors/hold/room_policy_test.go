@@ -1,7 +1,6 @@
 package hold
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -17,60 +16,6 @@ func seedHoldPolicyWire(wire *roomtest.Wire, role, roomID, handle, member string
 	snapshot, _ := json.Marshal(map[string]any{"members": []any{}, "channels": []any{}, "through_sequence": 1, "room_instructions": policy})
 	wire.Set(role, "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201, Body: string(bootstrap)})
 	wire.Set(role, "GET", "/v1/snapshot", roomtest.Reply{Status: 200, Body: string(snapshot)})
-}
-
-type holdPolicyWakeFixture struct {
-	*holdFakeRoom
-	paused   bool
-	activity string
-}
-
-func (r *holdPolicyWakeFixture) WaitRoomInstructionsChange(ctx context.Context) (*connectorchat.PresentedRoomInstructions, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-func (r *holdPolicyWakeFixture) IsCurrentRoomInstructions(p *connectorchat.PresentedRoomInstructions) bool {
-	return p != nil && r.pendingPolicy != nil && p.SessionGeneration == r.generation && p.Instructions.Equal(r.pendingPolicy.Instructions)
-}
-func (r *holdPolicyWakeFixture) Snapshot(ctx context.Context) (map[string]any, error) {
-	if !connectorchat.IsPassive(ctx) {
-		return nil, context.Canceled
-	}
-	return map[string]any{"members": []any{map[string]any{"id": r.member, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "delivery_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
-}
-func TestHoldRoomPolicyIdleHintUsesOneNativeCallAndDoesNotConsume(t *testing.T) {
-	r := &holdPolicyWakeFixture{holdFakeRoom: newHoldFakeRoom(), activity: "idle"}
-	r.policy = holdTestPolicy(1, "secret policy body")
-	r.pendingPolicy = &connectorchat.PresentedRoomInstructions{Instructions: r.policy.Clone(), SessionGeneration: 1}
-	stream := &managedStream{pending: make(map[uint64]chan managedFrame)}
-	calls := 0
-	stream.encode = func(frame managedFrame) error {
-		calls++
-		if frame.Kind != "delivery_request" || strings.Contains(frame.Text, "secret policy body") || !strings.Contains(frame.Text, `{"room":true}`) {
-			t.Errorf("bad hint %+v", frame)
-		}
-		go stream.resolve(managedFrame{ID: frame.ID, InputID: frame.InputID, Outcome: "succeeded", Code: "native_message_queued"})
-		return nil
-	}
-	pump := newManagedWakePump(r, stream, map[string]ManagedMethod{"start": {MethodID: "fixture/start", NativeAction: "start", ResponseKind: "queued"}}, "fixture", "idle")
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	pump.submitPolicy(ctx, r, r.pendingPolicy.Clone())
-	if calls != 1 || r.pendingPolicy == nil {
-		t.Fatal("hint not submitted or consumed policy")
-	}
-	r.paused = true
-	pump.submitPolicy(ctx, r, r.pendingPolicy.Clone())
-	r.paused = false
-	pump.activity = "busy"
-	pump.submitPolicy(ctx, r, r.pendingPolicy.Clone())
-	pump.activity = "idle"
-	stale := r.pendingPolicy.Clone()
-	stale.SessionGeneration = 2
-	pump.submitPolicy(ctx, r, stale)
-	if calls != 1 {
-		t.Fatalf("paused/busy/stale hint submitted: %d", calls)
-	}
 }
 
 func holdTestPolicy(revision int64, text string) *connectorchat.RoomInstructions {

@@ -131,7 +131,7 @@ const testChannelID = "chn_00000000000000000000000040"
 func inboxMessage(id string) map[string]any {
 	return map[string]any{
 		"id": id, "accepted_sequence": json.Number("3"), "sender_member_id": "mem_00000000000000000000000008", "channel_id": testChannelID,
-		"recipient_member_ids": []any{"mem_00000000000000000000000004"}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
+		"recipient_member_ids": []any{"mem_00000000000000000000000004"}, "priority": "normal", "complete": true, "created_at": "2026-10-11T01:00:00Z",
 		"content":    map[string]any{"format": "text/plain", "text": "Review <this> & \"that\"."},
 		"read_state": []any{map[string]any{"member_id": "mem_00000000000000000000000004", "state": "unread"}},
 	}

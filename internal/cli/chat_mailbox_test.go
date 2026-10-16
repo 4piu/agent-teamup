@@ -223,7 +223,7 @@ func TestInboxAndShowHumanOutput(t *testing.T) {
 	page := map[string]any{
 		"messages": []any{
 			map[string]any{"id": "msg_a", "accepted_sequence": json.Number("3"), "created_at": "T3", "sender_member_id": "mem_a", "channel_id": "chn_x", "priority": "normal", "content": map[string]any{"text": "first"}},
-			map[string]any{"id": "msg_c", "accepted_sequence": json.Number("9"), "created_at": "T9", "sender_member_id": "mem_b", "channel_id": "chn_x", "priority": "priority", "content": map[string]any{"text": "third"}},
+			map[string]any{"id": "msg_c", "accepted_sequence": json.Number("9"), "created_at": "T9", "sender_member_id": "mem_b", "channel_id": "chn_x", "priority": "urgent", "content": map[string]any{"text": "third"}},
 		},
 		"notices": []any{map[string]any{"id": "ntc_b", "sequence": json.Number("5"), "kind": "delivery_closed", "created_at": "T5", "state": "unread",
 			"body": map[string]any{"message_id": "msg_old", "channel_name": "design", "recipient_member_id": "mem_c", "recipient_label": "Codex", "closed_reason": "recipient_dismissed", "excerpt": "old text"}}},
@@ -235,7 +235,7 @@ func TestInboxAndShowHumanOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := human.String()
-	first, notice, third := strings.Index(text, "msg_a T3 from mem_a in chn_x (normal): first"), strings.Index(text, "ntc_b"), strings.Index(text, "msg_c T9 from mem_b in chn_x (priority): third")
+	first, notice, third := strings.Index(text, "msg_a T3 from mem_a in chn_x (normal): first"), strings.Index(text, "ntc_b"), strings.Index(text, "msg_c T9 from mem_b in chn_x (urgent): third")
 	if first < 0 || notice < first || third < notice {
 		t.Fatalf("inbox is not one ascending list: %s", text)
 	}

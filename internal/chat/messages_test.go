@@ -27,7 +27,7 @@ func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 	}
 	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 	request := basicMessageRequest(room, "mixed-1", []string{offline.ID, room.boot.Human.ID, online.Member.ID})
-	request.Priority = "priority"
+	request.Priority = "urgent"
 	request.ContentFormat = "text/markdown"
 	request.ContentText = "Please review **this**."
 	request.SelectorProvenance = json.RawMessage(`{"selection":"explicit"}`)
@@ -37,7 +37,7 @@ func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 	}
 	want := []string{offline.ID, room.boot.Human.ID, online.Member.ID}
 	sort.Strings(want)
-	if !equalStrings(result.Message.RecipientIDs, want) || result.Message.Priority != "priority" || len(result.Message.ReadState) != 3 {
+	if !equalStrings(result.Message.RecipientIDs, want) || result.Message.Priority != "urgent" || len(result.Message.ReadState) != 3 {
 		t.Fatalf("admission=%#v", result)
 	}
 	// Every recipient, human or agent, online or not, gets one unread entry.
@@ -59,7 +59,7 @@ func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 func TestAdmissionIgnoresNativeSupportAndListsUnreadInbox(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "unsupported-recipient")
-	for _, priority := range []string{"normal", "priority"} {
+	for _, priority := range []string{"normal", "urgent"} {
 		request := basicMessageRequest(room, "unsupported-"+priority, []string{agent.Member.ID})
 		request.Priority = priority
 		result, err := room.repo.SendMessage(room.ctx, room.actor, request)
@@ -111,7 +111,7 @@ func TestInvalidMixedRecipientRejectsWholeAdmission(t *testing.T) {
 	assertMessageEventCounts(t, room, 0, before)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_recipients", 0)
-	for _, priority := range []string{"critical", "low", "invalid"} {
+	for _, priority := range []string{"critical", "priority", "invalid"} {
 		request.RecipientIDs = []string{active.Member.ID, room.boot.Human.ID}
 		request.Priority = priority
 		if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrInvalidRequest) {
@@ -435,7 +435,7 @@ func TestHistoryPaginationFiltersAndCrossChannelReply(t *testing.T) {
 	first := mustSend(t, room, basicMessageRequest(room, "history-1", []string{room.boot.Human.ID}))
 	secondRequest := basicMessageRequest(room, "history-2", []string{room.boot.Human.ID})
 	secondRequest.ChannelID = channel.ID
-	secondRequest.Priority = "priority"
+	secondRequest.Priority = "urgent"
 	secondRequest.ReplyToMessageID = first.Message.ID // Cross-channel replies are allowed.
 	second := mustSend(t, room, secondRequest)
 	thirdRequest := basicMessageRequest(room, "history-3", []string{room.boot.Human.ID})
@@ -455,7 +455,7 @@ func TestHistoryPaginationFiltersAndCrossChannelReply(t *testing.T) {
 	}
 	filtered, err := room.repo.ListMessages(room.ctx, MessageFilter{
 		ChannelID: channel.ID, SenderMemberID: room.boot.Human.ID,
-		RecipientMemberID: room.boot.Human.ID, Priority: "priority",
+		RecipientMemberID: room.boot.Human.ID, Priority: "urgent",
 	})
 	if err != nil || len(filtered.Messages) != 1 || filtered.Messages[0].ID != second.Message.ID {
 		t.Fatalf("filtered history = %#v, %v", filtered, err)
@@ -473,7 +473,7 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 	room := newRoomFixture(t)
 	first := mustSend(t, room, basicMessageRequest(room, "inbox-1", []string{room.boot.Human.ID}))
 	secondRequest := basicMessageRequest(room, "inbox-2", []string{room.boot.Human.ID})
-	secondRequest.Priority = "priority"
+	secondRequest.Priority = "urgent"
 	second := mustSend(t, room, secondRequest)
 	third := mustSend(t, room, basicMessageRequest(room, "inbox-3", []string{room.boot.Human.ID}))
 	human := room.boot.Human.ID

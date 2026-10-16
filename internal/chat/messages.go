@@ -280,7 +280,7 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		return SendMessageResult{}, err
 	}
 	for _, recipientID := range prepared.recipients {
-		r.queueWakeLocked(recipientID, request.Priority)
+		r.queueMessageWakeLocked(recipientID, request.Priority, admission.sender.Kind == MemberHuman)
 	}
 	if admission.bridge == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(
@@ -399,7 +399,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		request.Priority = "normal"
 	}
 	switch request.Priority {
-	case "normal", "priority":
+	case "urgent", "normal", "low":
 	default:
 		return preparedMessageRequest{}, errors.New("invalid message priority")
 	}

@@ -315,8 +315,8 @@ func validateChatOptions(options chatOptions) error {
 }
 
 func validateChatPriority(options chatOptions) error {
-	if value := one(options, "priority"); value != "" && value != "normal" && value != "priority" {
-		return errors.New("--priority must be normal or priority")
+	if value := one(options, "priority"); value != "" && value != "urgent" && value != "normal" && value != "low" {
+		return errors.New("--priority must be urgent, normal or low")
 	}
 	return nil
 }

@@ -58,6 +58,7 @@ type Message struct {
 	RecipientMemberIDs []string        `json:"recipient_member_ids"`
 	Content            Content         `json:"content"`
 	Priority           string          `json:"priority"`
+	Complete           *bool           `json:"complete,omitempty"`
 	ReplyToMessageID   *string         `json:"reply_to_message_id"`
 	SelectorProvenance json.RawMessage `json:"selector_provenance"`
 	CreatedAt          string          `json:"created_at"`
@@ -266,7 +267,7 @@ func MinimumSendReceiptBytes(textBytes, attachments int64) (int64, bool) {
 	message := Message{ID: reply, AcceptedSequence: math.MaxInt64,
 		SenderMemberID: "mem_" + id, ChannelID: "chn_" + id,
 		RecipientMemberIDs: []string{"mem_" + id}, Content: Content{Format: "text/markdown"},
-		Priority: "priority", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
+		Priority: "urgent", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
 		ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}}, Attachments: []Attachment{},
 	}
 	receipt := func(count int) int64 {

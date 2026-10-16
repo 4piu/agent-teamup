@@ -3,7 +3,6 @@ package codex
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os/exec"
 	"strings"
@@ -68,44 +67,15 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			}
 		}
 	}()
-	policyDone := make(chan struct{})
-	var policyChanges <-chan *connectorchat.PresentedRoomInstructions
-	if policySource, ok := source.(interface {
-		WaitRoomInstructionsChange(context.Context) (*connectorchat.PresentedRoomInstructions, error)
-	}); ok {
-		changes := make(chan *connectorchat.PresentedRoomInstructions)
-		policyChanges = changes
-		go func() {
-			defer close(policyDone)
-			for {
-				shown, err := policySource.WaitRoomInstructionsChange(ctx)
-				if err != nil {
-					return
-				}
-				select {
-				case changes <- shown:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-	} else {
-		close(policyDone)
-	}
-	defer func() { cancel(); <-done; <-policyDone }()
+	defer func() { cancel(); <-done }()
 	ticker := time.NewTicker(nativeActivityPollInterval)
 	defer ticker.Stop()
 	var normal, priority *pendingCodexWake
-	var policy *connectorchat.PresentedRoomInstructions
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		room.refreshNativeActivity(ctx)
-		if policy != nil {
-			room.submitRoomPolicyHint(ctx, policy)
-			policy = nil
-		}
 		if normal != nil && !room.IsCurrentSession(normal.wake.Generation) {
 			normal = nil
 		}
@@ -133,7 +103,6 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case policy = <-policyChanges:
 		case wake, ok := <-wakes:
 			if !ok {
 				return
@@ -420,75 +389,3 @@ func (buffer *cappedBuffer) Write(data []byte) (int, error) {
 }
 
 func (buffer *cappedBuffer) String() string { return buffer.buffer.String() }
-
-const roomPolicyHintText = "Teamup room instructions changed; call read_instructions with room:true."
-
-type roomPolicyHintKey struct {
-	roomID     string
-	revision   int64
-	generation uint64
-}
-
-// Decision: handle local policy signals in the one admitted native wake loop.
-// Serves: idle awareness without fabricated unread mail or a second native
-// owner. Evidence: that loop owns activity and joins readers on Close.
-// Alternatives: busy steering or a separate polling worker. Cost: one last
-// opportunity tuple; busy/offline/uncertain hints are not retried, while the
-// full body remains pending for ordinary results or resynchronization.
-func (room *localRoom) submitRoomPolicyHint(ctx context.Context, shown *connectorchat.PresentedRoomInstructions) {
-	if shown == nil || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
-		return
-	}
-	key := roomPolicyHintKey{roomID: shown.Instructions.RoomID, revision: shown.Instructions.Revision, generation: shown.SessionGeneration}
-	if key == room.lastPolicyHint {
-		return
-	}
-	room.lastPolicyHint = key
-	if room.nativeActivity.Status != "idle" || !room.roomPolicyHintAdmitted(ctx, shown) {
-		return
-	}
-	if room.managedDriver == nil {
-		// Queue acceptance is not a promise to start an idle BYOC turn.
-		_ = runNativeQueue(ctx, room.codexBinary, room.subject, roomPolicyHintText)
-		return
-	}
-	inputID, err := identity.Generate("inp")
-	if err != nil {
-		return
-	}
-	_ = runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, roomPolicyHintText)
-	// A start may have taken effect. Another native action must await a fresh
-	// observation through the existing activity refresh, not reuse this idle.
-	room.nativeActivity.Status = "unknown"
-}
-
-// roomPolicyHintAdmitted checks the core's Pause/current-member projection with
-// passive intent. A successful read is not a policy presentation. The session
-// or policy may change during I/O, so both are checked again after the read.
-func (room *localRoom) roomPolicyHintAdmitted(parent context.Context, shown *connectorchat.PresentedRoomInstructions) bool {
-	ctx, cancel := context.WithTimeout(connectorchat.Passive(parent), localRequestTimeout)
-	defer cancel()
-	document, err := room.Snapshot(ctx)
-	if err != nil {
-		return false
-	}
-	data, err := json.Marshal(document["members"])
-	if err != nil {
-		return false
-	}
-	var members []connectorchat.Member
-	if json.Unmarshal(data, &members) != nil {
-		return false
-	}
-	attachment := room.Attachment()
-	count := 0
-	allowed := false
-	for _, member := range members {
-		if member.ID != attachment.MemberID {
-			continue
-		}
-		count++
-		allowed = member.AuthorityEpoch == attachment.AuthorityEpoch && member.Kind == "agent" && member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && member.Activity.Status == "idle" && !member.Activity.Historical && member.Activity.ObservedAt != nil
-	}
-	return count == 1 && allowed && ctx.Err() == nil && room.nativeActivity.Status == "idle" && room.IsCurrentRoomInstructions(shown)
-}

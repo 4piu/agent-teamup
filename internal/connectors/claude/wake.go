@@ -50,43 +50,12 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			}
 		}
 	}()
-	var policies <-chan *connectorchat.PresentedRoomInstructions
-	if policySource, ok := source.(claudePolicyWakeSource); ok {
-		changes := make(chan *connectorchat.PresentedRoomInstructions)
-		policies = changes
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			defer close(changes)
-			for {
-				shown, err := policySource.WaitRoomInstructionsChange(ctx)
-				if err != nil {
-					return
-				}
-				select {
-				case changes <- shown:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-	}
 	defer func() { cancel(); readers.Wait() }()
-	var policyHints claudePolicyHints
 	for {
 		var wake connectorchat.MailboxWake
 		select {
 		case <-ctx.Done():
 			return
-		case shown, ok := <-policies:
-			if !ok {
-				policies = nil
-				continue
-			}
-			if policySource, ok := source.(claudePolicyWakeSource); ok {
-				policyHints.submit(ctx, policySource, target, shown, diagnostics)
-			}
-			continue
 		case next, ok := <-wakes:
 			if !ok {
 				return

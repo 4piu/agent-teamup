@@ -227,11 +227,11 @@ func newManagedConnector(ctx context.Context, expectedSubject string, factory Ro
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
-	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and channel are explicit; messages have normal or priority intent."
+	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and channel are explicit; messages have urgent, normal or low intent."
 	attachDescription := "Attach this manager-fenced Claude session to its exact Teamup member."
 	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
 	if connector.byoc {
-		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
+		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have urgent, normal or low intent."
 		switch connector.deliveryMethod {
 		case SessionMessageMethodID:
 			instructions += " Teamup wakes this session with a one-line unread summary as a native session message; read your inbox with the Teamup tools."

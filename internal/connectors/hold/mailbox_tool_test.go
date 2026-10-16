@@ -30,7 +30,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 		room := newHoldFakeRoom()
 		room.mailbox = connectorchat.MailboxPage{Messages: []map[string]any{{
 			"id": messageID, "accepted_sequence": 4, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
-			"recipient_member_ids": []any{room.member}, "priority": "priority", "created_at": "2026-10-11T01:00:00Z",
+			"recipient_member_ids": []any{room.member}, "priority": "urgent", "complete": true, "created_at": "2026-10-11T01:00:00Z",
 			"content":    map[string]any{"format": "text/plain", "text": `Check "quotes" & <tags>.`},
 			"read_state": []any{map[string]any{"member_id": room.member, "state": "unread"}},
 		}}}
@@ -195,7 +195,7 @@ func TestHoldMeasuresTheReadersResultEnvelope(t *testing.T) {
 				id, _ := identity.Generate("msg")
 				room.mailbox.Messages = append(room.mailbox.Messages, map[string]any{
 					"id": id, "accepted_sequence": i + 1, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
-					"recipient_member_ids": []any{room.member}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
+					"recipient_member_ids": []any{room.member}, "priority": "normal", "complete": true, "created_at": "2026-10-11T01:00:00Z",
 					"content":    map[string]any{"format": "text/plain", "text": strings.Repeat("<&>", 100)},
 					"read_state": []any{map[string]any{"member_id": room.member, "state": "unread"}},
 				})

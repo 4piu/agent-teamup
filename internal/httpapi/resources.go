@@ -462,13 +462,13 @@ type messagePriority string
 func (value *messagePriority) UnmarshalJSON(data []byte) error {
 	var text string
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		return errors.New("priority must be normal or priority")
+		return errors.New("priority must be urgent, normal or low")
 	}
 	if err := json.Unmarshal(data, &text); err != nil {
 		return err
 	}
-	if text != "normal" && text != "priority" {
-		return errors.New("priority must be normal or priority")
+	if text != "urgent" && text != "normal" && text != "low" {
+		return errors.New("priority must be urgent, normal or low")
 	}
 	*value = messagePriority(text)
 	return nil
@@ -611,12 +611,13 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
 }
 
-func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
 	value, err := server.repository.GetMessageFor(request.Context(), actor.MemberID, request.PathValue("message_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
 	}
+	server.repository.NoteInboxRead(actor.MemberID, snapshot.ID)
 	writeJSON(writer, http.StatusOK, messageToDocument(value))
 }
 

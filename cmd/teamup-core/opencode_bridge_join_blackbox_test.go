@@ -314,7 +314,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 
 	// A priority wake-up keeps its kind, for the plugin to steer.
 	pending := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-		"--to", memberID, "--text", "Priority OpenCode mail.", "--priority", "priority", "--json"), memberID)
+		"--to", memberID, "--text", "Priority OpenCode mail.", "--priority", "urgent", "--json"), memberID)
 	if wake := first.nextWake(); wake.Kind != "priority" {
 		t.Fatalf("priority wake = %+v", wake)
 	}

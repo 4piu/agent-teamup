@@ -64,7 +64,7 @@ func TestRawHistoryPageShrinksAtTheSameBoundary(t *testing.T) {
 				q := request.URL.Query()
 				limit, _ := strconv.Atoi(q.Get("limit"))
 				limits = append(limits, limit)
-				if request.URL.Path != "/v1/messages" || q.Get(direction) != "42" || q.Get("channel_id") != "chn_selected" || q.Get("sender_member_id") != "mem_sender" || q.Get("priority") != "priority" || q.Get("q") != "café \"quoted words\" pref*" {
+				if request.URL.Path != "/v1/messages" || q.Get(direction) != "42" || q.Get("channel_id") != "chn_selected" || q.Get("sender_member_id") != "mem_sender" || q.Get("priority") != "urgent" || q.Get("q") != "café \"quoted words\" pref*" {
 					t.Errorf("retry changed traversal: %s", request.URL)
 				}
 				if limit > 1 {
@@ -73,7 +73,7 @@ func TestRawHistoryPageShrinksAtTheSameBoundary(t *testing.T) {
 				return responseWith(http.StatusOK, `{"messages":[{"id":"whole"}],"has_more":true}`), nil
 			})})
 			boundary := int64(42)
-			query := connectorchat.HistoryRequest{ChannelID: "chn_selected", SenderMemberID: "mem_sender", Priority: "priority", Limit: 3, Query: "café \"quoted words\" pref*"}
+			query := connectorchat.HistoryRequest{ChannelID: "chn_selected", SenderMemberID: "mem_sender", Priority: "urgent", Limit: 3, Query: "café \"quoted words\" pref*"}
 			if direction == "after_sequence" {
 				query.AfterSequence = &boundary
 			} else {

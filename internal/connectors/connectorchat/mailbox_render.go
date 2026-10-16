@@ -59,6 +59,7 @@ type renderMessage struct {
 	ChannelID    string    `json:"channel_id"`
 	RecipientIDs []string  `json:"recipient_member_ids"`
 	Priority     string    `json:"priority"`
+	Complete     *bool     `json:"complete"`
 	ReplyID      string    `json:"reply_to_message_id"`
 	Created      time.Time `json:"created_at"`
 	Content      struct {
@@ -188,7 +189,7 @@ func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error)
 		if message.ID == "" || message.SenderID == "" || message.ChannelID == "" || len(message.RecipientIDs) == 0 || message.Created.IsZero() || !utf8.ValidString(message.Content.Text) {
 			return nil, errors.New("Teamup message omitted its presentation identity, timestamp or recipients")
 		}
-		if message.Priority != "normal" && message.Priority != "priority" {
+		if message.Priority != "urgent" && message.Priority != "normal" && message.Priority != "low" {
 			return nil, errors.New("Teamup message has an unsupported priority")
 		}
 		for _, state := range message.ReadState {
@@ -285,8 +286,11 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			if len(recipients) != 1 || recipients[0] != "you" {
 				fmt.Fprintf(&text, " → %s", strings.Join(recipients, ", "))
 			}
-			if message.Priority == "priority" {
+			if message.Priority == "urgent" {
 				text.WriteString(" · PRIORITY")
+			}
+			if message.Priority == "low" {
+				text.WriteString(" · LOW")
 			}
 			if message.ReplyID != "" {
 				fmt.Fprintf(&text, " · re %s", message.ReplyID)
@@ -312,6 +316,12 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			}
 			text.WriteString(body)
 			text.WriteString("\n")
+			if !full && history == nil && queue == nil {
+				if message.Complete == nil {
+					return RenderedMailbox{}, errors.New("Teamup inbox message omitted complete state")
+				}
+				fmt.Fprintf(&text, "[complete: %t]\n", *message.Complete)
+			}
 			if excerpt {
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(whole), message.ID)
 			}

@@ -25,7 +25,7 @@ func TestNormalResetCannotSuppressANewPriorityWake(t *testing.T) {
 			if len(got) != 1 || got[0].Kind != WakeNormal {
 				t.Fatalf("normal reset: %+v", got)
 			}
-			room.send(t, "priority-after-reset", "priority")
+			room.send(t, "priority-after-reset", "urgent")
 			got = room.wakes(t)
 			if len(got) != 1 || got[0].Kind != WakePriority {
 				t.Fatalf("priority suppressed by normal reset: %+v", got)

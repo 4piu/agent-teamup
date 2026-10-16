@@ -178,14 +178,13 @@ type managedWakeStore interface {
 // a time. A wake-up carries no content, so it is never repeated: an accepted
 // or uncertain call ends it, and the next server trigger wakes again.
 type managedWakePump struct {
-	store          managedWakeStore
-	stream         *managedStream
-	methods        map[string]ManagedMethod // Trusted native action, never a sender selector.
-	displayName    string
-	mu             sync.Mutex
-	activity       string
-	changed        chan struct{}                            // closed and replaced on every activity change
-	lastPolicyHint *connectorchat.PresentedRoomInstructions // one attempted tuple
+	store       managedWakeStore
+	stream      *managedStream
+	methods     map[string]ManagedMethod // Trusted native action, never a sender selector.
+	displayName string
+	mu          sync.Mutex
+	activity    string
+	changed     chan struct{} // closed and replaced on every activity change
 }
 
 func newManagedWakePump(store managedWakeStore, stream *managedStream, methods map[string]ManagedMethod, displayName, activity string) *managedWakePump {
@@ -232,27 +231,6 @@ func (pump *managedWakePump) run(ctx context.Context) {
 			}
 		}
 	}()
-	var policies <-chan *connectorchat.PresentedRoomInstructions
-	if source, ok := pump.store.(holdPolicyWakeSource); ok {
-		changes := make(chan *connectorchat.PresentedRoomInstructions)
-		policies = changes
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			defer close(changes)
-			for {
-				shown, err := source.WaitRoomInstructionsChange(ctx)
-				if err != nil {
-					return
-				}
-				select {
-				case changes <- shown:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-	}
 	defer func() { cancel(); readers.Wait() }()
 	for {
 		select {
@@ -263,14 +241,6 @@ func (pump *managedWakePump) run(ctx context.Context) {
 				return
 			}
 			pump.submit(ctx, wake)
-		case shown, ok := <-policies:
-			if !ok {
-				policies = nil
-				continue
-			}
-			if source, ok := pump.store.(holdPolicyWakeSource); ok {
-				pump.submitPolicy(ctx, source, shown)
-			}
 		}
 	}
 }

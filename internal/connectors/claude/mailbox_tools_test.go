@@ -60,7 +60,7 @@ func TestClaudeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	room := byocRoom()
 	room.mailbox = connectorchat.MailboxPage{Messages: []map[string]any{{
 		"id": messageID, "accepted_sequence": 7, "sender_member_id": "mem_owner",
-		"channel_id": "chn_00000000000000000000000040", "recipient_member_ids": []any{"mem_claude"}, "priority": "normal",
+		"channel_id": "chn_00000000000000000000000040", "recipient_member_ids": []any{"mem_claude"}, "priority": "normal", "complete": true,
 		"created_at": "2026-10-11T01:00:00Z", "content": map[string]any{"format": "text/plain", "text": "Ship it."},
 		"read_state": []any{map[string]any{"member_id": "mem_claude", "state": "unread"}},
 	}}}

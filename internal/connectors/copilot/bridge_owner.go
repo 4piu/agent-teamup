@@ -224,14 +224,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		defer close(a.wakesDone)
 		o.runWakes(room)
 	}()
-	go func() {
-		defer close(a.policyDone)
-		runRoomPolicyHints(connectorchat.Passive(o.ctx), room, func() bool {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			return !o.closed && o.active == a && o.nativeReadyLocked() && o.onPolicyHint != nil && room.agentStatus(time.Now().UTC()).Status == "idle"
-		}, func(prompt string) { o.onPolicyHint(prompt) })
-	}()
+	close(a.policyDone)
 	o.mu.Unlock()
 	return a, nil
 }

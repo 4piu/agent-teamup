@@ -119,7 +119,7 @@ func TestSearchPagesBackwardWithFiltersAndFollowsDeletion(t *testing.T) {
 		t.Fatalf("second page = %+v, %v", next, err)
 	}
 	// Other filters still apply.
-	if ids := searchIDs(t, room, MessageFilter{Text: "deploy", ChannelID: room.boot.Global.ID, Priority: "priority", AtOrBeforeSequence: &latest, Limit: 50}); len(ids) != 0 {
+	if ids := searchIDs(t, room, MessageFilter{Text: "deploy", ChannelID: room.boot.Global.ID, Priority: "urgent", AtOrBeforeSequence: &latest, Limit: 50}); len(ids) != 0 {
 		t.Fatalf("priority filter = %v", ids)
 	}
 	// A deleted channel's messages leave the index with it.

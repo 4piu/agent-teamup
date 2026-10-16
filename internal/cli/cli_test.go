@@ -36,11 +36,11 @@ func TestLicensesWritesEmbeddedThirdPartyNotices(t *testing.T) {
 }
 
 func TestChatOptionGrammar(t *testing.T) {
-	parsed, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_a", "--to", "mem_b", "--text", "hello", "--priority", "priority", "--json"})
+	parsed, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_a", "--to", "mem_b", "--text", "hello", "--priority", "urgent", "--json"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.command != "send" || !parsed.json || len(parsed.values["to"]) != 2 || one(parsed, "priority") != "priority" {
+	if parsed.command != "send" || !parsed.json || len(parsed.values["to"]) != 2 || one(parsed, "priority") != "urgent" {
 		t.Fatalf("parsed options=%#v", parsed)
 	}
 	for _, arguments := range [][]string{
@@ -62,7 +62,7 @@ func TestChatOptionGrammar(t *testing.T) {
 		{"inbox", "--after", "7", "--channel", "chn_x", "--limit", "100", "--json"},
 		{"acknowledge", testMessageID, testNoticeID, "--json"},
 		{"show", testNoticeID},
-		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "priority"},
+		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "urgent"},
 		{"send"},
 		{"delete-channel", "chn_x"},
 		{"delete-channel", "chn_x", "--yes", "--json"},
@@ -172,7 +172,7 @@ func TestChatJSONPreservesInt64Sequences(t *testing.T) {
 }
 
 func TestSendRetriesWithOneIdempotencyKeyAndPriority(t *testing.T) {
-	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "priority"})
+	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "urgent"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestSendRetriesWithOneIdempotencyKeyAndPriority(t *testing.T) {
 	if transport.calls != 2 || len(transport.keys) != 2 || transport.keys[0] == "" || transport.keys[0] != transport.keys[1] || result["idempotency_key"] != transport.keys[0] {
 		t.Fatalf("calls=%d keys=%v result=%#v", transport.calls, transport.keys, result)
 	}
-	if !bytes.Contains(transport.bodies[1], []byte(`"priority":"priority"`)) || bytes.Contains(transport.bodies[1], []byte("offline_agent_behavior")) {
+	if !bytes.Contains(transport.bodies[1], []byte(`"priority":"urgent"`)) || bytes.Contains(transport.bodies[1], []byte("offline_agent_behavior")) {
 		t.Fatalf("request body=%s", transport.bodies[1])
 	}
 }
@@ -482,7 +482,7 @@ func TestContextualHelp(t *testing.T) {
 		},
 		{
 			args:      []string{"help", "chat", "send"},
-			want:      []string{"teamup chat send", "--priority normal|priority", "lands unread in each recipient's mailbox"},
+			want:      []string{"teamup chat send", "--priority urgent|normal|low", "lands unread in each recipient's mailbox"},
 			doNotWant: []string{"delivery results", "queue"},
 			wantCode:  ExitOK,
 		},

@@ -13,7 +13,7 @@ import (
 
 func renderTestMessage(id string, sequence int64, channel, timestamp, body string) map[string]any {
 	return map[string]any{"id": id, "accepted_sequence": json.Number(strconv.FormatInt(sequence, 10)), "sender_member_id": "mem_sender", "channel_id": channel,
-		"recipient_member_ids": []string{"mem_other", "mem_self"}, "priority": "normal", "created_at": timestamp,
+		"recipient_member_ids": []string{"mem_other", "mem_self"}, "priority": "normal", "complete": len(body) <= 512, "created_at": timestamp,
 		"content": map[string]any{"format": "text/plain", "text": body}, "read_state": []any{map[string]any{"member_id": "mem_other", "state": "acknowledged"}, map[string]any{"member_id": "mem_self", "state": "unread"}}}
 }
 
@@ -44,7 +44,7 @@ func TestRenderMailboxPreservesMixedSequenceAndChannelDateSegments(t *testing.T)
 		renderTestMessage("msg_b", 12, "chn_b", "2026-10-11T00:01:00Z", "third"),
 		renderTestMessage("msg_c", 13, "chn_a", "2026-10-11T00:02:00Z", "fourth"),
 	}, Notices: []map[string]any{renderTestNotice("ntc_a", 11, "second")}, NextAfterSequence: 13}
-	page.Messages[1]["priority"] = "priority"
+	page.Messages[1]["priority"] = "urgent"
 	page.Messages[1]["reply_to_message_id"] = "msg_a"
 	result, err := RenderMailboxPage(page, MailboxRequest{}, renderTestPresentation())
 	if err != nil {
@@ -158,11 +158,12 @@ func TestRenderMailboxUTF8ExcerptsAndWholeOversizedRead(t *testing.T) {
 	p := renderTestPresentation()
 	p.ExcerptBytes = 5
 	document := renderTestMessage("msg_unicode", 1, "chn_a", "2026-10-11T03:45:00+02:00", "é🙂終\"\x00")
+	document["complete"] = false
 	page, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{document}}, MailboxRequest{}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !utf8.ValidString(page.Text) || !strings.Contains(page.Text, "\né\n[excerpt: true, 11 bytes in full; read message msg_unicode]") || strings.Contains(page.Text, "🙂") || !strings.Contains(page.Text, "01:45") {
+	if !utf8.ValidString(page.Text) || !strings.Contains(page.Text, "\né\n[complete: false]\n[excerpt: true, 11 bytes in full; read message msg_unicode]") || strings.Contains(page.Text, "🙂") || !strings.Contains(page.Text, "01:45") {
 		t.Fatal(page.Text)
 	}
 	p.MaxBytes = 1 // a later-lowered setting: the whole item must still return

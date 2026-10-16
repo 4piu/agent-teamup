@@ -24,7 +24,7 @@ func TestHistoryQueryRequiresCursorOrSnapshotWatermark(t *testing.T) {
 
 func TestHistorySearchQueryPreservesRawTextAndFilters(t *testing.T) {
 	watermark := int64(42)
-	input := HistoryRequest{Query: " café \"<&> words\" pref* ", ChannelID: "chn_x", Priority: "priority"}
+	input := HistoryRequest{Query: " café \"<&> words\" pref* ", ChannelID: "chn_x", Priority: "urgent"}
 	encoded, err := HistoryQuery(input, &watermark)
 	values, parseErr := url.ParseQuery(encoded)
 	if err != nil || parseErr != nil || values.Get("q") != input.Query || values.Get("channel_id") != input.ChannelID || values.Get("priority") != input.Priority || values.Get("at_or_before_sequence") != "42" {

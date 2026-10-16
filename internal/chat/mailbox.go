@@ -227,6 +227,8 @@ WHERE owner_member_id = ? AND state = 'unread' AND sequence > ? ORDER BY sequenc
 			if err != nil {
 				return InboxPage{}, err
 			}
+			complete := len(message.ContentText) <= int(r.settings.ExcerptBytes)
+			message.Complete = &complete
 			page.Messages = append(page.Messages, message)
 		}
 		page.NextAfterSequence = item.sequence
@@ -257,7 +259,7 @@ func inboxCounts(ctx context.Context, database queryer, memberID string) (InboxC
 	var counts InboxCounts
 	if err := database.QueryRowContext(ctx, `SELECT
   (SELECT count(*) FROM mailbox_entries WHERE recipient_member_id = ?1 AND state = 'unread'),
-  (SELECT count(*) FROM mailbox_entries WHERE recipient_member_id = ?1 AND state = 'unread' AND priority = 'priority'),
+  (SELECT count(*) FROM mailbox_entries WHERE recipient_member_id = ?1 AND state = 'unread' AND priority = 'urgent'),
   (SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?1 AND state = 'unread')`, memberID).Scan(
 		&counts.UnreadTotal, &counts.UnreadPriority, &counts.UnreadNotices); err != nil {
 		return InboxCounts{}, fmt.Errorf("count unread: %w", err)
@@ -321,7 +323,7 @@ GROUP BY m.sender_member_id ORDER BY min(e.sequence) LIMIT ?`, memberID, mailbox
 		summary.Senders[index].Label = label
 	}
 	rows, err = database.QueryContext(ctx, `SELECT message_id FROM mailbox_entries
-WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'priority' ORDER BY sequence LIMIT ?`,
+WHERE recipient_member_id = ? AND state = 'unread' AND priority = 'urgent' ORDER BY sequence LIMIT ?`,
 		memberID, mailboxHintLimit+1)
 	if err != nil {
 		return InboxSummary{}, fmt.Errorf("summarize unread priority: %w", err)

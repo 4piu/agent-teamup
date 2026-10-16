@@ -509,7 +509,7 @@ type joinOutput struct {
 }
 
 func (router *Router) NewServer() *mcp.Server {
-	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
+	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have urgent, normal or low intent."
 	server := mcp.NewServer(&claudeImplementation, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.joinResult)
 	mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: connectorchat.LeaveDescription},

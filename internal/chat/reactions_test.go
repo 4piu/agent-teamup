@@ -466,7 +466,7 @@ func TestDismissedReactorStays(t *testing.T) {
 // state change, and no wake.
 func TestReactionIsAnEventWithoutMailboxOrWake(t *testing.T) {
 	room := newWakeRoom(t, 0)
-	sent := room.send(t, "wake-reaction", "priority")
+	sent := room.send(t, "wake-reaction", "urgent")
 	room.wakes(t)
 	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries")
 	before, err := room.repo.GetMessage(room.ctx, sent.Message.ID)

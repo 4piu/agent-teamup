@@ -22,7 +22,7 @@ func TestRenderHistoryBackwardContinuesBeforeTheOldestPresentedSuffix(t *testing
 	p := renderTestPresentation()
 	p.ExcerptBytes = 2000
 	before := int64(40)
-	query := HistoryRequest{AtOrBeforeSequence: &before, Limit: 3, ChannelID: "chn_a", SenderMemberID: "mem_sender", RecipientMemberID: "mem_self", ReplyToMessageID: "msg_parent", Priority: "priority", Query: "needle \"quoted words\" pref*"}
+	query := HistoryRequest{AtOrBeforeSequence: &before, Limit: 3, ChannelID: "chn_a", SenderMemberID: "mem_sender", RecipientMemberID: "mem_self", ReplyToMessageID: "msg_parent", Priority: "urgent", Query: "needle \"quoted words\" pref*"}
 	for _, message := range page.Messages {
 		text := message["content"].(map[string]any)["text"].(string)
 		message["search_excerpt"] = map[string]any{"text": text, "ranges": [][]int{{0, 3}}, "cut_before": false, "cut_after": false}
@@ -162,7 +162,7 @@ func (r *historyToolRoom) History(_ context.Context, query HistoryRequest, inbox
 func TestMailboxHistoryToolValidatesBeforeIOAndReadsOnlyHistory(t *testing.T) {
 	r := &historyToolRoom{}
 	p := renderTestPresentation()
-	for _, raw := range []string{`{"after_sequence":-1}`, `{"after_sequence":1,"at_or_before_sequence":2}`, `{"limit":101}`, `{"priority":"urgent"}`, `{"unknown":1}`, `{}`, `{"after_sequence":0}`} {
+	for _, raw := range []string{`{"after_sequence":-1}`, `{"after_sequence":1,"at_or_before_sequence":2}`, `{"limit":101}`, `{"priority":"priority"}`, `{"unknown":1}`, `{}`, `{"after_sequence":0}`} {
 		if raw == `{}` || raw == `{"after_sequence":0}` {
 			if err := ValidateMailboxHistoryTool([]byte(raw)); err != nil {
 				t.Fatal(err)

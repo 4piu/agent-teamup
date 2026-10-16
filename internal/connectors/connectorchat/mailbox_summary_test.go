@@ -15,7 +15,7 @@ func TestFormatMailboxSummary(t *testing.T) {
 		{"normal", MailboxSummary{UnreadTotal: 2, Senders: []MailboxSender{{MemberID: "mem_a", Label: "Alice"}}}, "Teamup: 2 unread; from Alice. Read inbox."},
 		{"one_notice", MailboxSummary{UnreadTotal: 1, UnreadNotices: 1}, "Teamup: 1 unread notice. Read inbox."},
 		{"notices_only", MailboxSummary{UnreadTotal: 4, UnreadNotices: 4}, "Teamup: 4 unread notices. Read inbox."},
-		{"priority", MailboxSummary{UnreadTotal: 3, UnreadPriority: 1, PriorityIDs: []string{"msg_priority"}}, "Teamup: 3 unread (1 priority); priority IDs: msg_priority. Read inbox."},
+		{"urgent", MailboxSummary{UnreadTotal: 3, UnreadPriority: 1, PriorityIDs: []string{"msg_priority"}}, "Teamup: 3 unread (1 priority); priority IDs: msg_priority. Read inbox."},
 		{"mixed", MailboxSummary{UnreadTotal: 6, UnreadPriority: 2, UnreadNotices: 1, Senders: []MailboxSender{{Label: "Alice"}, {Label: "Bob"}, {Label: "Cyd"}}, PriorityIDs: []string{"msg_p1", "msg_p2"}, More: true}, "Teamup: 6 unread (2 priority, 1 notice); from Alice, Bob, Cyd; priority IDs: msg_p1, msg_p2; +more. Read inbox."},
 		{"multiline_label", MailboxSummary{UnreadTotal: 1, Senders: []MailboxSender{{Label: "  Alice\nSmith\r\n\t "}}}, "Teamup: 1 unread; from Alice Smith. Read inbox."},
 	} {

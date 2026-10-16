@@ -60,7 +60,7 @@ func (value Message) Document() messagewire.Message {
 		Mentions:         mentionDocuments(value.Mentions),
 		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
-		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority,
+		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority, Complete: value.Complete,
 		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,
 		CreatedAt: value.CreatedAt.UTC().Format(time.RFC3339Nano), Source: source, ReadState: states}
 }

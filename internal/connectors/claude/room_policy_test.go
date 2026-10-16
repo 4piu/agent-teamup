@@ -49,32 +49,13 @@ func (r *claudePolicyWakeFixture) Snapshot(ctx context.Context) (map[string]any,
 	return map[string]any{"members": []any{map[string]any{"id": r.Attachment().MemberID, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "delivery_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
 }
 
-func TestClaudeRoomPolicyIdleHintIsContentFreeAndGated(t *testing.T) {
+func TestClaudeRoomPolicyChangeDoesNotSubmitNativeHint(t *testing.T) {
 	r := &claudePolicyWakeFixture{deliveryRoom: newDeliveryRoomFor(testSessionID, "mem_claude"), changes: make(chan *connectorchat.PresentedRoomInstructions, 5), activity: "idle", online: true}
 	r.policy = &connectorchat.PresentedRoomInstructions{Instructions: *claudeTestPolicy(1, "secret policy body"), SessionGeneration: 1}
 	target := &fakeNativeDriver{woke: make(chan string, 5)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); runWakes(ctx, r, target, nil) }()
-	r.changes <- r.policy.Clone()
-	if text := expectWake(t, target.woke); strings.Contains(text, "secret policy body") || !strings.Contains(text, `{"room":true}`) {
-		t.Fatalf("bad policy hint %q", text)
-	}
-	r.mu.Lock()
-	r.activity = "busy"
-	r.mu.Unlock()
-	r.changes <- r.policy.Clone()
-	expectNoWake(t, target.woke)
-	r.mu.Lock()
-	r.activity = "idle"
-	r.paused = true
-	r.mu.Unlock()
-	r.changes <- r.policy.Clone()
-	expectNoWake(t, target.woke)
-	r.mu.Lock()
-	r.paused = false
-	r.online = false
-	r.mu.Unlock()
 	r.changes <- r.policy.Clone()
 	expectNoWake(t, target.woke)
 	cancel()

@@ -304,7 +304,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	const handle = " Read your Teamup inbox, then acknowledge this message's ID with the Teamup acknowledge tool."
 	for _, deliveryTest := range []struct{ priority, marker string }{
 		{"normal", "OpenCode normal mailbox gate." + handle + " Do not call any other tool."},
-		{"priority", "OpenCode best-effort priority mailbox gate." + handle + " Also call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
+		{"urgent", "OpenCode best-effort priority mailbox gate." + handle + " Also call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
 		{"normal", "OpenCode second normal mailbox gate." + handle + " Do not call any other tool."},
 	} {
 		admission := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
@@ -324,7 +324,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		if deliveryTest.priority != "priority" {
+		if deliveryTest.priority != "urgent" {
 			continue
 		}
 		deadline = time.Now().Add(4 * time.Minute)

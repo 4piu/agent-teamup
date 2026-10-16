@@ -311,6 +311,7 @@ type Message struct {
 	ContentFormat      string
 	ContentText        string
 	Priority           string
+	Complete           *bool
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string

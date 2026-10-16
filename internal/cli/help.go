@@ -16,7 +16,7 @@ var chatHelp = map[string]helpCommand{
 	"channels":       {"teamup chat channels [--json]", "List channels in a table with names, state and global status. Use --json for full IDs and channel documents."},
 	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
 	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
-	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority normal|priority, --created-at-or-after, and --created-before."},
+	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority urgent|normal|low, --created-at-or-after, and --created-before."},
 	"inbox":          {"teamup chat inbox [--after N] [--channel ID] [--limit N] [--json] | teamup chat inbox --summary [--json]", "Read the current human member's unread messages and private notices, oldest first. Reading never acknowledges. When more remain, continue with the printed --after value. --summary shows only the unread counts and senders."},
 	"show":           {"teamup chat show msg_ID|ntc_ID [--json]", "Show one message with each recipient's read state (unread, acknowledged or closed), or one of the current human member's private notices."},
 	"acknowledge":    {"teamup chat acknowledge ID [ID...] [--json]", "Mark the current human member's unread messages or notices (1 to 100 msg_ or ntc_ IDs) as read, and print each item's outcome: acknowledged, closed or not found. A repeat keeps the first acknowledgment time."},
@@ -24,7 +24,7 @@ var chatHelp = map[string]helpCommand{
 
 Message options:
   --format text/markdown|text/plain   (default text/markdown)
-  --priority normal|priority
+  --priority urgent|normal|low
   --reply-to MESSAGE
   --idempotency-key KEY
 

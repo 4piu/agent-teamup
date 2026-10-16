@@ -653,7 +653,7 @@ func (transport *mailboxTransport) RoundTrip(request *http.Request) (*http.Respo
 	case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/inbox"):
 		value = map[string]any{"messages": []map[string]any{{
 			"id": transport.messageID, "accepted_sequence": 3, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
-			"recipient_member_ids": []string{"mem_00000000000000000000000008"}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
+			"recipient_member_ids": []string{"mem_00000000000000000000000008"}, "priority": "normal", "complete": true, "created_at": "2026-10-11T01:00:00Z",
 			"content":    map[string]any{"format": "text/plain", "text": "Review <this> & \"that\"."},
 			"read_state": []map[string]any{{"member_id": "mem_00000000000000000000000008", "state": "unread"}},
 		}}, "notices": []any{}, "has_more": false, "next_after_sequence": 3, "unread_total": 1, "unread_priority": 0, "unread_notices": 0}

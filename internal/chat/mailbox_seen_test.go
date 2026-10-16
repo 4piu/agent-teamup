@@ -8,7 +8,7 @@ import (
 
 func TestSeenKeepsUnreadEligibilityWakeStateAndFirstTime(t *testing.T) {
 	room := newWakeRoom(t, 0)
-	first := room.send(t, "seen-first", "priority")
+	first := room.send(t, "seen-first", "urgent")
 	room.wakes(t)
 	actor := ActorFromSession(room.agent.Issued.Session)
 	for _, read := range []func() error{
@@ -31,7 +31,7 @@ func TestSeenKeepsUnreadEligibilityWakeStateAndFirstTime(t *testing.T) {
 	if err != nil || !items[0].SeenAt.Equal(initial) {
 		t.Fatalf("repeat=%#v, %v", items, err)
 	}
-	room.send(t, "seen-second", "priority")
+	room.send(t, "seen-second", "urgent")
 	if wakes := room.wakes(t); len(wakes) != 0 {
 		t.Fatalf("seen reset wake state: %#v", wakes)
 	}

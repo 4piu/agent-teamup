@@ -534,22 +534,6 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	handlers.Add(1)
 	go func() {
 		defer handlers.Done()
-		runRoomPolicyHints(connectorchat.Passive(bridgeCtx), room, func() bool {
-			bridge.mu.Lock()
-			defer bridge.mu.Unlock()
-			return bridge.nativeIdle
-		}, func(prompt string) {
-			if err := encodePolicyHint(encoder, prompt); err != nil {
-				cancelBridge()
-				if closer, ok := input.(io.Closer); ok {
-					_ = closer.Close()
-				}
-			}
-		})
-	}()
-	handlers.Add(1)
-	go func() {
-		defer handlers.Done()
 		runMailboxWakes(connectorchat.Passive(bridgeCtx), room, func(wake mailboxWakeEvent) {
 			if err := encodeWake(encoder, wake); err != nil {
 				cancelBridge()

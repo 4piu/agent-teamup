@@ -232,7 +232,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("mailbox CLI agent status=%d body=%s", code, agentBody)
 	}
 	agentSend := harness.mustRun(t, project, "chat", "send", "--channel", channel,
-		"--to", agent.Member.ID, "--text", "mail from CLI", "--priority", "priority", "--json")
+		"--to", agent.Member.ID, "--text", "mail from CLI", "--priority", "urgent", "--json")
 	toAgent := decodeCLISend(t, agentSend)
 	if len(toAgent.Message.ReadState) != 1 || toAgent.Message.ReadState[0].MemberID != agent.Member.ID || toAgent.Message.ReadState[0].State != "unread" {
 		t.Fatalf("agent send=%s", agentSend)

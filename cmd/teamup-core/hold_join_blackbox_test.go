@@ -238,7 +238,7 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 	for _, route := range []struct{ activity, priority, method string }{
 		{"idle", "normal", "pi/start-wake"},
 		{"busy", "normal", "pi/follow-up"},
-		{"busy", "priority", "pi/steer-queued"},
+		{"busy", "urgent", "pi/steer-queued"},
 	} {
 		t.Run(route.method, func(t *testing.T) {
 			hold.write(map[string]any{"kind": "native_status", "status": route.activity, "observed_at": time.Now().UTC()})
@@ -250,7 +250,7 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 			sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 				"--to", memberID, "--text", body, "--priority", route.priority, "--json"), memberID)
 			summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-			if route.priority == "priority" {
+			if route.priority == "urgent" {
 				summary = strings.Replace(summary, "1 unread;", "1 unread (1 priority);", 1)
 				summary = strings.Replace(summary, ". Read inbox.", "; priority IDs: "+sent.Message.ID+". Read inbox.", 1)
 			}

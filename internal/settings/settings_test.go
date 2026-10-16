@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 512, 600000}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 512, 600000, 60000, 1800000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -112,6 +112,35 @@ func TestWakeReminderIntervalIsZeroOrBounded(t *testing.T) {
 		if err := s.Validate(); (err == nil) != valid {
 			t.Fatalf("wake_reminder_interval_ms=%d valid=%t err=%v", value, valid, err)
 		}
+	}
+}
+
+func TestWakeEconomySettingsAreZeroOrBounded(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*Settings, int64)
+		bad  []int64
+		good []int64
+	}{
+		{"wake_coalesce_ms", func(s *Settings, v int64) { s.WakeCoalesceMS = v }, []int64{-1, 999, 600001}, []int64{0, 1000, 600000}},
+		{"low_wake_after_ms", func(s *Settings, v int64) { s.LowWakeAfterMS = v }, []int64{-1, 59999, 86400001}, []int64{0, 60000, 86400000}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, value := range tc.bad {
+				s := Defaults()
+				tc.set(&s, value)
+				if err := s.Validate(); err == nil {
+					t.Fatalf("%s=%d accepted", tc.name, value)
+				}
+			}
+			for _, value := range tc.good {
+				s := Defaults()
+				tc.set(&s, value)
+				if err := s.Validate(); err != nil {
+					t.Fatalf("%s=%d: %v", tc.name, value, err)
+				}
+			}
+		})
 	}
 }
 
