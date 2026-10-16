@@ -193,7 +193,10 @@ test("a refusal leaves the batch open with the draft kept and Submit available",
 test("a dismissed asker gets the answers saved with an explicit no-reply outcome", async ({page, request}) => {
   await seed(request, [asked("msg_q1")]);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
-  snapshot.members = snapshot.members.map((member: {id: string}) => member.id === "human_peer" ? {...member, membership: "dismissed", dismissed_at: "2026-09-21T12:00:00Z"} : member);
+  // The page prefers the live member list, so both lists say the asker is gone.
+  const dismiss = (member: {id: string}) => member.id === "human_peer" ? {...member, membership: "dismissed", dismissed_at: "2026-09-21T12:00:00Z"} : member;
+  snapshot.members = snapshot.members.map(dismiss);
+  snapshot.live.members = snapshot.live.members.map(dismiss);
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await load(page);
   await openQuestions(page);
