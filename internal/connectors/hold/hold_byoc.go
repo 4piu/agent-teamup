@@ -30,6 +30,10 @@ const (
 )
 
 type holdRoom interface {
+	CurrentRoomInstructions() *connectorchat.RoomInstructions
+	PendingRoomInstructions() *connectorchat.PresentedRoomInstructions
+	ConsumePresentedRoomInstructions(*connectorchat.PresentedRoomInstructions) bool
+	ReadRoomInstructions(context.Context) (*connectorchat.PresentedRoomInstructions, error)
 	connectorchat.ToolRoom
 	connectorchat.RenderedToolRoom
 	managedWakeStore
@@ -462,9 +466,13 @@ func (o *holdOwner) join(ctx context.Context, raw json.RawMessage) (map[string]a
 		return nil, err
 	}
 	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID,
-		"authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+		"authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed,
+		"room_instructions": joined.RoomInstructions}
 	switch joined.Outcome {
 	case localroom.JoinEnrolled:
+		if joined.RoomInstructions != nil && joined.RoomInstructions.Revision > 0 {
+			value["guidance"] = holdRoomMemoryGuidance
+		}
 	case localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned:
 		return value, nil
 	default:
@@ -600,13 +608,6 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 // with pending instruction changes where they fit; exactly those it presented
 // stop being pending. Join keeps its structured result.
 func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, raw json.RawMessage, envelope *resultEnvelope) (json.RawMessage, error) {
-	if method == "join" {
-		value, err := o.tool(ctx, method, raw)
-		if err != nil {
-			return nil, err
-		}
-		return encodeHoldJSON(value)
-	}
 	size, err := resultSizer(id, envelope)
 	if err != nil {
 		return nil, err
@@ -623,6 +624,19 @@ func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, ra
 	if err != nil {
 		return nil, err
 	}
+	if method == "join" {
+		// Join's required full policy is already in the whole receipt; unlike
+		// optional context it must not be withheld by the ordinary page budget.
+		encoded, err := encodeHoldJSON(result.rendered.Text)
+		if err == nil {
+			o.mu.Lock()
+			if policy, ok := value["room_instructions"].(*connectorchat.RoomInstructions); ok && policy != nil {
+				o.presentation.consumeRoomPolicy(&connectorchat.PresentedRoomInstructions{Instructions: policy.Clone()})
+			}
+			o.mu.Unlock()
+		}
+		return encoded, err
+	}
 	return o.present(result)
 }
 
@@ -633,11 +647,20 @@ func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, ra
 func (o *holdOwner) present(result holdResult) (json.RawMessage, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.presentation.policyErr != nil {
+		return nil, o.presentation.policyErr
+	}
+	var err error
+	result, err = result.withRoomPolicy(o.presentation.pendingRoomPolicy)
+	if err != nil {
+		return nil, err
+	}
 	encoded, shown, err := result.decorate(o.presentation.pendingList())
 	if err != nil {
 		return nil, err
 	}
 	o.presentation.consumePresented(shown)
+	o.presentation.consumeRoomPolicy(result.rendered.PresentedRoomInstructions)
 	return encoded, nil
 }
 
@@ -912,11 +935,15 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 // holdPresentation survives attachment replacement: the first capture queues
 // the full settings; later captures queue changes and removals.
 type holdPresentation struct {
-	known   map[string]connectorchat.Instruction
-	pending map[string]connectorchat.Instruction
+	knownRoomPolicy   *connectorchat.RoomInstructions
+	pendingRoomPolicy *connectorchat.PresentedRoomInstructions
+	policyErr         error
+	known             map[string]connectorchat.Instruction
+	pending           map[string]connectorchat.Instruction
 }
 
 func (p *holdPresentation) capture(room holdRoom) {
+	p.captureRoomPolicy(room.CurrentRoomInstructions(), room.PendingRoomInstructions())
 	if p.known == nil {
 		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}
 	}

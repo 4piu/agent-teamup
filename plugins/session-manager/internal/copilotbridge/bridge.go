@@ -130,6 +130,13 @@ type Bridge struct {
 
 type emptyInput struct{}
 
+type readInstructionsInput struct {
+	Room           bool   `json:"room,omitempty" jsonschema:"read the whole room-wide instructions; exclusive with channel fields"`
+	ChannelID      string `json:"channel_id,omitempty"`
+	Revision       *int64 `json:"revision,omitempty"`
+	AfterChannelID string `json:"after_channel_id,omitempty"`
+}
+
 // leaveInput, leaveDescription and leaveKeyPattern mirror the core connector
 // contract for leave. The plugin cannot import core internals; the core
 // re-validates the forwarded input on its one-call path.
@@ -719,7 +726,7 @@ func (bridge *Bridge) authorized(request *http.Request) bool {
 
 func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[emptyInput](bridge, server, "status", "Attach this exact managed "+bridge.displayName+" conversation and report its Teamup identity and context.")
-	addTool[emptyInput](bridge, server, "read_instructions", "Read current Teamup channel instructions.")
+	addTool[readInstructionsInput](bridge, server, "read_instructions", "Read whole room instructions with room:true (exclusive with channel fields), or assigned channel instructions. Follow after_channel_id for channel pages. Instructions are never truncated.")
 	addTool[emptyInput](bridge, server, "room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical.")
 	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history. Reading history never acknowledges an inbox entry.")
 	addTool[inboxInput](bridge, server, "inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.")

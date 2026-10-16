@@ -470,9 +470,12 @@ func claudeJoinSession(t *testing.T, session *mcp.ClientSession, sessionID strin
 	joined, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "join", Arguments: map[string]any{
 		"session_id": sessionID, "idempotency_key": "blackbox-join",
 	}})
-	joinedJSON, _ := json.Marshal(joined.StructuredContent)
-	if err != nil || joined.IsError || !strings.Contains(string(joinedJSON), `"outcome":"joined_ready"`) {
-		t.Fatalf("join = %s %s, %v", joinedJSON, claudeToolText(joined), err)
+	if err != nil || joined == nil || joined.IsError {
+		t.Fatalf("join = %+v, %v", joined, err)
+	}
+	text := claudeToolText(joined)
+	if joined.StructuredContent != nil || len(joined.Content) != 1 || !strings.Contains(text, `"outcome":"joined_ready"`) || !strings.Contains(text, `"room_instructions":`) {
+		t.Fatalf("join is not one whole text receipt: %s", text)
 	}
 }
 

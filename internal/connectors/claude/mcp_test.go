@@ -22,9 +22,11 @@ const (
 )
 
 type fakeRoom struct {
-	attachment connectorchat.Attachment
-	connected  bool
-	updates    []connectorchat.Instruction
+	policy        *connectorchat.RoomInstructions
+	pendingPolicy *connectorchat.PresentedRoomInstructions
+	attachment    connectorchat.Attachment
+	connected     bool
+	updates       []connectorchat.Instruction
 
 	mu          sync.Mutex
 	ensureCalls int
@@ -40,6 +42,24 @@ type fakeRoom struct {
 	adminCalls    []connectorchat.RoomAdminCall
 	adminResponse map[string]any
 	adminErr      error
+}
+
+func (room *fakeRoom) CurrentRoomInstructions() *connectorchat.RoomInstructions { return room.policy }
+func (room *fakeRoom) PendingRoomInstructions() *connectorchat.PresentedRoomInstructions {
+	return room.pendingPolicy.Clone()
+}
+func (room *fakeRoom) ConsumePresentedRoomInstructions(shown *connectorchat.PresentedRoomInstructions) bool {
+	if shown != nil && room.pendingPolicy != nil && shown.SessionGeneration == room.pendingPolicy.SessionGeneration && shown.Instructions.Equal(room.pendingPolicy.Instructions) {
+		room.pendingPolicy = nil
+		return true
+	}
+	return false
+}
+func (room *fakeRoom) ReadRoomInstructions(context.Context) (*connectorchat.PresentedRoomInstructions, error) {
+	if room.policy == nil {
+		return nil, errors.New("no policy")
+	}
+	return &connectorchat.PresentedRoomInstructions{Instructions: room.policy.Clone()}, nil
 }
 
 func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {

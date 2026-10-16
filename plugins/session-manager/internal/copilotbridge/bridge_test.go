@@ -60,6 +60,21 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel",
 		"react_add", "react_remove", "reactions", "question_batch_submit", "question_batch_withdraw", "question_batches")
 	for _, tool := range listed.Tools {
+		if tool.Name == "read_instructions" {
+			data, _ := json.Marshal(tool.InputSchema)
+			var schema struct {
+				Properties map[string]any
+				Required   []string
+			}
+			if json.Unmarshal(data, &schema) != nil || schema.Properties["room"] == nil || schema.Properties["channel_id"] == nil {
+				t.Fatalf("room policy schema missing: %s", data)
+			}
+			for _, name := range schema.Required {
+				if name == "room" {
+					t.Fatal("room selector is required")
+				}
+			}
+		}
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
 		}

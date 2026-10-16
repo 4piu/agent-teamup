@@ -17,26 +17,60 @@ import (
 
 const holdSubject = "T-f9941a55-3765-421e-972f-05dc1138c3a3"
 
+func (r *holdFakeRoom) CurrentRoomInstructions() *connectorchat.RoomInstructions {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.policy == nil {
+		return nil
+	}
+	copy := r.policy.Clone()
+	return &copy
+}
+func (r *holdFakeRoom) PendingRoomInstructions() *connectorchat.PresentedRoomInstructions {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pendingPolicy.Clone()
+}
+func (r *holdFakeRoom) ConsumePresentedRoomInstructions(shown *connectorchat.PresentedRoomInstructions) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if shown != nil && r.pendingPolicy != nil && shown.Instructions.Equal(r.pendingPolicy.Instructions) && shown.SessionGeneration == r.pendingPolicy.SessionGeneration {
+		r.pendingPolicy = nil
+		return true
+	}
+	return false
+}
+func (r *holdFakeRoom) ReadRoomInstructions(context.Context) (*connectorchat.PresentedRoomInstructions, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.policy == nil {
+		return nil, errors.New("no room policy")
+	}
+	return &connectorchat.PresentedRoomInstructions{Instructions: r.policy.Clone(), SessionGeneration: r.generation}, nil
+}
+
 // holdFakeRoom is a concurrency-safe room and delivery store for the hold.
 type holdFakeRoom struct {
-	mu           sync.Mutex
-	member       string
-	instructions []connectorchat.Instruction
-	snapshotHook func(*holdFakeRoom)
-	ensure       func() error
-	ensureCtx    func(context.Context) error
-	wakes        chan connectorchat.MailboxWake
-	mailbox      connectorchat.MailboxPage
-	acknowledged []string
-	seen         []string
-	fence        chan struct{}
-	fenceOnce    sync.Once
-	cause        error
-	closes       int
-	generation   uint64
-	onSend       func()
-	sends        []connectorchat.SendRequest
-	questions    []string
+	policy        *connectorchat.RoomInstructions
+	pendingPolicy *connectorchat.PresentedRoomInstructions
+	mu            sync.Mutex
+	member        string
+	instructions  []connectorchat.Instruction
+	snapshotHook  func(*holdFakeRoom)
+	ensure        func() error
+	ensureCtx     func(context.Context) error
+	wakes         chan connectorchat.MailboxWake
+	mailbox       connectorchat.MailboxPage
+	acknowledged  []string
+	seen          []string
+	fence         chan struct{}
+	fenceOnce     sync.Once
+	cause         error
+	closes        int
+	generation    uint64
+	onSend        func()
+	sends         []connectorchat.SendRequest
+	questions     []string
 }
 
 func (r *holdFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {

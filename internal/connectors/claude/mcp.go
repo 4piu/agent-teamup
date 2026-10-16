@@ -71,6 +71,10 @@ type Room interface {
 	connectorchat.RenderedToolRoom
 	PendingInstructionUpdates() []connectorchat.Instruction
 	ConsumePresentedInstructions([]connectorchat.Instruction) int
+	CurrentRoomInstructions() *connectorchat.RoomInstructions
+	PendingRoomInstructions() *connectorchat.PresentedRoomInstructions
+	ConsumePresentedRoomInstructions(*connectorchat.PresentedRoomInstructions) bool
+	ReadRoomInstructions(context.Context) (*connectorchat.PresentedRoomInstructions, error)
 	TakeInstructionUpdates() []connectorchat.Instruction
 	Close(context.Context) error
 }
@@ -272,10 +276,12 @@ type attachInput struct {
 // attachOutput is identity only. Channels page through room_snapshot, and
 // instructions reach the model through the size-gated decoration.
 type attachOutput struct {
-	Attached       bool   `json:"attached"`
-	MemberID       string `json:"member_id"`
-	AuthorityEpoch int64  `json:"authority_epoch"`
-	NativeSubject  string `json:"native_subject"`
+	RoomInstructions *connectorchat.RoomInstructions `json:"room_instructions"`
+	Guidance         string                          `json:"guidance,omitempty"`
+	Attached         bool                            `json:"attached"`
+	MemberID         string                          `json:"member_id"`
+	AuthorityEpoch   int64                           `json:"authority_epoch"`
+	NativeSubject    string                          `json:"native_subject"`
 }
 
 func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, any, error) {
@@ -312,7 +318,13 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	if !current {
 		return nil, nil, errors.New("Teamup room was detached before it could be used")
 	}
+	policy := room.CurrentRoomInstructions()
+	guidance := ""
+	if policy != nil && policy.Revision > 0 {
+		guidance = roomMemoryGuidance
+	}
 	return connector.receiptResult(ctx, request, room, attachOutput{
+		RoomInstructions: policy, Guidance: guidance,
 		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
 	})
 }
@@ -377,6 +389,11 @@ func (connector *Connector) receiptResult(ctx context.Context, request *mcp.Call
 		return nil, nil, err
 	}
 	if room != nil {
+		if initial, ok := value.(attachOutput); ok && initial.RoomInstructions != nil {
+			if pending := room.PendingRoomInstructions(); pending != nil && pending.Instructions.Equal(*initial.RoomInstructions) {
+				rendered.PresentedRoomInstructions = pending
+			}
+		}
 		if rendered, err = connector.present(room, rendered, presentation); err != nil {
 			return nil, nil, err
 		}
@@ -391,13 +408,17 @@ func (connector *Connector) receiptResult(ctx context.Context, request *mcp.Call
 func (connector *Connector) present(room Room, rendered connectorchat.RenderedMailbox, presentation connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
 	connector.presentMu.Lock()
 	defer connector.presentMu.Unlock()
-	decorated, err := connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation)
+	decorated, err := connectorchat.DecorateRoomInstructions(rendered, room.PendingRoomInstructions(), presentation)
+	if err == nil {
+		decorated, err = connectorchat.DecorateMailboxInstructions(decorated, room.PendingInstructionUpdates(), presentation)
+	}
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, err
 	}
 	if len(decorated.PresentedInstructions) > 0 {
 		room.ConsumePresentedInstructions(decorated.PresentedInstructions)
 	}
+	room.ConsumePresentedRoomInstructions(decorated.PresentedRoomInstructions)
 	return decorated, nil
 }
 

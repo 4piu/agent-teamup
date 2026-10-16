@@ -498,18 +498,20 @@ type claudeJoinInput struct {
 }
 
 type joinOutput struct {
-	Outcome            string `json:"outcome"`
-	Replayed           bool   `json:"replayed"`
-	MemberID           string `json:"member_id,omitempty"`
-	AuthorityEpoch     int64  `json:"authority_epoch,omitempty"`
-	EnrollmentRevision int64  `json:"enrollment_revision,omitempty"`
-	Reason             string `json:"reason,omitempty"`
+	RoomInstructions   *connectorchat.RoomInstructions `json:"room_instructions"`
+	Guidance           string                          `json:"guidance,omitempty"`
+	Outcome            string                          `json:"outcome"`
+	Replayed           bool                            `json:"replayed"`
+	MemberID           string                          `json:"member_id,omitempty"`
+	AuthorityEpoch     int64                           `json:"authority_epoch,omitempty"`
+	EnrollmentRevision int64                           `json:"enrollment_revision,omitempty"`
+	Reason             string                          `json:"reason,omitempty"`
 }
 
 func (router *Router) NewServer() *mcp.Server {
 	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
 	server := mcp.NewServer(&claudeImplementation, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
-	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.join)
+	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.joinResult)
 	mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: connectorchat.LeaveDescription},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionLeaveInput) (*mcp.CallToolResult, any, error) {
 			if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
@@ -680,6 +682,10 @@ func (router *Router) join(ctx context.Context, _ *mcp.CallToolRequest, input cl
 	output := joinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch, EnrollmentRevision: result.EnrollmentRevision}
 	if result.Outcome != localroom.JoinEnrolled {
 		return nil, output, nil
+	}
+	output.RoomInstructions = result.RoomInstructions
+	if result.RoomInstructions != nil && result.RoomInstructions.Revision > 0 {
+		output.Guidance = roomMemoryGuidance
 	}
 	router.mu.Lock()
 	owner := router.pins[subject]

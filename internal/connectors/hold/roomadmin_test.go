@@ -20,6 +20,7 @@ func TestManagedHoldRoomAdminPreflightAndRenderedReceipt(t *testing.T) {
 	wire.Set("admin", "DELETE", "/v1/session", roomtest.Reply{Status: 204})
 	wire.Set("admin", "PUT", "/v1/session/agent-status", roomtest.Reply{Status: 200, Body: `{}`})
 	server := roomtest.NewWireServer(t, wire, "admin")
+	seedHoldPolicyWire(wire, "admin", server.ProjectID, "hold-admin", holdQAMember)
 	room, err := localroom.NewWithSetup(context.Background(), connectorchat.Passive(context.Background()), localroom.Options{ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID, Subject: "123e4567-e89b-12d3-a456-426614174000", Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "Fixture", Description: "Hold test"}})
 	if err != nil {
 		t.Fatal(err)

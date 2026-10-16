@@ -65,6 +65,7 @@ func TestMaterializedMailboxToolsAndReplyTargets(t *testing.T) {
 	modules := map[string]string{
 		"pi-ai": `const optional = Symbol("optional");
 export const Type = {
+  Boolean: (options = {}) => ({ type: "boolean", ...options }),
   String: (options = {}) => ({ type: "string", ...options }),
   Integer: (options = {}) => ({ type: "integer", ...options }),
   Literal: (value) => ({ const: value }),
@@ -159,7 +160,7 @@ for (const [name, expected] of [
   ["acknowledge", "ids"],
   ["message", "id"],
   ["room_snapshot", "cursor"],
-  ["read_instructions", "after_channel_id,channel_id,revision"],
+  ["read_instructions", "after_channel_id,channel_id,revision,room"],
 ]) {
   if (fields(name) !== expected || tools.get(name).parameters.additionalProperties !== false) throw new Error("wrong mailbox schema: " + name + " " + fields(name));
 }
@@ -196,6 +197,7 @@ try {
     ["acknowledge", { ids: ["msg_handled", "ntc_handled"] }],
     ["read_instructions", { channel_id: "chn_work", revision: 7 }],
     ["read_instructions", { after_channel_id: "chn_work" }],
+    ["read_instructions", { room: true }],
     ["room_snapshot", { cursor: { kind: "channel", after_id: "chn_work", through_sequence: 42, after_cohort_member_id: "mem_peer" } }],
   ]) {
     const result = await tools.get(name).execute("call-" + name, input);

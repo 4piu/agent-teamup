@@ -257,7 +257,8 @@ export default function teamup(pi: ExtensionAPI) {
 		session_id: Type.Optional(Type.String()),
 	}, { additionalProperties: false }));
 	register("status", "Report this Pi session's Teamup identity and presence. An unjoined session is told to join.", empty);
-	register("read_instructions", "Read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", Type.Object({
+	register("read_instructions", "Read whole room instructions with room:true (exclusive with channel fields), or assigned channel instructions. Follow after_channel_id for further channel pages, or use channel_id and its expected revision to read one whole instruction. Instructions are never silently excerpted.", Type.Object({
+		room: Type.Optional(Type.Boolean()),
 		channel_id: Type.Optional(Type.String()),
 		revision: Type.Optional(Type.Integer({ minimum: 1 })),
 		after_channel_id: Type.Optional(Type.String()),
