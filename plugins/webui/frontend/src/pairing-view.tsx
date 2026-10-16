@@ -15,6 +15,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
   const [codeError, setCodeError] = useState("");
   const [error, setError] = useState(initialError);
   const [receipt, setReceipt] = useState<string>();
+  const [proofLocator, setProofLocator] = useState(retryLocator);
   const [access, setAccess] = useState<BrowserAccess>();
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -38,9 +39,9 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     await next.start();
     return next;
   };
-  const remember = (path: string) => {
-    try {browserStorage().setItem(locatorKey(entry), path);}
-    catch {setNotice(storageNotice);}
+  const remember = (path: string): string => {
+    try {browserStorage().setItem(locatorKey(entry), path);return "";}
+    catch {setNotice(storageNotice);return storageNotice;}
   };
   const run = async (operation: () => Promise<void>) => {
     if (busy.current) return;
@@ -71,10 +72,18 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     if (!path) throw new Error("The earlier pairing response is unavailable. Enter the current code to pair again.");
     setReceipt(path);onComplete(await connect(path));
   });
-  if (retryLocator) return <main className="pairing-page"><section className="pairing-form" aria-label="Return to project">
+  const retryProof = () => {
+    if (!proofLocator || busy.current) return;
+    busy.current = true;setPending(true);setError("");
+    void connect(proofLocator).then(next => onComplete(next, remember(proofLocator))).catch(reason => {
+      setError(reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again."));
+      if (!(reason instanceof TransportResponseLostError)) setProofLocator(undefined);
+    }).finally(() => {busy.current = false;setPending(false);});
+  };
+  if (proofLocator) return <main className="pairing-page"><section className="pairing-form" aria-label="Return to project">
     <h1>Teamup</h1>
     {error && <p role="alert" className="pairing-error">{error}</p>}
-    <button type="button" disabled={pending} onClick={() => void run(async () => onComplete(await connect(retryLocator)))}>{pending ? "Connecting…" : "Try again"}</button>
+    <button type="button" disabled={pending} onClick={retryProof}>{pending ? "Connecting…" : "Try again"}</button>
   </section></main>;
   if (access) return <DeviceNaming access={access} defaultName={defaultName} notice={notice} onComplete={onComplete} />;
   return <main className="pairing-page"><form className="pairing-form" onSubmit={event => {event.preventDefault();submit();}}>
@@ -89,7 +98,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
       <button type="submit" disabled={pending}>{pending ? "Verifying…" : "Verify"}</button>
     </>}
-    {receipt && <button type="button" disabled={pending} onClick={() => void run(async () => {await connect(receipt);})}>{pending ? "Connecting…" : "Try again"}</button>}
+    {receipt && <button type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</button>}
     {error === uncertainPairing && <button type="button" disabled={pending} onClick={returnToProject}>Return to project</button>}
     {initialError && !receipt && <button type="button" disabled={pending} onClick={returnToProject}>Try returning to project</button>}
     {receipt && error && <button type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>Use current code</button>}
