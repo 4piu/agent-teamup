@@ -1,0 +1,13 @@
+/* Decision: theme only secondary dialog action and retry buttons. Serves:
+   consistent compact controls in either theme. Evidence: unclassed dialog
+   buttons used native colors while .secondary was themed. Alternative: broad
+   button styling changes icons/lightboxes. Cost: scoped row selectors. */
+.action-dialog:not(.image-viewer) :is(.dialog-actions, .validation-error, .dialog-result-actions) > button:not(:is(.primary, .danger, .icon-button, [aria-pressed])) {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  padding: .35rem .8rem;
+}
+.action-dialog:not(.image-viewer) :is(.dialog-actions, .validation-error, .dialog-result-actions) > button:not(:is(.primary, .danger, .icon-button, [aria-pressed])):enabled {cursor: pointer;}
+.action-dialog:not(.image-viewer) :is(.dialog-actions, .validation-error, .dialog-result-actions) > button:not(:is(.primary, .danger, .icon-button, [aria-pressed])):disabled {opacity: .6;}

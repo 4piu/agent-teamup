@@ -1,3 +1,4 @@
+import "./dialog-controls.css";
 import {useEffect, useId, useRef} from "react";
 
 /**

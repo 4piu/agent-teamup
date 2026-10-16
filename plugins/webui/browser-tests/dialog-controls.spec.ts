@@ -1,0 +1,80 @@
+import {expect, test, type Locator} from "@playwright/test";
+import {readFileSync} from "node:fs";
+import {openPaired} from "./auth-helpers";
+const mock = "http://127.0.0.1:4179";
+const stylesheet = readFileSync(new URL("../frontend/src/dialog-controls.css", import.meta.url), "utf8");
+const style = (element: Locator) => element.evaluate(node => {
+  const value = getComputedStyle(node);
+  return {color:value.color,background:value.backgroundColor,border:value.borderColor,borderWidth:value.borderWidth,radius:value.borderRadius,padding:value.padding,font:value.font,opacity:value.opacity};
+});
+function rgb(value: string) {return value.match(/[\d.]+/g)!.slice(0,3).map(Number);}
+function contrast(a: number[], b: number[]) {
+  const luminance = (rgb: number[]) => rgb.map(c => {c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((n,c,i)=>n+c*[.2126,.7152,.0722][i],0);
+  const first=luminance(a),second=luminance(b);return (Math.max(first,second)+.05)/(Math.min(first,second)+.05);
+}
+async function bounded(row: Locator, viewport: {width:number;height:number}) {
+  const box = (await row.boundingBox())!;expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(viewport.width);expect(box.y+box.height).toBeLessThanOrEqual(viewport.height);
+  expect(await row.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  for (const button of await row.locator("button").all()) {const child=(await button.boundingBox())!;expect(child.x).toBeGreaterThanOrEqual(box.x);expect(child.x+child.width).toBeLessThanOrEqual(box.x+box.width);}
+}
+test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
+for (const theme of ["light","dark"] as const) {
+  test(`actual dialog Cancel and Try again use secondary geometry in ${theme}`, async ({page}, info) => {
+    const viewport={width:info.project.name==="phone"?320:1280,height:800};await page.setViewportSize(viewport);await page.emulateMedia({colorScheme:theme});
+    await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+    await page.route("**/api/v1/services/svc_manager/commands", route=> {
+      const input=route.request().postDataJSON() as {operation_id?:string}|null;
+      if (input?.operation_id!=="worker.spawn-options") return route.continue();
+      return route.fulfill({status:403,json:{error:{code:"forbidden",message:"The configured service is temporarily unavailable; try the existing action again."}}});
+    });
+    if (info.project.name==="phone") await page.getByRole("button",{name:"Members",exact:true}).click();
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Add agent",exact:true});
+    const retry=dialog.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeVisible();
+    const cancel=dialog.getByRole("button",{name:"Cancel",exact:true});
+    for (const control of [cancel,retry]) {
+      await control.evaluate(node=>{const wrapper=document.createElement("span");wrapper.dataset.reference="true";wrapper.style.position="absolute";wrapper.style.visibility="hidden";const reference=document.createElement("button");reference.className="secondary";reference.textContent="Reference";wrapper.append(reference);node.parentElement!.append(wrapper);});
+      const wrapper=dialog.locator('[data-reference="true"]'),reference=wrapper.locator("button"),expected=await style(reference);
+      const current=await style(control);expect(current.background).toBe(expected.background);expect(current.color).toBe(expected.color);expect(current.padding).toBe(expected.padding);expect(current.radius).toBe(expected.radius);expect(current.border).toBe(expected.border);
+      expect((await control.boundingBox())!.height).toBe((await reference.boundingBox())!.height);
+      expect(contrast(rgb(current.color),rgb(current.background))).toBeGreaterThanOrEqual(4.5);
+      await control.hover();expect((await style(control)).background).toBe(expected.background);await wrapper.evaluate(node=>node.remove());
+    }
+    await retry.focus();await retry.press("Tab");await page.keyboard.press("Shift+Tab");await expect(retry).toBeFocused();expect(await retry.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
+    const focus=await retry.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
+    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.locator(".validation-error").filter({has:retry}),viewport);
+    await dialog.screenshot({path:info.outputPath(`actual-dialog-${theme}.png`)});await page.screenshot({path:info.outputPath(`actual-dialog-${theme}-full.png`)});
+    await cancel.click();await expect(dialog).toHaveCount(0);
+  });
+  test(`selector boundaries and native disabled controls stay intact in ${theme}`, async ({page}, info) => {
+    const viewport={width:info.project.name==="phone"?320:1280,height:800};await page.setViewportSize(viewport);await page.emulateMedia({colorScheme:theme});await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+    await page.evaluate(() => {
+      // Remove only this feature's rules for an actual computed-style baseline.
+      for (const sheet of [...document.styleSheets]) for (let i=sheet.cssRules.length-1;i>=0;i--) {
+        const rule=sheet.cssRules[i];if (rule instanceof CSSStyleRule && rule.selectorText.includes(".action-dialog:not(.image-viewer)")) sheet.deleteRule(i);
+      }
+      const dialog=document.createElement("dialog");dialog.className="action-dialog";dialog.id="boundary-dialog";
+      dialog.innerHTML='<h2>Secondary controls</h2><div class="dialog-actions"><button id="secondary">Cancel</button><button id="primary" class="primary">Change model</button></div><div class="validation-error"><p>Could not load the model list: the configured service is temporarily unavailable.</p><button id="retry">Try again</button><button id="icon" class="icon-button" aria-label="Dismiss">×</button></div><div class="dialog-result-actions"><button id="result-retry">Try again</button></div><div class="dialog-actions"><button id="disabled" disabled>Cancel</button><button id="after-disabled">Close</button></div><div class="segmented"><button id="segment" aria-pressed="true">Start new</button></div><div class="dialog-actions"><button id="danger" class="danger">Remove from room</button></div>';
+      document.body.append(dialog);dialog.showModal();
+      const outside=document.createElement("div");outside.className="dialog-actions";outside.innerHTML='<button id="outside">Cancel</button>';document.body.append(outside);
+      const viewer=document.createElement("div");viewer.className="action-dialog image-viewer";viewer.hidden=true;viewer.innerHTML='<div class="image-viewer-toolbar"><button id="viewer-fit">Fit</button><button id="viewer-icon" class="icon-button">×</button></div>';document.body.append(viewer);
+      (window as any).disabledClicks=0;dialog.querySelector("#disabled")!.addEventListener("click",()=>{(window as any).disabledClicks++;});
+    });
+    const excluded=["primary","danger","icon","segment","outside","viewer-fit","viewer-icon"];
+    const before=await Promise.all(excluded.map(id=>style(page.locator(`#${id}`))));
+    await page.addStyleTag({content:stylesheet});
+    expect(await Promise.all(excluded.map(id=>style(page.locator(`#${id}`))))).toEqual(before);
+    const secondary=page.locator("#secondary"),disabled=page.locator("#disabled");
+    const enabledStyle=await style(secondary),disabledStyle=await style(disabled);
+    expect(disabledStyle.opacity).toBe("0.6");expect(disabledStyle.background).toBe(enabledStyle.background);expect(disabledStyle.color).toBe(enabledStyle.color);
+    const background=rgb(disabledStyle.background),ink=rgb(disabledStyle.color);const composite=ink.map((c,i)=>c*.6+background[i]*.4);
+    // Disabled controls are WCAG-exempt; retain readable composited text evidence.
+    const readable=contrast(composite,background);expect(readable).toBeGreaterThan(2);await info.attach(`disabled-contrast-${theme}`,{body:JSON.stringify({ratio:readable,foreground:composite,background}),contentType:"application/json"});
+    await secondary.focus();await secondary.press("Tab");await expect(page.locator("#primary")).toBeFocused();
+    await page.locator("#result-retry").focus();await page.keyboard.press("Tab");await expect(page.locator("#after-disabled")).toBeFocused();
+    await disabled.evaluate(node=>(node as HTMLButtonElement).click());expect(await page.evaluate(()=>(window as any).disabledClicks)).toBe(0);
+    await disabled.evaluate(node=>(node as HTMLButtonElement).disabled=false);await disabled.focus();await disabled.hover();await expect(disabled).toBeFocused();expect(await disabled.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
+    await disabled.evaluate(node=>(node as HTMLButtonElement).disabled=true);await secondary.focus();await expect(secondary).toBeFocused();
+    const dialog=page.locator("#boundary-dialog");for (const row of await dialog.locator(".dialog-actions,.validation-error,.dialog-result-actions").all()) await bounded(row,viewport);
+    await dialog.screenshot({path:info.outputPath(`boundaries-${theme}.png`)});await page.screenshot({path:info.outputPath(`boundaries-${theme}-full.png`)});
+  });
+}
