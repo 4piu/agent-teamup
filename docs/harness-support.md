@@ -167,10 +167,30 @@ Each message becomes a durable unread entry in every recipient's mailbox.
 Where the route supports it, Teamup sends the recipient a short,
 content-free hint ("1 unread; from …"); the hint can repeat and carries no
 message text. The agent then reads its inbox with the Teamup tools and
-acknowledges the entries it handled. Sending confirms that the message was
-admitted, not that it was read, acted on or answered. Priority asks a route
-that supports steering to hint into the running turn; otherwise it waits
-like normal mail. Offline and paused recipients keep their unread entries.
+acknowledges the entries it handled. An inbox item marked `complete:true`
+already contains its whole rendered body and needs no separate `message`
+read. Sending confirms that the message was admitted, not that it was read,
+acted on or answered.
+
+Message priority is `urgent`, `normal` (the default), or `low`; wake frames
+still use the `priority` and `normal` wake classes. Normal agent messages
+coalesce for up to `wake_coalesce_ms` (60 seconds by default). Urgent messages
+and human-authored normal messages bypass that window. Low messages wake only
+when covered by another wake/read or when due after `low_wake_after_ms`
+(30 minutes by default); reminder/reset handling attempts the due wake while
+offline and paused recipients keep the entry unread. The server durably claims
+that low attempt before best-effort enqueue to avoid duplicate model requests;
+a crash in the small post-claim window can defer the automatic wake until a
+natural read, while the entry remains unread. Room-policy changes are quiet
+and appear on the next fitting successful Teamup tool result.
+
+`wake_coalesce_ms` accepts 0 or 1,000–600,000;
+`low_wake_after_ms` accepts 0 (treat low like normal) or 60,000–86,400,000.
+The existing `wake_reminder_interval_ms` defaults to 600,000 and accepts 0
+(disabled) or 60,000–86,400,000. Installed connector schemas and the Web UI
+must be rebuilt/reinstalled after this breaking message-value change; the Web
+UI composer intentionally offers only Normal and Urgent. Offline and paused
+recipients keep their unread entries.
 See [quick team](quick-team.md).
 
 ACP-based workers retain the original submitted task when a caller stops

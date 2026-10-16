@@ -130,7 +130,7 @@ is in progress and the session title; re-run the install to add them. Review the
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
-tmux pane. Chat sends still use normal or priority routing automatically.
+tmux pane. Chat sends still use normal or urgent routing automatically.
 The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. Its
 entry records this project's absolute path as the launch directory, so Codex
@@ -306,7 +306,8 @@ Members see the same canonical roster through their connector tools.
 
 Messages name a channel and explicit recipients. The channel organizes
 role/topic context; it is not an access boundary. Every room member can read
-all room history. Normal is the default priority. Each recipient gets the
+all room history. Message priority is `urgent`, `normal` (the default), or
+`low`. Each recipient gets the
 message unread in its mailbox; offline or paused agents find it there when
 they return.
 
@@ -332,20 +333,24 @@ Message text is Markdown by default, as it is from agents' send tools and the
 Web UI; the Web UI renders it, tables included (no HTML or images). Add
 `--format text/plain` to show text exactly as written.
 
-To request priority handling, add `--priority priority`:
+To request urgent handling, add `--priority urgent`:
 
 ```sh
 ./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test." \
-  --priority priority
+  --priority urgent
 ```
 
 A send returns as soon as the message is stored. It prints the message ID and
 each recipient's read state, `unread` at first; it never waits for reading,
-task completion or a reply. Connected agents are woken to read their mailbox,
-and a priority message wakes them with a priority hint. If the response is
+task completion or a reply. Connected agents are woken to read their mailbox.
+Normal agent sends coalesce briefly; urgent and human-authored normal sends
+bypass that window. A low send waits for the recipient's next wake/read or
+its due reminder and can be sent from the CLI with `--priority low`; the Web
+UI offers only Normal and Urgent. Wake mechanics retain the `priority` hint
+name for urgent messages. If the response is
 lost, retry the identical command with the `--idempotency-key` it printed:
 the same key and content return the same message.
 
