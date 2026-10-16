@@ -71,7 +71,7 @@ func Defaults() Settings {
 		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000,
 		OperationQueueCapacity: 8,
 		IdleTimeoutMS:          600000, DormantProbeIntervalMS: 2000,
-		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 512,
+		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		WakeReminderIntervalMS: 600000,
 		WakeCoalesceMS:         60000, LowWakeAfterMS: 1800000,

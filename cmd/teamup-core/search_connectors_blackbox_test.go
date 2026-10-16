@@ -56,7 +56,9 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 				t.Fatal(err)
 			}
 			var ids []string
-			body := strings.Repeat("opening irrelevant prose ", 50) + "🙂 Café delta words prefixable <&>"
+			// Keep the body above the default excerpt size so this exercises the
+			// bounded search window rather than the whole-message fast path.
+			body := strings.Repeat("opening irrelevant prose ", 120) + "🙂 Café delta words prefixable <&>"
 			for index := 0; index < 4; index++ {
 				text := body
 				if index == 3 {
@@ -88,7 +90,7 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 				t.Fatalf("missing first result: %s", page)
 			}
 			_, lead, ok = strings.Cut(lead, "\n") // skip the message header
-			if !ok || len(strings.TrimPrefix(lead, "…")) > 512/4 {
+			if !ok || len(strings.TrimPrefix(lead, "…")) > 2048/4 {
 				t.Fatalf("unbounded context before the first match: %q", lead)
 			}
 			_, footer, ok := strings.Cut(page, "More history: call history with ")

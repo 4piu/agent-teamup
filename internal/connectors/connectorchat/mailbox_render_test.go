@@ -107,7 +107,7 @@ func TestRenderMailboxContinuationStopsAtLastPresentedMixedItem(t *testing.T) {
 	first := renderTestMessage("msg_first", 10, "chn_a", "2026-10-11T00:00:00Z", "first")
 	notice := renderTestNotice("ntc_middle", 11, "middle")
 	last := renderTestMessage("msg_last", 12, "chn_a", "2026-10-11T00:00:00Z", strings.Repeat("large", 200))
-	p.ExcerptBytes = 2000
+	p.ExcerptBytes = 2048
 	prefix, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{first}, Notices: []map[string]any{notice}, HasMore: true}, MailboxRequest{AfterSequence: 9}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestRenderMailboxContinuationStopsAtLastPresentedMixedItem(t *testing.T) {
 
 func TestRenderMailboxMeasuresEscapedOutputAndEveryFooter(t *testing.T) {
 	p := renderTestPresentation()
-	p.ExcerptBytes = 2000
+	p.ExcerptBytes = 2048
 	page := MailboxPage{Messages: []map[string]any{
 		renderTestMessage("msg_a", 1, "chn_a", "2026-10-11T00:00:00Z", strings.Repeat("\"\x00\\", 40)),
 		renderTestMessage("msg_b", 2, "chn_a", "2026-10-11T00:00:00Z", "next"),

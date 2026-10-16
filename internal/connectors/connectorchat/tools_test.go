@@ -116,3 +116,18 @@ func TestRoomSnapshotDescriptionExplainsObservedAt(t *testing.T) {
 		t.Fatalf("room_snapshot description: %s", MailboxToolDescription("room_snapshot"))
 	}
 }
+
+func TestMailboxDescriptionsComposeReadsActionsAndBatchAcknowledgment(t *testing.T) {
+	inbox := MailboxToolDescription("inbox")
+	ack := MailboxToolDescription("acknowledge")
+	for _, required := range []string{"complete:true", "skip message", "same model response", "Never acknowledge unhandled work", "Reading never acknowledges"} {
+		if !strings.Contains(inbox, required) {
+			t.Fatalf("inbox description lacks %q: %s", required, inbox)
+		}
+	}
+	for _, required := range []string{"Batch-acknowledge", "same model response", "Never acknowledge unhandled work", "Reading never acknowledges", "closed and not_found"} {
+		if !strings.Contains(ack, required) {
+			t.Fatalf("acknowledge description lacks %q: %s", required, ack)
+		}
+	}
+}
