@@ -160,8 +160,8 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	for name, defaultValue := range fields {
 		t.Run(name, func(t *testing.T) {
 			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
-				if name == "wake_reminder_interval_ms" && value == "0" {
-					continue // 0 explicitly disables the reminder.
+				if (name == "wake_reminder_interval_ms" || name == "wake_coalesce_ms" || name == "low_wake_after_ms") && value == "0" {
+					continue // 0 explicitly disables the corresponding wake timer.
 				}
 				checkRejected(t, `{"format_version":1,"on_demand":true,"`+name+`":`+value+`}`)
 			}

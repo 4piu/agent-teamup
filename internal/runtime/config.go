@@ -184,6 +184,10 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.MaxMessageAttachments
 	case "wake_reminder_interval_ms":
 		return &s.WakeReminderIntervalMS
+	case "wake_coalesce_ms":
+		return &s.WakeCoalesceMS
+	case "low_wake_after_ms":
+		return &s.LowWakeAfterMS
 	default:
 		return nil
 	}
