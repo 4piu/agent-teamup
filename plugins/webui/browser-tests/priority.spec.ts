@@ -6,8 +6,8 @@ import {expect, test, type Page} from "@playwright/test";
 // returns to Normal after a successful send and is kept for an exact retry.
 const mock = "http://127.0.0.1:4179";
 const texts = {
-  low: "No immediate wake; seen on the next read or wake, with a reminder if still unread",
-  normal: "Wakes agents now; waits for idle if they're busy",
+  low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
+  normal: "Wakes agents within about a minute",
   urgent: "Wakes agents now, steering a busy turn where possible"
 };
 

@@ -12,8 +12,8 @@ export function createMessageRequest(input: {channelID: string; recipients: stri
 export type ComposerPriority = "low" | "normal" | "urgent";
 export const composerPriorities: ComposerPriority[] = ["low", "normal", "urgent"];
 export const priorityExplanations: Record<ComposerPriority, string> = {
-  low: "No immediate wake; seen on the next read or wake, with a reminder if still unread",
-  normal: "Wakes agents now; waits for idle if they're busy",
+  low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
+  normal: "Wakes agents within about a minute",
   urgent: "Wakes agents now, steering a busy turn where possible"
 };
 /**

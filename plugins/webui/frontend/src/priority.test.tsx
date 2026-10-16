@@ -24,8 +24,8 @@ describe("the composer's priority choice", () => {
 
   it("uses the contracted texts for the tooltip and the description of the selected option", () => {
     expect(priorityExplanations).toEqual({
-      low: "No immediate wake; seen on the next read or wake, with a reminder if still unread",
-      normal: "Wakes agents now; waits for idle if they're busy",
+      low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
+      normal: "Wakes agents within about a minute",
       urgent: "Wakes agents now, steering a busy turn where possible"
     });
     for (const priority of composerPriorities) {
