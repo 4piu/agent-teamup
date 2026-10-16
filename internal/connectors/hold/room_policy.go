@@ -24,8 +24,10 @@ func (pump *managedWakePump) submitPolicy(ctx context.Context, room holdPolicyWa
 	}
 	pump.mu.Lock()
 	idle := pump.activity == "idle"
+	last := pump.lastPolicyHint
+	repeated := last != nil && last.SessionGeneration == shown.SessionGeneration && last.Instructions.RoomID == shown.Instructions.RoomID && last.Instructions.Revision == shown.Instructions.Revision
 	pump.mu.Unlock()
-	if !idle || pump.stream.busy() {
+	if repeated || !idle || pump.stream.busy() {
 		return
 	}
 	snapshot, err := room.Snapshot(connectorchat.Passive(ctx))
@@ -41,16 +43,18 @@ func (pump *managedWakePump) submitPolicy(ctx context.Context, room holdPolicyWa
 		return
 	}
 	allowed := false
+	attachment := room.Attachment()
+	count := 0
 	for _, member := range current.Members {
-		if member.ID == room.Attachment().MemberID {
-			allowed = member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle"
-			break
+		if member.ID == attachment.MemberID {
+			count++
+			allowed = member.AuthorityEpoch == attachment.AuthorityEpoch && member.Kind == "agent" && member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle" && member.Activity.ObservedAt != nil && !member.Activity.ObservedAt.IsZero()
 		}
 	}
 	pump.mu.Lock()
 	idle = pump.activity == "idle"
 	pump.mu.Unlock()
-	if !allowed || !idle || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
+	if count != 1 || !allowed || !idle || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
 		return
 	}
 	routes := pump.routes("normal", "idle")
@@ -61,6 +65,9 @@ func (pump *managedWakePump) submitPolicy(ctx context.Context, room holdPolicyWa
 	if err != nil {
 		return
 	}
+	pump.mu.Lock()
+	pump.lastPolicyHint = shown.Clone()
+	pump.mu.Unlock()
 	// One native submission, never a retry or a mailbox acknowledgment.
 	_, _ = pump.stream.execute(ctx, inputID, `Teamup room instructions changed; call read_instructions with {"room":true}.`, routes[0].MethodID)
 }
@@ -97,6 +104,8 @@ func (p *holdPresentation) captureRoomPolicy(current *connectorchat.RoomInstruct
 		if current.Revision == known.Revision {
 			if !current.Equal(*known) {
 				p.policyErr = errors.New("Teamup hold policy changed without a revision")
+			} else if p.pendingRoomPolicy != nil && pending != nil && pending.Instructions.Equal(*current) {
+				p.pendingRoomPolicy = pending.Clone()
 			}
 			return
 		}
@@ -116,7 +125,12 @@ func (p *holdPresentation) consumeRoomPolicy(shown *connectorchat.PresentedRoomI
 	if shown == nil {
 		return
 	}
-	if p.pendingRoomPolicy != nil && p.pendingRoomPolicy.Instructions.Equal(shown.Instructions) {
+	if p.pendingRoomPolicy != nil && p.pendingRoomPolicy.SessionGeneration == shown.SessionGeneration && p.pendingRoomPolicy.Instructions.Equal(shown.Instructions) {
+		// The local room's idle-hint signal must agree with owner presentation;
+		// otherwise a policy already shown at join can still start a turn.
+		if p.roomPolicySource != nil {
+			p.roomPolicySource.ConsumePresentedRoomInstructions(shown)
+		}
 		p.pendingRoomPolicy = nil
 	}
 }

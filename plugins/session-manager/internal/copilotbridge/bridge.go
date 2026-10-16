@@ -28,6 +28,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -744,6 +745,9 @@ func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description 
 	if method == "send" {
 		tool.InputSchema = sendToolSchema[Input]()
 	}
+	if method == "read_instructions" {
+		tool.InputSchema = readInstructionsToolSchema()
+	}
 	mcp.AddTool(server, tool, func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 		if leave, ok := any(input).(leaveInput); ok && !leaveKeyPattern.MatchString(leave.IdempotencyKey) {
 			return nil, nil, errInvalidLeaveKey
@@ -754,6 +758,18 @@ func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description 
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: toolText(output)}}}, nil, nil
 	})
+}
+
+// Match the core selector exclusion before typed forwarding can erase empty
+// companion keys. The plugin module cannot import the core's internal package.
+func readInstructionsToolSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[readInstructionsInput](nil)
+	if err != nil {
+		panic(err) // fixed Go type
+	}
+	var enabled any = true
+	schema.Not = &jsonschema.Schema{Required: []string{"room"}, Properties: map[string]*jsonschema.Schema{"room": {Const: &enabled}}, AnyOf: []*jsonschema.Schema{{Required: []string{"channel_id"}}, {Required: []string{"revision"}}, {Required: []string{"after_channel_id"}}}}
+	return schema
 }
 
 // toolText presents a rendered text result (a JSON string) verbatim and any

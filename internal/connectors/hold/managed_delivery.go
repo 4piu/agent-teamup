@@ -178,13 +178,14 @@ type managedWakeStore interface {
 // a time. A wake-up carries no content, so it is never repeated: an accepted
 // or uncertain call ends it, and the next server trigger wakes again.
 type managedWakePump struct {
-	store       managedWakeStore
-	stream      *managedStream
-	methods     map[string]ManagedMethod // Trusted native action, never a sender selector.
-	displayName string
-	mu          sync.Mutex
-	activity    string
-	changed     chan struct{} // closed and replaced on every activity change
+	store          managedWakeStore
+	stream         *managedStream
+	methods        map[string]ManagedMethod // Trusted native action, never a sender selector.
+	displayName    string
+	mu             sync.Mutex
+	activity       string
+	changed        chan struct{}                            // closed and replaced on every activity change
+	lastPolicyHint *connectorchat.PresentedRoomInstructions // one attempted tuple
 }
 
 func newManagedWakePump(store managedWakeStore, stream *managedStream, methods map[string]ManagedMethod, displayName, activity string) *managedWakePump {

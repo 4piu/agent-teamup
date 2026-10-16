@@ -36,7 +36,7 @@ func (r *holdPolicyWakeFixture) Snapshot(ctx context.Context) (map[string]any, e
 	if !connectorchat.IsPassive(ctx) {
 		return nil, context.Canceled
 	}
-	return map[string]any{"members": []any{map[string]any{"id": r.member, "membership": "active", "presence": "online", "delivery_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false}}}}, nil
+	return map[string]any{"members": []any{map[string]any{"id": r.member, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "delivery_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
 }
 func TestHoldRoomPolicyIdleHintUsesOneNativeCallAndDoesNotConsume(t *testing.T) {
 	r := &holdPolicyWakeFixture{holdFakeRoom: newHoldFakeRoom(), activity: "idle"}
@@ -127,5 +127,36 @@ func TestHoldRoomPolicyWithheldAndFailedOutputRemainPending(t *testing.T) {
 	base.presentation = p
 	if _, err := owner.present(base); err == nil || owner.presentation.pendingRoomPolicy == nil {
 		t.Fatal("failed output consumed policy")
+	}
+}
+
+func TestHoldRoomPolicyPresentationAlsoConsumesCurrentRoomSignal(t *testing.T) {
+	r := newHoldFakeRoom()
+	r.policy = holdTestPolicy(1, "already presented whole policy")
+	r.pendingPolicy = &connectorchat.PresentedRoomInstructions{Instructions: r.policy.Clone(), SessionGeneration: 1}
+	var cache holdPresentation
+	cache.capture(r)
+	cache.consumeRoomPolicy(cache.pendingRoomPolicy.Clone())
+	if cache.pendingRoomPolicy != nil || r.PendingRoomInstructions() != nil {
+		t.Fatal("owner presentation left the current room's idle-hint signal pending")
+	}
+	r.pendingPolicy = &connectorchat.PresentedRoomInstructions{Instructions: r.policy.Clone(), SessionGeneration: 2}
+	cache.capture(r)
+	if cache.pendingRoomPolicy != nil {
+		t.Fatal("ordinary borrow repeated an already presented revision")
+	}
+	r.policy = holdTestPolicy(2, "next update")
+	r.pendingPolicy = &connectorchat.PresentedRoomInstructions{Instructions: r.policy.Clone(), SessionGeneration: 2}
+	cache.capture(r)
+	old := cache.pendingRoomPolicy.Clone()
+	r.pendingPolicy.SessionGeneration = 3
+	cache.capture(r)
+	cache.consumeRoomPolicy(old)
+	if cache.pendingRoomPolicy == nil || r.PendingRoomInstructions() == nil {
+		t.Fatal("a stale session's output consumed the replacement's signal")
+	}
+	cache.consumeRoomPolicy(cache.pendingRoomPolicy.Clone())
+	if cache.pendingRoomPolicy != nil || r.PendingRoomInstructions() != nil {
+		t.Fatal("replacement's actual presentation did not consume its signal")
 	}
 }

@@ -72,6 +72,7 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 		}()
 	}
 	defer func() { cancel(); readers.Wait() }()
+	var policyHints claudePolicyHints
 	for {
 		var wake connectorchat.MailboxWake
 		select {
@@ -83,7 +84,7 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 				continue
 			}
 			if policySource, ok := source.(claudePolicyWakeSource); ok {
-				submitClaudePolicyHint(ctx, policySource, target, shown, diagnostics)
+				policyHints.submit(ctx, policySource, target, shown, diagnostics)
 			}
 			continue
 		case next, ok := <-wakes:

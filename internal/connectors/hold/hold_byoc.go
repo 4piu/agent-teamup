@@ -606,7 +606,7 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 
 // toolResult runs a structured tool and presents its whole receipt as text,
 // with pending instruction changes where they fit; exactly those it presented
-// stop being pending. Join keeps its structured result.
+// stop being pending. Join includes its required policy in the whole receipt.
 func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, raw json.RawMessage, envelope *resultEnvelope) (json.RawMessage, error) {
 	size, err := resultSizer(id, envelope)
 	if err != nil {
@@ -631,7 +631,9 @@ func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, ra
 		if err == nil {
 			o.mu.Lock()
 			if policy, ok := value["room_instructions"].(*connectorchat.RoomInstructions); ok && policy != nil {
-				o.presentation.consumeRoomPolicy(&connectorchat.PresentedRoomInstructions{Instructions: policy.Clone()})
+				if selected := o.presentation.pendingRoomPolicy; selected != nil && selected.Instructions.Equal(*policy) {
+					o.presentation.consumeRoomPolicy(selected.Clone())
+				}
 			}
 			o.mu.Unlock()
 		}
@@ -937,12 +939,14 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 type holdPresentation struct {
 	knownRoomPolicy   *connectorchat.RoomInstructions
 	pendingRoomPolicy *connectorchat.PresentedRoomInstructions
+	roomPolicySource  holdRoom
 	policyErr         error
 	known             map[string]connectorchat.Instruction
 	pending           map[string]connectorchat.Instruction
 }
 
 func (p *holdPresentation) capture(room holdRoom) {
+	p.roomPolicySource = room
 	p.captureRoomPolicy(room.CurrentRoomInstructions(), room.PendingRoomInstructions())
 	if p.known == nil {
 		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}

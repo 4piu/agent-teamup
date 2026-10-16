@@ -27,11 +27,18 @@ type claudePolicyWakeSource interface {
 	Attachment() connectorchat.Attachment
 }
 
+type claudePolicyHints struct {
+	last *connectorchat.PresentedRoomInstructions // owned by the single submit loop
+}
+
 // A policy signal is spent once, without consuming its body. Busy, paused or
 // offline members get the whole update on their next ordinary interaction.
 // This runs on the same submission loop as mailbox wakes, never concurrently.
-func submitClaudePolicyHint(ctx context.Context, room claudePolicyWakeSource, target WakeTarget, shown *connectorchat.PresentedRoomInstructions, diagnostics io.Writer) {
+func (hints *claudePolicyHints) submit(ctx context.Context, room claudePolicyWakeSource, target WakeTarget, shown *connectorchat.PresentedRoomInstructions, diagnostics io.Writer) {
 	if !room.IsCurrentRoomInstructions(shown) {
+		return
+	}
+	if last := hints.last; last != nil && last.SessionGeneration == shown.SessionGeneration && last.Instructions.RoomID == shown.Instructions.RoomID && last.Instructions.Revision == shown.Instructions.Revision {
 		return
 	}
 	snapshot, err := room.Snapshot(connectorchat.Passive(ctx))
@@ -47,15 +54,18 @@ func submitClaudePolicyHint(ctx context.Context, room claudePolicyWakeSource, ta
 		return
 	}
 	allowed := false
+	attachment := room.Attachment()
+	count := 0
 	for _, member := range current.Members {
-		if member.ID == room.Attachment().MemberID {
-			allowed = member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle"
-			break
+		if member.ID == attachment.MemberID {
+			count++
+			allowed = member.AuthorityEpoch == attachment.AuthorityEpoch && member.Kind == "agent" && member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle" && member.Activity.ObservedAt != nil && !member.Activity.ObservedAt.IsZero()
 		}
 	}
-	if !allowed || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
+	if count != 1 || !allowed || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
 		return
 	}
+	hints.last = shown.Clone() // spend the attempt even if its outcome is unknown
 	if err := target.Wake(ctx, `Teamup room instructions changed; call read_instructions with {"room":true}.`); err != nil && diagnostics != nil && ctx.Err() == nil {
 		_, _ = fmt.Fprintln(diagnostics, "teamup: room instruction hint was not confirmed; the policy remains pending")
 	}
