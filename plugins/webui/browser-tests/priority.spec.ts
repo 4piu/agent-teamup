@@ -1,0 +1,90 @@
+import {openPaired} from "./auth-helpers";
+import {expect, test, type Page} from "@playwright/test";
+
+// AT-51: the composer offers Low, Normal and Urgent; the selected option's
+// effect is the field's tooltip and accessible description; the priority
+// returns to Normal after a successful send and is kept for an exact retry.
+const mock = "http://127.0.0.1:4179";
+const texts = {
+  low: "No immediate wake; seen on the next read or wake, with a reminder if still unread",
+  normal: "Wakes agents now; waits for idle if they're busy",
+  urgent: "Wakes agents now, steering a busy turn where possible"
+};
+
+const priority = (page: Page) => page.getByRole("combobox", {name: "Priority", exact: true});
+const lastMessage = async (request: import("@playwright/test").APIRequestContext) => (await (await request.get(`${mock}/test/last-message`)).json());
+
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await openPaired(page);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("the priority choice offers Low, Normal and Urgent, defaults to Normal and explains the selected one", async ({page}, testInfo) => {
+  await expect(priority(page).locator("option")).toHaveText(["Low", "Normal", "Urgent"]);
+  await expect(priority(page)).toHaveValue("normal");
+  const described = page.locator("#priority-explanation");
+  await expect(priority(page)).toHaveAttribute("aria-describedby", "priority-explanation");
+  for (const choice of ["low", "urgent", "normal"] as const) {
+    await priority(page).selectOption(choice);
+    await expect(described).toHaveText(texts[choice]);
+    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", texts[choice]);
+  }
+  await priority(page).selectOption("low");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await page.locator(".priority-field").hover();
+    await expect(page.locator(".tooltip-layer, [role=tooltip]").filter({hasText: texts.low}).first()).toBeVisible();
+    await page.locator(".composer").screenshot({path: testInfo.outputPath(`priority-choice-low-${theme}.png`), animations: "disabled"});
+    await page.screenshot({path: testInfo.outputPath(`priority-choice-low-page-${theme}.png`), animations: "disabled"});
+  }
+});
+
+for (const choice of ["low", "urgent"] as const) {
+  test(`a ${choice} message is sent with that priority and the choice returns to Normal`, async ({page, request}) => {
+    await priority(page).selectOption(choice);
+    await page.getByRole("textbox", {name: "Message"}).fill(`One-off ${choice}`);
+    await page.getByRole("button", {name: "Send message"}).click();
+    await expect.poll(async () => (await lastMessage(request))?.priority).toBe(choice);
+    await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+    await expect(priority(page)).toHaveValue("normal");
+    await expect(page.locator("#priority-explanation")).toHaveText(texts.normal);
+  });
+}
+
+test("a lost response keeps the priority for the exact retry, and the success then resets it", async ({page, request}) => {
+  await priority(page).selectOption("low");
+  await page.getByRole("textbox", {name: "Message"}).fill("Lost reply");
+  await request.post(`${mock}/test/lose-next-message-response`);
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await expect(priority(page)).toHaveValue("low");
+  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+  await expect(priority(page)).toHaveValue("normal");
+  const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();
+  expect(attempts.admissions).toBe(1);
+  expect((await lastMessage(request)).priority).toBe("low");
+});
+
+test("a Low message shows a Low marker, an Urgent one an Urgent marker, and Normal none", async ({page, request}, testInfo) => {
+  const at = new Date().toISOString();
+  const append = async (id: string, level: string, text: string) => request.post(`${mock}/test/append-message`, {data: {
+    id, accepted_sequence: (await (await request.get(`${mock}/test/snapshot`)).json()).through_sequence + 1, sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority: level,
+    content: {format: "text/plain", text}, reply_to_message_id: null, created_at: at, attachments: [], read_state: []}});
+  await append("msg_prio_low", "low", "FYI for the next read");
+  await append("msg_prio_urgent", "urgent", "Needs attention now");
+  await append("msg_prio_normal", "normal", "Ordinary message");
+  const row = (id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
+  await expect(row("msg_prio_low").locator(".priority-low")).toHaveText("Low");
+  await expect(row("msg_prio_urgent").locator(".priority-urgent")).toHaveText("Urgent");
+  await expect(row("msg_prio_normal").locator(".priority")).toHaveCount(0);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await row("msg_prio_low").scrollIntoViewIfNeeded();
+    await page.screenshot({path: testInfo.outputPath(`low-message-${theme}.png`), animations: "disabled"});
+  }
+});

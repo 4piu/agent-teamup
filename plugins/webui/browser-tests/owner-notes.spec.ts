@@ -80,7 +80,7 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
   await expect(jump).toHaveCount(0);
 });
 
-test("recipients are chips plus one picker; priority offers Normal and Urgent; the text box is plain", async ({page, request}) => {
+test("recipients are chips plus one picker; priority offers Low, Normal and Urgent; the text box is plain", async ({page, request}) => {
   await loadDemo(page);
   await clearDefaultRecipients(page);
   const picker = page.getByRole("button", {name: "Add recipient", exact: true});
@@ -96,6 +96,7 @@ test("recipients are chips plus one picker; priority offers Normal and Urgent; t
   const text = page.getByRole("textbox", {name: "Message"});
   expect(await text.evaluate((element) => getComputedStyle(element).fontWeight)).toBe("400");
   await expect(page.getByText("Plain-text message")).toHaveCount(0);
+  await expect(page.getByRole("combobox", {name: "Priority"}).locator("option")).toHaveText(["Low", "Normal", "Urgent"]);
   await page.getByRole("combobox", {name: "Priority"}).selectOption("urgent");
   await text.fill("Urgent from the priority selector");
   await page.getByRole("button", {name: "Send message"}).click();

@@ -8,6 +8,23 @@ export function createMessageRequest(input: {channelID: string; recipients: stri
   return {channel_id: input.channelID, recipient_member_ids: [...input.recipients], priority: input.priority,
     content: {format: "text/markdown", text: input.content}, reply_to_message_id: input.replyTo ?? null, selector_provenance: null};
 }
+/** The priorities a person can send with, and what each does for human senders (AT-39). */
+export type ComposerPriority = "low" | "normal" | "urgent";
+export const composerPriorities: ComposerPriority[] = ["low", "normal", "urgent"];
+export const priorityExplanations: Record<ComposerPriority, string> = {
+  low: "No immediate wake; seen on the next read or wake, with a reminder if still unread",
+  normal: "Wakes agents now; waits for idle if they're busy",
+  urgent: "Wakes agents now, steering a busy turn where possible"
+};
+/**
+ * The priority after a send settles: back to Normal only when the send
+ * succeeded and the draft is still the one that was sent. A failure or a
+ * lost response keeps it for an exact retry, and a draft edited meanwhile
+ * keeps its newer state.
+ */
+export function priorityAfterSend(priority: ComposerPriority, sent: boolean, draftUnchanged: boolean): ComposerPriority {
+  return sent && draftUnchanged ? "normal" : priority;
+}
 const draft2020URI = "https://json-schema.org/draft/2020-12/schema";
 export function validateServiceObject(raw: string, contracts: ServiceSchema[]): ArgumentValidation {
   let value: unknown;

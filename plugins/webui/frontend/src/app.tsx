@@ -3,7 +3,8 @@ import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "reac
 import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
-import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {PriorityField} from "./priority-field";
+import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {BoundMemberRuntimeSummary} from "./member-runtime";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
@@ -72,7 +73,7 @@ export function App({controller, browserAccess}: AppProps) {
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
-  const [priority, setPriority] = useState<"normal" | "urgent">("normal");
+  const [priority, setPriority] = useState<ComposerPriority>("normal");
   const [content, setContent] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
@@ -419,6 +420,7 @@ export function App({controller, browserAccess}: AppProps) {
     try {
       await controller.submitMessage(request, files);
       rememberRecipients(request.channel_id, request.recipient_member_ids);
+      setPriority(priorityAfterSend(request.priority, true, draftVersion.current === submittedVersion));
       if (draftVersion.current === submittedVersion) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
@@ -642,12 +644,7 @@ export function App({controller, browserAccess}: AppProps) {
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
           onSelect={ids => {markDraft();setRecipientError(0);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        <label className="priority-field" data-tooltip={priorityExplanation}>
-          Priority<select disabled={composeLocked} value={priority} aria-describedby="priority-explanation"
-            onChange={(event) => { markDraft(); setPriority(event.target.value as "normal" | "urgent"); }}>
-            <option value="normal">Normal</option><option value="urgent">Urgent</option>
-          </select></label>
-        <span id="priority-explanation" className="visually-hidden">{priorityExplanation}</span>
+        <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markDraft(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => setRecipients((current) => current.filter((id) => id !== memberID))} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
@@ -685,7 +682,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
+            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent(""); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
@@ -900,7 +897,6 @@ function connectionLabel(state: RoomView["connection"]): string {
   }
 }
 
-const priorityExplanation = "Urgent requests a separate best-effort wake-up.";
 
 /**
  * What each reply shows of the message it answers: taken from the loaded
