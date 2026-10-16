@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 21 {
-		t.Fatalf("migration count = %d, want 21", count)
+	if count != 22 {
+		t.Fatalf("migration count = %d, want 22", count)
 	}
 }
 

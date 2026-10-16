@@ -541,7 +541,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.roomSnapshot(ctx, request, input.SnapshotRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: connectorchat.MailboxToolDescription("read_instructions")},
+	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: connectorchat.MailboxToolDescription("read_instructions"), InputSchema: claudeRoomInstructionsSchema()},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInstructionsInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {

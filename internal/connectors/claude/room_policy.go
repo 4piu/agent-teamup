@@ -2,12 +2,64 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const roomMemoryGuidance = connectorchat.RoomPolicyGuidance
+
+func claudeRoomInstructionsSchema() *jsonschema.Schema {
+	schema := connectorchat.ReadInstructionsToolSchema()
+	schema.Properties["session_id"] = &jsonschema.Schema{Type: "string", Description: "your Claude session ID from the latest Teamup session_id context line"}
+	schema.Required = append(schema.Required, "session_id")
+	return schema
+}
+
+type claudePolicyWakeSource interface {
+	WaitRoomInstructionsChange(context.Context) (*connectorchat.PresentedRoomInstructions, error)
+	IsCurrentRoomInstructions(*connectorchat.PresentedRoomInstructions) bool
+	Snapshot(context.Context) (map[string]any, error)
+	Attachment() connectorchat.Attachment
+}
+
+// A policy signal is spent once, without consuming its body. Busy, paused or
+// offline members get the whole update on their next ordinary interaction.
+// This runs on the same submission loop as mailbox wakes, never concurrently.
+func submitClaudePolicyHint(ctx context.Context, room claudePolicyWakeSource, target WakeTarget, shown *connectorchat.PresentedRoomInstructions, diagnostics io.Writer) {
+	if !room.IsCurrentRoomInstructions(shown) {
+		return
+	}
+	snapshot, err := room.Snapshot(connectorchat.Passive(ctx))
+	if err != nil {
+		return
+	}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return
+	}
+	var current connectorchat.ContextSnapshot
+	if json.Unmarshal(data, &current) != nil {
+		return
+	}
+	allowed := false
+	for _, member := range current.Members {
+		if member.ID == room.Attachment().MemberID {
+			allowed = member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle"
+			break
+		}
+	}
+	if !allowed || ctx.Err() != nil || !room.IsCurrentRoomInstructions(shown) {
+		return
+	}
+	if err := target.Wake(ctx, `Teamup room instructions changed; call read_instructions with {"room":true}.`); err != nil && diagnostics != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintln(diagnostics, "teamup: room instruction hint was not confirmed; the policy remains pending")
+	}
+}
 
 // joinResult returns one whole text receipt, including first-join policy.
 // Unlike optional decoration, required join context is never withheld.

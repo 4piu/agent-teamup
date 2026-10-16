@@ -212,12 +212,65 @@ func (pump *managedWakePump) observeStatus(ctx context.Context, frame managedFra
 func (pump *managedWakePump) run(ctx context.Context) {
 	// The pump is background work: it never starts the server.
 	ctx = connectorchat.Passive(ctx)
-	for {
-		wake, err := pump.store.NextMailboxWake(ctx)
-		if err != nil {
-			return
+	ctx, cancel := context.WithCancel(ctx)
+	var readers sync.WaitGroup
+	wakes := make(chan connectorchat.MailboxWake)
+	readers.Add(1)
+	go func() {
+		defer readers.Done()
+		defer close(wakes)
+		for {
+			wake, err := pump.store.NextMailboxWake(ctx)
+			if err != nil {
+				return
+			}
+			select {
+			case wakes <- wake:
+			case <-ctx.Done():
+				return
+			}
 		}
-		pump.submit(ctx, wake)
+	}()
+	var policies <-chan *connectorchat.PresentedRoomInstructions
+	if source, ok := pump.store.(holdPolicyWakeSource); ok {
+		changes := make(chan *connectorchat.PresentedRoomInstructions)
+		policies = changes
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			defer close(changes)
+			for {
+				shown, err := source.WaitRoomInstructionsChange(ctx)
+				if err != nil {
+					return
+				}
+				select {
+				case changes <- shown:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	defer func() { cancel(); readers.Wait() }()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case wake, ok := <-wakes:
+			if !ok {
+				return
+			}
+			pump.submit(ctx, wake)
+		case shown, ok := <-policies:
+			if !ok {
+				policies = nil
+				continue
+			}
+			if source, ok := pump.store.(holdPolicyWakeSource); ok {
+				pump.submitPolicy(ctx, source, shown)
+			}
+		}
 	}
 }
 

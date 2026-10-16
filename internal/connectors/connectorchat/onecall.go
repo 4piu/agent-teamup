@@ -36,6 +36,9 @@ type oneCallMailboxRoom interface {
 	PresentationSettings(context.Context) (settings.Settings, error)
 	PendingInstructionUpdates() []Instruction
 	ConsumePresentedInstructions([]Instruction) int
+	RoomInstructionsReader
+	PendingRoomInstructions() *PresentedRoomInstructions
+	ConsumePresentedRoomInstructions(*PresentedRoomInstructions) bool
 }
 
 type ToolRoomFactory func(context.Context) (ToolRoom, error)
@@ -124,9 +127,18 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	if err != nil {
 		return err
 	}
-	result, err := DecorateMailboxInstructions(base, room.PendingInstructionUpdates(), p)
-	if err != nil {
-		return err
+	result := base
+	if !base.RoomPolicyRead && base.PresentedRoomInstructions == nil {
+		result, err = DecorateRoomInstructions(result, room.PendingRoomInstructions(), p)
+		if err != nil {
+			return err
+		}
+	}
+	if !base.RoomPolicyRead {
+		result, err = DecorateMailboxInstructions(result, room.PendingInstructionUpdates(), p)
+		if err != nil {
+			return err
+		}
 	}
 	encoder := json.NewEncoder(output)
 	encoder.SetEscapeHTML(false)
@@ -134,6 +146,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		return err
 	}
 	room.ConsumePresentedInstructions(result.PresentedInstructions)
+	room.ConsumePresentedRoomInstructions(result.PresentedRoomInstructions)
 	ReportMailboxSeen(ctx, room, result)
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -30,10 +31,66 @@ type wakeSource interface {
 func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnostics io.Writer) {
 	// Waking is background work: it never starts the server.
 	ctx = connectorchat.Passive(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	var readers sync.WaitGroup
+	wakes := make(chan connectorchat.MailboxWake)
+	readers.Add(1)
+	go func() {
+		defer readers.Done()
+		defer close(wakes)
+		for {
+			wake, err := source.NextMailboxWake(ctx)
+			if err != nil {
+				return
+			}
+			select {
+			case wakes <- wake:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var policies <-chan *connectorchat.PresentedRoomInstructions
+	if policySource, ok := source.(claudePolicyWakeSource); ok {
+		changes := make(chan *connectorchat.PresentedRoomInstructions)
+		policies = changes
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			defer close(changes)
+			for {
+				shown, err := policySource.WaitRoomInstructionsChange(ctx)
+				if err != nil {
+					return
+				}
+				select {
+				case changes <- shown:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	defer func() { cancel(); readers.Wait() }()
 	for {
-		wake, err := source.NextMailboxWake(ctx)
-		if err != nil {
+		var wake connectorchat.MailboxWake
+		select {
+		case <-ctx.Done():
 			return
+		case shown, ok := <-policies:
+			if !ok {
+				policies = nil
+				continue
+			}
+			if policySource, ok := source.(claudePolicyWakeSource); ok {
+				submitClaudePolicyHint(ctx, policySource, target, shown, diagnostics)
+			}
+			continue
+		case next, ok := <-wakes:
+			if !ok {
+				return
+			}
+			wake = next
 		}
 		traceWake(wake, "received", "")
 		if !source.IsCurrentSession(wake.Generation) {
