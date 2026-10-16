@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,12 +14,14 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
 )
 
+const codexEmptyRoomPolicyJSON = `{"room_id":"prj_00000000000000000000000000","text":"","revision":0,"author_role":null,"author_member_id":null,"updated_at":null}`
+
 const codexFixtureMember = "mem_00000000000000000000000004"
 
 func newCodexWire() *roomtest.Wire {
 	wire := roomtest.NewWire()
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
-		Body: `{"session_handle":"ses_new","session":{"id":"ses_fixture"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
+		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","session":{"id":"ses_fixture"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
 	return wire
 }
 
@@ -40,7 +41,7 @@ func awaitCodexInitialStream(t *testing.T, room *localRoom) {
 
 func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire, driver ManagedDriver) *localRoom {
 	t.Helper()
-	server := codexPolicyWireServer(t, wire)
+	server := roomtest.NewWireServer(t, wire, "room")
 	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", driver, localroom.Options{
 		Profile: codexBYOCProfile(), Subject: testThreadID,
 		ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID,
@@ -74,7 +75,7 @@ func waitCodex(t *testing.T, condition func() bool, what string) {
 func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 	wire := newCodexWire()
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
-		Body: `{"session_handle":"ses_new","member":{"id":"` + codexFixtureMember + `","authority_epoch":4},"channel_ids":["chn_global"],"instructions":[{"channel_id":"chn_global","revision":2,"text":"exact context"}]}`})
+		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","member":{"id":"` + codexFixtureMember + `","authority_epoch":4},"channel_ids":["chn_global"],"instructions":[{"channel_id":"chn_global","revision":2,"text":"exact context"}]}`})
 	room := testSharedCodexRoom(t, wire, nil)
 	if room.pushStarted {
 		t.Fatal("preparation admitted native work before promotion")
@@ -153,7 +154,7 @@ func TestPreparedCodexRoomLatePromotionCannotStartPush(t *testing.T) {
 
 func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T) {
 	wire := newCodexWire()
-	server := codexPolicyWireServer(t, wire)
+	server := roomtest.NewWireServer(t, wire, "room")
 	t.Chdir(server.ProjectRoot)
 	setup, cancel := context.WithCancel(connectorchat.Passive(context.Background()))
 	defer cancel()
@@ -235,47 +236,4 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 			}
 		}
 	}
-}
-
-// These older channel/session fixtures use an explicitly uninitialized current
-// policy for this test-owned room. Policy tests supply their own exact record.
-func codexPolicyWireServer(t *testing.T, wire *roomtest.Wire) *roomtest.Server {
-	t.Helper()
-	client := wire.Client("room")
-	var server *roomtest.Server
-	server = roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		response, err := client.Transport.RoundTrip(r)
-		if err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		defer response.Body.Close()
-		if response.StatusCode >= 200 && response.StatusCode < 300 && (r.URL.Path == "/v1/snapshot" || r.URL.Path == "/v1/sessions/agent") {
-			var body map[string]any
-			if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
-				t.Error(err)
-				w.WriteHeader(500)
-				return
-			}
-			if _, exists := body["room_instructions"]; !exists {
-				body["room_instructions"] = connectorchat.RoomInstructions{RoomID: server.ProjectID}
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(response.StatusCode)
-			_ = json.NewEncoder(w).Encode(body)
-			return
-		}
-		// Preserve the existing stream transport behavior, including cancellation.
-		if r.URL.Path == "/v1/events" && response.StatusCode == 200 {
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(200)
-			_, _ = io.Copy(w, response.Body)
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-			return
-		}
-		w.WriteHeader(response.StatusCode)
-		_, _ = io.Copy(w, response.Body)
-	}))
-	t.Cleanup(wire.ReleaseAll)
-	return server
 }

@@ -145,7 +145,7 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 	before := room.SessionGeneration()
 	beforePuts := wire.Count("room", "PUT", "/v1/session/agent-status")
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: http.StatusCreated,
-		Body: `{"session_handle":"ses_reconnected","session":{"id":"ses_reconnected"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
+		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_reconnected","session":{"id":"ses_reconnected"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
 	// Expiring the logical session does not replace the immutable native driver.
 	wire.Set("room", "GET", "/v1/project", roomtest.Reply{Status: http.StatusUnauthorized, Body: `{}`})
 	// Managed observation is passive: hand loss to the dormant Probe path,

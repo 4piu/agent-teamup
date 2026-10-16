@@ -515,3 +515,34 @@ func TestCodexRoomPolicyRealLocalRoomReadUsesOneGETAndActualOlderVersion(t *test
 		t.Fatal("older HTTP response relabelled or consumed newer policy", text)
 	}
 }
+
+func TestCodexRoomPolicyPresentationPreflightHasNoEnrollmentOrBindingEffect(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unreadable", true: "invalid"}[invalid], func(t *testing.T) {
+			settingsRead := func(context.Context) (settings.Settings, error) {
+				if invalid {
+					p := settings.Defaults()
+					p.MaxToolResultBytes = 0
+					return p, nil
+				}
+				return settings.Settings{}, errors.New("unreadable settings")
+			}
+			effects := 0
+			router := newBYOCRouter(context.Background(), nil, nil, func(context.Context, string, string) (localroom.JoinResult, error) {
+				effects++
+				return localroom.JoinResult{}, nil
+			})
+			router.settings = settingsRead
+			routerTestCleanup(t, router)
+			if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "preflight"}); err == nil || effects != 0 {
+				t.Fatalf("join effects=%d err=%v", effects, err)
+			}
+			c := newConnector(context.Background(), func(context.Context, string) (Room, error) { effects++; return newPolicyTestRoom("must not bind"), nil })
+			c.managed = true
+			c.settings = settingsRead
+			if _, _, err := c.attach(context.Background(), routerRequest(testThreadID), attachInput{NativeSubject: testThreadID, Source: "startup"}); err == nil || effects != 0 {
+				t.Fatalf("attach effects=%d err=%v", effects, err)
+			}
+		})
+	}
+}

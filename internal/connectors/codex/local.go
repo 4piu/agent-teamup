@@ -35,6 +35,7 @@ type localRoom struct {
 	nativeActivity    nativeActivity
 	rollout           *rolloutObserver
 	runtimeWarned     bool
+	lastPolicyHint    roomPolicyHintKey
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")

@@ -15,7 +15,7 @@ func TestCodexLeaveUsesOneRawRequest(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "receipt", true: "lost"}[lost], func(t *testing.T) {
 			wire := roomtest.NewWire()
-			wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201, Body: `{"session_handle":"ses_new","member":{"id":"mem_00000000000000000000000000","authority_epoch":1}}`})
+			wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201, Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","member":{"id":"mem_00000000000000000000000000","authority_epoch":1}}`})
 			reply := roomtest.Reply{Status: 200, Body: `{"result":"dismissed","dismissal_id":"dsm_test","member":{"id":"mem_00000000000000000000000000","authority_epoch":2,"membership":"dismissed"},"cleanup":{"state":"none"}}`}
 			if lost {
 				reply.Err = io.ErrUnexpectedEOF

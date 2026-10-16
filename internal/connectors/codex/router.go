@@ -806,6 +806,14 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 		return nil, codexJoinOutput{}, err
 	}
 	defer finish()
+	policy, err := router.projectSettings(ctx)
+	if err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	if err := policy.Validate(); err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	p := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation())}
 	joinCtx, cancel := context.WithTimeout(ctx, codexSetupBudget)
 	result, err := router.enroll(joinCtx, subject, input.IdempotencyKey)
 	cancel()
@@ -826,14 +834,7 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 	if err := result.RoomInstructions.Validate(); err != nil {
 		return nil, value, err
 	}
-	policy, err := router.projectSettings(ctx)
-	if err != nil {
-		return nil, value, err
-	}
-	if err := policy.Validate(); err != nil {
-		return nil, value, err
-	}
-	p := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation())}
+
 	value.RoomInstructions = result.RoomInstructions
 	if result.RoomInstructions.Revision > 0 {
 		value.Guidance = connectorchat.RoomPolicyGuidance

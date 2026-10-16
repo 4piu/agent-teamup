@@ -39,7 +39,7 @@ func codexMailboxDocument(body string) map[string]any {
 }
 
 func codexMailboxSnapshot() map[string]any {
-	return map[string]any{"through_sequence": 7,
+	return map[string]any{"through_sequence": 7, "room_instructions": connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000"},
 		"members":  []any{map[string]any{"id": codexFixtureMember, "display_name": "Codex", "kind": "agent"}},
 		"channels": []any{map[string]any{"id": codexMailboxChannel, "name": "global"}}}
 }
@@ -125,7 +125,8 @@ func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *test
 	wire := newCodexWire()
 	initial := Instruction{ChannelID: codexMailboxChannel, Revision: 3, Text: "keep this pending until actually shown"}
 	wire.Set("room", "POST", "/v1/sessions/agent", codexMailboxReply(t, map[string]any{
-		"session_handle": "ses_new", "session": map[string]string{"id": "ses_fixture"},
+		"room_instructions": connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000"},
+		"session_handle":    "ses_new", "session": map[string]string{"id": "ses_fixture"},
 		"member":      map[string]any{"id": codexFixtureMember, "authority_epoch": 1},
 		"channel_ids": []string{codexMailboxChannel}, "instructions": []Instruction{initial},
 	}))

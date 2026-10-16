@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -126,14 +127,28 @@ func (process *mcpProcess) attach(ctx context.Context, threadID, source string) 
 	if err != nil {
 		return err
 	}
+	return validateAttachReceipt(response, threadID)
+}
+
+const oversizedAttachPrefix = "[oversized result: exceeds max_tool_result_bytes; returned alone]\n"
+
+// validateAttachReceipt accepts only the current single-text receipt. The
+// whole-result marker is exact; malformed/old structured results fail visibly.
+func validateAttachReceipt(response []byte, threadID string) error {
 	var result struct {
-		IsError    bool `json:"isError"`
-		Structured struct {
-			Attached      bool   `json:"attached"`
-			NativeSubject string `json:"native_subject"`
-		} `json:"structuredContent"`
+		IsError    bool                          `json:"isError"`
+		Structured json.RawMessage               `json:"structuredContent"`
+		Content    []struct{ Type, Text string } `json:"content"`
 	}
-	if json.Unmarshal(response, &result) != nil || result.IsError || !result.Structured.Attached || result.Structured.NativeSubject != threadID {
+	if json.Unmarshal(response, &result) != nil || result.IsError || len(result.Structured) != 0 || len(result.Content) != 1 || result.Content[0].Type != "text" {
+		return fmt.Errorf("fixture MCP attach returned %s", response)
+	}
+	text := strings.TrimPrefix(result.Content[0].Text, oversizedAttachPrefix)
+	var attached struct {
+		Attached      bool   `json:"attached"`
+		NativeSubject string `json:"native_subject"`
+	}
+	if json.Unmarshal([]byte(text), &attached) != nil || !attached.Attached || attached.NativeSubject != threadID {
 		return fmt.Errorf("fixture MCP attach returned %s", response)
 	}
 	return nil
