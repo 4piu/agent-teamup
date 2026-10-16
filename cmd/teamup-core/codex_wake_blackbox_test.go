@@ -220,19 +220,16 @@ func TestCodexNormalWakeAfterAcknowledgedHeldHintBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	emitted, settled := 0, 0
+	emitted := 0
 	for _, line := range strings.Split(string(serverLog), "\n") {
 		var record struct{ Component, Stage string }
 		if json.Unmarshal([]byte(line), &record) == nil && record.Component == "server" {
 			if record.Stage == "emitted" {
 				emitted++
 			}
-			if record.Stage == "settled_empty" {
-				settled++
-			}
 		}
 	}
-	if emitted < 2 || settled < 1 || strings.Contains(string(serverLog), "private body") {
+	if emitted < 2 || strings.Contains(string(serverLog), "private body") {
 		t.Fatalf("missing or content-bearing server observations: %s", serverLog)
 	}
 }

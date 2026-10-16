@@ -154,6 +154,9 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	harness.run(t, harness.root, "init", project)
+	// These flows verify native wake, read and acknowledge routing, not the
+	// normal-delay countdown, so each admission must wake without a 60s wait.
+	setProjectIntSetting(t, project, "normal_delay_ms", 0)
 	install := exec.Command("sh", filepath.Join("..", "scripts", "install.sh"),
 		"local", "--project", project, "--binary", harness.teamup)
 	install.Dir = "."
@@ -1172,9 +1175,6 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "core-alpha")
-	// This flow verifies native wake/read/ack routing rather than the normal
-	// normal-delay countdown, so keep each admission observable without a 60s wait.
-	setProjectIntSetting(t, project, "normal_delay_ms", 0)
 	stateDir := filepath.Join(harness.root, "core-alpha-ledger")
 	fixture := harness.startFixture(t, project, stateDir)
 	alphaID := attachAndPublish(t, fixture, "alpha", "start", "queue", "steer")

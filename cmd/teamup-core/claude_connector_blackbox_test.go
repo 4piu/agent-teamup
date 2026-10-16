@@ -605,10 +605,19 @@ func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 	if !strings.Contains(membersAfterRestart, memberID) || strings.Count(membersAfterRestart, "Claude "+sessionID[:8]) != 1 {
 		t.Fatalf("same Claude session did not recover as one stable member: %s", membersAfterRestart)
 	}
-	// The mail survived the restart unread, so the fresh attachment is woken
-	// again with a fresh native input.
-	if again := expectClaudeDriverWake(t, driver, bindingID, sessionID, summary); again.InputID == first.InputID {
-		t.Fatalf("restart wake-up reused native input %s", again.InputID)
+	// The mail survived the restart unread but was already covered by the
+	// first wake-up, so the fresh attachment is not woken for it alone; the
+	// next batch wakes it with a fresh native input.
+	select {
+	case repeat := <-driver.requests:
+		t.Fatalf("managed Claude was woken again after the restart: %+v", repeat)
+	case <-time.After(300 * time.Millisecond):
+	}
+	next := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "Perform the second managed Claude fixture task.", "--priority", "normal", "--json"), memberID)
+	batch := blackboxTwoUnreadSummary(blackboxUnreadSummary(t, harness, projectPath, next.Message.SenderMemberID))
+	if again := expectClaudeDriverWake(t, driver, bindingID, sessionID, batch); again.InputID == first.InputID || batch == summary {
+		t.Fatalf("restart batch wake-up reused native input %s", again.InputID)
 	}
 	replayed := harness.mustRun(t, projectPath, sendArgs...)
 	if !strings.Contains(replayed, `"idempotency_replayed":true`) || !strings.Contains(replayed, sent.Message.ID) {
@@ -802,6 +811,12 @@ func blackboxUnreadSummary(t *testing.T, harness *runtimeHarness, projectPath, s
 	}
 	t.Fatalf("sender %s not found: %s", senderID, output)
 	return ""
+}
+
+// blackboxTwoUnreadSummary is the content-free line for a batch of two unread
+// messages from the sender blackboxUnreadSummary names.
+func blackboxTwoUnreadSummary(oneUnread string) string {
+	return strings.Replace(oneUnread, "1 unread", "2 unread", 1)
 }
 
 func expectBlackboxActivity(t *testing.T, harness *runtimeHarness, projectPath, memberID, want string) {

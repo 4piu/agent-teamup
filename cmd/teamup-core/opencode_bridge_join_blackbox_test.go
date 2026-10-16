@@ -339,12 +339,16 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if after := readLiveJoinState(t, projectPath, "opencode", sessionID); after != joinState {
 		t.Fatalf("the startup reattach joined again: before=%+v after=%+v", joinState, after)
 	}
-	// The reattached session is woken for the mail still unread.
-	if wake := resumed.nextWake(); !strings.HasPrefix(wake.Prompt, "Teamup: 1 unread") {
-		t.Fatalf("resumed wake = %+v", wake)
-	}
+	// The pending mail was covered by the wake-up the first bridge received,
+	// so the reattached session is not woken for it alone; the next batch
+	// announces both messages.
 	if state := blackboxReadState(t, harness, projectPath, pending.Message.ID, memberID); state != "unread" {
 		t.Fatalf("pending read state after resume = %q", state)
+	}
+	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "Normal OpenCode mail after resume.", "--priority", "normal", "--json")
+	if wake := resumed.nextWake(); !strings.HasPrefix(wake.Prompt, "Teamup: 2 unread") {
+		t.Fatalf("resumed batch wake = %+v", wake)
 	}
 	resumed.close()
 

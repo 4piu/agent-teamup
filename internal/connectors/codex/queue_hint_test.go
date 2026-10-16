@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 const fakeCodexDirectory = "TEAMUP_FAKE_CODEX_DIRECTORY"
@@ -22,6 +23,7 @@ func TestMain(m *testing.M) {
 	if directory := os.Getenv(fakeCodexDirectory); directory != "" {
 		os.Exit(runFakeCodex(directory, os.Args[1:]))
 	}
+	testenv.ScrubHostHarness()
 	os.Exit(m.Run())
 }
 

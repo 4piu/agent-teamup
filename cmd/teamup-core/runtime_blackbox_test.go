@@ -614,6 +614,9 @@ func (harness *runtimeHarness) newProjectAt(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	harness.mustRun(t, harness.root, "init", path)
+	// Black-box flows verify wake, read and acknowledge routing, not the
+	// normal-delay countdown, so each admission must wake without a 60s wait.
+	setConfigInt(t, path, "normal_delay_ms", 0)
 	install := exec.Command("sh", filepath.Join("..", "..", "scripts", "install.sh"),
 		"local", "--project", path, "--binary", harness.bin)
 	install.Dir = "."
@@ -790,5 +793,27 @@ func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {
 	harness.mustRun(t, projectPath, "chat", "settings", "--allow-dismissed-rejoin", "off")
 	if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "running" {
 		t.Fatalf("a settings change did not start the server: state %s", state)
+	}
+}
+
+// setConfigInt sets one integer key in a project's config file, keeping every
+// other key.
+func setConfigInt(t *testing.T, projectPath, name string, value int64) {
+	t.Helper()
+	path := filepath.Join(projectPath, ".teamup", "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	document[name] = value
+	if data, err = json.Marshal(document); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

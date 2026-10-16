@@ -381,18 +381,23 @@ func TestCopilotBridgePushesMailboxWakeBlackBox(t *testing.T) {
 		t.Fatalf("read state after wake-up = %q", state)
 	}
 
-	// A server restart forgets outstanding wake-ups; registering the stream
-	// again wakes the extension for the mail that is still unread.
+	// A server restart does not repair a wake-up that was already enqueued:
+	// the mail is covered, still unread, and announced again only by the next
+	// batch, whose wake counts both unread messages.
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 	if status := peer.request(t, "chat.status", map[string]any{}); status.Error != nil {
 		t.Fatalf("status after restart: %+v", status.Error)
 	}
-	if prompt := peer.nextWake(t); prompt != summary {
-		t.Fatalf("wake prompt after restart = %q, want %q", prompt, summary)
-	}
+	peer.assertNoWake(t)
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
 		t.Fatalf("read state after restart = %q", state)
+	}
+	next := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "A second Copilot native queue fixture.", "--priority", "normal", "--json"), memberID)
+	batch := blackboxTwoUnreadSummary(blackboxUnreadSummary(t, harness, projectPath, next.Message.SenderMemberID))
+	if prompt := peer.nextWake(t); prompt != batch || batch == summary {
+		t.Fatalf("wake prompt after restart batch = %q, want %q (not %q)", prompt, batch, summary)
 	}
 }
 
@@ -446,17 +451,24 @@ func TestCopilotBridgeWakeLifecycleBlackBox(t *testing.T) {
 	if reattached.Error != nil || !bytes.Contains(reattached.Payload, []byte(firstMember)) {
 		t.Fatalf("reattach status=%s error=%+v", reattached.Payload, reattached.Error)
 	}
-	if prompt := first.nextWake(t); prompt != summary {
-		t.Fatalf("replacement wake prompt = %q, want %q", prompt, summary)
-	}
+	// The replaced attachment's wake-up was already enqueued, so the mail is
+	// covered: the replacement session is not woken for it, and the next
+	// batch announces both messages.
 	first.assertNoWake(t)
 	if state := blackboxReadState(t, harness, projectPath, replaced.Message.ID, firstMember); state != "unread" {
 		t.Fatalf("read state across replacement = %q", state)
 	}
+	_, replacementOne := send(firstMember, "Wake the replacement session.")
+	replacementBatch := blackboxTwoUnreadSummary(replacementOne)
+	if prompt := first.nextWake(t); prompt != replacementBatch || replacementBatch == summary {
+		t.Fatalf("replacement batch wake prompt = %q, want %q", prompt, replacementBatch)
+	}
+	first.assertNoWake(t)
 	first.close(t)
 
-	// Process loss: a wake-up that died with the bridge is repaired when the
-	// resumed bridge attaches, because the mail is still unread.
+	// Process loss: a wake-up that died with the bridge is not repaired when
+	// the resumed bridge attaches; the mail is covered and still unread, and
+	// the next batch announces it.
 	const lostSubject = "77777777-7777-4777-8777-777777777777"
 	lost := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
 	defer lost.close(t)
@@ -472,11 +484,14 @@ func TestCopilotBridgeWakeLifecycleBlackBox(t *testing.T) {
 	if resumedMember := resumed.onboard(t); resumedMember != lostMember {
 		t.Fatalf("process-loss resume member=%s want=%s", resumedMember, lostMember)
 	}
-	if prompt := resumed.nextWake(t); prompt != lostSummary {
-		t.Fatalf("resumed wake prompt = %q, want %q", prompt, lostSummary)
-	}
+	resumed.assertNoWake(t)
 	if state := blackboxReadState(t, harness, projectPath, lostMessage.Message.ID, lostMember); state != "unread" {
 		t.Fatalf("read state after process loss = %q", state)
+	}
+	_, resumedOne := send(lostMember, "Wake the resumed bridge.")
+	resumedBatch := blackboxTwoUnreadSummary(resumedOne)
+	if prompt := resumed.nextWake(t); prompt != resumedBatch || resumedBatch == lostSummary {
+		t.Fatalf("resumed batch wake prompt = %q, want %q", prompt, resumedBatch)
 	}
 }
 
