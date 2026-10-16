@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"strings"
@@ -443,7 +444,7 @@ func (room *localRoom) submitRoomPolicyHint(ctx context.Context, shown *connecto
 		return
 	}
 	room.lastPolicyHint = key
-	if room.nativeActivity.Status != "idle" {
+	if room.nativeActivity.Status != "idle" || !room.roomPolicyHintAdmitted(ctx, shown) {
 		return
 	}
 	if room.managedDriver == nil {
@@ -459,4 +460,35 @@ func (room *localRoom) submitRoomPolicyHint(ctx context.Context, shown *connecto
 	// A start may have taken effect. Another native action must await a fresh
 	// observation through the existing activity refresh, not reuse this idle.
 	room.nativeActivity.Status = "unknown"
+}
+
+// roomPolicyHintAdmitted checks the core's Pause/current-member projection with
+// passive intent. A successful read is not a policy presentation. The session
+// or policy may change during I/O, so both are checked again after the read.
+func (room *localRoom) roomPolicyHintAdmitted(parent context.Context, shown *connectorchat.PresentedRoomInstructions) bool {
+	ctx, cancel := context.WithTimeout(connectorchat.Passive(parent), localRequestTimeout)
+	defer cancel()
+	document, err := room.Snapshot(ctx)
+	if err != nil {
+		return false
+	}
+	data, err := json.Marshal(document["members"])
+	if err != nil {
+		return false
+	}
+	var members []connectorchat.Member
+	if json.Unmarshal(data, &members) != nil {
+		return false
+	}
+	attachment := room.Attachment()
+	count := 0
+	allowed := false
+	for _, member := range members {
+		if member.ID != attachment.MemberID {
+			continue
+		}
+		count++
+		allowed = member.AuthorityEpoch == attachment.AuthorityEpoch && member.Kind == "agent" && member.Membership == "active" && member.Presence == "online" && !member.DeliveryPaused && member.Activity != nil && member.Activity.Status == "idle" && !member.Activity.Historical && member.Activity.ObservedAt != nil
+	}
+	return count == 1 && allowed && ctx.Err() == nil && room.nativeActivity.Status == "idle" && room.IsCurrentRoomInstructions(shown)
 }
