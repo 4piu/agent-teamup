@@ -16,6 +16,13 @@ export interface Member {
   /** An agent's retained runtime items; null for humans or when none is retained. */
   runtime: MemberRuntime | null;
   delivery_paused: boolean;
+  /**
+   * How an online agent's external connector build relates to the server's,
+   * read-only. Absent for humans, offline agents and servers that predate it.
+   * Only "different" is shown; "unknown" (including every connector that
+   * reports no build) is never a warning.
+   */
+  connector_build_state?: "same" | "different" | "unknown" | string;
   control_mode: "byoc" | "managed" | null;
   revision: number;
   authority_epoch: number;

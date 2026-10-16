@@ -93,6 +93,28 @@ describe("room shell", () => {
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
   });
 
+  it("flags a member card only for a differing connector build", () => {
+    const now = "2026-01-01T00:00:00Z";
+    const agent = (id: string, name: string, state?: string) => ({id, kind: "agent", display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
+      runtime: null, activity: null, delivery_paused: false, last_online_at: now, control_mode: "byoc" as const, revision: 1, created_at: now, updated_at: now,
+      ...(state === undefined ? {} : {connector_build_state: state})});
+    const members = [{...agent("mem_owner", "Owner"), kind: "human", control_mode: null}, agent("mem_a", "Aaa", "different"), agent("mem_b", "Bbb", "same"), agent("mem_c", "Ccc", "unknown"), agent("mem_d", "Ddd")];
+    const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false, messages: [],
+      snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
+        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [],
+        caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
+    const runtime = {current: () => ({bindings: [], commands: [], plugins: [], services: []}), subscribe: () => () => undefined};
+    const controller = {current: () => view, subscribe: () => () => undefined, runtime} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<App controller={controller} />);
+    // Exactly one card carries the flag, and only the differing build does.
+    expect(markup.match(/class="connector-skew"/g)).toHaveLength(1);
+    expect(markup).toContain("Connector build differs · reconnect its Teamup MCP server");
+    const cards = markup.split('<li class="person"').slice(1);
+    const flaggedNames = ["Aaa", "Bbb", "Ccc", "Ddd"].filter((name) => cards.some((card) => card.includes(`>${name}</strong>`) && card.includes("connector-skew")));
+    expect(flaggedNames).toEqual(["Aaa"]);
+  });
+
   it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {
     const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
     expect(disconnectedNotice(base)).toBeUndefined();

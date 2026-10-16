@@ -74,10 +74,13 @@ export function activityLabel(activity: MemberActivity): string {
   return humanize(activity.status);
 }
 export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
+/** The one state worth a flag: both builds are known and clean, and they differ. */
+export function connectorBuildDiffers(member: { connector_build_state?: string }): boolean { return member.connector_build_state === "different"; }
+export const connectorBuildNote = "Its Teamup connector build differs from the server's. Reconnect that session's Teamup MCP server.";
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
-  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.delivery_paused ? "delivery paused" : "",
+  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.delivery_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "connector build differs" : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 // readReceipts is what a message shows of its read state: the recipients who

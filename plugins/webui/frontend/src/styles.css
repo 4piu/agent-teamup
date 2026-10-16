@@ -282,6 +282,7 @@ button.danger:disabled { opacity: .6; }
 .activity[data-status="unavailable"] { background: var(--badge-error-bg); color: var(--badge-error-ink); }
 .activity[data-historical="true"] { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 .activity-reason { color: var(--ink) !important; }
+.connector-skew { display: block; color: var(--ink); font-size: 0.85em; }
 .runtime { display: flex; flex-wrap: wrap; gap: .25rem; }
 .runtime-chip { border: 1px solid var(--line); border-radius: .35rem; padding: 0 .35rem; font-size: .72rem; color: var(--ink); background: var(--panel); }
 .fact-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; margin: .4rem 0; font-size: .8rem; }

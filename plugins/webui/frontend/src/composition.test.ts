@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle, sameRecipients} from "./composition";
+import {closedReasonLabel, connectorBuildDiffers, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle, sameRecipients} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
@@ -169,5 +169,17 @@ describe("sameRecipients", () => {
     expect(sameRecipients({recipient_member_ids: ["a", "b"]}, {recipient_member_ids: ["b", "a"]})).toBe(true);
     expect(sameRecipients({recipient_member_ids: ["a"]}, {recipient_member_ids: ["a", "b"]})).toBe(false);
     expect(sameRecipients({recipient_member_ids: ["a", "b"]}, {recipient_member_ids: ["a", "c"]})).toBe(false);
+  });
+});
+
+describe("connector build state", () => {
+  const online = {...member("mem_agent","agent","Agent"), presence: "online" as const};
+  it("flags only a differing build", () => {
+    for (const state of ["same", "unknown", undefined, "", "newer"]) {
+      expect(connectorBuildDiffers({...online, connector_build_state: state})).toBe(false);
+      expect(memberCondition({...online, connector_build_state: state})).toBe("online");
+    }
+    expect(connectorBuildDiffers({...online, connector_build_state: "different"})).toBe(true);
+    expect(memberCondition({...online, connector_build_state: "different"})).toBe("online · connector build differs");
   });
 });
