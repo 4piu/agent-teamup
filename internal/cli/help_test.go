@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestWebUIHelpDescribesSavedDefaultPort(t *testing.T) {
+	page, ok := resolveHelp([]string{"webui"})
+	if !ok {
+		t.Fatal("Web UI help is unavailable")
+	}
+	for _, want := range []string{"first default run chooses an available IPv4 loopback port and saves it", "subsequent default runs reuse it", "--listen overrides the address for this run only"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Web UI help omits %q: %s", want, page)
+		}
+	}
+	if strings.Contains(page, "unguessable") {
+		t.Fatalf("Web UI help claims port secrecy: %s", page)
+	}
+}
+
 func TestCommandGroupHelpListsEveryCommandOnce(t *testing.T) {
 	groups := map[string]map[string]helpCommand{
 		"server": serverHelp, "chat": chatHelp, "plugin": pluginHelp,
