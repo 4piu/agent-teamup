@@ -228,6 +228,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .admin-card > summary, .runtime-card > summary { cursor: pointer; font-weight: 750; }
 .compact-form { display: grid; gap: .7rem; margin-block: .8rem; }
 .compact-form label { display: grid; gap: .3rem; font-weight: 650; }
+.model-list-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .45rem; }
+.model-list-choice .icon-button { margin-bottom: .15rem; }
 .compact-form input, .compact-form select, .compact-form textarea { width: 100%; border: 1px solid var(--line); border-radius: .45rem; background: var(--panel); color: var(--ink); font: inherit; padding: .55rem; }
 .compact-form textarea { min-height: 6rem; resize: vertical; }
 .check-label { align-items: center; display: flex !important; gap: .4rem !important; font-weight: 500 !important; }

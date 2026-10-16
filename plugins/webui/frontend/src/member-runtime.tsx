@@ -27,8 +27,7 @@ export function MemberRuntimeSummary({runtime, effective}: {runtime: Member["run
   const next = nextTurnSetting(runtime, effective);
   if (!runtime && !next) return null;
   const formatTime = shortWhen;
-  const glance = runtime ? glanceOf(runtime, formatTime) : [];
-  if (next) glance.push({content: `Next turn: ${next}`});
+  const glance = runtime ? glanceOf(runtime, formatTime, next) : next ? [{content: nextTurnContent(next)}] : [];
   const more = runtime ? moreOf(runtime, formatTime) : [];
   if (glance.length === 0 && more.length === 0) return null;
   return <>
@@ -59,9 +58,14 @@ export function nextTurnSetting(runtime: Member["runtime"], effective?: WorkerBi
  * current value is never called old because another is. A limit from an
  * earlier session is not raised as a current warning.
  */
-function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string): Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> {
+function nextTurnContent(next: string, observed?: string): React.ReactNode {
+  return <>{observed}{observed && " "}<span aria-label="next turn">›</span> {next}</>;
+}
+
+function glanceOf(runtime: MemberRuntime, formatTime: (value: string) => string, next?: string): Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> {
   const parts: Array<{content: React.ReactNode; warning?: boolean; historical?: boolean}> = [];
-  if (runtime.model) parts.push({content: [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · "), historical: runtime.model.historical});
+  const observed = runtime.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
+  if (observed || next) parts.push({content: next ? nextTurnContent(next, observed) : observed, historical: runtime.model?.historical});
   if (runtime.context?.window_tokens) {
     const percent = Math.round(runtime.context.used_tokens / runtime.context.window_tokens * 100);
     parts.push({content: <><meter min={0} max={runtime.context.window_tokens} value={runtime.context.used_tokens} aria-label="Context used" />{percent}% context</>, historical: runtime.context.historical});

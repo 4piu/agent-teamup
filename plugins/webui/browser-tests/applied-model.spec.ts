@@ -34,6 +34,20 @@ test("model-list loading never flashes an editable model control", async ({page,
   await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
 });
 
+test("known model choices reopen without a request and survive one failed refresh", async ({page, request}) => {
+  await load(page);
+  let dialog = await changeModel(page);
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  await request.post(`${mock}/test/manager-script`, {data: [{operation_id: "worker.configure-options", state: "failed", terminal_summary: "catalog refresh failed"}]});
+  dialog = await changeModel(page);
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByText("catalog refresh failed")).toHaveCount(0);
+  await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toContainText("catalog refresh failed");
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`confirmed next-turn model is honest and visible in ${colorScheme}`, async ({page, request}, testInfo) => {
     await page.emulateMedia({colorScheme});
@@ -50,14 +64,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await dialog.getByRole("button", {name: "Close", exact: true}).click();
 
     let person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
-    await expect(person.locator(".runtime-glance")).toContainText("opencode/big-pickle");
-    await expect(person.locator(".runtime-glance")).toContainText("Next turn: opencode/canonical");
+    await expect(person.locator(".runtime-glance")).toContainText("opencode/big-pickle › opencode/canonical");
+    await expect(person.locator('[aria-label="next turn"]')).toHaveText("›");
     await expect(person.locator(".runtime-glance")).not.toContainText("opencode/alias");
     await page.reload();
     await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
     person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
-    await expect(person.locator(".runtime-glance")).toContainText("Next turn: opencode/canonical");
+    await expect(person.locator(".runtime-glance")).toContainText("opencode/big-pickle › opencode/canonical");
     const accessibility = await new AxeBuilder({page}).include("#roster-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(accessibility.violations).toEqual([]);
     const width = testInfo.project.name === "phone" ? "390" : "desktop";

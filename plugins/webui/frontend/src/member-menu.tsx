@@ -269,33 +269,60 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
   return actions;
 }
 
-export type ModelListState = {state: "none"} | {state: "pending"} | {state: "succeeded"; result?: Record<string, unknown>}
-  | {state: "failed"; reason: string; commandID: string} | {state: "unknown"; commandID: string};
+export type ModelListState = {state: "none"; result?: Record<string, unknown>} | {state: "pending"; result?: Record<string, unknown>}
+  | {state: "succeeded"; result: Record<string, unknown>}
+  | {state: "failed"; reason: string; commandID: string; result?: Record<string, unknown>}
+  | {state: "unknown"; commandID: string; result?: Record<string, unknown>};
 type ModelListRefusal = Extract<ModelListState, {state: "failed" | "unknown"}>;
 
 /**
- * The worker's model list as its newest read says, in any state.
+ * The newest reusable catalog and this worker's newest refresh state.
  *
- * Decision: the newest attempt decides, by creation sequence.
- * Serves: the owner's "display failure rather than hide it"; Change model
- * for Claude spun forever. Evidence: the manager refuses Claude at once
- * (`unsupported_operation`), and only a succeeded read was looked for.
- * Alternative: the newest success, which shows a stale list over a newer
- * refusal. Cost: a newer refusal hides an older list until Try again.
+ * Decision: catalogs are shared only by durable adapter/profile identity;
+ * a newer refusal is shown without discarding the newest success.
+ * Serves: reopening is instant and refresh remains truthful. Evidence: the
+ * command list survives reload while each request names its source binding.
+ * Alternative: request on every open. Cost: a catalog can differ between
+ * two workers that use the same adapter and profile until Refresh is used.
  */
-export function modelListState(commands: ServiceCommand[], serviceID: string | undefined, bindingID: string | undefined): ModelListState {
+function inspectedAdapter(commands: ServiceCommand[], serviceID: string | undefined, bindingID: string): string | undefined {
+  const inspection = commands.filter((command) => command.service_id === serviceID && command.operation_id === "worker.inspect" && command.state === "succeeded" &&
+    command.result?.binding_id === bindingID && typeof command.result?.adapter_id === "string")
+    .sort((left, right) => right.creation_sequence - left.creation_sequence)[0];
+  return inspection?.result?.adapter_id as string | undefined;
+}
+
+export function modelListState(commands: ServiceCommand[], serviceID: string | undefined, binding: WorkerBindingSummary | undefined,
+  bindings: WorkerBindingSummary[]): ModelListState {
+  if (!binding) return {state: "none"};
+  const targetAdapter = inspectedAdapter(commands, serviceID, binding.binding_id);
+  const matchingBinding = (bindingID: unknown) => {
+    if (bindingID === binding.binding_id) return true;
+    if (typeof bindingID !== "string" || !targetAdapter) return false;
+    const candidate = bindings.find((value) => value.binding_id === bindingID);
+    return Boolean(candidate && candidate.profile_id === binding.profile_id && inspectedAdapter(commands, serviceID, candidate.binding_id) === targetAdapter);
+  };
+  const known = commands.filter((command) => command.service_id === serviceID && command.operation_id === "worker.configure-options" &&
+    command.state === "succeeded" && command.result && matchingBinding(command.arguments.binding_id))
+    .sort((left, right) => right.creation_sequence - left.creation_sequence)[0];
   const newest = commands.filter((command) => command.service_id === serviceID && command.operation_id === "worker.configure-options" &&
-    command.arguments.binding_id === bindingID).sort((left, right) => right.creation_sequence - left.creation_sequence)[0];
+    command.arguments.binding_id === binding.binding_id).sort((left, right) => right.creation_sequence - left.creation_sequence)[0];
+  if (known && (!newest || newest.creation_sequence <= known.creation_sequence)) return {state: "succeeded", result: known.result!};
+  const result = known?.result;
   switch (newest?.state) {
-    case undefined: return {state: "none"};
-    case "succeeded": return {state: "succeeded", result: newest.result};
-    case "failed": return {state: "failed", reason: newest.terminal_summary ?? newest.terminal_code ?? "the manager refused", commandID: newest.command_id};
+    case undefined: return result ? {state: "succeeded", result} : {state: "none"};
+    case "succeeded": return {state: "succeeded", result: newest.result!};
+    case "failed": return {state: "failed", reason: newest.terminal_summary ?? newest.terminal_code ?? "the manager refused", commandID: newest.command_id, result};
     // Cancelled happens only before dispatch, so nothing was read; its
     // summary tells a requested cancel from a session lost before dispatch.
-    case "cancelled": return {state: "failed", reason: newest.terminal_summary ?? "it was cancelled before it started", commandID: newest.command_id};
-    case "outcome_unknown": return {state: "unknown", commandID: newest.command_id};
-    default: return {state: "pending"};
+    case "cancelled": return {state: "failed", reason: newest.terminal_summary ?? "it was cancelled before it started", commandID: newest.command_id, result};
+    case "outcome_unknown": return {state: "unknown", commandID: newest.command_id, result};
+    default: return {state: "pending", result};
   }
+}
+
+export function shouldAutoRequestModelList(list: ModelListState): boolean {
+  return !list.result && list.state !== "pending";
 }
 
 export function ModelListResult({refused, loading, listError, dismissed, onTryAgain, onDismiss}: {
@@ -344,20 +371,19 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<string>();
   const requested = useRef(false);
-  const list = modelListState(runtime.commands, service?.service_id, binding?.binding_id);
-  const choices = list.state === "succeeded" ? list.result : undefined;
+  const list = modelListState(runtime.commands, service?.service_id, binding, runtime.bindings);
+  const choices = list.result;
   const models = Array.isArray(choices?.models) ? choices.models.filter((value): value is {model: string; display_name?: string; reasoning_efforts?: string[]} =>
     typeof value === "object" && value !== null && typeof (value as {model?: unknown}).model === "string") : [];
   // Read once when idle (checked again just before sending); a refusal
   // stays until Try again.
   const [listError, setListError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useState(false);
   // A closed refusal stays closed (rule 23) and sends nothing; a newer one shows again.
   const [dismissed, setDismissed] = useState<string>();
   const idle = !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand;
-  useEffect(() => {
-    if (!binding || !service || requested.current || !idle || !managerOperation(service, "worker.configure-options")) return;
+  const requestList = useCallback(() => {
+    if (!binding || !service || requested.current || !managerOperation(service, "worker.configure-options")) return;
     const now = controller.runtime.current();
     if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
@@ -365,14 +391,17 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id})
       .catch((cause) => setListError(cause instanceof Error ? cause.message : "Could not load the model list."))
       .finally(() => setReading(false));
-  }, [controller, service, binding?.binding_id, idle, attempt]);
+  }, [controller, service, binding?.binding_id]);
+  useEffect(() => {
+    if (shouldAutoRequestModelList(list) && idle) requestList();
+  }, [list, idle, requestList]);
   const efforts = models.find((entry) => entry.model === model)?.reasoning_efforts ?? [];
   const refused = list.state === "failed" || list.state === "unknown" ? list : undefined;
   // Loading only while a read is actually pending: being sent, admitted and
   // not finished, or about to be sent. A new read replaces a shown refusal.
-  const loading = list.state === "pending" || (reading && list.state !== "succeeded") ||
-    (list.state === "none" && !listError && Boolean(service && managerOperation(service, "worker.configure-options")));
-  const tryAgain = () => { setListError(undefined); setDismissed(undefined); requested.current = false; setAttempt((value) => value + 1); };
+  const loading = !choices && (list.state === "pending" || reading ||
+    (list.state === "none" && !listError && Boolean(service && managerOperation(service, "worker.configure-options"))));
+  const refresh = () => { setListError(undefined); setDismissed(undefined); requested.current = false; requestList(); };
   // The per-open refresh can remove this binding while its dialog is open.
   // Keep a visible explanation, not a missing-binding render failure.
   if (!binding || !service) return <><p role="alert">This agent's managed details are no longer available. Close this dialog and check its menu.</p>
@@ -388,15 +417,16 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
   }}>
     <p>Applies to its next turns; the conversation and its history stay the same.</p>
     {runtime.waitingForList?.bindingID === binding.binding_id && <p role="status">Checking the latest worker details before applying your change…</p>}
-    {loading ? <p role="status">Loading the model list…</p> : list.state === "succeeded"
-      ? <label>Model<select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
+    {loading ? <p role="status">Loading the model list…</p> : choices
+      ? <div className="model-list-choice"><label>Model<select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
           {!models.some((entry) => entry.model === model) && <option value={model}>{model || "Choose a model"}</option>}
           {models.map((entry) => <option key={entry.model} value={entry.model}>{entry.display_name ?? entry.model}</option>)}</select></label>
+        <IconButton icon="refresh" label="Refresh model list" disabled={reading || list.state === "pending" || !idle} onClick={refresh} /></div>
       : <label>Model<input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model ID" /></label>}
     {efforts.length > 0 && <label>Effort<select value={effort} onChange={(event) => setEffort(event.target.value)}>
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
     <ModelListResult refused={refused} loading={loading} listError={listError} dismissed={dismissed}
-      onTryAgain={tryAgain} onDismiss={setDismissed} />
+      onTryAgain={refresh} onDismiss={setDismissed} />
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;

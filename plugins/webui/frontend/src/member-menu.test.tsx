@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it, vi} from "vitest";
-import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, ModelListResult, modelListState} from "./member-menu";
+import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, ModelListResult, modelListState, shouldAutoRequestModelList} from "./member-menu";
 import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
@@ -20,11 +20,14 @@ it("unresolved management never offers an enabled raw BYOC Pause", () => {
 const operation = (id: string): ServiceOperation => ({id, version: 1, description: id, destructive: false, allowed_callers: ["operator"], input_schema: {}, result_schema: {}});
 const worker = {id: "mem_claude", kind: "agent", display_name: "Claude worker", control_mode: "managed", membership: "active", delivery_paused: false,
   runtime: {model: {id: "claude-opus-5-5", effort: null}}} as Member;
-const binding = {binding_id: "bnd_claude", member_id: "mem_claude", revision: 4, binding_state: "bound", pause_state: "none", controller_state: "held",
+const binding = {binding_id: "bnd_claude", member_id: "mem_claude", profile_id: "default", revision: 4, binding_state: "bound", pause_state: "none", controller_state: "held",
   turn_state: "idle", conversation_state: "ready", attachment_state: "attached"} as WorkerBindingSummary;
-const options = (sequence: number, state: ServiceCommand["state"], fields: Partial<ServiceCommand> = {}): ServiceCommand => ({creation_sequence: sequence,
+const options = (sequence: number, state: ServiceCommand["state"], fields: Partial<ServiceCommand> = {}, bindingID = "bnd_claude"): ServiceCommand => ({creation_sequence: sequence,
   command_id: `cmd_options_${sequence}`, service_id: "svc_manager", operation_id: "worker.configure-options", operation_version: 1, destructive: false,
-  arguments: {binding_id: "bnd_claude"}, requester_role: "operator", state, revision: 1, created_at: "2026-10-15T17:00:00Z", updated_at: "2026-10-15T17:00:00Z", ...fields});
+  arguments: {binding_id: bindingID}, requester_role: "operator", state, revision: 1, created_at: "2026-10-15T17:00:00Z", updated_at: "2026-10-15T17:00:00Z", ...fields});
+const inspect = (sequence: number, bindingID: string, adapterID: string): ServiceCommand => ({...options(sequence, "succeeded", {
+  result: {binding_id: bindingID, revision: 1, adapter_id: adapterID},
+}, bindingID), operation_id: "worker.inspect", command_id: `cmd_inspect_${sequence}`});
 const listed = {models: [{model: "claude-sonnet-5-5", display_name: "Sonnet 5.5"}]};
 const runtimeWith = (commands: ServiceCommand[]): RuntimeView => ({open: true, loading: false, loaded: true, provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {},
   plugins: [{plugin_id: managerPluginID, enabled: true, service_id: "svc_manager", enablement_revision: 1, state: "running", restart_needed: false, managed_adapters: []}],
@@ -66,18 +69,39 @@ it("a successful configure names the confirmed model and offers Close", () => {
 });
 
 it("the newest model list attempt decides, over a stale older success", () => {
-  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "failed", {terminal_code: "unsupported_operation"})], "svc_manager", "bnd_claude"))
+  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "failed", {terminal_code: "unsupported_operation"})], "svc_manager", binding, [binding]))
     .toMatchObject({state: "failed", reason: "unsupported_operation"});
-  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "outcome_unknown")], "svc_manager", "bnd_claude")).toMatchObject({state: "unknown"});
-  expect(modelListState([options(3, "failed"), options(5, "succeeded", {result: listed})], "svc_manager", "bnd_claude")).toEqual({state: "succeeded", result: listed});
+  expect(modelListState([options(3, "succeeded", {result: listed}), options(5, "outcome_unknown")], "svc_manager", binding, [binding])).toMatchObject({state: "unknown"});
+  expect(modelListState([options(3, "failed"), options(5, "succeeded", {result: listed})], "svc_manager", binding, [binding])).toEqual({state: "succeeded", result: listed});
   const markup = form([options(3, "succeeded", {result: listed}), options(5, "failed", {terminal_summary: "refused"})]);
   expect(markup).toContain("Could not load the model list: refused");
-  expect(markup).not.toContain("Sonnet 5.5");
+  expect(markup).toContain("Sonnet 5.5");
+  expect(markup).toContain('aria-label="Refresh model list"');
+});
+
+it("reuses only the newest successful list for the same adapter and profile", () => {
+  const peer = {...binding, binding_id: "bnd_peer", member_id: "mem_peer"};
+  const otherProfile = {...binding, binding_id: "bnd_profile", member_id: "mem_profile", profile_id: "other"};
+  const commands = [inspect(1, binding.binding_id, "claude-stream-json"), inspect(2, peer.binding_id, "claude-stream-json"),
+    inspect(3, otherProfile.binding_id, "claude-stream-json"), options(4, "succeeded", {result: {models: [{model: "peer-old"}]}}, peer.binding_id),
+    options(5, "succeeded", {result: {models: [{model: "wrong-profile"}]}}, otherProfile.binding_id), options(6, "succeeded", {result: listed}, peer.binding_id)];
+  expect(modelListState(commands, "svc_manager", binding, [binding, peer, otherProfile])).toEqual({state: "succeeded", result: listed});
+  expect(modelListState(commands, "svc_manager", {...binding, profile_id: "isolated"}, [binding, peer, otherProfile])).toEqual({state: "none"});
+  const otherAdapter = inspect(7, binding.binding_id, "codex-app-server");
+  expect(modelListState([...commands, otherAdapter], "svc_manager", binding, [binding, peer, otherProfile])).toEqual({state: "none"});
+});
+
+it("auto-requests only when no known list or request is in flight", () => {
+  expect(shouldAutoRequestModelList({state: "none"})).toBe(true);
+  expect(shouldAutoRequestModelList({state: "failed", reason: "offline", commandID: "cmd_old"})).toBe(true);
+  expect(shouldAutoRequestModelList({state: "pending"})).toBe(false);
+  expect(shouldAutoRequestModelList({state: "failed", reason: "offline", commandID: "cmd_new", result: listed})).toBe(false);
+  expect(shouldAutoRequestModelList({state: "succeeded", result: listed})).toBe(false);
 });
 
 it("a cancelled model list read is a refusal, naming why when known", () => {
-  expect(modelListState([options(5, "cancelled")], "svc_manager", "bnd_claude")).toMatchObject({state: "failed", reason: "it was cancelled before it started"});
-  expect(modelListState([options(5, "cancelled", {terminal_summary: "the session manager restarted before it started"})], "svc_manager", "bnd_claude"))
+  expect(modelListState([options(5, "cancelled")], "svc_manager", binding, [binding])).toMatchObject({state: "failed", reason: "it was cancelled before it started"});
+  expect(modelListState([options(5, "cancelled", {terminal_summary: "the session manager restarted before it started"})], "svc_manager", binding, [binding]))
     .toMatchObject({state: "failed", reason: "the session manager restarted before it started"});
 });
 
