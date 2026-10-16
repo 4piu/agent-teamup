@@ -41,6 +41,7 @@ export function demoRoom() {
     channel("chn_ops", "ops", "Live room operations")];
   const snapshot = {
     project: {project_id: "prj_demo"}, through_sequence: 200, members, channels, cohorts: [],
+    room_instructions: {room_id:"room_test",text:"Work together clearly.",revision:1,author_role:"system",author_member_id:null,updated_at:now},
     instructions: [{channel_id: "chn_global", text: "Coordinate clearly. Reply with reply_to. Acknowledge only what you handled.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
     caller: {role: "operator", member_id: "human_self"},
     live: {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}}

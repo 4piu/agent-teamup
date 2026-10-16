@@ -90,7 +90,7 @@ const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
-  ], cohorts: [], instructions: [], caller: {role: "operator", member_id: "mem_human"}, live: live(liveState)
+  ], cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_human"}, live: live(liveState)
 });
 const page = (sequence: number, hasMore = false, next?: number): MessagePage => ({
   messages: [{id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: String(sequence)}, priority: "normal", created_at: "2026-01-01T00:00:00Z"}],
@@ -1026,5 +1026,22 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     await controller.dismissNotice("ntc_2");
     expect(transport.calls.filter(c=>c.init?.method==="POST").map(c=>c.path).slice(2)).toEqual(["/api/v1/session:use","/api/v1/members/mem_human/inbox:acknowledge"]);
     expect(controller.current().noticeActions).toEqual({});
+  });
+});
+
+describe("room instruction snapshot and envelope synchronization", () => {
+  it("keeps snapshot policy, passively refetches envelope-only updates and retains newer policy over stale reconnect snapshots", async () => {
+    const transport = new FakeTransport();
+    const initial = {...snapshot(1), room_instructions:{room_id:"room_test",text:"Initial",revision:1,author_role:"operator",author_member_id:null,updated_at:"2026-10-16T07:30:00Z"}};
+    transport.responses.push(initial, page(1));
+    const controller = new RoomController(transport);await controller.start();
+    expect(controller.roomInstructions.current().value?.text).toBe("Initial");
+    transport.sources[0].emit("live.snapshot",live());
+    transport.responses.push({...initial.room_instructions,text:"Remote",revision:2});
+    transport.sources[0].emit("durable.event",{sequence:2,event_type:"room.instructions.updated"});await settle();
+    expect(transport.calls.at(-1)?.path).toBe("/api/v1/room/instructions");expect(transport.calls.at(-1)?.init).toBeUndefined();
+    expect(controller.roomInstructions.current().value?.text).toBe("Remote");
+    transport.responses.push(initial,page(1));await controller.refreshAfterActivation();
+    expect(controller.roomInstructions.current().value?.text).toBe("Remote");expect(controller.current().snapshot?.room_instructions.text).toBe("Remote");controller.stop();
   });
 });

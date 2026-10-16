@@ -786,6 +786,11 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		switch segments[0] {
 		case "project":
 			return false, len(segments) == 1 || len(segments) == 2 && segments[1] == "limits"
+		// Decision: exact room-policy GET/PUT only, through existing browser checks.
+		// Serves: human policy editing; evidence: public revisioned room endpoint.
+		// Alternative: expose room/* (unneeded authority); cost: two allowlist entries.
+		case "room":
+			return false, len(segments) == 2 && segments[1] == "instructions"
 		case "snapshot":
 			return false, len(segments) == 1
 		case "events":
@@ -810,7 +815,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
 	}
 	if method == http.MethodPut {
-		return false, (len(segments) == 3 && segments[0] == "members" && segments[2] == "profile") ||
+		return false, (len(segments) == 2 && segments[0] == "room" && segments[1] == "instructions") ||
+			(len(segments) == 3 && segments[0] == "members" && segments[2] == "profile") ||
 			(len(segments) == 3 && segments[0] == "channels" && (segments[2] == "cohort" || segments[2] == "instructions")) ||
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
 	}

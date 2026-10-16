@@ -1,0 +1,18 @@
+/* Decision: bounded scrollboxes retain every policy byte without widening the
+   drawer/dialog. Serves: long policy inspection at 320px (UI rules 6/12).
+   Evidence: the API permits 64KiB; alternative: visual truncation hides policy.
+   Cost: keyboard-scrollable text and a wrap-safe conflict action row. */
+.room-policy { min-width: 0; }
+.room-policy-heading { min-width: 0; display: flex; align-items: center; gap: .4rem; justify-content: space-between; }
+.room-policy-heading > .room-policy-attribution { min-width: 0; flex: 1; }
+.room-policy-heading > .icon-button { flex-shrink: 0; }
+.room-policy-attribution { color: var(--muted); overflow-wrap: anywhere; }
+.room-policy-author { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.room-policy-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; margin: .35rem 0; }
+.room-policy-dialog { width: min(42rem, calc(100vw - 2rem)); }
+.room-policy-dialog textarea { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; max-height: 35dvh; resize: vertical; }
+.room-policy-dialog .dialog-actions { flex-wrap: wrap; }
+.room-policy-dialog .validation-error { display: flex; align-items: center; gap: .35rem; }
+.room-policy-dialog .validation-error span { min-width: 0; overflow-wrap: anywhere; }
+.room-policy-review { margin-top: .5rem; border-top: 1px solid var(--line); }
+.room-policy-review p { margin: .35rem 0; }

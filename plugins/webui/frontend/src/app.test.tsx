@@ -12,7 +12,7 @@ describe("room shell", () => {
       channelCreation: {state: "uncertain", name: "Original channel", description: "Original description", message: "Retry the original request."},
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
-        instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
+        room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
     // Channel settings live in Channel details; creation in New channel.
     const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />)
       + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
@@ -37,7 +37,7 @@ describe("room shell", () => {
         project: {project_id: "prj_test"}, through_sequence: 1,
         members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, delivery_paused:false, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
-        cohorts: [], instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
+        cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
       },
       messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
@@ -65,7 +65,7 @@ describe("room shell", () => {
     const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 3, members,
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
-        cohorts: [], instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}},
+        cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}},
       inbox: {unreadTotal: 3, unreadPriority: 0, unreadNotices: 0, byChannel: {chn_global: 3}, notices: []},
       messages: [
         message("msg_group", 1, [{member_id: "mem_ada", state: "acknowledged", acknowledged_at: now}, {member_id: "mem_bob", state: "unread"},

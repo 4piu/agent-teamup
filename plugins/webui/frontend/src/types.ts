@@ -106,6 +106,11 @@ export interface Instruction {
   updated_at: string;
 }
 
+export interface RoomInstructions {
+  room_id: string; text: string; revision: number;
+  author_role: string | null; author_member_id: string | null; updated_at: string | null;
+}
+
 export interface Reason { code: string; summary: string; retry_at: string | null }
 export type LiveMember = Member;
 
@@ -121,6 +126,7 @@ export interface RoomSnapshot {
   channels: Channel[];
   cohorts: Array<{channel_id: string; member_ids: string[]}>;
   instructions: Instruction[];
+  room_instructions: RoomInstructions;
   enabled_services?: Array<{service_id: string; plugin_id: string; revision: number}>;
   caller: {role: string; member_id?: string};
   live: LiveSnapshot;

@@ -7,7 +7,7 @@ const member=(id:string)=>({id,kind:'human',display_name:id,membership:'active',
 const msg=(acked:string[]=[])=>({id:'msg_x',accepted_sequence:1,sender_member_id:'mem_peer',channel_id:'chn_global',recipient_member_ids:['mem_human','mem_peer'],content:{format:'text/plain',text:'hi'},priority:'normal',created_at:'2026-01-01T00:00:00Z',read_state:['mem_human','mem_peer'].map(member_id=>({member_id,state:acked.includes(member_id)?'acknowledged':'unread',...(acked.includes(member_id)?{acknowledged_at:'2026-01-01T00:00:01Z'}:{})}))});
 function fixture() {
  const live={members:[],runtime:{state:'ready',idle_grace_active:false}};
- const snapshot={project:{project_id:'prj_x'},through_sequence:1,members:[member('mem_human'),member('mem_peer')],channels:[{id:'chn_global',name:'global',global:true,status:'active',revision:1}],cohorts:[],instructions:[],caller:{role:'operator',member_id:'mem_human'},live};
+ const snapshot={project:{project_id:'prj_x'},through_sequence:1,members:[member('mem_human'),member('mem_peer')],channels:[{id:'chn_global',name:'global',global:true,status:'active',revision:1}],cohorts:[],room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions:[],caller:{role:'operator',member_id:'mem_human'},live};
  const listeners=new Map<string,Function>(); const timers:Function[]=[]; const reads:any[]=[];
  const source:any={onopen:null,onerror:null,onmessage:null,close(){},addEventListener(k:string,fn:Function){listeners.set(k,fn)}};
  const transport:any={fetchJSON:async(path:string,init:any)=>{

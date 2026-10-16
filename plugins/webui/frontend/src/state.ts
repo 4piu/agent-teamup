@@ -2,6 +2,7 @@ import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBo
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
+import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState} from "./types";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
@@ -107,8 +108,9 @@ export class RoomController {
   readonly runtime: RuntimeController;
   readonly avatars: AvatarStore;
   readonly project: ProjectStore;
+  readonly roomInstructions: RoomInstructionsStore;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); this.project = new ProjectStore(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
 
   subscribe(listener: (state: RoomView) => void): () => void {
     this.listeners.add(listener);
@@ -443,6 +445,8 @@ export class RoomController {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
       if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember)) throw new Error("The room snapshot uses an unsupported member contract.");
       if (stale()) return;
+      this.roomInstructions.accept(snapshot.room_instructions);
+      snapshot.room_instructions = this.roomInstructions.current().value!;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
       // A refresh of the channel being read keeps the range the reader had
       // loaded: it re-reads that whole range from the room, so messages
@@ -670,6 +674,7 @@ export class RoomController {
         if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         }
+        if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.
         if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&

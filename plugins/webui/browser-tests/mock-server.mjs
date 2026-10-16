@@ -8,6 +8,8 @@ import {demoRoom} from "./demo-room.mjs";
 import {searchExcerpt} from "./mock-search.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
+const origin = `http://127.0.0.1:${port}`;
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
 const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes: 25 * 1024 * 1024, max_message_attachments: 10};
@@ -22,6 +24,7 @@ for (const list of [members, live.members]) for (const member of list) member.hu
 const baselineSnapshot = {
   project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
   channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+  room_instructions: {room_id:"room_test",text:"Work together clearly.",revision:1,author_role:"operator",author_member_id:"human_self",updated_at:now},
   cohorts: [], instructions: [{channel_id: "chn_global", text: "Coordinate clearly.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
   caller: {role: "operator", member_id: "human_self"}, live
 };
@@ -37,6 +40,7 @@ function stopCore(runtimeState) {
   }
   roomStreams.clear();
 }
+let roomInstructionCalls = [];
 let lastMessage;
 let lastMemberMutation;
 // The human's mailbox: channel history, the unread inbox page, and the
@@ -112,7 +116,7 @@ function authView(project, id) {return {revision: project.revision, inactivity_d
 function authError(response, code, status = 401, extra = {}) {return json(response, {error: {code, message: code === "expired" ? "This browser was unused too long and must be paired again." : code === "activation_required" ? "Open the project page in this browser again." : "This browser is not trusted for this project.", ...extra}}, status);}
 function authDrop(project, client, except) {project.clients = project.clients.filter(row => row !== client);project.revision++;for (const stream of client.streams) if (stream !== except) stream.end();}
 createServer(async (request, response) => {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
+  const url = new URL(request.url ?? "/", origin);
   if (url.pathname === "/test/auth") {
     const project = authProject(url.searchParams.get("prefix") ?? undefined);
     if (request.method === "POST") {
@@ -134,7 +138,7 @@ createServer(async (request, response) => {
     if (request.method === "GET" && publicRoute === "entry") return json(response, {project_id: project.project_id, public_prefix: project.public_prefix});
     if (request.method === "GET" && ["", "app.js", "app.css"].includes(publicRoute)) return asset(response, publicRoute || "index.html", publicRoute === "app.js" ? "text/javascript; charset=utf-8" : publicRoute === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
     if (request.method === "POST" && publicRoute === "pair") {
-      if (request.headers.origin !== "http://127.0.0.1:4179" || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
+      if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
       const input = await body(request);
       if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length > 128 || /\p{Cc}/u.test(input.name)) return json(response, {error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
       if (project.failures >= 10) return authError(response,"pairing_locked",429,{reset_at:project.expires_at});
@@ -153,13 +157,13 @@ createServer(async (request, response) => {
     if (!client) return authError(response,"unauthenticated");
     if (local === "browser-session" && request.method === "GET") return json(response,{project_id:project.project_id,client_id:client.id,activation_required:true});
     if (local === "browser-session:activate" && request.method === "POST") {
-      if (request.headers.origin !== "http://127.0.0.1:4179" || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
+      if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
       if (project.inactivity_days !== null && Date.now() - Date.parse(client.last_activated_at) >= project.inactivity_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
       client.activated = true;client.last_activated_at = new Date().toISOString();client.last_used_at = client.last_activated_at;
       return json(response,{project_id:project.project_id,client_id:client.id,csrf_token:client.csrf});
     }
     if (!client.activated) return authError(response,"activation_required");
-    if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== "http://127.0.0.1:4179" || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
+    if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== origin || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
     client.last_used_at = new Date().toISOString();
     client.streams.add(response);request.on("close",()=>client.streams.delete(response));
     if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
@@ -207,6 +211,13 @@ createServer(async (request, response) => {
   }
   if (url.pathname === "/test/avatars" && request.method === "POST") { avatarChoices = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/health") return json(response, {ok: true});
+  if (url.pathname === "/test/room-instruction-calls") return json(response, roomInstructionCalls);
+  if (url.pathname === "/test/room-instructions" && request.method === "POST") {
+    const input = await body(request);
+    snapshot = {...snapshot, through_sequence:snapshot.through_sequence+1, room_instructions:{...snapshot.room_instructions,...input.value}};
+    if (input.notify !== false) for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence:snapshot.through_sequence,event_type:"room.instructions.updated"})}\n\n`);
+    return json(response,snapshot.room_instructions);
+  }
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
   if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
   if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
@@ -218,6 +229,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
+    roomInstructionCalls = [];
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
@@ -266,6 +278,20 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
   if (coreDown && path.startsWith("/api/")) {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
+  }
+  if (path === "/api/v1/room/instructions") {
+    roomInstructionCalls.push({method:request.method});
+    if (request.method === "GET") return json(response, snapshot.room_instructions);
+    if (request.method === "PUT") {
+      if (snapshot.caller.role !== "operator") return authError(response,"forbidden",403);
+      const input = await body(request);
+      roomInstructionCalls.at(-1).body = input;
+      if (input.expected_revision !== snapshot.room_instructions.revision) return json(response,{error:{code:"revision_conflict",message:"Room instructions changed elsewhere."}},409);
+      if (typeof input.text !== "string" || Buffer.byteLength(input.text,"utf8") > 65536 || (input.text && /^\p{White_Space}+$/u.test(input.text))) return authError(response,"invalid_argument",400);
+      snapshot = {...snapshot, through_sequence:snapshot.through_sequence+1, room_instructions:{...snapshot.room_instructions,text:input.text,revision:input.expected_revision+1,author_role:"operator",author_member_id:"human_self",updated_at:now}};
+      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence:snapshot.through_sequence,event_type:"room.instructions.updated"})}\n\n`);
+      return json(response,snapshot.room_instructions);
+    }
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/project") return json(response, snapshot.project);
@@ -484,7 +510,7 @@ createServer(async (request, response) => {
     return json(response, {channel: changed});
   }
   response.writeHead(404, securityHeaders); response.end();
-}).listen(4179, "127.0.0.1");
+}).listen(port, "127.0.0.1");
 
 // The demo session manager (null outside the demo room): its plugins,
 // service, worker bindings and the commands the browser submitted. Every
