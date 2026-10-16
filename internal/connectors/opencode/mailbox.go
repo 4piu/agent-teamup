@@ -51,6 +51,14 @@ func encodeWake(encoder *bridgeEncoder, wake mailboxWakeEvent) error {
 	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
 }
 
+func encodePolicyHint(encoder *bridgeEncoder, prompt string) error {
+	payload, err := json.Marshal(map[string]string{"prompt": prompt})
+	if err != nil {
+		return err
+	}
+	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "room.instructions.changed", Payload: payload})
+}
+
 // opencodeProjectSettings reads the bound project's effective settings.
 var opencodeProjectSettings = func(ctx context.Context, projectRoot string) (settings.Settings, error) {
 	return runtime.ProjectSettings(ctx, projectRoot)

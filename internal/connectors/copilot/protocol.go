@@ -380,6 +380,18 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		}
 		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
 	}
+	owner.onPolicyHint = func(prompt string) {
+		payload, err := json.Marshal(map[string]any{"prompt": prompt})
+		if err == nil {
+			err = encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "room.instructions.changed", Payload: payload})
+		}
+		if err != nil {
+			cancelBridge()
+			if closer, ok := input.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
 		defer cancel()

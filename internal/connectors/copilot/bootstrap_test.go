@@ -266,6 +266,8 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave','create_channel','update_channel','set_instruction','set_channel_agents','archive_channel','react_add','react_remove','reactions']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
 		"  const history = options.tools.find(tool => tool.name === 'teamup_history');",
 		"  if (history.parameters.properties.query?.type !== 'string' || !history.description.includes('8192 UTF-8 bytes')) throw new Error('history search contract missing');",
+		"  const instructions = options.tools.find(tool => tool.name === 'teamup_read_instructions').parameters;",
+		"  if (instructions.not.properties.room.const !== true || instructions.not.anyOf.map(item => item.required[0]).sort().join(',') !== 'after_channel_id,channel_id,revision') throw new Error('room selector exclusions missing');",
 		"  const listeners = new Map();",
 		"  const session = {",
 		"    sessionId: \"" + testCopilotSession + "\",",

@@ -23,6 +23,7 @@ type bridgeOwner struct {
 	pins                *connectorchat.PinOwner
 	onPin               func(connectorchat.PinnedMember, bool) error
 	onWake              func(string)
+	onPolicyHint        func(string)
 	gate                chan struct{}
 	closed              bool
 	active              *bridgeAttachment
@@ -44,6 +45,7 @@ type bridgeOwner struct {
 type bridgeAttachment struct {
 	room       *copilotRoom
 	wakesDone  chan struct{}
+	policyDone chan struct{}
 	operations sync.WaitGroup
 	stop       chan struct{}
 	watchDone  chan struct{}
@@ -178,7 +180,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 	if room == nil {
 		return nil, errors.New("Copilot factory returned no attachment")
 	}
-	a := &bridgeAttachment{room: room, wakesDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a := &bridgeAttachment{room: room, wakesDone: make(chan struct{}), policyDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
 	o.mu.Lock()
 	value := room.Attachment()
 	invalid := o.closed || ctx.Err() != nil || o.ctx.Err() != nil || value.NativeSubject != o.hello.SessionID || room.closedErr() != nil
@@ -190,6 +192,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		}
 		close(a.watchDone)
 		close(a.wakesDone)
+		close(a.policyDone)
 		o.retired = append(o.retired, a)
 		close(a.stop)
 		go o.finishRetirement(a)
@@ -220,6 +223,14 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 	go func() {
 		defer close(a.wakesDone)
 		o.runWakes(room)
+	}()
+	go func() {
+		defer close(a.policyDone)
+		runRoomPolicyHints(connectorchat.Passive(o.ctx), room, func() bool {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			return !o.closed && o.active == a && o.nativeReadyLocked() && o.onPolicyHint != nil && room.agentStatus(time.Now().UTC()).Status == "idle"
+		}, func(prompt string) { o.onPolicyHint(prompt) })
 	}()
 	o.mu.Unlock()
 	return a, nil
@@ -267,6 +278,9 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 func (o *bridgeOwner) finishRetirement(a *bridgeAttachment) {
 	a.err = a.room.Close(context.Background())
 	<-a.wakesDone
+	if a.policyDone != nil {
+		<-a.policyDone
+	}
 	a.operations.Wait()
 	<-a.watchDone
 	close(a.done)

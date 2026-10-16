@@ -43,18 +43,24 @@ func TestBridgeRoomPolicyJoinReadAndReplayBlackBox(t *testing.T) {
 			}
 			edit("Keep bridge results concise. Preserve <whole> policy. é")
 			var call func(string, map[string]any) copilotBridgeFrame
+			var nextEvent func() copilotBridgeFrame
 			if adapter == "copilot" {
 				peer := startCopilotBridgePeer(t, harness.projectBinary(project), project, "88888888-8888-4888-8888-888888888888")
 				defer peer.close(t)
 				call = func(method string, payload map[string]any) copilotBridgeFrame {
 					return peer.request(t, method, payload)
 				}
+				nextEvent = func() copilotBridgeFrame { return peer.read(t) }
 			} else {
 				peer := startOpenCodeBridge(t, harness, project, "ses_roompolicy0123456789abcdef", status.ProjectID)
 				call = func(method string, payload map[string]any) copilotBridgeFrame {
 					encoded, _ := json.Marshal(payload)
+					if method == "chat.instructions" {
+						method = "chat.read_instructions"
+					}
 					return peer.request(method, string(encoded))
 				}
+				nextEvent = peer.frame
 			}
 			joined := call("chat.join", map[string]any{"idempotency_key": "join-policy"})
 			if joined.Error != nil {
@@ -82,6 +88,15 @@ func TestBridgeRoomPolicyJoinReadAndReplayBlackBox(t *testing.T) {
 				if got := call("chat.instructions", invalid); got.Error == nil {
 					t.Fatalf("mixed room selector accepted: %s", got.Payload)
 				}
+			}
+			if signal := call("session.signal", map[string]any{"kind": "idle"}); signal.Error != nil {
+				t.Fatal(signal.Error)
+			}
+			edit("Private updated policy: do not put this body in an idle hint.")
+			hint := nextEvent()
+			var payload map[string]string
+			if hint.Kind != "event" || hint.Method != "room.instructions.changed" || json.Unmarshal(hint.Payload, &payload) != nil || len(payload) != 1 || !strings.Contains(payload["prompt"], `{"room":true}`) || strings.Contains(payload["prompt"], "Private updated") {
+				t.Fatalf("not a content-free policy event: %+v", hint)
 			}
 		})
 	}

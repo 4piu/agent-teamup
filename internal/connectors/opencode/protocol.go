@@ -411,6 +411,14 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 			}
 		}
 	}
+	owner.onPolicyHint = func(prompt string) {
+		if err := encodePolicyHint(encoder, prompt); err != nil {
+			cancelBridge()
+			if closer, ok := input.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+	}
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
 		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
 		if err != nil {
@@ -523,6 +531,22 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	bridge := &managedBridge{room: room, projectRoot: projectRoot}
 	var handlers sync.WaitGroup
 	defer func() { cancelBridge(); handlers.Wait() }()
+	handlers.Add(1)
+	go func() {
+		defer handlers.Done()
+		runRoomPolicyHints(connectorchat.Passive(bridgeCtx), room, func() bool {
+			bridge.mu.Lock()
+			defer bridge.mu.Unlock()
+			return bridge.nativeIdle
+		}, func(prompt string) {
+			if err := encodePolicyHint(encoder, prompt); err != nil {
+				cancelBridge()
+				if closer, ok := input.(io.Closer); ok {
+					_ = closer.Close()
+				}
+			}
+		})
+	}()
 	handlers.Add(1)
 	go func() {
 		defer handlers.Done()
@@ -642,6 +666,7 @@ type managedBridge struct {
 
 	mu           sync.Mutex
 	presentation instructionPresentation
+	nativeIdle   bool
 }
 
 func (bridge *managedBridge) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
@@ -709,9 +734,15 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		if err != nil {
 			return nil, err
 		}
+		bridge.mu.Lock()
+		bridge.nativeIdle = false
+		bridge.mu.Unlock()
 		if err := room.UpdateStatus(connectorchat.Passive(requestCtx), status); err != nil {
 			return nil, err
 		}
+		bridge.mu.Lock()
+		bridge.nativeIdle = status.Status == "idle"
+		bridge.mu.Unlock()
 		return map[string]any{"recorded": true}, nil
 	case "session.runtime":
 		patch, err := decodeRuntime(payload)

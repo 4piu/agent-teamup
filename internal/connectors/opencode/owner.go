@@ -38,6 +38,7 @@ type byocRoomFactory func(setup, lifetime context.Context) (ownedRoom, error)
 type byocAttachment struct {
 	room       ownedRoom
 	wakesDone  chan struct{}
+	policyDone chan struct{}
 	operations sync.WaitGroup
 	stop       chan struct{}
 	watchDone  chan struct{}
@@ -47,23 +48,25 @@ type byocAttachment struct {
 }
 
 type byocOwner struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	subject  string
-	factory  byocRoomFactory
-	enroll   func(context.Context, string) (localroom.JoinResult, error)
-	stopping func(error) bool
-	backoff  func(int) time.Duration
-	gate     chan struct{} // serializes setup and join, never effects
-	pins     *connectorchat.PinOwner
-	onPin    func(connectorchat.PinnedMember, bool) error
-	onWake   func(mailboxWakeEvent)
+	ctx          context.Context
+	cancel       context.CancelFunc
+	subject      string
+	factory      byocRoomFactory
+	enroll       func(context.Context, string) (localroom.JoinResult, error)
+	stopping     func(error) bool
+	backoff      func(int) time.Duration
+	gate         chan struct{} // serializes setup and join, never effects
+	pins         *connectorchat.PinOwner
+	onPin        func(connectorchat.PinnedMember, bool) error
+	onWake       func(mailboxWakeEvent)
+	onPolicyHint func(string)
 	// projectRoot is the hello's verified root; it selects the settings
 	// that bound every model-facing result.
 	projectRoot string
 
 	mu           sync.Mutex
 	closed       bool
+	nativeIdle   bool
 	active       *byocAttachment
 	retired      []*byocAttachment
 	refusal      error
@@ -285,7 +288,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		o.mu.Unlock()
 		return nil, joinHint(err)
 	}
-	a := &byocAttachment{room: room, wakesDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a := &byocAttachment{room: room, wakesDone: make(chan struct{}), policyDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
 	o.mu.Lock()
 	if o.closed || setup.Err() != nil || o.ctx.Err() != nil || room.Attachment().NativeSubject != o.subject || roomFenced(room) {
 		failure := errors.New("OpenCode setup returned a cancelled, mismatched or fenced attachment")
@@ -294,6 +297,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		}
 		close(a.watchDone)
 		close(a.wakesDone)
+		close(a.policyDone)
 		close(a.stop)
 		o.retired = append(o.retired, a)
 		go o.finishRetirement(a)
@@ -301,6 +305,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		return nil, failure
 	}
 	o.active, o.refusal = a, nil
+	o.nativeIdle = false
 	o.presentation.capture(room)
 	a.operations.Add(1)
 	go func() {
@@ -320,6 +325,14 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 				o.onWake(wake)
 			}
 		})
+	}()
+	go func() {
+		defer close(a.policyDone)
+		runRoomPolicyHints(connectorchat.Passive(o.ctx), room, func() bool {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			return !o.closed && o.active == a && o.nativeIdle && o.nativeReadyLocked() && o.onPolicyHint != nil
+		}, func(prompt string) { o.onPolicyHint(prompt) })
 	}()
 	o.mu.Unlock()
 	return a, nil
@@ -349,6 +362,9 @@ func (o *byocOwner) retireLocked(a *byocAttachment) {
 func (o *byocOwner) finishRetirement(a *byocAttachment) {
 	a.err = a.room.Close(context.Background())
 	<-a.wakesDone
+	if a.policyDone != nil {
+		<-a.policyDone
+	}
 	a.operations.Wait()
 	<-a.watchDone
 	close(a.done)
@@ -483,9 +499,19 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 		return map[string]any{"recorded": false}, nil
 	}
 	defer a.operations.Done()
+	o.mu.Lock()
+	if o.active == a {
+		o.nativeIdle = false
+	}
+	o.mu.Unlock()
 	if err := a.room.UpdateStatus(ctx, status); err != nil {
 		return nil, err
 	}
+	o.mu.Lock()
+	if o.active == a {
+		o.nativeIdle = status.Status == "idle"
+	}
+	o.mu.Unlock()
 	return map[string]any{"recorded": true}, nil
 }
 
