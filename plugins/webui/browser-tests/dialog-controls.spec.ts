@@ -1,8 +1,6 @@
 import {expect, test, type Locator} from "@playwright/test";
-import {readFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 const mock = "http://127.0.0.1:4179";
-const stylesheet = readFileSync(new URL("../frontend/src/dialog-controls.css", import.meta.url), "utf8");
 const style = (element: Locator) => element.evaluate(node => {
   const value = getComputedStyle(node);
   return {color:value.color,background:value.backgroundColor,border:value.borderColor,borderWidth:value.borderWidth,radius:value.borderRadius,padding:value.padding,font:value.font,opacity:value.opacity};
@@ -48,10 +46,17 @@ for (const theme of ["light","dark"] as const) {
   test(`selector boundaries and native disabled controls stay intact in ${theme}`, async ({page}, info) => {
     const viewport={width:info.project.name==="phone"?320:1280,height:800};await page.setViewportSize(viewport);await page.emulateMedia({colorScheme:theme});await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
     await page.evaluate(() => {
-      // Remove only this feature's rules for an actual computed-style baseline.
-      for (const sheet of [...document.styleSheets]) for (let i=sheet.cssRules.length-1;i>=0;i--) {
-        const rule=sheet.cssRules[i];if (rule instanceof CSSStyleRule && rule.selectorText.includes(".action-dialog:not(.image-viewer)")) sheet.deleteRule(i);
+      // Keep the original sheets/order: inline style injection is disallowed by CSP.
+      const saved: Array<{sheet:CSSStyleSheet; original:string[]; owned:Array<{index:number;cssText:string}>}> = [];
+      for (const sheet of [...document.styleSheets]) {
+        const original=[...sheet.cssRules].map(rule=>rule.cssText);
+        const owned=[...sheet.cssRules].flatMap((rule,index)=>rule instanceof CSSStyleRule && rule.selectorText.includes(".action-dialog:not(.image-viewer)") ? [{index,cssText:rule.cssText}] : []);
+        if (!owned.length) continue;
+        saved.push({sheet,original,owned});
       }
+      if (saved.reduce((count,entry)=>count+entry.owned.length,0)!==3) throw new Error("Expected exactly three owned dialog-control rules before baseline deletion.");
+      (window as any).at31SavedRules=saved;
+      for (const entry of saved) for (const rule of [...entry.owned].reverse()) entry.sheet.deleteRule(rule.index);
       const dialog=document.createElement("dialog");dialog.className="action-dialog";dialog.id="boundary-dialog";
       dialog.innerHTML='<h2>Secondary controls</h2><div class="dialog-actions"><button id="secondary">Cancel</button><button id="primary" class="primary">Change model</button></div><div class="validation-error"><p>Could not load the model list: the configured service is temporarily unavailable.</p><button id="retry">Try again</button><button id="icon" class="icon-button" aria-label="Dismiss">×</button></div><div class="dialog-result-actions"><button id="result-retry">Try again</button></div><div class="dialog-actions"><button id="disabled" disabled>Cancel</button><button id="after-disabled">Close</button></div><div class="segmented"><button id="segment" aria-pressed="true">Start new</button></div><div class="dialog-actions"><button id="danger" class="danger">Remove from room</button></div>';
       document.body.append(dialog);dialog.showModal();
@@ -61,7 +66,16 @@ for (const theme of ["light","dark"] as const) {
     });
     const excluded=["primary","danger","icon","segment","outside","viewer-fit","viewer-icon"];
     const before=await Promise.all(excluded.map(id=>style(page.locator(`#${id}`))));
-    await page.addStyleTag({content:stylesheet});
+    await page.evaluate(() => {
+      const saved=(window as any).at31SavedRules as Array<{sheet:CSSStyleSheet;original:string[];owned:Array<{index:number;cssText:string}>}>;
+      if (!saved?.length || saved.reduce((count,entry)=>count+entry.owned.length,0)!==3) throw new Error("Owned dialog-control rules were not retained.");
+      for (const entry of saved) {
+        if (![...document.styleSheets].includes(entry.sheet)) throw new Error("The owning stylesheet changed before restoration.");
+        for (const rule of entry.owned) entry.sheet.insertRule(rule.cssText,rule.index);
+        if (JSON.stringify([...entry.sheet.cssRules].map(rule=>rule.cssText))!==JSON.stringify(entry.original)) throw new Error("Restored stylesheet rules or cascade order differ from the original.");
+      }
+      delete (window as any).at31SavedRules;
+    });
     expect(await Promise.all(excluded.map(id=>style(page.locator(`#${id}`))))).toEqual(before);
     const secondary=page.locator("#secondary"),disabled=page.locator("#disabled");
     const enabledStyle=await style(secondary),disabledStyle=await style(disabled);
