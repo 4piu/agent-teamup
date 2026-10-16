@@ -86,6 +86,22 @@ func TestRenderMailboxCompleteAccountsForExpandedMentions(t *testing.T) {
 	}
 }
 
+func TestRenderMailboxCompleteAccountsForContractedMentions(t *testing.T) {
+	p := renderTestPresentation()
+	p.ExcerptBytes = 8
+	p.Members = append(p.Members, Member{ID: "mem_named", DisplayName: "A"})
+	body := "@" + strings.Repeat("x", 600)
+	message := renderTestMessage("msg_contract", 1, "chn_a", "2026-10-11T00:00:00Z", body)
+	message["mentions"] = []any{mention(0, len(body), "member", "mem_named", "A very long stored name", "active")}
+	result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}}, MailboxRequest{}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Text, "[complete: true]") || strings.Contains(result.Text, "[excerpt: true") {
+		t.Fatal(result.Text)
+	}
+}
+
 func TestRenderMailboxContinuationStopsAtLastPresentedMixedItem(t *testing.T) {
 	p := renderTestPresentation()
 	first := renderTestMessage("msg_first", 10, "chn_a", "2026-10-11T00:00:00Z", "first")

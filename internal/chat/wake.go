@@ -271,6 +271,13 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 	if frame.PriorityIDs == nil {
 		frame.PriorityIDs = []string{}
 	}
+	// Decision: claim low coverage before the in-memory enqueue as an at-most-once
+	// wake-attempt boundary. Serves: quota safety by avoiding duplicate model
+	// attempts. Evidence: the database and live memory cannot commit atomically,
+	// while the unread entry itself survives a process crash. Alternatives:
+	// enqueue-first can duplicate after a crash; a durable outbox is disproportionate
+	// here. Cost: a crash in the small post-claim window can defer the automatic low
+	// wake until a natural inbox read.
 	emitted := r.live.emitToSessionAfter(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame}, func() bool {
 		_, err := r.store.DB().ExecContext(context.WithoutCancel(ctx), `UPDATE mailbox_entries SET low_woken=1
 WHERE recipient_member_id=? AND state='unread' AND priority='low'`, memberID)

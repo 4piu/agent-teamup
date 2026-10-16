@@ -320,7 +320,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				if message.Complete == nil {
 					return RenderedMailbox{}, errors.New("Teamup inbox message omitted complete state")
 				}
-				fmt.Fprintf(&text, "[complete: %t]\n", *message.Complete && len(whole) <= p.ExcerptBytes)
+				fmt.Fprintf(&text, "[complete: %t]\n", !excerpt)
 			}
 			if excerpt {
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(whole), message.ID)
