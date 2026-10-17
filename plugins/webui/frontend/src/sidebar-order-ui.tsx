@@ -84,16 +84,16 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
   const rows = (element: HTMLElement): DragRow[] => Array.from(element.parentElement?.querySelectorAll<HTMLElement>("[data-order-id]") ?? []).map((row) => {
     const box = row.getBoundingClientRect(); return {id: row.dataset.orderId!, top: box.top, bottom: box.bottom};
   });
-  const present = (next: string[], before: DragRow[]) => {
+  const present = (next: string[], before: DragRow[], container: HTMLElement) => {
     setPresentation(next);
     if (typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    requestAnimationFrame(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       for (const prior of before) {
         if (prior.id === drag.current?.id) continue;
-        const element = document.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(prior.id)}"]`); const now = element?.getBoundingClientRect();
+        const element = container.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(prior.id)}"]`); const now = element?.getBoundingClientRect();
         if (element && now && Math.abs(prior.top - now.top) > .5) element.animate([{transform: `translateY(${prior.top - now.top}px)`}, {transform: "translateY(0)"}], {duration: 120, easing: "ease-out"});
       }
-    });
+    }));
   };
   const start = (id: string) => { drag.current = new DragSession(id, shown); setPresentation([...shown]); setDragging(id); };
   const cancel = useCallback(() => { drag.current = undefined; pointer.current = undefined; setDragging(undefined); setPresentation(undefined); setPointerOffset(0); }, []);
@@ -117,7 +117,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
         if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); step(id, event.key === "ArrowUp" ? -1 : 1); }
       },
       onDragOver: (event) => {
-        if (!drag.current) return; event.preventDefault(); const before = rows(event.currentTarget); present(drag.current.move(event.clientY, before), before);
+        if (!drag.current) return; event.preventDefault(); const container = event.currentTarget.parentElement; if (!container) return; const before = rows(event.currentTarget); present(drag.current.move(event.clientY, before), before, container);
       },
       onDrop: (event) => {
         if (!drag.current) return; event.preventDefault(); commit(true);
@@ -137,7 +137,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
         const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); if (!row) return;
         const current = row.getBoundingClientRect(); const baseTop = current.top - pointerOffset;
         setPointerOffset(event.clientY - pointer.current.startY + pointer.current.originTop - baseTop);
-        const before = rows(row); present(drag.current.move(event.clientY, before), before);
+        const container = row.parentElement; if (!container) return; const before = rows(row); present(drag.current.move(event.clientY, before), before, container);
       },
       onPointerUp: (event) => {
         if (!pointer.current || pointer.current.id !== event.pointerId) return;
