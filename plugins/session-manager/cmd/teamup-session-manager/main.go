@@ -70,7 +70,7 @@ func (reports durableReports) RecordReport(ctx context.Context, item service.Pen
 		}
 		body.Result = encoded
 	}
-	tuple, err := reports.state.RecordReport(ctx, item.CommandID, item.EffectEpoch, body)
+	tuple, err := reports.state.RecordReport(ctx, item.CommandID, item.EffectEpoch, item.Kind, body)
 	if err != nil {
 		return service.PendingReport{}, err
 	}
@@ -98,9 +98,16 @@ func (reports durableReports) ListPendingReservationReports(ctx context.Context,
 		if r.State == "launch_unresolved" {
 			terminal = "outcome_unknown"
 		}
-		result = append(result, service.PendingReport{CommandID: r.CommandID, EffectEpoch: r.CoreAuthorityEpoch, Outcome: service.Outcome{
+		pending := service.PendingReport{CommandID: r.CommandID, EffectEpoch: r.CoreAuthorityEpoch, Outcome: service.Outcome{
 			Terminal: terminal, Code: r.TerminalCode, Summary: r.TerminalSummary,
-		}})
+		}}
+		if terminal == "outcome_unknown" {
+			// The original command's evidence: the reservation facts that made
+			// its launch uncertain.
+			pending.Evidence, _ = json.Marshal(map[string]any{"source": "reservation", "state": r.State, "binding_id": r.BindingID,
+				"process_recorded": r.ProcessEvidence != nil})
+		}
+		result = append(result, pending)
 	}
 	return result, nil
 }

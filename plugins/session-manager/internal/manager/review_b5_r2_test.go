@@ -142,7 +142,7 @@ func TestReviewB5R2ReportRecordedAfterTerminalNeedsWake(t *testing.T) {
 	// The idle manager has no due work; RecordReport is what the production
 	// durableReports wrapper invokes AFTER runTracked has returned/signalled.
 	time.Sleep(30 * time.Millisecond)
-	if _, err := s.RecordReport(ctx, "cmd_review_b5_r2_late_report", 0, store.ReportBody{Terminal: "failed", Code: "refused", Summary: "pre-journal refusal"}); err != nil {
+	if _, err := s.RecordReport(ctx, "cmd_review_b5_r2_late_report", 0, "ordinary", store.ReportBody{Terminal: "failed", Code: "refused", Summary: "pre-journal refusal"}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.After(150 * time.Millisecond)
@@ -194,36 +194,45 @@ func pendingReservationReport(t *testing.T, state *store.Store, command string, 
 	if reservation.State == "launch_unresolved" {
 		terminal = "outcome_unknown"
 	}
-	if _, err := state.RecordReport(ctx, command, reservation.CoreAuthorityEpoch, store.ReportBody{Terminal: terminal, Code: "interrupted", Summary: "fixture"}); err != nil {
+	kind := "ordinary"
+	if terminal == "outcome_unknown" {
+		kind = "reconciliation"
+	}
+	if _, err := state.RecordReport(ctx, command, reservation.CoreAuthorityEpoch, kind, store.ReportBody{Terminal: terminal, Code: "interrupted", Summary: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// F6: a pre-journal outcome is sent as written, whatever state the core holds
-// the command in. Only the core's receipt for the tuple's own key settles the
-// reservation; a recorded contradiction on a finished command is a receipt
-// too and changes nothing locally.
-func TestReviewB5R2PreJournalReportIsSentAsWrittenAndSettledByItsReceipt(t *testing.T) {
+// F6: an uncertain pre-journal launch is persisted and sent as a
+// reconciliation from the start, under its own key and with the reservation's
+// evidence; no ordinary report goes first. Only the core's receipt for that key
+// settles the reservation, and a recorded contradiction on a finished command
+// is a receipt too and changes nothing locally.
+func TestReviewB5R2UncertainPreJournalLaunchIsSentAsAReconciliationFromTheStart(t *testing.T) {
 	ctx := authorizedContext()
 	manager, state, _, _, _ := reconcileManager(t)
 	sender := &recordingReports{}
 	manager.reportSender = sender
 	pendingReservationReport(t, state, "cmd_review_b5_r2_no_receipt", true)
 	manager.ReconcilePass(ctx)
-	tuple, _, _ := state.OrdinaryReport(ctx, "cmd_review_b5_r2_no_receipt")
+	tuples, _ := state.CommandReports(ctx, "cmd_review_b5_r2_no_receipt")
 	reservation, _, _ := state.BindingReservation(ctx, "cmd_review_b5_r2_no_receipt")
-	if len(sender.sent) != 1 || sender.sent[0].Kind != "ordinary" || sender.sent[0].Outcome != "outcome_unknown" ||
-		tuple.State != "acknowledged" || tuple.Application != "applied" || reservation.ReportPending {
-		t.Fatalf("sent=%+v tuple=%+v reservation pending=%v", sender.sent, tuple, reservation.ReportPending)
+	if len(sender.sent) != 1 || sender.sent[0].Kind != "reconciliation" || sender.sent[0].Key != store.ReconciliationReportKey("cmd_review_b5_r2_no_receipt") ||
+		sender.sent[0].Outcome != "outcome_unknown" || len(tuples) != 1 || tuples[0].Kind != "reconciliation" ||
+		tuples[0].State != "acknowledged" || tuples[0].Application != "applied" || reservation.ReportPending {
+		t.Fatalf("sent=%+v tuples=%+v reservation pending=%v", sender.sent, tuples, reservation.ReportPending)
+	}
+	if _, found, _ := state.OrdinaryReport(ctx, "cmd_review_b5_r2_no_receipt"); found {
+		t.Fatal("an ordinary report was recorded for an uncertain launch")
 	}
 	contradicted := &recordingReports{application: "conflict_recorded"}
 	manager.reportSender = contradicted
 	pendingReservationReport(t, state, "cmd_review_b5_r2_finished", true)
 	manager.ReconcilePass(ctx)
-	tuple, _, _ = state.OrdinaryReport(ctx, "cmd_review_b5_r2_finished")
+	tuples, _ = state.CommandReports(ctx, "cmd_review_b5_r2_finished")
 	reservation, _, _ = state.BindingReservation(ctx, "cmd_review_b5_r2_finished")
-	if len(contradicted.sent) != 1 || tuple.State != "acknowledged" || tuple.Application != "conflict_recorded" || reservation.State != "launch_unresolved" {
-		t.Fatalf("a recorded contradiction changed local state: sent=%d tuple=%+v reservation=%+v", len(contradicted.sent), tuple, reservation)
+	if len(contradicted.sent) != 1 || len(tuples) != 1 || tuples[0].State != "acknowledged" || tuples[0].Application != "conflict_recorded" || reservation.State != "launch_unresolved" {
+		t.Fatalf("a recorded contradiction changed local state: sent=%d tuples=%+v reservation=%+v", len(contradicted.sent), tuples, reservation)
 	}
 }
 

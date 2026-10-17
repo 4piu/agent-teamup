@@ -371,6 +371,10 @@ func provedLocallyTx(ctx context.Context, tx *sql.Tx, commandID string) (bool, e
 // with no journal.
 func OrdinaryReportKey(commandID string) string { return "rpt_ord_" + commandID }
 
+// ReconciliationReportKey is the stable key of a pre-journal launch
+// uncertainty, persisted and sent as a reconciliation from the start.
+func ReconciliationReportKey(commandID string) string { return "rpt_rcn_" + commandID }
+
 // ReportBody is one report tuple's immutable body. An ordinary tuple
 // carries the terminal; a reconciliation tuple carries the proved terminal
 // and the bounded typed evidence it rests on.
@@ -495,7 +499,7 @@ func (s *Store) AcknowledgeReport(ctx context.Context, key, application string) 
 	// A pre-journal reservation's report obligation ends with its tuple's
 	// receipt.
 	if _, err := tx.ExecContext(ctx, `UPDATE binding_reservations SET report_pending=0,updated_at=? WHERE report_pending=1
- AND command_id=(SELECT command_id FROM operation_reports WHERE report_key=? AND kind='ordinary')`, now, key); err != nil {
+ AND command_id=(SELECT command_id FROM operation_reports WHERE report_key=? AND (kind='ordinary' OR report_key LIKE 'rpt_rcn_%'))`, now, key); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -741,7 +745,17 @@ func (s *Store) ProcessStopProved(ctx context.Context, identity string) (bool, e
 // send, when its terminal wrote none (a command with no journal: a
 // pre-journal outcome, a query or a refusal). The first tuple stored wins
 // and is returned: a retry replays it, never a reconstructed body.
-func (s *Store) RecordReport(ctx context.Context, commandID string, effectEpoch int64, body ReportBody) (OperationReport, error) {
+func (s *Store) RecordReport(ctx context.Context, commandID string, effectEpoch int64, kind string, body ReportBody) (OperationReport, error) {
+	key := OrdinaryReportKey(commandID)
+	switch kind {
+	case "ordinary":
+	case "reconciliation":
+		// An uncertain pre-journal outcome is itself the original command's
+		// evidence for a later session, so it is never an ordinary report.
+		key = ReconciliationReportKey(commandID)
+	default:
+		return OperationReport{}, errors.New("invalid report kind")
+	}
 	if !commandIDPattern.MatchString(commandID) {
 		return OperationReport{}, errors.New("invalid command ID")
 	}
@@ -755,10 +769,10 @@ func (s *Store) RecordReport(ctx context.Context, commandID string, effectEpoch 
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,next_attempt_at,created_at)
- VALUES(?,?,'ordinary',?,?,?,?)`, OrdinaryReportKey(commandID), commandID, epoch, string(encoded), now, now); err != nil {
+ VALUES(?,?,?,?,?,?,?)`, key, commandID, kind, epoch, string(encoded), now, now); err != nil {
 		return OperationReport{}, err
 	}
-	report, _, err := s.OrdinaryReport(ctx, commandID)
+	report, err := scanReport(s.db.QueryRowContext(ctx, reportSelect+` WHERE report_key=?`, key))
 	if err == nil && report.State == "pending" {
 		s.notifyWork()
 	}

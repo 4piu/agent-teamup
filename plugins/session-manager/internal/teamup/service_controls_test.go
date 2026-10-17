@@ -219,7 +219,7 @@ func TestCleanupReportRefusesInvalidBodiesBeforeSending(t *testing.T) {
 		"unknown outcome":             {Key: "k", Revision: 1, Kind: "abandon", Outcome: "done"},
 		"not_applicable abandon":      {Key: "k", Revision: 1, Kind: "abandon", Outcome: "not_applicable"},
 		"not_applicable with links":   {Key: "k", Revision: 1, Kind: "cancel", Outcome: "not_applicable", Links: []CleanupLink{creator}},
-		"unknown resource":            valid(withItem(creator, func(l *CleanupLink) { l.Resource = "inspection" })),
+		"unknown resource":            valid(withItem(creator, func(l *CleanupLink) { l.Resource = "invented" })),
 		"pending disposition":         valid(withItem(creator, func(l *CleanupLink) { l.Disposition = "pending" })),
 		"duplicate link":              valid(creator, creator),
 		"item state on a creator":     valid(withItem(creator, func(l *CleanupLink) { l.ItemState = "retained" })),
@@ -257,5 +257,25 @@ func TestCleanupReportRejectsAnAnswerForAnotherControlRevisionOrKey(t *testing.T
 	})
 	if application, err := client.ReportControlCleanup(context.Background(), "ctl_a", CleanupReport{Key: "k", Revision: 1, Kind: "abandon", Outcome: "cleaned"}); err != nil || application != "duplicate" {
 		t.Fatalf("duplicate = %q %v", application, err)
+	}
+}
+
+// An inspection is a durable cleanup attempt of its own and is reported as an
+// inspection, never as a launch attempt.
+func TestCleanupReportCarriesInspectionAsItsOwnResource(t *testing.T) {
+	var sent string
+	client := controlTestClient(t, func(_ int, _ *http.Request, body string) *http.Response {
+		sent = body
+		return response(http.StatusOK, `{"control_id":"ctl_a","revision":1,"result":{},"report":{"report_key":"k","application":"applied","replayed":false}}`)
+	})
+	report := CleanupReport{Key: "k", Revision: 1, Kind: "abandon", Outcome: "cleaned", Links: []CleanupLink{
+		{Resource: "inspection", ResourceID: "res_i", Action: "stop", Disposition: "satisfied"},
+		{Resource: "launch_attempt", ResourceID: "res_l", Action: "stop", Disposition: "satisfied"},
+	}}
+	if _, err := client.ReportControlCleanup(context.Background(), "ctl_a", report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sent, `"resource":"inspection"`) || !strings.Contains(sent, `"resource":"launch_attempt"`) {
+		t.Fatalf("body = %s", sent)
 	}
 }

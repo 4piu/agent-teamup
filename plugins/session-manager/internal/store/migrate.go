@@ -189,7 +189,7 @@ CREATE TABLE cleanup_sequence (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
 INSERT INTO cleanup_sequence(singleton,next) VALUES(1,1);
 CREATE TABLE cleanup_resources (
  resource_id TEXT PRIMARY KEY,
- kind TEXT NOT NULL CHECK(kind IN ('controller','process','launch_attempt','reservation','native_session','captured_creator','inspection')),
+ kind TEXT NOT NULL CHECK(kind IN ('controller','process','launch_attempt','reservation','native_session','captured_creator','inspection','native_disposition_request')),
  identity TEXT NOT NULL,
  transferred INTEGER NOT NULL DEFAULT 0 CHECK(transferred IN (0,1)),
  fence INTEGER NOT NULL DEFAULT 1 CHECK(fence IN (0,1)),

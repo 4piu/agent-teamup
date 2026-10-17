@@ -243,36 +243,49 @@ func TestRefusedDeleteIsReportedOnTheRetainLink(t *testing.T) {
 	}
 }
 
-// A conversation whose store scope is unknown has no exact link, so a request
-// to delete it cannot be expressed in a report. The report is not sent, and
-// the control stays pending with its reason and its hold rather than sending a
-// body the core would refuse.
-func TestUnexpressibleDeleteRequestStaysPendingAndVisible(t *testing.T) {
-	ctx := authorizedContext()
-	manager, state, holds, core := removalManager(t)
-	unscoped := holdsSpawn("cmd_report_unscoped")
-	b, _, _, err := state.CreateSpawn(ctx, unscoped)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := state.Advance(ctx, "cmd_report_unscoped", "reserved", "thread_start_requested"); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.SetNativeIdentity(ctx, "cmd_report_unscoped", "codex", "thread-unscoped"); err != nil {
-		t.Fatal(err)
-	}
-	member := "member-unscoped"
-	if _, err := state.Complete(ctx, "cmd_report_unscoped", "succeeded", store.Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}); err != nil {
-		t.Fatal(err)
-	}
-	core.controls = []ServiceControl{dismissalDeleting("ctl_report_unscoped", b.ID)}
-	_ = manager.RunRemovalPass(ctx)
-	if _, reported := core.result("ctl_report_unscoped"); reported {
-		t.Fatal("a report the wire cannot express was sent")
-	}
-	control, _, _ := state.BindingControl(ctx, "ctl_report_unscoped")
-	if control.State != "final" || !strings.Contains(control.PendingReason, "links make it") || !holds.isOpen(store.ControlHoldID("ctl_report_unscoped")) {
-		t.Fatalf("control = %+v holdOpen=%v", control, holds.isOpen(store.ControlHoldID("ctl_report_unscoped")))
+// An archive or delete request with no exact store scope is journaled as a
+// non-fencing request that was not performed, and reported as a native item
+// with the requested action, no subject and its reason: unsupported when the
+// route has no verified support, refused otherwise. The outcome is partial.
+func TestRequestWithoutAnExactConversationIsReportedAsNotPerformed(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		supported bool
+		state     string
+		reason    string
+	}{
+		{"no verified route", false, "unsupported", "native_delete_unsupported"},
+		{"verified route, unknown scope", true, "refused", store.ErrStoreScopeUnknown.Error()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := authorizedContext()
+			manager, state, _, core := removalManager(t)
+			state.SetDispositionSupport(func(string, string) bool { return test.supported })
+			b, _, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_report_unscoped"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := state.Advance(ctx, "cmd_report_unscoped", "reserved", "thread_start_requested"); err != nil {
+				t.Fatal(err)
+			}
+			if err := state.SetNativeIdentity(ctx, "cmd_report_unscoped", "codex", "thread-unscoped"); err != nil {
+				t.Fatal(err)
+			}
+			member := "member-unscoped"
+			if _, err := state.Complete(ctx, "cmd_report_unscoped", "succeeded", store.Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)}); err != nil {
+				t.Fatal(err)
+			}
+			core.controls = []ServiceControl{dismissalDeleting("ctl_report_unscoped", b.ID)}
+			if err := manager.RunRemovalPass(ctx); err != nil {
+				t.Fatal(err)
+			}
+			report, reported := core.result("ctl_report_unscoped")
+			native, hasNative := nativeLink(report)
+			if !reported || report.Outcome != "partial" || !hasNative || native.Action != "delete" || native.Disposition != "not_performed" ||
+				native.ItemState != test.state || native.Reason != test.reason || native.Subject != nil {
+				t.Fatalf("report = %+v", report)
+			}
+		})
 	}
 }
 

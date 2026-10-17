@@ -211,7 +211,7 @@ type CleanupReport struct {
 }
 
 var cleanupReportKinds = map[string]bool{"cancel": true, "remove": true, "dismissal": true, "abandon": true}
-var cleanupResources = map[string]bool{"controller": true, "process": true, "launch_attempt": true, "reservation": true, "native_session": true, "creator": true}
+var cleanupResources = map[string]bool{"controller": true, "process": true, "launch_attempt": true, "inspection": true, "reservation": true, "native_session": true, "creator": true}
 var cleanupActions = map[string]bool{"stop": true, "settle": true, "retain": true, "archive": true, "delete": true}
 var cleanupDispositions = map[string]bool{"satisfied": true, "transferred": true, "not_performed": true, "unresolved_by_operator": true}
 var cleanupItemStates = map[string]bool{"retained": true, "archived": true, "deleted": true, "not_performed": true, "unsupported": true, "refused": true, "unresolved_by_operator": true}

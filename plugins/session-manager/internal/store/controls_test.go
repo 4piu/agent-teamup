@@ -292,7 +292,7 @@ func TestPendingReservationListingSkipsRecordedTuples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.RecordReport(ctx, "cmd_reservation_a", 0, ReportBody{Terminal: "failed", Code: "interrupted", Summary: "fixture"}); err != nil {
+	if _, err := s.RecordReport(ctx, "cmd_reservation_a", 0, "ordinary", ReportBody{Terminal: "failed", Code: "interrupted", Summary: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.ListPendingReservationReports(ctx, 1)

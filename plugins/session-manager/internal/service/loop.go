@@ -217,6 +217,11 @@ func reportCompleted(ctx context.Context, client Client, reports ReportStore, co
 	}
 	if !found {
 		live := PendingReport{CommandID: command.ID, Key: teamupOrdinaryKey(command.ID), Kind: "ordinary", Outcome: outcome}
+		if outcome.Terminal == "outcome_unknown" {
+			// A journal-less uncertainty is persisted and sent as a
+			// reconciliation from the start; no ordinary report goes first.
+			live.Key, live.Kind = teamupReconciliationKey(command.ID), "reconciliation"
+		}
 		if command.EffectAuthority != nil {
 			live.EffectEpoch = command.EffectAuthority.Epoch
 		}
@@ -231,6 +236,8 @@ func reportCompleted(ctx context.Context, client Client, reports ReportStore, co
 }
 
 func teamupOrdinaryKey(commandID string) string { return "rpt_ord_" + commandID }
+
+func teamupReconciliationKey(commandID string) string { return "rpt_rcn_" + commandID }
 
 func reportAndSettle(ctx context.Context, client Client, reports ReportStore, item PendingReport) error {
 	application, err := report(ctx, client, item)
@@ -274,6 +281,12 @@ func recordReservationPage(ctx context.Context, pending []PendingReport, tuples 
 			return errors.New("invalid pre-journal terminal report")
 		}
 		item.Key, item.Kind = teamupOrdinaryKey(item.CommandID), "ordinary"
+		if item.Outcome.Terminal == "outcome_unknown" {
+			// An uncertain launch is sent as a reconciliation from the start,
+			// with the original command's evidence; no ordinary report goes
+			// first.
+			item.Key, item.Kind = teamupReconciliationKey(item.CommandID), "reconciliation"
+		}
 		if _, err := tuples.RecordReport(ctx, item); err != nil {
 			return fmt.Errorf("record pre-journal report: %w", err)
 		}

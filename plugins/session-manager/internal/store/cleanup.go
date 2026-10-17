@@ -34,6 +34,11 @@ const (
 	ResourceNativeSession   = "native_session"
 	ResourceCapturedCreator = "captured_creator"
 	ResourceInspection      = "inspection"
+	// ResourceDispositionRequest is an archive or delete request that has no
+	// exact conversation to act on (no store scope or no locator). It owns
+	// nothing and fences nothing: it exists so the obligation can report the
+	// request as not performed, with its reason.
+	ResourceDispositionRequest = "native_disposition_request"
 
 	ActionStop    = "stop"
 	ActionSettle  = "settle"
@@ -52,7 +57,7 @@ func irreversibleAction(action string) bool {
 
 func validResourceKind(kind string) bool {
 	switch kind {
-	case ResourceController, ResourceProcess, ResourceLaunchAttempt, ResourceReservation, ResourceNativeSession, ResourceCapturedCreator, ResourceInspection:
+	case ResourceController, ResourceProcess, ResourceLaunchAttempt, ResourceReservation, ResourceNativeSession, ResourceCapturedCreator, ResourceInspection, ResourceDispositionRequest:
 		return true
 	}
 	return false

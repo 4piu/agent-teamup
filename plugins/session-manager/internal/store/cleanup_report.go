@@ -26,12 +26,12 @@ type CleanupReport struct {
 }
 
 // reportResourceKinds maps the manager's resource kinds to the wire's. A
-// captured creator is a creator, and an inspection is a launch attempt of the
-// cleanup connection (its resource identity is that attempt's ID).
+// captured creator is a creator, and a disposition request with no exact
+// conversation is reported as a native session item that was not performed.
 var reportResourceKinds = map[string]string{
 	ResourceController: "controller", ResourceProcess: "process", ResourceLaunchAttempt: "launch_attempt",
 	ResourceReservation: "reservation", ResourceNativeSession: "native_session", ResourceCapturedCreator: "creator",
-	ResourceInspection: "launch_attempt",
+	ResourceInspection: "inspection", ResourceDispositionRequest: "native_session",
 }
 
 // CleanupReportFor builds a final obligation revision's report from its
@@ -63,19 +63,19 @@ func (s *Store) CleanupReportFor(ctx context.Context, controlID string, revision
 	if decision != "admitted" || !outcome.Valid {
 		return CleanupReport{}, fmt.Errorf("obligation revision %s/%d is not final", controlID, revision)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT l.resource_id,r.kind,r.identity,l.required_action,l.disposition
+	rows, err := s.db.QueryContext(ctx, `SELECT l.resource_id,r.kind,r.identity,l.required_action,l.disposition,COALESCE(r.pending_reason,'')
  FROM obligation_links l JOIN cleanup_resources r ON r.resource_id=l.resource_id
  WHERE l.control_id=? AND l.revision=? ORDER BY l.created_seq,l.resource_id`, controlID, revision)
 	if err != nil {
 		return CleanupReport{}, err
 	}
 	type linked struct {
-		id, kind, identity, action, disposition string
+		id, kind, identity, action, disposition, reason string
 	}
 	var links []linked
 	for rows.Next() {
 		var item linked
-		if err := rows.Scan(&item.id, &item.kind, &item.identity, &item.action, &item.disposition); err != nil {
+		if err := rows.Scan(&item.id, &item.kind, &item.identity, &item.action, &item.disposition, &item.reason); err != nil {
 			rows.Close()
 			return CleanupReport{}, err
 		}
@@ -101,7 +101,13 @@ func (s *Store) CleanupReportFor(ctx context.Context, controlID string, revision
 		if item.disposition != "satisfied" && item.disposition != "transferred" {
 			proved = false
 		}
-		if item.kind == ResourceNativeSession && (item.action == ActionRetain || item.action == ActionArchive || item.action == ActionDelete) {
+		if item.kind == ResourceDispositionRequest {
+			link.ItemState, link.Reason = "refused", item.reason
+			if strings.HasSuffix(item.reason, "_unsupported") {
+				link.ItemState = "unsupported"
+			}
+			proved = false
+		} else if item.kind == ResourceNativeSession && (item.action == ActionRetain || item.action == ActionArchive || item.action == ActionDelete) {
 			if err := s.nativeItem(ctx, control, requested, item.identity, item.action, item.disposition, &link); err != nil {
 				return CleanupReport{}, err
 			}

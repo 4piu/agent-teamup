@@ -546,7 +546,12 @@ func dispositionRefusal(b Binding, conversation string, supported func(string, s
 func linkConversationTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, conversation string, expectedOwnership *int64, supported func(string, string) bool, now string) error {
 	scope := snapshotStore(b.ProfileSnapshot)
 	if scope == "" || b.NativeLocator == "" {
-		return nil // no exact conversation to link; the result names why
+		// No exact conversation to link. A keep needs nothing; a requested
+		// archive or delete is journaled as a request that was not performed.
+		if conversation == ConversationArchive || conversation == ConversationDelete {
+			return linkDispositionRequestTx(ctx, tx, b, controlID, revision, conversation, supported, now)
+		}
+		return nil
 	}
 	action := ActionRetain
 	if dispositionRefusal(b, conversation, supported) == "" && conversation != ConversationKeep {
@@ -1047,4 +1052,33 @@ func releaseUnlaunchedOwnershipTx(ctx context.Context, tx *sql.Tx, b Binding, lo
 	}
 	o.Revision++
 	return recordOwnershipHistoryTx(ctx, tx, o, OwnershipOwned, OwnershipReleased, "", 0, now)
+}
+
+// linkDispositionRequestTx journals an archive or delete request that has no
+// exact scope or locator to act on. The request is final at once: not
+// performed, with the named reason, and it holds no ownership row and no fence.
+func linkDispositionRequestTx(ctx context.Context, tx *sql.Tx, b Binding, controlID string, revision int64, conversation string, supported func(string, string) bool, now string) error {
+	action := ActionArchive
+	if conversation == ConversationDelete {
+		action = ActionDelete
+	}
+	reason := dispositionRefusal(b, conversation, supported)
+	if reason == "" {
+		reason = ErrStoreScopeUnknown.Error()
+		if snapshotStore(b.ProfileSnapshot) != "" {
+			reason = "native_locator_unknown"
+		}
+	}
+	resourceID := cleanupID("res_")
+	if _, err := tx.ExecContext(ctx, `INSERT INTO cleanup_resources(resource_id,kind,identity,fence,pending_reason,updated_at) VALUES(?,?,?,0,?,?)`,
+		resourceID, ResourceDispositionRequest, fmt.Sprintf("%s|%d|%s", controlID, revision, action), reason, now); err != nil {
+		return err
+	}
+	seq, err := nextCleanupSeq(ctx, tx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO obligation_links(control_id,revision,resource_id,required_action,disposition,created_seq,updated_at) VALUES(?,?,?,?,'not_performed',?,?)`,
+		controlID, revision, resourceID, action, seq, now)
+	return err
 }

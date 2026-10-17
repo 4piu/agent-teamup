@@ -39,8 +39,27 @@ func TestReviewB5PreJournalReportReplayKeepsAuthority(t *testing.T) {
 	if err := recordPendingReservationReports(ctx, reservations, c.fakeClient); err != nil {
 		t.Fatal(err)
 	}
-	if stored := c.fakeClient.recorded[cmd]; stored.EffectEpoch != 3 || stored.Key != "rpt_ord_"+cmd {
-		t.Fatalf("pre-journal tuple lost its captured authority: %+v", stored)
+	if stored := c.fakeClient.recorded[cmd]; stored.EffectEpoch != 3 || stored.Key != "rpt_rcn_"+cmd || stored.Kind != "reconciliation" {
+		t.Fatalf("pre-journal tuple lost its captured authority or kind: %+v", stored)
+	}
+}
+
+// An uncertain pre-journal launch found at startup is recorded as a
+// reconciliation from the start; a definite failure is still an ordinary report.
+func TestPreJournalUncertaintyIsRecordedAsAReconciliationAtStartup(t *testing.T) {
+	ctx := context.Background()
+	c := &fakeClient{}
+	reservations := &b5Reservations{items: []PendingReport{
+		{CommandID: "cmd_startup_unknown", EffectEpoch: 2, Outcome: Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "launch outcome is not proved"}},
+		{CommandID: "cmd_startup_failed", EffectEpoch: 2, Outcome: Outcome{Terminal: "failed", Code: "interrupted", Summary: "no effect"}},
+	}, tuples: c}
+	if err := recordPendingReservationReports(ctx, reservations, c); err != nil {
+		t.Fatal(err)
+	}
+	unknown, failed := c.recorded["cmd_startup_unknown"], c.recorded["cmd_startup_failed"]
+	if unknown.Kind != "reconciliation" || unknown.Key != "rpt_rcn_cmd_startup_unknown" || unknown.EffectEpoch != 2 ||
+		failed.Kind != "ordinary" || failed.Key != "rpt_ord_cmd_startup_failed" {
+		t.Fatalf("unknown=%+v failed=%+v", unknown, failed)
 	}
 }
 
