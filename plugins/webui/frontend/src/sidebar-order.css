@@ -5,8 +5,12 @@
    Move up / Move down and Alt+↑ / Alt+↓. */
 
 .orderable { position: relative; }
-.drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: 2; min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: .3rem; background: none; color: var(--muted); cursor: grab; opacity: 0; }
-.drag-handle .icon { width: 1rem; height: 1rem; fill: currentColor; stroke: none; }
+/* The handle sits in the panel margin, out of the row's flow; the member row's grid
+   keeps its two columns, with the avatar and the body placed explicitly. */
+.person.orderable > .member-avatar-button { grid-column: 1; grid-row: 1; }
+.person.orderable > .person-body { grid-column: 2; grid-row: 1; }
+.orderable > .drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: 2; min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: .3rem; background: none; color: var(--muted); cursor: grab; opacity: 0; }
+.orderable > .drag-handle .icon { width: 1rem; height: 1rem; fill: currentColor; stroke: none; }
 .drag-handle[aria-disabled="true"] { cursor: default; opacity: .4; }
 .orderable:hover > .drag-handle, .orderable:focus-within > .drag-handle, .drag-handle:focus-visible { opacity: 1; }
 .orderable:hover > .drag-handle[aria-disabled="true"], .orderable:focus-within > .drag-handle[aria-disabled="true"] { opacity: .4; }
