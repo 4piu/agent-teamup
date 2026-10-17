@@ -303,7 +303,11 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 			return ErrSessionFence
 		}
 	}
-	if !validEffectAuthority(current.EffectAuthority) { // retained pre-authority owner
+	// Migration compatibility is deliberately narrow: only an exact owner
+	// persisted before 0026 has no authority tuple. Such an owner may continue
+	// attaching without fabricating one; claims and new registrations cannot
+	// enter this branch.
+	if !validEffectAuthority(current.EffectAuthority) {
 		binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)
 		if err != nil {
 			return err

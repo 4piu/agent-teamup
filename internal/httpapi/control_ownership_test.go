@@ -81,7 +81,12 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	if response = f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), handle, nil); response.Code != http.StatusConflict {
 		t.Fatalf("wrong owner %d %s", response.Code, response.Body.String())
 	}
-	bootstrap.ManagedOwner.AcquisitionID = "acquire-1/1"
+	bootstrap.ManagedOwner = &ManagedBootstrapOwner{BindingID: "binding-1", AcquisitionID: "acquire-1/1", Revision: 1}
+	encoded, _ = json.Marshal(bootstrap)
+	if response = f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), handle, nil); response.Code != http.StatusConflict {
+		t.Fatalf("authority-bearing owner omission %d %s", response.Code, response.Body.String())
+	}
+	bootstrap.ManagedOwner.EffectAuthority = authority
 	encoded, _ = json.Marshal(bootstrap)
 	response = f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), handle, nil)
 	if response.Code != http.StatusCreated {
@@ -120,5 +125,31 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	encoded, _ = json.Marshal(release)
 	if response = f.request(http.MethodPost, "/v1/managed/control-owners:release", string(encoded), handle, nil); response.Code != http.StatusConflict {
 		t.Fatalf("old release cleared newer owner %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestLegacyManagedOwnerMayAttachWithoutEffectAuthority(t *testing.T) {
+	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	handle, auth := installHTTPBridgeFixture(t, f)
+	auth.pluginID = "teamup.session-manager"
+	if _, err := f.store.DB().Exec("UPDATE plugin_enablements SET plugin_id='teamup.session-manager' WHERE service_id=?", fixtureServiceID); err != nil {
+		t.Fatal(err)
+	}
+	subject := chat.AgentSubject{Namespace: "codex", Value: "legacy-owner-http"}
+	member, _, err := f.repo.FindOrCreateAgent(context.Background(), subject, "Legacy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.DB().Exec(`INSERT INTO worker_bindings(binding_id,service_id,origin,member_id,member_epoch,registered_at_us,linked_at_us,linked_at_registration) VALUES('legacy-binding',?,'legacy',?,1,1,1,1)`, fixtureServiceID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.DB().Exec(`INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision) VALUES(?,'managed',?,1,'legacy-binding','legacy-acquisition',1)`, member.ID, fixtureServiceID); err != nil {
+		t.Fatal(err)
+	}
+	body := AgentBootstrapRequest{AdapterID: "codex-app-server", AdapterVersion: "1", SubjectNamespace: subject.Namespace, SubjectValue: subject.Value, DisplayName: "Legacy", ManagedOwner: &ManagedBootstrapOwner{BindingID: "legacy-binding", AcquisitionID: "legacy-acquisition", Revision: 1}}
+	encoded, _ := json.Marshal(body)
+	response := f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), handle, nil)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("legacy attach %d %s", response.Code, response.Body.String())
 	}
 }

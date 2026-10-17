@@ -69,6 +69,22 @@ func TestRecoveryAuthorityCannotCrossItsRegisteredTarget(t *testing.T) {
 	if _, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{Mode: BindingRegisterConfirm, BindingID: "binding-recovery-target", MemberID: "", EffectAuthority: authority}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("recovery wrong member confirm = %v", err)
 	}
+	claimed, err := room.repo.ClaimManagedControl(room.ctx, actor, ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "recovery-target"}, DisplayName: "Worker", BindingID: "binding-recovery-target", AcquisitionID: "recovery-acquisition", ExpectedRevision: released.Owner.Revision, EffectAuthority: authority})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`INSERT INTO worker_bindings(binding_id,service_id,origin,registered_at_us) VALUES('binding-recovery-other',?,'legacy',?)`, actor.ServiceID, room.clock.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	attachActor := actor
+	attachActor.BindingID = "binding-recovery-other"
+	attachActor.AcquisitionID = claimed.Owner.AcquisitionID
+	attachActor.OwnershipRevision = claimed.Owner.Revision
+	attachActor.EffectAuthority = authority
+	_, err = room.repo.IssueAgentSession(room.ctx, AgentSessionRequest{Subject: AgentSubject{Namespace: "codex", Value: "recovery-target"}, DisplayName: "Worker", AdapterID: "fixture", AdapterVersion: "1", ManagedOwner: &attachActor})
+	if !errors.Is(err, ErrSessionFence) {
+		t.Fatalf("cross-binding recovery attach = %v", err)
+	}
 }
 
 func TestControlOwnerPersistsAndComparesEffectAuthority(t *testing.T) {
