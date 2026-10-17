@@ -41,6 +41,10 @@ import "./styles.css";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
+export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>): string[] {
+  return recipients.filter((id) => activeRecipientIDs.has(id));
+}
+
 export function App({controller, browserAccess}: AppProps) {
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   // Pictures chosen in Edit details; reread when the tab regains focus, so a
@@ -360,7 +364,7 @@ export function App({controller, browserAccess}: AppProps) {
   const recipientDefault = useRecipientDefault();
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
-  const everyone = channelAudience.length > 1 && recipients.length === channelAudience.length && channelAudience.every((id) => recipients.includes(id));
+  const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs);
   const defaultRecipients = (channelID: string | undefined): string[] => {
     if (!channelID) return [];
     const last = recipientDefault.choice === "last" ? lastRecipients(channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
@@ -642,10 +646,7 @@ export function App({controller, browserAccess}: AppProps) {
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
           <span className="to-label" aria-hidden="true">To</span>
-          {/* The whole channel is one chip, so the default keeps the row short. */}
-          {everyone ? <ul className="recipient-chips"><li title={recipients.map((id) => memberName(memberByID, id)).join(", ")}><span>Everyone in # {selected.name}</span>
-              <IconButton icon="close" label={`Remove everyone in # ${selected.name}`} onClick={() => { markDraft(); setRecipients([]); }} /></li></ul>
-            : recipients.filter((id) => activeRecipientIDs.has(id)).length > 0 && <ul className="recipient-chips">{recipients.filter((id) => activeRecipientIDs.has(id)).map((id) =>
+          {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) =>
             <li key={id}><span title={memberName(memberByID, id)}>{memberName(memberByID, id)}</span>
               <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
           {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient"

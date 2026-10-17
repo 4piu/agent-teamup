@@ -15,7 +15,8 @@ test("search choices use real keyboard controls without implicit selection or co
 test("error remount selection and last choice restore committed focus without a second selection state",async({page,request})=>{
  const text=page.getByRole("textbox",{name:"Message",exact:true});await text.fill("Invalid then corrected");await text.press("Control+Enter");await expect(trigger(page)).toBeFocused();await expect(page.getByRole("alert")).toContainText("Choose who");
  await chooseRecipient(page,{label:"Reviewer"});await expect(page.locator("#recipient-error")).toHaveCount(0);await expect(trigger(page)).toBeFocused();
- await chooseRecipient(page,"*");await expect(trigger(page)).toHaveCount(0);await expect(text).toBeFocused();await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # global"]);expect(await(await request.get(`${mock}/test/last-message`)).json()).toBeNull();
+ const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();const expected=snapshot.members.filter((member:any)=>member.membership==="active"&&member.id!==snapshot.caller.member_id).map((member:any)=>member.display_name).sort();
+ await chooseRecipient(page,"*");await expect(trigger(page)).toHaveCount(0);await expect(text).toBeFocused();const pills=page.locator(".recipient-chips li > span");await expect(pills).toHaveCount(expected.length);expect((await pills.allTextContents()).sort()).toEqual(expected);await expect(page.getByText("Everyone in # global",{exact:true})).toHaveCount(0);expect(await(await request.get(`${mock}/test/last-message`)).json()).toBeNull();
 });
 
 test("duplicate names remain exact IDs and Everyone reads the latest audience at click",async({page,request})=>{

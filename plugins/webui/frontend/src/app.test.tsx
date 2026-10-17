@@ -2,12 +2,17 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {memberFacts} from "./member-runtime";
 import {connectorBuildNote} from "./composition";
-import {App, disconnectedNotice} from "./app";
+import {App, disconnectedNotice, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
 
 describe("room shell", () => {
+  it("keeps a complete audience as individual recipient pills", () => {
+    const audience = ["mem_claude", "human_peer", "mem_worker"];
+    expect(recipientPillIDs(audience, new Set(audience))).toEqual(audience);
+  });
+
   it("passes the saved sidebar member order through both recipient membership groups", () => {
     const now = "2026-01-01T00:00:00Z";
     const person = (id: string, name: string, kind: "agent" | "human") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
