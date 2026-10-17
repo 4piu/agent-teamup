@@ -210,6 +210,7 @@ func TestRoomInstructionsManagedBootstrapAndRefusedJoin(t *testing.T) {
 	}
 	owner := manager
 	owner.BindingID, owner.AcquisitionID, owner.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
+	owner.EffectAuthority = claim.Owner.EffectAuthority
 	request.ManagedOwner = &owner
 	attached, err := room.repo.IssueAgentSession(room.ctx, request)
 	if err != nil || attached.RoomInstructions.Revision != 1 || attached.RoomInstructions.Text != DefaultRoomInstructions {

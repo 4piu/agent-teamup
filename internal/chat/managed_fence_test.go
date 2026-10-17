@@ -261,10 +261,12 @@ WHERE session_id = ?`, room.clock.Now().UnixMicro(), actor.SessionID); err != ni
 // the manager does before any launch) and then claims it.
 func claimRegistered(t *testing.T, room *roomFixture, actor ManagedServiceActor, request ManagedControlClaimRequest) (ManagedControlResult, error) {
 	t.Helper()
+	authority := testEffectAuthority(room, actor, "cmd-"+request.BindingID, "worker.spawn")
 	if _, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{
-		Mode: BindingRegisterNew, BindingID: request.BindingID, Origin: "spawn", CommandID: "cmd-" + request.BindingID,
+		Mode: BindingRegisterNew, BindingID: request.BindingID, Origin: "spawn", CommandID: authority.CommandID, EffectAuthority: authority,
 	}); err != nil {
 		return ManagedControlResult{}, err
 	}
+	request.EffectAuthority = authority
 	return room.repo.ClaimManagedControl(room.ctx, actor, request)
 }

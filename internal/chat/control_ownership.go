@@ -161,7 +161,7 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		}
 		if kind == "manager_recovery" {
 			var source ManagedControlOwner
-			err := tx.QueryRowContext(ctx, `SELECT 'byoc',source_service_id,source_enablement_revision,source_binding_id,source_acquisition_id,source_revision FROM managed_recovery_authorities WHERE command_id=? AND binding_id=? AND member_id=?`, request.EffectAuthority.CommandID, request.BindingID, member.ID).Scan(&source.ControlMode, &source.ServiceID, &source.EnablementRevision, &source.BindingID, &source.AcquisitionID, &source.Revision)
+			err := tx.QueryRowContext(ctx, `SELECT 'byoc',source_service_id,source_enablement_revision,source_binding_id,source_acquisition_id,source_revision FROM managed_recovery_authorities WHERE service_id=? AND command_id=? AND binding_id=? AND member_id=?`, actor.ServiceID, request.EffectAuthority.CommandID, request.BindingID, member.ID).Scan(&source.ControlMode, &source.ServiceID, &source.EnablementRevision, &source.BindingID, &source.AcquisitionID, &source.Revision)
 			if err != nil || current == nil || current.ControlMode != "byoc" || !sameManagedOwner(*current, source) {
 				return ErrConflict
 			}
@@ -293,6 +293,15 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	}
 	if current.EffectAuthority != owner.EffectAuthority {
 		return ErrSessionFence
+	}
+	if strings.HasPrefix(current.EffectAuthority.CommandID, "cmd_manager_recovery_") {
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_recovery_authorities WHERE service_id=? AND command_id=? AND binding_id=? AND member_id=?)`, owner.ServiceID, current.EffectAuthority.CommandID, owner.BindingID, memberID).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return ErrSessionFence
+		}
 	}
 	if !validEffectAuthority(current.EffectAuthority) { // retained pre-authority owner
 		binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)

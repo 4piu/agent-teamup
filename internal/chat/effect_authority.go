@@ -30,7 +30,7 @@ func (r *Repository) authorizeEffectTx(ctx context.Context, tx *sql.Tx, actor Ma
 	if strings.HasPrefix(a.CommandID, "cmd_manager_recovery_") {
 		var service, session, state string
 		var epoch, rev, stops int64
-		err := tx.QueryRowContext(ctx, `SELECT service_id,issuing_session_id,state,epoch,enablement_revision,intentional_stop_count FROM managed_recovery_authorities WHERE command_id=?`, a.CommandID).Scan(&service, &session, &state, &epoch, &rev, &stops)
+		err := tx.QueryRowContext(ctx, `SELECT service_id,issuing_session_id,state,epoch,enablement_revision,intentional_stop_count FROM managed_recovery_authorities WHERE service_id=? AND command_id=?`, actor.ServiceID, a.CommandID).Scan(&service, &session, &state, &epoch, &rev, &stops)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrConflict
 		}
@@ -102,7 +102,7 @@ func (r *Repository) RegisterRecoveryAuthority(ctx context.Context, actor Manage
 		var fingerprint []byte
 		var state string
 		var epoch int64
-		err := tx.QueryRowContext(ctx, `SELECT request_fingerprint,state,epoch FROM managed_recovery_authorities WHERE command_id=?`, req.CommandID).Scan(&fingerprint, &state, &epoch)
+		err := tx.QueryRowContext(ctx, `SELECT request_fingerprint,state,epoch FROM managed_recovery_authorities WHERE service_id=? AND command_id=?`, actor.ServiceID, req.CommandID).Scan(&fingerprint, &state, &epoch)
 		if err == nil {
 			if string(fingerprint) != string(sum[:]) {
 				return ErrIdempotencyConflict

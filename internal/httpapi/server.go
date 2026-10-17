@@ -735,6 +735,10 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	}
 	var managedOwner *chat.ManagedServiceActor
 	if body.ManagedOwner != nil {
+		if body.ManagedOwner.EffectAuthority.CommandID == "" || body.ManagedOwner.EffectAuthority.Epoch < 1 {
+			writeError(writer, invalidRequest(errors.New("managed_owner.effect_authority is required")))
+			return
+		}
 		actor, _, ok := server.managedFenceActor(writer, request)
 		if !ok {
 			return

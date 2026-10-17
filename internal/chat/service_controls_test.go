@@ -262,6 +262,7 @@ func TestBindingRetirementFencesClaimRegisterAttachButAllowsExactHandback(t *tes
 	}
 	owner := manager
 	owner.BindingID, owner.AcquisitionID, owner.OwnershipRevision = "binding", "acq", claim.Owner.Revision
+	owner.EffectAuthority = claim.Owner.EffectAuthority
 	if _, err := room.repo.IssueAgentSession(room.ctx, AgentSessionRequest{ManagedOwner: &owner, Subject: request.Subject, DisplayName: "Worker", AdapterID: "fixture", AdapterVersion: "1"}); !errors.Is(err, ErrBindingRetired) {
 		t.Fatalf("attach: %v", err)
 	}

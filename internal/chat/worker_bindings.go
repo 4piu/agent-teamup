@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 var (
@@ -145,11 +143,8 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 		}
 		registered := err == nil
 		kind := ""
-		legacy := !validEffectAuthority(request.EffectAuthority) && ((registered && !validEffectAuthority(existing.Authority)) || (!registered && request.Mode == BindingRegisterConfirm) || (!registered && request.Mode == BindingRegisterNew && identity.Validate(request.CommandID, "cmd") != nil))
+		legacy := !validEffectAuthority(request.EffectAuthority) && registered && !validEffectAuthority(existing.Authority)
 		if !legacy {
-			if request.Mode == BindingRegisterNew && request.CommandID != request.EffectAuthority.CommandID {
-				return ErrIdempotencyConflict
-			}
 			operations := []string{"worker.spawn", "worker.enroll", "controller.acquire"}
 			if request.Mode == BindingRegisterNew {
 				operations = []string{"worker." + request.Origin}
@@ -158,10 +153,23 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 			if err != nil {
 				return err
 			}
+			if request.Mode == BindingRegisterNew && request.CommandID != request.EffectAuthority.CommandID {
+				return ErrIdempotencyConflict
+			}
+			if kind == "manager_recovery" && request.Mode == BindingRegisterNew {
+				return ErrConflict
+			}
 		}
 		if registered && existing.ServiceID.String != actor.ServiceID {
 			// A legacy row without a recorded service cannot prove ownership.
 			return ErrBindingConflict
+		}
+		if kind == "manager_recovery" {
+			var recoveryMember string
+			err := tx.QueryRowContext(ctx, `SELECT member_id FROM managed_recovery_authorities WHERE service_id=? AND command_id=? AND binding_id=?`, actor.ServiceID, request.EffectAuthority.CommandID, request.BindingID).Scan(&recoveryMember)
+			if err != nil || recoveryMember != existing.MemberID || recoveryMember != request.MemberID {
+				return ErrConflict
+			}
 		}
 		if request.Mode == BindingRegisterNew {
 			if registered {

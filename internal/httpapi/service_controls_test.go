@@ -27,11 +27,14 @@ func installCleanupHTTPFixture(t *testing.T, f *apiFixture) (string, *fixtureSer
 
 func cleanupHTTPControl(t *testing.T, f *apiFixture, handle string) (chat.ServiceControl, chat.ManagedControlResult) {
 	t.Helper()
-	response := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"new","binding_id":"binding:cleanup","origin":"spawn","command_id":"cmd-cleanup"}`, handle, nil)
+	authority := seedHTTPEffectCommand(t, f, "worker.spawn", '3')
+	registration, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": "binding:cleanup", "origin": "spawn", "command_id": authority.CommandID, "effect_authority": authority})
+	response := f.request(http.MethodPost, "/v1/managed/bindings:register", string(registration), handle, nil)
 	if response.Code != 200 {
 		t.Fatalf("register: %d %s", response.Code, response.Body)
 	}
-	response = f.request(http.MethodPost, "/v1/managed/control-owners:claim", `{"subject_namespace":"codex","subject_value":"native-cleanup","display_name":"Cleanup","binding_id":"binding:cleanup","acquisition_id":"acq-cleanup","expected_revision":0}`, handle, nil)
+	claimBody, _ := json.Marshal(map[string]any{"subject_namespace": "codex", "subject_value": "native-cleanup", "display_name": "Cleanup", "binding_id": "binding:cleanup", "acquisition_id": "acq-cleanup", "expected_revision": 0, "effect_authority": authority})
+	response = f.request(http.MethodPost, "/v1/managed/control-owners:claim", string(claimBody), handle, nil)
 	if response.Code != 200 {
 		t.Fatalf("claim: %d %s", response.Code, response.Body)
 	}

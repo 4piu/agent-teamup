@@ -6,9 +6,28 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
+
+func seedHTTPEffectCommand(t *testing.T, f *apiFixture, operation string, digit byte) chat.EffectAuthority {
+	t.Helper()
+	id, err := identity.Generate("cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionID string
+	if err := f.store.DB().QueryRow(`SELECT session_id FROM plugin_service_current_sessions WHERE service_id=?`, fixtureServiceID).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMicro()
+	if _, err := f.store.DB().Exec(`INSERT INTO plugin_service_commands(command_id,service_id,service_session_id,operation_id,operation_version,operation_destructive,arguments_json,result_schema_json,requester_role,requester_scope,idempotency_key,request_digest_sha256,state,revision,created_at_us,updated_at_us,dispatched_at_us) VALUES(?,?,?,?,1,1,'{}','{}','operator','operator',?,?,'dispatched',2,?,?,?)`, id, fixtureServiceID, sessionID, operation, id+string(digit), make([]byte, 32), now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	return chat.EffectAuthority{CommandID: id, Epoch: 1}
+}
 
 func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
@@ -17,13 +36,15 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth.pluginID = "teamup.session-manager"
-	claimBody := map[string]any{"subject_namespace": "codex", "subject_value": "native-owner-http", "display_name": "Owned", "binding_id": "binding-1", "acquisition_id": "acquire-1/1", "expected_revision": 0}
+	authority := seedHTTPEffectCommand(t, f, "worker.spawn", '1')
+	claimBody := map[string]any{"subject_namespace": "codex", "subject_value": "native-owner-http", "display_name": "Owned", "binding_id": "binding-1", "acquisition_id": "acquire-1/1", "expected_revision": 0, "effect_authority": authority}
 	encoded, _ := json.Marshal(claimBody)
 	unregistered := f.request(http.MethodPost, "/v1/managed/control-owners:claim", string(encoded), handle, nil)
 	if unregistered.Code != http.StatusConflict || !strings.Contains(unregistered.Body.String(), "binding_not_registered") {
 		t.Fatalf("unregistered claim %d %s", unregistered.Code, unregistered.Body.String())
 	}
-	register := `{"mode":"new","binding_id":"binding-1","origin":"spawn","command_id":"cmd-1"}`
+	registerBytes, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": "binding-1", "origin": "spawn", "command_id": authority.CommandID, "effect_authority": authority})
+	register := string(registerBytes)
 	registered := f.request(http.MethodPost, "/v1/managed/bindings:register", register, handle, nil)
 	if registered.Code != http.StatusOK || registered.Body.String() != `{"binding_id":"binding-1","origin":"spawn","linked":false,"member_id":null,"member_epoch":null,"replayed":false}`+"\n" {
 		t.Fatalf("register %d %q", registered.Code, registered.Body.String())
@@ -31,7 +52,9 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	if replayed := f.request(http.MethodPost, "/v1/managed/bindings:register", register, handle, nil); replayed.Code != http.StatusOK || !strings.Contains(replayed.Body.String(), `"replayed":true`) {
 		t.Fatalf("register replay %d %s", replayed.Code, replayed.Body.String())
 	}
-	if conflict := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"new","binding_id":"binding-1","origin":"spawn","command_id":"cmd-2"}`, handle, nil); conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+	other := seedHTTPEffectCommand(t, f, "worker.spawn", '2')
+	otherBytes, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": "binding-1", "origin": "spawn", "command_id": other.CommandID, "effect_authority": other})
+	if conflict := f.request(http.MethodPost, "/v1/managed/bindings:register", string(otherBytes), handle, nil); conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
 		t.Fatalf("register conflict %d %s", conflict.Code, conflict.Body.String())
 	}
 	if invalid := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"new","binding_id":"binding-2","origin":"spawn","command_id":"cmd-3","subject":{"namespace":"codex","value":"x"}}`, handle, nil); invalid.Code != http.StatusBadRequest {
@@ -42,7 +65,8 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 		t.Fatalf("claim %d %s", response.Code, response.Body.String())
 	}
 	// The claim linked the binding: a confirm that still names it unlinked conflicts.
-	if stale := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"confirm","binding_id":"binding-1","member_id":null}`, handle, nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "binding_conflict") {
+	confirmBytes, _ := json.Marshal(map[string]any{"mode": "confirm", "binding_id": "binding-1", "member_id": nil, "effect_authority": authority})
+	if stale := f.request(http.MethodPost, "/v1/managed/bindings:register", string(confirmBytes), handle, nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "binding_conflict") {
 		t.Fatalf("stale confirm %d %s", stale.Code, stale.Body.String())
 	}
 	var claim chat.ManagedControlResult
@@ -52,7 +76,7 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	if response = f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), "", nil); response.Code != http.StatusConflict {
 		t.Fatalf("BYOC while owner offline %d %s", response.Code, response.Body.String())
 	}
-	bootstrap.ManagedOwner = &ManagedBootstrapOwner{BindingID: "binding-1", AcquisitionID: "acquire-wrong", Revision: 1}
+	bootstrap.ManagedOwner = &ManagedBootstrapOwner{BindingID: "binding-1", AcquisitionID: "acquire-wrong", Revision: 1, EffectAuthority: authority}
 	encoded, _ = json.Marshal(bootstrap)
 	if response = f.request(http.MethodPost, "/v1/sessions/agent", string(encoded), handle, nil); response.Code != http.StatusConflict {
 		t.Fatalf("wrong owner %d %s", response.Code, response.Body.String())

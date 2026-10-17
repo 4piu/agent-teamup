@@ -1,20 +1,40 @@
 package chat
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
+func testEffectAuthority(room *roomFixture, actor ManagedServiceActor, logical, operation string) EffectAuthority {
+	sum := sha256.Sum256([]byte(logical))
+	id, err := identity.GenerateFrom("cmd", bytes.NewReader(sum[:]))
+	if err != nil {
+		panic(err)
+	}
+	now := room.clock.Now().UnixMicro()
+	_, err = room.store.DB().Exec(`INSERT OR IGNORE INTO plugin_service_commands(command_id,service_id,service_session_id,operation_id,operation_version,operation_destructive,arguments_json,result_schema_json,requester_role,requester_scope,idempotency_key,request_digest_sha256,state,revision,created_at_us,updated_at_us,dispatched_at_us) VALUES(?,?,?,?,1,1,'{}','{}','operator','operator',?,?,'dispatched',2,?,?,?)`, id, actor.ServiceID, actor.SessionID, operation, id, make([]byte, 32), now, now, now)
+	if err != nil {
+		panic(err)
+	}
+	return EffectAuthority{CommandID: id, Epoch: 1}
+}
+
 func registerNew(room *roomFixture, actor ManagedServiceActor, bindingID, origin, command string, subject *AgentSubject) (BindingRegistrationResult, error) {
+	authority := testEffectAuthority(room, actor, command, "worker."+origin)
 	return room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{
-		Mode: BindingRegisterNew, BindingID: bindingID, Origin: origin, CommandID: command, Subject: subject,
+		Mode: BindingRegisterNew, BindingID: bindingID, Origin: origin, CommandID: authority.CommandID, Subject: subject, EffectAuthority: authority,
 	})
 }
 
 func confirmBinding(room *roomFixture, actor ManagedServiceActor, bindingID, memberID string) (BindingRegistrationResult, error) {
+	authority := testEffectAuthority(room, actor, "confirm-"+bindingID+actor.SessionID, "controller.acquire")
 	return room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{
-		Mode: BindingRegisterConfirm, BindingID: bindingID, MemberID: memberID,
+		Mode: BindingRegisterConfirm, BindingID: bindingID, MemberID: memberID, EffectAuthority: authority,
 	})
 }
 
@@ -89,14 +109,15 @@ VALUES('binding-former', ?, 'teamup.session-manager', 1, 'spawn', 'cmd-former', 
 	if confirmed, err := confirmBinding(room, restarted, "binding-a", ""); err != nil || confirmed.Linked {
 		t.Fatalf("confirm after restart = %#v, %v", confirmed, err)
 	}
+	claim.EffectAuthority = testEffectAuthority(room, restarted, "claim-after-restart", "controller.acquire")
 	claimed, err := room.repo.ClaimManagedControl(room.ctx, restarted, claim)
 	if err != nil {
 		t.Fatalf("claim after restart = %v", err)
 	}
-	// A new-mode replay still returns the original unlinked snapshot after the
-	// claim linked the binding; confirm reports the current link.
-	if replay, err := registerNew(room, restarted, "binding-a", "spawn", "cmd-a", nil); err != nil || replay.Linked || replay.MemberID != "" || !replay.Replayed {
-		t.Fatalf("new replay after claim = %#v, %v", replay, err)
+	// A replay from the replacement service session cannot reuse the old
+	// dispatch authority; confirm uses the replacement command instead.
+	if _, err := registerNew(room, restarted, "binding-a", "spawn", "cmd-a", nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old-session replay = %v", err)
 	}
 	linked, err := confirmBinding(room, restarted, "binding-a", claimed.MemberID)
 	if err != nil || !linked.Linked || linked.MemberID != claimed.MemberID || linked.MemberEpoch != 1 {
@@ -122,6 +143,7 @@ func TestEnrollLinksAtRegistrationAndClaimNeverResolvesTheReplacement(t *testing
 
 	// I3: a linked claim presenting another conversation conflicts and changes nothing.
 	wrong := ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "another-thread"}, DisplayName: "Worker", BindingID: "binding-enroll", AcquisitionID: "acquire-1"}
+	wrong.EffectAuthority = testEffectAuthority(room, manager, "wrong-enroll-claim", "controller.acquire")
 	if _, err := room.repo.ClaimManagedControl(room.ctx, manager, wrong); !errors.Is(err, ErrBindingConflict) {
 		t.Fatalf("claim with another subject = %v", err)
 	}
@@ -138,6 +160,7 @@ func TestEnrollLinksAtRegistrationAndClaimNeverResolvesTheReplacement(t *testing
 		t.Fatal("rejoin revived M1")
 	}
 	delayed := ManagedControlClaimRequest{Subject: subject, DisplayName: "Worker", BindingID: "binding-enroll", AcquisitionID: "acquire-1"}
+	delayed.EffectAuthority = testEffectAuthority(room, manager, "delayed-enroll-claim", "controller.acquire")
 	if _, err := room.repo.ClaimManagedControl(room.ctx, manager, delayed); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("delayed claim = %v", err)
 	}
@@ -165,10 +188,9 @@ func TestEnrollLinksAtRegistrationAndClaimNeverResolvesTheReplacement(t *testing
 func TestLegacyBindingsAreConfirmedOrAdoptedButNeverResolvedBySubject(t *testing.T) {
 	room := newRoomFixture(t)
 	manager := installManagedServiceFixture(t, room)
-	// A binding the manager holds but never claimed is adopted unlinked.
-	adopted, err := confirmBinding(room, manager, "binding-unclaimed", "")
-	if err != nil || adopted.Origin != "legacy" || adopted.Linked {
-		t.Fatalf("adoption = %#v, %v", adopted, err)
+	// Authority-free compatibility applies only to a row migration retained.
+	if _, err := room.repo.RegisterWorkerBinding(room.ctx, manager, BindingRegistrationRequest{Mode: BindingRegisterConfirm, BindingID: "binding-unclaimed"}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("absent legacy adoption = %v", err)
 	}
 	// A binding naming a member the core never linked is refused.
 	member, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "codex", Value: "legacy-thread"}, "Worker", "")
@@ -198,6 +220,7 @@ func TestManagedAttachmentRequiresTheBindingsCurrentIncarnation(t *testing.T) {
 	}
 	owner := manager
 	owner.BindingID, owner.AcquisitionID, owner.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
+	owner.EffectAuthority = claim.Owner.EffectAuthority
 	request := AgentSessionRequest{ManagedOwner: &owner, Subject: subject, DisplayName: "Worker", AdapterID: "fixture", AdapterVersion: "1"}
 	attached, err := room.repo.IssueAgentSession(room.ctx, request)
 	if err != nil {
@@ -223,7 +246,8 @@ func TestControlOwnerResultsCarryTheMemberEpoch(t *testing.T) {
 	if _, err := registerNew(room, manager, "binding-epoch", "spawn", "cmd-epoch", nil); err != nil {
 		t.Fatal(err)
 	}
-	claim, err := room.repo.ClaimManagedControl(room.ctx, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Worker", BindingID: "binding-epoch", AcquisitionID: "acquire-1"})
+	claimAuthority := testEffectAuthority(room, manager, "claim-epoch", "controller.acquire")
+	claim, err := room.repo.ClaimManagedControl(room.ctx, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Worker", BindingID: "binding-epoch", AcquisitionID: "acquire-1", EffectAuthority: claimAuthority})
 	if err != nil || claim.MemberEpoch == nil || *claim.MemberEpoch != 1 {
 		t.Fatalf("claim = %#v, %v", claim, err)
 	}

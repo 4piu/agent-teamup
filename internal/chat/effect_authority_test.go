@@ -37,6 +37,40 @@ func TestEffectAuthorityIsCheckedBeforeBindingReplay(t *testing.T) {
 	}
 }
 
+func TestEveryNewBindingRequiresEffectAuthority(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	authority := seedEffectCommand(t, room, actor, "worker.spawn")
+	_, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{Mode: BindingRegisterNew, BindingID: "binding-missing-authority", Origin: "spawn", CommandID: authority.CommandID})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("new registration without authority = %v", err)
+	}
+}
+
+func TestRecoveryAuthorityCannotCrossItsRegisteredTarget(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	first, err := claimRegistered(t, room, actor, ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "recovery-target"}, DisplayName: "Worker", BindingID: "binding-recovery-target", AcquisitionID: "old-acquisition"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	released, err := room.repo.ReleaseManagedControl(room.ctx, actor, ManagedControlReleaseRequest{MemberID: first.MemberID, Owner: *first.Owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := "cmd_manager_recovery_target"
+	if _, err := room.store.DB().Exec(`INSERT INTO managed_recovery_authorities(command_id,service_id,issuing_session_id,enablement_revision,intentional_stop_count,binding_id,binding_revision,member_id,member_epoch,source_service_id,source_enablement_revision,source_binding_id,source_acquisition_id,source_revision,hold_id,request_fingerprint,created_at_us) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, command, actor.ServiceID, actor.SessionID, actor.EnablementRevision, 0, "binding-recovery-target", 1, first.MemberID, *first.MemberEpoch, released.Owner.ServiceID, released.Owner.EnablementRevision, released.Owner.BindingID, released.Owner.AcquisitionID, released.Owner.Revision, "res:"+command, make([]byte, 32), room.clock.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	authority := EffectAuthority{CommandID: command, Epoch: 1}
+	if _, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{Mode: BindingRegisterNew, BindingID: "binding-recovery-new", Origin: "spawn", CommandID: command, EffectAuthority: authority}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("recovery new binding = %v", err)
+	}
+	if _, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{Mode: BindingRegisterConfirm, BindingID: "binding-recovery-target", MemberID: "", EffectAuthority: authority}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("recovery wrong member confirm = %v", err)
+	}
+}
+
 func TestControlOwnerPersistsAndComparesEffectAuthority(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)

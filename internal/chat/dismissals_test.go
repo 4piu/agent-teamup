@@ -73,6 +73,7 @@ func attachManagedForDismissal(t *testing.T, room *roomFixture, value string) (A
 	}
 	owner := manager
 	owner.BindingID, owner.AcquisitionID, owner.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
+	owner.EffectAuthority = claim.Owner.EffectAuthority
 	attached, err := room.repo.IssueAgentSession(room.ctx, AgentSessionRequest{ManagedOwner: &owner, Subject: subject, DisplayName: "Worker", AdapterID: "fixture", AdapterVersion: "1"})
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +150,7 @@ func TestDismissalCutsOffEveryOldEffect(t *testing.T) {
 	if _, err := room.repo.IssueAgentSession(room.ctx, attach); !errors.Is(err, ErrMemberDismissed) {
 		t.Errorf("managed attach after dismissal = %v", err)
 	}
-	if _, err := room.repo.ClaimManagedControl(room.ctx, owner, ManagedControlClaimRequest{Subject: attach.Subject, DisplayName: "Worker", BindingID: owner.BindingID, AcquisitionID: "acquire-2", ExpectedRevision: owner.OwnershipRevision}); !errors.Is(err, ErrMemberDismissed) {
+	if _, err := room.repo.ClaimManagedControl(room.ctx, owner, ManagedControlClaimRequest{Subject: attach.Subject, DisplayName: "Worker", BindingID: owner.BindingID, AcquisitionID: "acquire-2", ExpectedRevision: owner.OwnershipRevision, EffectAuthority: owner.EffectAuthority}); !errors.Is(err, ErrMemberDismissed) {
 		t.Errorf("claim after dismissal = %v", err)
 	}
 	// Cohorts of archived channels are removed too (Q3).

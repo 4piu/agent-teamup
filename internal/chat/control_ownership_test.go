@@ -27,6 +27,7 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 		t.Fatalf("offline claimed writer bypass: %v", err)
 	}
 	manager.BindingID, manager.AcquisitionID, manager.OwnershipRevision = first.Owner.BindingID, first.Owner.AcquisitionID, first.Owner.Revision
+	manager.EffectAuthority = first.Owner.EffectAuthority
 	attachment.ManagedOwner = &manager
 	attached, err := room.attachAgent(attachment)
 	if err != nil {
