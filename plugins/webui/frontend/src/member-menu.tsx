@@ -325,14 +325,17 @@ export function shouldAutoRequestModelList(list: ModelListState): boolean {
   return !list.result && list.state !== "pending";
 }
 
-export function ModelListResult({refused, loading, listError, dismissed, onTryAgain, onDismiss}: {
-  refused?: ModelListRefusal; loading: boolean; listError?: string; dismissed?: string;
-  onTryAgain: () => void; onDismiss: (commandID: string) => void;
+export type LocalModelListError = {attemptID: number; message: string};
+
+export function ModelListResult({refused, loading, listError, dismissed, dismissedLocalAttempt, onTryAgain, onDismiss, onDismissLocal}: {
+  refused?: ModelListRefusal; loading: boolean; listError?: LocalModelListError; dismissed?: string; dismissedLocalAttempt?: number;
+  onTryAgain: () => void; onDismiss: (commandID: string) => void; onDismissLocal: (attemptID: number) => void;
 }) {
   // A local rejection belongs to the current attempt, so it replaces the
   // older service command's terminal result rather than competing with it.
-  if (listError) return <div className="validation-error" role="alert"><p>Could not load the model list: {listError}</p>
-    <button type="button" onClick={onTryAgain}>Try again</button></div>;
+  if (listError && dismissedLocalAttempt !== listError.attemptID) return <div className="validation-error" role="alert"><p>Could not load the model list: {listError.message}</p>
+    <span className="dialog-result-actions"><button type="button" onClick={onTryAgain}>Try again</button>
+      <IconButton icon="close" label="Dismiss model list error" onClick={() => onDismissLocal(listError.attemptID)} /></span></div>;
   if (!refused || loading || dismissed === refused.commandID) return null;
   return <div className={`dialog-result ${refused.state === "failed" ? "result-failure" : "result-unknown"}`} role="alert">
     <p>{refused.state === "failed" ? `Could not load the model list: ${refused.reason}` : "The model list result is unknown."}</p>
@@ -377,8 +380,10 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     typeof value === "object" && value !== null && typeof (value as {model?: unknown}).model === "string") : [];
   // Read once when idle (checked again just before sending); a refusal
   // stays until Try again.
-  const [listError, setListError] = useState<string>();
+  const [listError, setListError] = useState<LocalModelListError>();
   const [reading, setReading] = useState(false);
+  const listAttempt = useRef(0);
+  const [dismissedLocalAttempt, setDismissedLocalAttempt] = useState<number>();
   // A closed refusal stays closed (rule 23) and sends nothing; a newer one shows again.
   const [dismissed, setDismissed] = useState<string>();
   const idle = !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand;
@@ -387,9 +392,10 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     const now = controller.runtime.current();
     if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
+    const attemptID = ++listAttempt.current;
     setReading(true);
     void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id})
-      .catch((cause) => setListError(cause instanceof Error ? cause.message : "Could not load the model list."))
+      .catch((cause) => setListError({attemptID, message: cause instanceof Error ? cause.message : "Could not load the model list."}))
       .finally(() => setReading(false));
   }, [controller, service, binding?.binding_id]);
   useEffect(() => {
@@ -425,8 +431,8 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
       : <label>Model<input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model ID" /></label>}
     {efforts.length > 0 && <label>Effort<select value={effort} onChange={(event) => setEffort(event.target.value)}>
       <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
-    <ModelListResult refused={refused} loading={loading} listError={listError} dismissed={dismissed}
-      onTryAgain={refresh} onDismiss={setDismissed} />
+    <ModelListResult refused={refused} loading={loading} listError={listError} dismissed={dismissed} dismissedLocalAttempt={dismissedLocalAttempt}
+      onTryAgain={refresh} onDismiss={setDismissed} onDismissLocal={setDismissedLocalAttempt} />
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;

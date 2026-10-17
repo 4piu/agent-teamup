@@ -291,6 +291,46 @@ test("Try again sends a new model-list request; dismissing sends nothing", async
   await expect(model).toHaveValue("opencode/other");
 });
 
+test("a dismissed local model-list error returns for the next identical failed attempt", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one project captures both required narrow widths");
+  let failedAttempts = 0;
+  await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
+    const body = route.request().postDataJSON() as {operation_id?: string} | null;
+    if (body?.operation_id !== "worker.configure-options") return route.continue();
+    failedAttempts++;
+    return route.abort("failed");
+  });
+  await load(page);
+  const dialog = await changeModel(page);
+  const model = dialog.getByRole("combobox", {name: "Model"});
+  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Could not load the model list: Failed to fetch");
+  await expect(model).toBeEnabled();
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({colorScheme});
+    for (const width of [390, 320]) {
+      await page.setViewportSize({width, height: 760});
+      const retry = await alert.getByRole("button", {name: "Try again", exact: true}).boundingBox();
+      const dismiss = await alert.getByRole("button", {name: "Dismiss model list error", exact: true}).boundingBox();
+      expect(retry && dismiss, `${colorScheme} ${width}px`).toBeTruthy();
+      expect(Math.abs((retry!.y + retry!.height / 2) - (dismiss!.y + dismiss!.height / 2)), `${colorScheme} ${width}px`).toBeLessThan(4);
+      expect((await new AxeBuilder({page}).include(".action-dialog").analyze()).violations).toEqual([]);
+      await dialog.screenshot({path: testInfo.outputPath(`model-local-error-${colorScheme}-${width}.png`)});
+    }
+  }
+
+  await alert.getByRole("button", {name: "Dismiss model list error", exact: true}).click();
+  await expect(alert).toHaveCount(0);
+  expect(failedAttempts).toBe(1);
+  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: Failed to fetch");
+  expect(failedAttempts).toBe(2);
+});
+
 test("the model-list Try again and dismiss stay on one row at 390 and 320px", async ({page, request}) => {
   await script(request, [{operation_id: "worker.configure-options", state: "failed", terminal_summary: "this worker's app cannot change models"}]);
   await page.setViewportSize({width: 390, height: 760});

@@ -110,15 +110,37 @@ it("a definite local failure after Try again replaces the stale manager refusal"
   const markup = renderToStaticMarkup(<ModelListResult
     refused={{state: "failed", reason: "offline", commandID: "cmd_old"}}
     loading={false}
-    listError="the retry was not admitted"
+    listError={{attemptID: 2, message: "the retry was not admitted"}}
     onTryAgain={retry}
     onDismiss={() => {}}
+    onDismissLocal={() => {}}
   />);
   expect(markup).toContain("Could not load the model list: the retry was not admitted");
   expect(markup).not.toContain("offline");
   expect(markup.match(/role="alert"/g)).toHaveLength(1);
   expect(markup.match(/>Try again<\/button>/g)).toHaveLength(1);
   expect(retry).not.toHaveBeenCalled();
+});
+
+it("a local model-list failure is dismissed by attempt identity, not message", () => {
+  const retry = vi.fn();
+  const dismiss = vi.fn();
+  const result = (attemptID: number, dismissedLocalAttempt?: number) => renderToStaticMarkup(<ModelListResult
+    loading={false}
+    listError={{attemptID, message: "network offline"}}
+    dismissedLocalAttempt={dismissedLocalAttempt}
+    onTryAgain={retry}
+    onDismiss={() => {}}
+    onDismissLocal={dismiss}
+  />);
+  const first = result(7);
+  expect(first).toContain("Could not load the model list: network offline");
+  expect(first).toContain(">Try again</button>");
+  expect(first).toMatch(/aria-label="Dismiss model list error"/);
+  expect(result(7, 7)).toBe("");
+  expect(result(8, 7)).toContain("Could not load the model list: network offline");
+  expect(retry).not.toHaveBeenCalled();
+  expect(dismiss).not.toHaveBeenCalled();
 });
 
 it("Change model stays offered whatever the worker's app", () => {
