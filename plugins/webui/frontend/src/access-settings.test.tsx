@@ -127,6 +127,8 @@ describe("recipient avatars", () => {
       recipients={[]} audience={["a", "p"]} trigger={{current: null}} composer={{current: null}} heading={{current: null}} onSelect={() => undefined} />);
     expect(markup).toMatch(/data-recipient-id="a"[^>]*><img class="member-avatar"[^>]*width="20" height="20"[^>]*\/><span class="recipient-name">Ada<\/span>/);
     expect(markup).toMatch(/data-recipient-id="p"[^>]*><img class="member-avatar"[^>]*width="20"/);
+    expect(markup).toContain('role="group" aria-label="In channel"');
+    expect(markup).not.toContain('aria-label="Not in channel"');
     // The Everyone choice names a group, so it carries no avatar, and button names are unchanged.
     expect(markup).toMatch(/data-recipient-id="\*"[^>]*>Everyone in # ops \(2\)<\/button>/);
   });

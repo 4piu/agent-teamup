@@ -794,6 +794,7 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .recipient-picker[hidden] {display:none;}
 .recipient-picker input {flex:none;width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.3rem;padding:.4rem;}
 .recipient-choices {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
+.recipient-choices [role="group"] > p {margin:.45rem .4rem .2rem;color:var(--muted);font-size:.75rem;font-weight:650;}
 .recipient-choices button {display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;min-height:1.8rem;padding:.3rem .4rem;text-align:left;font:inherit;color:var(--ink);background:transparent;border:0;border-radius:.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .recipient-choices button:hover {background:var(--row-hover);}
 .recipient-choices .member-avatar {flex:none;}

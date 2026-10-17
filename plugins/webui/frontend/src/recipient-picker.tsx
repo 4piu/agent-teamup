@@ -8,11 +8,12 @@ type Props = {open: boolean; channelID: string; channelName: string; locked: boo
  onClose: () => void; onSelect: (ids: string[]) => void; id: string};
 export function recipientChoices(members: Member[], selected: string[], audience: string[], channel: string, query: string) {
  const selectedIDs = new Set(selected), filter = query.trim().toLowerCase();
- const remaining = members.filter(member => !selectedIDs.has(member.id));
+ const audienceIDs = new Set(audience);
+ const remaining = members.filter(member => !selectedIDs.has(member.id) && member.display_name.toLowerCase().includes(filter));
  const everyone = `Everyone in # ${channel} (${audience.length})`;
  return {everyone: audience.some(id => !selectedIDs.has(id)) && everyone.toLowerCase().includes(filter) ? everyone : undefined,
-  agents: remaining.filter(member => member.kind === "agent" && member.display_name.toLowerCase().includes(filter)),
-  people: remaining.filter(member => member.kind === "human" && member.display_name.toLowerCase().includes(filter))};
+  inChannel: remaining.filter(member => audienceIDs.has(member.id)),
+  notInChannel: remaining.filter(member => !audienceIDs.has(member.id))};
 }
 export function recipientAddition(id: string, members: Member[], recipients: string[], audience: string[]): string[] {
  const available = new Set(members.filter(member => !recipients.includes(member.id)).map(member => member.id));
@@ -61,7 +62,7 @@ export function RecipientPicker(props: Props) {
   if (props.open && (changed || props.locked || !props.trigger.current?.isConnected)) close("obsolete");
  });
  const choices = recipientChoices(props.members, props.recipients, props.audience, props.channelName, query);
- const eligible = new Set([...choices.agents, ...choices.people].map(member => member.id));
+ const eligible = new Set([...choices.inChannel, ...choices.notInChannel].map(member => member.id));
  useLayoutEffect(() => {
   if (!props.open || !focusedChoice.current) return;
   if (focusedChoice.current === "*" ? !choices.everyone : !eligible.has(focusedChoice.current)) {
@@ -118,8 +119,8 @@ export function RecipientPicker(props: Props) {
   <input ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
    onKeyDown={event => {if(event.key === "Enter") {event.stopPropagation();if(!event.nativeEvent.isComposing)event.preventDefault();}}} />
   <div className="recipient-choices">{choices.everyone && <button type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</button>}
-   {group("Agents",choices.agents)}{group("People",choices.people)}
-   {!choices.everyone && !choices.agents.length && !choices.people.length && <p role="status">No matches</p>}
+   {group("In channel",choices.inChannel)}{group("Not in channel",choices.notInChannel)}
+   {!choices.everyone && !choices.inChannel.length && !choices.notInChannel.length && <p role="status">No matches</p>}
   </div>
  </div>;
 }

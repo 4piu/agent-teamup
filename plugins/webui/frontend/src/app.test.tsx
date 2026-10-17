@@ -8,6 +8,25 @@ import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
 
 describe("room shell", () => {
+  it("passes the saved sidebar member order through both recipient membership groups", () => {
+    const now = "2026-01-01T00:00:00Z";
+    const person = (id: string, name: string, kind: "agent" | "human") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
+      runtime: null, activity: null, delivery_paused: false, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
+    const members = [person("owner", "Owner", "human"), person("a", "A human", "human"), person("b", "B agent", "agent"), person("c", "C human", "human"), person("d", "D agent", "agent"), person("e", "E agent", "agent")];
+    const state: RoomView = {connection: "connected", selectedChannelID: "chn_ops", messages: [], hasMore: false, loadingOlder: false,
+      snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
+        channels: [{id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
+        cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}}};
+    const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
+    const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<App controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
+    expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
+    expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));
+    const positions = (ids: string[]) => ids.map((id) => picker.indexOf(`data-recipient-id="${id}"`));
+    expect(positions(["d", "c", "a"])).toEqual([...positions(["d", "c", "a"])].sort((left, right) => left - right));
+    expect(positions(["e", "b"])).toEqual([...positions(["e", "b"])].sort((left, right) => left - right));
+  });
+
   it("offers an ordinary empty instruction update and names the original uncertain channel", () => {
     const now = "2026-01-01T00:00:00Z";
     const state: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false,

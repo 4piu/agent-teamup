@@ -351,7 +351,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (own) requestAnimationFrame(() => own.focus());
     else restoreFocus(opener);
   };
-  const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
+  const activeRecipientMembers = rosterMembers;
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
   // Everyone in the channel: every active member in # global; elsewhere the
   // channel's agents plus the people in the room.
