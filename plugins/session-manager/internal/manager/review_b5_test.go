@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestReviewB5StartupCannotInferNeverLaunched(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, h, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_crash"
 	lostEnroll(t, s, cmd)
@@ -44,7 +43,7 @@ func TestReviewB5StartupCannotInferNeverLaunched(t *testing.T) {
 }
 
 func TestReviewB5CaptureFailureKeepsInspectionUnresolved(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, h, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_capture"
 	lostEnroll(t, s, cmd)
@@ -64,7 +63,7 @@ func TestReviewB5CaptureFailureKeepsInspectionUnresolved(t *testing.T) {
 }
 
 func TestReviewB5InspectionStopRespectsSharedReservation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_reserved_stop"
 	lostEnroll(t, s, cmd)
@@ -105,7 +104,7 @@ func TestReviewB5InspectionStopRespectsSharedReservation(t *testing.T) {
 }
 
 func TestReviewB5LateInspectionHandleGetsDurableFence(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_late"
 	lostEnroll(t, s, cmd)
@@ -154,7 +153,7 @@ func TestReviewB5LateInspectionHandleGetsDurableFence(t *testing.T) {
 // Without the durable launch mark, the attempt provably never launched: it
 // closes and releases its hold.
 func TestReviewB5UnmarkedInspectionNeverLaunched(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, h, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_unmarked"
 	lostEnroll(t, s, cmd)

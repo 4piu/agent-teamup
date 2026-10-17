@@ -16,7 +16,7 @@ func reserveOwner(t *testing.T, state *Store, command string) (Binding, ControlC
 	if err != nil || replay {
 		t.Fatalf("reserve: %+v err=%v", binding, err)
 	}
-	claim := ControlClaim{CommandID: command, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Exact worker", BindingID: binding.ID, AcquisitionID: AcquisitionID(journal)}
+	claim := ControlClaim{EffectEpoch: 1, CommandID: command, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Exact worker", BindingID: binding.ID, AcquisitionID: AcquisitionID(journal)}
 	owner := ControlOwner{ControlMode: "managed", ServiceID: "svc_exact", EnablementRevision: 2, BindingID: binding.ID, AcquisitionID: claim.AcquisitionID, Revision: 1}
 	return binding, claim, owner
 }

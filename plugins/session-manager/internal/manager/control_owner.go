@@ -17,7 +17,7 @@ type ControlOwnerClient interface {
 	InspectControlOwner(context.Context, string, string) (teamup.ControlOwnerResult, error)
 	ClaimControlOwner(context.Context, teamup.ClaimControlOwnerRequest) (teamup.ControlOwnerResult, error)
 	ReleaseControlOwner(context.Context, string, teamup.ControlOwner) (teamup.ControlOwnerResult, error)
-	ManagedContext(string, string, teamup.ControlOwner) teamup.ManagedContext
+	ManagedContext(string, string, teamup.ControlOwner, teamup.EffectAuthority) teamup.ManagedContext
 }
 
 // nativeAcquisition holds this physical acquisition's correlation. It is never
@@ -113,6 +113,9 @@ func (manager *NativeManager) SetControlOwnerClient(client ControlOwnerClient) {
 	if registration, ok := client.(BindingRegistrationClient); ok {
 		manager.registrationClient = registration
 	}
+	if recovery, ok := client.(RecoveryAuthorityClient); ok {
+		manager.recoveryAuthorities = recovery
+	}
 	if holds, ok := client.(WorkHoldClient); ok {
 		manager.holds = &workHolds{client: holds}
 	}
@@ -151,10 +154,14 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 	if err != nil || !found {
 		return teamup.ManagedContext{}, nil, errors.New("durable acquisition reservation is unavailable")
 	}
+	authority, err := manager.commandEffectAuthority(ctx, commandID)
+	if err != nil {
+		return teamup.ManagedContext{}, nil, err
+	}
 	acquisitionID := store.AcquisitionID(journal)
 	if owner := binding.ControlOwner; owner != nil && owner.ControlMode == "managed" && owner.AcquisitionID == acquisitionID {
 		captured := &store.ControlRelease{MemberID: binding.MemberID, Owner: *owner}
-		return manager.owners.ManagedContext(binding.SubjectNamespace, binding.NativeLocator, wireOwner(*owner)), captured, nil
+		return manager.owners.ManagedContext(binding.SubjectNamespace, binding.NativeLocator, wireOwner(*owner), authority), captured, nil
 	}
 	claim := binding.PendingControlClaim
 	if claim == nil {
@@ -167,7 +174,7 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 			revision = current.Owner.Revision
 		}
 		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.SubjectNamespace, binding.NativeLocator),
-			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision}
+			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision, EffectEpoch: authority.Epoch}
 		if details, ok := manager.memberDetails.Load(commandID); ok {
 			if name := details.(operations.MemberDetails).DisplayName; name != nil {
 				prepared.DisplayName = *name
@@ -184,7 +191,8 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 		return teamup.ManagedContext{}, nil, errors.New("another physical acquisition remains unresolved")
 	}
 	request := teamup.ClaimControlOwnerRequest{SubjectNamespace: claim.SubjectNamespace, SubjectValue: claim.SubjectValue, DisplayName: claim.DisplayName, Description: claim.Description,
-		BindingID: claim.BindingID, AcquisitionID: claim.AcquisitionID, ExpectedRevision: claim.ExpectedRevision}
+		BindingID: claim.BindingID, AcquisitionID: claim.AcquisitionID, ExpectedRevision: claim.ExpectedRevision,
+		EffectAuthority: teamup.EffectAuthority{CommandID: claim.CommandID, Epoch: claim.EffectEpoch}}
 	result, err := manager.owners.ClaimControlOwner(ctx, request)
 	if err != nil {
 		var response *teamup.ResponseError
@@ -208,7 +216,7 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 	if _, err := manager.store.RecordControlOwner(ctx, binding.ID, acquisitionID, result.MemberID, owner); err != nil {
 		return teamup.ManagedContext{}, release, err
 	}
-	return manager.owners.ManagedContext(claim.SubjectNamespace, claim.SubjectValue, *result.Owner), release, nil
+	return manager.owners.ManagedContext(claim.SubjectNamespace, claim.SubjectValue, *result.Owner, authority), release, nil
 }
 
 // ownershipAfterVerifiedExit never substitutes whatever owner is current at
@@ -323,6 +331,7 @@ func (manager *NativeManager) reconcileBindingControlCleanup(ctx context.Context
 	current, err := manager.owners.ClaimControlOwner(ctx, teamup.ClaimControlOwnerRequest{
 		SubjectNamespace: claim.SubjectNamespace, SubjectValue: claim.SubjectValue, DisplayName: claim.DisplayName,
 		Description: claim.Description, BindingID: claim.BindingID, AcquisitionID: claim.AcquisitionID, ExpectedRevision: claim.ExpectedRevision,
+		EffectAuthority: teamup.EffectAuthority{CommandID: claim.CommandID, Epoch: claim.EffectEpoch},
 	})
 	if err != nil {
 		link, linkErr := manager.store.BindingRegistration(ctx, binding.ID)
@@ -492,4 +501,18 @@ func managedDisplayName(profileID, subjectNamespace, nativeLocator string) strin
 		return profileID
 	}
 	return profileID + " " + suffix
+}
+
+// commandEffectAuthority is the command's identity and the core effect epoch
+// its journal captured at dispatch. A command the core issued no epoch for
+// has no authority to carry into a room effect, so the effect is refused.
+func (manager *NativeManager) commandEffectAuthority(ctx context.Context, commandID string) (teamup.EffectAuthority, error) {
+	epoch, found, err := manager.store.CoreAuthorityEpoch(ctx, commandID)
+	if err != nil {
+		return teamup.EffectAuthority{}, localRegistrationError(err)
+	}
+	if !found || epoch < 1 {
+		return teamup.EffectAuthority{}, &registrationStateError{cause: errors.New("the command has no core effect authority"), code: "effect_authority_missing"}
+	}
+	return teamup.EffectAuthority{CommandID: commandID, Epoch: epoch}, nil
 }

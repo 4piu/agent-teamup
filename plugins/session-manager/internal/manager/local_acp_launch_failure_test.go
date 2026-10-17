@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -29,16 +28,16 @@ func TestLocalACPRuntimeLaunchFailureReturnsNilController(t *testing.T) {
 			switch adapter {
 			case config.CopilotAdapterID:
 				runtime := NewLocalCopilotRuntime([]string{})
-				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
+				controller, err = runtime.Launch(authorizedContext(), testRegisteredBinding(runtime), profile)
 			case config.CursorAdapterID:
 				runtime := NewLocalCursorRuntime([]string{})
-				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
+				controller, err = runtime.Launch(authorizedContext(), testRegisteredBinding(runtime), profile)
 			default:
 				runtime, runtimeErr := NewLocalCandidateACPRuntime(adapter, []string{})
 				if runtimeErr != nil {
 					t.Fatal(runtimeErr)
 				}
-				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
+				controller, err = runtime.Launch(authorizedContext(), testRegisteredBinding(runtime), profile)
 			}
 			if err == nil {
 				t.Fatal("missing executable launch succeeded")

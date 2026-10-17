@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 
 func TestDefaultCodexObserverTracksOwnedTurnStartAndCompletion(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("default-observer"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
@@ -57,19 +56,19 @@ func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T
 			CommandID: "cmd_stop_observation_unknown", InputDigest: testDigest("stop-observation-unknown"),
 			BindingID: pausing.BindingID, Operation: "controller.stop-task", ExpectedRevision: pausing.Revision,
 		}
-		_, _, _, err := state.ReserveStopTask(context.Background(), request)
+		_, _, _, err := state.ReserveStopTask(authorizedContext(), request)
 		if err == nil {
-			err = state.PinStopTask(context.Background(), request.CommandID, nativeTurn)
+			err = state.PinStopTask(authorizedContext(), request.CommandID, nativeTurn)
 		}
 		if err == nil {
-			err = state.MarkStopTaskSubmitted(context.Background(), request.CommandID)
+			err = state.MarkStopTaskSubmitted(authorizedContext(), request.CommandID)
 		}
 		controller.mu.Lock()
 		controller.readStatus = "idle"
 		controller.mu.Unlock()
 		var terminal store.Binding
 		if err == nil {
-			terminal, err = state.CompleteStopTask(context.Background(), request.CommandID, "outcome_unknown", "state_unknown", "fixture response lost")
+			terminal, err = state.CompleteStopTask(authorizedContext(), request.CommandID, "outcome_unknown", "state_unknown", "fixture response lost")
 		}
 		completed <- completion{binding: terminal, err: err}
 	}
@@ -87,7 +86,7 @@ func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T
 		t.Fatal("observer read did not span the submitted Stop task")
 	}
 	waitForCodexObserverWaits(t, controller, baselineWaits+1)
-	stored, err := state.Get(context.Background(), pausing.BindingID)
+	stored, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil || stored.Revision != terminal.Revision || stored.Revision != pausing.Revision+1 ||
 		stored.ActiveCommandID != "" || stored.TurnState != "idle" || stored.AvailabilityCode != "ready" {
 		t.Fatalf("stale pre-Stop activity overwrote terminal state: pausing=%+v terminal=%+v stored=%+v err=%v", pausing, terminal, stored, err)
@@ -96,7 +95,7 @@ func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T
 
 func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("observer-command-race"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
@@ -111,9 +110,9 @@ func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.
 	controller.mu.Lock()
 	controller.readStatus = "active"
 	controller.afterRead = func() {
-		current, err := state.Get(context.Background(), created.BindingID)
+		current, err := state.Get(authorizedContext(), created.BindingID)
 		if err == nil {
-			_, _, _, err = state.Reserve(context.Background(), store.MutationRequest{
+			_, _, _, err = state.Reserve(authorizedContext(), store.MutationRequest{
 				CommandID: "cmd_observer_command_race", InputDigest: testDigest("observer-command-race-command"),
 				BindingID: created.BindingID, Operation: "worker.configure", ExpectedRevision: current.Revision,
 				TargetSettings: &current.RequestedSettings,
@@ -124,7 +123,7 @@ func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.
 		controller.mu.Unlock()
 		var terminal store.Binding
 		if err == nil {
-			terminal, err = state.Complete(context.Background(), "cmd_observer_command_race", "failed", store.Patch{
+			terminal, err = state.Complete(authorizedContext(), "cmd_observer_command_race", "failed", store.Patch{
 				FailureCode: "provider_unavailable", FailureSummary: "fixture definite no effect",
 			})
 		}
@@ -144,7 +143,7 @@ func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.
 		t.Fatal("observer read did not span command completion")
 	}
 	waitForCodexObserverWaits(t, controller, baselineWaits+1)
-	stored, err := state.Get(context.Background(), created.BindingID)
+	stored, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil || stored.Revision != terminal.Revision || stored.TurnState != "idle" || stored.AvailabilityCode != "ready" {
 		t.Fatalf("stale pre-command activity overwrote terminal state: terminal=%+v stored=%+v err=%v", terminal, stored, err)
 	}
@@ -152,7 +151,7 @@ func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.
 
 func TestCodexObserverSurvivesFailedPauseCloseRestoration(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("pause-observer-restore"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
@@ -160,7 +159,7 @@ func TestCodexObserverSurvivesFailedPauseCloseRestoration(t *testing.T) {
 	waitForCodexObserver(t, controller)
 	fences := &fakePauseFence{}
 	manager.SetPauseFenceClient(fences)
-	pausing := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	pausing := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_pause_observer_restore", InputDigest: testDigest("pause-observer-restore-command"), Operation: "controller.pause",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 	}))
@@ -182,12 +181,12 @@ func TestCodexObserverSurvivesFailedPauseCloseRestoration(t *testing.T) {
 	}
 	closeDone := make(chan error, 1)
 	go func() {
-		binding, err := state.Get(context.Background(), created.BindingID)
+		binding, err := state.Get(authorizedContext(), created.BindingID)
 		if err != nil {
 			closeDone <- err
 			return
 		}
-		closeDone <- manager.closePausedControl(context.Background(), binding)
+		closeDone <- manager.closePausedControl(authorizedContext(), binding)
 	}()
 	select {
 	case <-closeStarted:
@@ -215,7 +214,7 @@ func TestCodexObserverSurvivesFailedPauseCloseRestoration(t *testing.T) {
 
 func TestCodexObservationFromReplacedControlCannotWriteStore(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("observer-replaced-control"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
@@ -251,11 +250,11 @@ func TestCodexObservationFromReplacedControlCannotWriteStore(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("observation from replaced control did not stop")
 	}
-	binding, err := state.Get(context.Background(), created.BindingID)
+	binding, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil || binding.Revision != created.Revision || binding.TurnState != "idle" || binding.AvailabilityCode != "ready" {
 		t.Fatalf("replaced control wrote stale activity: binding=%+v err=%v", binding, err)
 	}
-	_ = oldController.Close(context.Background())
+	_ = oldController.Close(authorizedContext())
 }
 
 func waitForCodexObserver(t *testing.T, controller *fakeNativeController) {

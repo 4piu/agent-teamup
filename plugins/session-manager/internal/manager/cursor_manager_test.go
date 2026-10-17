@@ -138,21 +138,21 @@ func (runtime *fakeCursorRuntime) Launch(context.Context, RegisteredBinding, con
 
 func TestCursorManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 	manager, state, runtime := cursorManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("cursor-spawn"), Input: operations.SpawnInput{HarnessID: "cursor", ProfileID: "cursor"},
 	}))
 	if spawned.AdapterID != cursoracp.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.controllers[0].newCalls != 1 || runtime.controllers[0].prompts != 1 {
 		t.Fatalf("spawned=%+v controller=%+v", spawned, runtime.controllers[0])
 	}
-	binding, err := state.Get(context.Background(), spawned.BindingID)
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || binding.NativeLocator != cursorFixtureSession || binding.EffectiveSettings.Model == nil || *binding.EffectiveSettings.Model != "cursor-small" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_cursor_release", InputDigest: testDigest("cursor-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_cursor_acquire", InputDigest: testDigest("cursor-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -164,7 +164,7 @@ func TestCursorManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 func TestCursorEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, _, runtime := cursorManagerFixture(t)
 	reference := cursorFixtureSession
-	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("cursor-enroll"),
 		Input: operations.EnrollInput{HarnessID: "cursor", ProfileID: "cursor", NativeConversationID: reference},
 	}))
@@ -177,13 +177,13 @@ func TestCursorEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T)
 func TestCursorProfileRemainsDisabledWithoutExplicitCandidateRuntime(t *testing.T) {
 	manager, state, _ := cursorManagerFixture(t)
 	manager.cursorRuntime = nil
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("cursor-disabled"), Input: operations.SpawnInput{HarnessID: "cursor", ProfileID: "cursor"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "setup_required" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	if _, found, err := state.Journal(context.Background(), testCommand); err != nil || found {
+	if _, found, err := state.Journal(authorizedContext(), testCommand); err != nil || found {
 		t.Fatalf("disabled Cursor spawn journal found=%t err=%v", found, err)
 	}
 }
@@ -194,7 +194,7 @@ func cursorManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCurs
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}

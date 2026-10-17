@@ -115,8 +115,14 @@ func reconciliationPlan(j Journal, b Binding) (state, reason string, target Reco
 // one ever sent.
 func recordTerminalTx(ctx context.Context, tx *sql.Tx, commandID, effectPhase string) error {
 	j, found, err := getJournalTx(ctx, tx, commandID)
-	if err != nil || !found || j.Terminal == "" || j.Origin != "core_command" {
+	if err != nil || !found || j.Terminal == "" {
 		return err
+	}
+	if j.Origin == JournalOriginManagerRecovery {
+		return recordRecoveryTerminalTx(ctx, tx, j)
+	}
+	if j.Origin != "core_command" {
+		return nil
 	}
 	if effectPhase != "" {
 		j.Phase = effectPhase
@@ -797,4 +803,28 @@ func (s *Store) DueInspections(ctx context.Context, now time.Time, limit int) ([
 		due = append(due, r)
 	}
 	return due, rows.Err()
+}
+
+// RecoveryReportKey is the stable key of an automatic recovery's one report.
+func RecoveryReportKey(commandID string) string { return "rpt_rec_" + commandID }
+
+// recordRecoveryTerminalTx writes the recovery creator's one report tuple
+// with its terminal, for the recovery authority's own finalizer. A recovery
+// that never registered has no authority to report against and records none.
+func recordRecoveryTerminalTx(ctx context.Context, tx *sql.Tx, j Journal) error {
+	var epoch sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT core_authority_epoch FROM journals WHERE command_id=?`, j.CommandID).Scan(&epoch); err != nil {
+		return err
+	}
+	if !epoch.Valid {
+		return nil
+	}
+	body, err := json.Marshal(ReportBody{Terminal: j.Terminal, Code: j.FailureCode, Summary: j.FailureSummary, Result: rawOrNil(j.Result)})
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO operation_reports(report_key,command_id,kind,effect_epoch,body_json,next_attempt_at,created_at)
+ VALUES(?,?,'recovery',?,?,?,?)`, RecoveryReportKey(j.CommandID), j.CommandID, epoch.Int64, string(body), now, now)
+	return err
 }

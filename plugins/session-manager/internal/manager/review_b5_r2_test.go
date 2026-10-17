@@ -36,7 +36,7 @@ func (i *reviewB5R2ClosingInspection) Close(ctx context.Context) error {
 	return i.CodexInspection.Close(ctx)
 }
 func TestReviewB5R2CaptureFailureDoesNotCloseOutsideReservation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, runtime, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_r2_unreserved_close"
 	lostEnroll(t, s, cmd)
@@ -53,7 +53,7 @@ func TestReviewB5R2CaptureFailureDoesNotCloseOutsideReservation(t *testing.T) {
 }
 
 func TestReviewB5R2FailedLaunchIdentityRemainsRetryable(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_r2_launch_identity"
 	lostEnroll(t, s, cmd)
@@ -89,7 +89,7 @@ func TestReviewB5R2FailedLaunchIdentityRemainsRetryable(t *testing.T) {
 }
 
 func TestReviewB5R2InspectionCleanupHasOwnDueWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, _ := reconcileManager(t)
 	const cmd = "cmd_review_b5_r2_cleanup"
 	lostEnroll(t, s, cmd)
@@ -134,7 +134,7 @@ func TestReviewB5R2InspectionCleanupHasOwnDueWork(t *testing.T) {
 }
 
 func TestReviewB5R2ReportRecordedAfterTerminalNeedsWake(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authorizedContext())
 	defer cancel()
 	m, s, _, _, sender := reconcileManager(t)
 	done := make(chan struct{})
@@ -178,7 +178,7 @@ func (reports *inspectingReports) InspectCommand(_ context.Context, commandID st
 
 func pendingReservationReport(t *testing.T, state *store.Store, command string, unresolved bool) {
 	t.Helper()
-	ctx := store.WithCoreAuthority(context.Background(), 3)
+	ctx := store.WithCoreAuthority(authorizedContext(), 3)
 	var attempt store.ReservationAttempt
 	if _, _, err := state.ReserveBinding(ctx, store.BindingReservationRequest{CommandID: command, InputDigest: strings.Repeat("a", 64),
 		Operation: "worker.spawn", ProfileID: "default", AdapterID: "codex-app-server", SubjectNamespace: "codex"}); err != nil {
@@ -213,7 +213,7 @@ func pendingReservationReport(t *testing.T, state *store.Store, command string, 
 // holding the command uncertain gets the tuple sent, and only its matching
 // receipt settles the reservation; a finished core command is never refined.
 func TestReviewB5R2CommandUnknownIsNotTupleReceipt(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, _ := reconcileManager(t)
 	sender := &inspectingReports{state: "outcome_unknown"}
 	manager.reportSender = sender
@@ -239,7 +239,7 @@ func TestReviewB5R2CommandUnknownIsNotTupleReceipt(t *testing.T) {
 // is retried by the reconciler's persisted schedule after a wake, with its
 // captured epoch, and settles with its receipt.
 func TestReviewB5R2NewReservationFailureArmsRetry(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authorizedContext())
 	defer cancel()
 	manager, state, _, _, _ := reconcileManager(t)
 	sender := &inspectingReports{state: "dispatched"}
@@ -252,7 +252,7 @@ func TestReviewB5R2NewReservationFailureArmsRetry(t *testing.T) {
 	pendingReservationReport(t, state, "cmd_review_b5_r2_reservation", false)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		reservation, _, _ := state.BindingReservation(context.Background(), "cmd_review_b5_r2_reservation")
+		reservation, _, _ := state.BindingReservation(authorizedContext(), "cmd_review_b5_r2_reservation")
 		if !reservation.ReportPending {
 			break
 		}

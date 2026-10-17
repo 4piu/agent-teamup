@@ -210,7 +210,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		t.Fatal("crashed manager's App Server endpoint accepted a connection")
 	}
 
-	state, err := store.Open(context.Background(), statePath, projectID)
+	state, err := store.Open(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +224,8 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.CloseOwned(context.Background())
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer manager.CloseOwned(authorizedContext())
+	gateCtx, cancelGate := context.WithTimeout(authorizedContext(), 3*time.Minute)
 	defer cancelGate()
 	if err = manager.ReconcileRestart(gateCtx); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	codexBinary := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_CODEX")
 	workspace := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_WORKSPACE")
 	model := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_MODEL")
-	state, err := store.Open(context.Background(), statePath, projectID)
+	state, err := store.Open(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 2*time.Minute)
 	defer cancel()
 	spawnOutcome := manager.Spawn(ctx, SpawnRequest{
 		CommandID: "cmd_codex_full_crash_spawn", InputDigest: testDigest("codex-full-crash-spawn"),

@@ -25,6 +25,10 @@ type BindingRegistration struct {
 	CommandID string
 	Subject   *BindingSubject
 	MemberID  *string
+	// EffectAuthority is the command and effect epoch the core issued for the
+	// spawn, enroll, acquire or recorded recovery that makes this call. It is
+	// required in both modes; the core refuses a call without it.
+	EffectAuthority EffectAuthority
 	// These are local response guards, not extra wire fields. AllowLegacyAdoption
 	// permits legacy-origin confirmations (both initial adoption and subsequent
 	// confirms), only for a known pre-P1 binding. Once its epoch has been
@@ -49,7 +53,10 @@ func (request BindingRegistration) body() ([]byte, error) {
 	if request.BindingID == "" || len(request.BindingID) > 256 || strings.TrimSpace(request.BindingID) != request.BindingID || strings.ContainsRune(request.BindingID, '\x00') {
 		return nil, errors.New("invalid binding registration identity")
 	}
-	fields := map[string]any{"mode": request.Mode, "binding_id": request.BindingID}
+	if !validEffectAuthority(request.EffectAuthority) {
+		return nil, errors.New("binding registration requires a valid effect authority")
+	}
+	fields := map[string]any{"mode": request.Mode, "binding_id": request.BindingID, "effect_authority": request.EffectAuthority}
 	switch request.Mode {
 	case "new":
 		if request.MemberID != nil || request.ExpectedOrigin != "" || request.ExpectedMemberEpoch != nil || request.AllowLegacyAdoption || !commandIDForRegistration.MatchString(request.CommandID) ||
@@ -81,6 +88,13 @@ func (request BindingRegistration) body() ([]byte, error) {
 		return nil, errors.New("unknown binding registration mode")
 	}
 	return json.Marshal(fields)
+}
+
+// validEffectAuthority accepts a dispatched command's identity or a recorded
+// recovery creator's, with a positive epoch.
+func validEffectAuthority(authority EffectAuthority) bool {
+	return authority.Epoch >= 1 && authority.Epoch <= 9007199254740991 && authority.CommandID != "" && len(authority.CommandID) <= 256 &&
+		commandIDForRegistration.MatchString(authority.CommandID)
 }
 
 var commandIDForRegistration = regexp.MustCompile(`^cmd_[A-Za-z0-9_-]{1,128}$`)

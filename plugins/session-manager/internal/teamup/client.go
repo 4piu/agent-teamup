@@ -126,14 +126,23 @@ type ControlOwnerResult struct {
 // ManagedContext is transient private connector bootstrap authority. It is
 // never a profile, stored credential, prompt, or ordinary diagnostic payload.
 type ManagedContext struct {
-	SessionHandle    string       `json:"session_handle"`
-	SubjectNamespace string       `json:"subject_namespace"`
-	SubjectValue     string       `json:"subject_value"`
-	Owner            ControlOwner `json:"owner"`
+	SessionHandle    string              `json:"session_handle"`
+	SubjectNamespace string              `json:"subject_namespace"`
+	SubjectValue     string              `json:"subject_value"`
+	Owner            ManagedContextOwner `json:"owner"`
 }
 
-func (client *Client) ManagedContext(namespace, subject string, owner ControlOwner) ManagedContext {
-	return ManagedContext{SessionHandle: client.document.SessionHandle, SubjectNamespace: namespace, SubjectValue: subject, Owner: owner}
+// ManagedContextOwner is the exact claimed owner with the effect authority of
+// the acquisition that claimed it. The core's bootstrap verifies the tuple
+// against the persisted owner before it issues a managed session.
+type ManagedContextOwner struct {
+	ControlOwner
+	EffectAuthority EffectAuthority `json:"effect_authority"`
+}
+
+func (client *Client) ManagedContext(namespace, subject string, owner ControlOwner, authority EffectAuthority) ManagedContext {
+	return ManagedContext{SessionHandle: client.document.SessionHandle, SubjectNamespace: namespace, SubjectValue: subject,
+		Owner: ManagedContextOwner{ControlOwner: owner, EffectAuthority: authority}}
 }
 
 type ClaimControlOwnerRequest struct {
@@ -144,6 +153,9 @@ type ClaimControlOwnerRequest struct {
 	BindingID        string  `json:"binding_id"`
 	AcquisitionID    string  `json:"acquisition_id"`
 	ExpectedRevision int64   `json:"expected_revision"`
+	// EffectAuthority is the acquiring command's authority; the core persists
+	// it with the owner and compares it on every later attach.
+	EffectAuthority EffectAuthority `json:"effect_authority"`
 }
 
 func (client *Client) InspectControlOwner(ctx context.Context, namespace, subject string) (ControlOwnerResult, error) {
@@ -155,7 +167,7 @@ func (client *Client) InspectControlOwner(ctx context.Context, namespace, subjec
 }
 
 func (client *Client) ClaimControlOwner(ctx context.Context, request ClaimControlOwnerRequest) (ControlOwnerResult, error) {
-	if request.ExpectedRevision < 0 || request.BindingID == "" || request.AcquisitionID == "" {
+	if request.ExpectedRevision < 0 || request.BindingID == "" || request.AcquisitionID == "" || !validEffectAuthority(request.EffectAuthority) {
 		return ControlOwnerResult{}, errors.New("invalid native control claim")
 	}
 	body, err := json.Marshal(request)
@@ -347,17 +359,67 @@ type Report struct {
 	Result          any
 	Code, Summary   string
 	Evidence        json.RawMessage
+	// Obligation names the cancel's cleanup obligation and its successor hold;
+	// it belongs to a cancellation report and to no other kind.
+	Obligation *ObligationHandover
 }
 
 // ReportResult posts a report and returns the core's application of it
-// (applied, duplicate, late_evidence or conflict_recorded). Only a 200
-// receipt for the same key acknowledges it; any other answer, including a
-// 409 conflict, is an error and leaves the report pending until the core's
-// conflict receipt is frozen.
+// (applied, duplicate, late_evidence or conflict_recorded). A 200 receipt for
+// the same key acknowledges it. A refused ordinary report is sent once more
+// as a reconciliation under a derived key, and a 409 resource_conflict to a
+// reconciliation is the core's recorded contradiction. Every other answer is
+// an error and leaves the report pending.
 func (client *Client) ReportResult(ctx context.Context, commandID string, report Report) (string, error) {
-	if commandID == "" || strings.Contains(commandID, "/") || report.Key == "" || (report.Kind != "ordinary" && report.Kind != "reconciliation") {
+	if commandID == "" || strings.Contains(commandID, "/") || report.Key == "" || (report.Kind != "ordinary" && report.Kind != "reconciliation" && report.Kind != "recovery" && report.Kind != "cancellation") {
 		return "", errors.New("invalid command report")
 	}
+	if (report.Kind == "cancellation") != (report.Obligation != nil) || (report.Kind == "cancellation" && (report.Outcome != "cancelled" || report.EffectAuthority == nil)) {
+		return "", errors.New("invalid command report")
+	}
+	if report.Kind == "recovery" {
+		return client.reportRecoveryResult(ctx, commandID, report)
+	}
+	application, err := client.postCommandReport(ctx, commandID, report)
+	var refusal *ResponseError
+	if err == nil || !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Code != "resource_conflict" {
+		return application, err
+	}
+	if report.Kind == "cancellation" {
+		return application, err
+	}
+	if report.Kind == "ordinary" {
+		// An ordinary report is accepted only from the session the command was
+		// dispatched to. After a session loss the same proof is a
+		// reconciliation, under its own stable key, and the core answers it
+		// for whatever state the command is in.
+		twin := report
+		twin.Key, twin.Kind = reconciliationTwinKey(commandID), "reconciliation"
+		return client.reconcileReport(ctx, commandID, twin)
+	}
+	// A reconciliation's only resource_conflict is the recorded contradiction.
+	return "conflict_recorded", nil
+}
+
+// reconcileReport sends a reconciliation. For that kind the core's only
+// resource_conflict answer is a contradiction it recorded durably against
+// the command's final outcome, which acknowledges the report.
+func (client *Client) reconcileReport(ctx context.Context, commandID string, report Report) (string, error) {
+	application, err := client.postCommandReport(ctx, commandID, report)
+	var refusal *ResponseError
+	if err != nil && errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Code == "resource_conflict" {
+		return "conflict_recorded", nil
+	}
+	return application, err
+}
+
+// reconciliationTwinKey is the stable key under which an ordinary proof that
+// the dispatching session could not deliver is sent by a later session.
+func reconciliationTwinKey(commandID string) string { return "rpt_rcn_" + commandID }
+
+// postCommandReport posts one command report and returns the core's
+// application of it. Only a 200 receipt for the same key acknowledges it.
+func (client *Client) postCommandReport(ctx context.Context, commandID string, report Report) (string, error) {
 	body := map[string]any{"outcome": report.Outcome, "report_key": report.Key, "kind": report.Kind}
 	if report.EffectAuthority != nil {
 		body["effect_authority"] = report.EffectAuthority
@@ -367,6 +429,8 @@ func (client *Client) ReportResult(ctx context.Context, commandID string, report
 		body["result"] = report.Result
 	case "failed", "outcome_unknown":
 		body["failure_code"], body["failure_summary"] = report.Code, report.Summary
+	case "cancelled":
+		body["obligation"] = report.Obligation
 	default:
 		return "", errors.New("invalid command report outcome")
 	}
@@ -464,4 +528,105 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 		}
 	}
 	return response.StatusCode, nil
+}
+
+// RecoveryAuthorityRequest registers the manager's own automatic-recovery
+// journal as an effect creator (core wire, recovery authorities). It is made
+// after the recovery journal and its reservation hold are committed and
+// before any native or room effect.
+type RecoveryAuthorityRequest struct {
+	CommandID       string                 `json:"command_id"`
+	BindingID       string                 `json:"binding_id"`
+	BindingRevision int64                  `json:"binding_revision"`
+	MemberID        string                 `json:"member_id"`
+	MemberEpoch     int64                  `json:"member_epoch"`
+	SourceOwner     ControlOwner           `json:"source_owner"`
+	ServiceContext  RecoveryServiceContext `json:"service_context"`
+	HoldID          string                 `json:"hold_id"`
+}
+
+// RecoveryServiceContext is the service lifetime the recovery was reserved in.
+type RecoveryServiceContext struct {
+	ServiceID            string `json:"service_id"`
+	EnablementRevision   int64  `json:"enablement_revision"`
+	IntentionalStopCount int64  `json:"intentional_stop_count"`
+}
+
+// RegisterRecoveryAuthority returns the recovery's effect authority. A replay
+// answers the original registration; only an active authority may be used, so
+// any other state is an error rather than a usable epoch.
+func (client *Client) RegisterRecoveryAuthority(ctx context.Context, request RecoveryAuthorityRequest) (EffectAuthority, error) {
+	if !validRecoveryID(request.CommandID) || request.BindingID == "" || request.BindingRevision < 1 || request.MemberEpoch < 1 ||
+		!memberIDPattern.MatchString(request.MemberID) || request.SourceOwner.ControlMode != "byoc" || request.SourceOwner.Revision < 1 ||
+		request.ServiceContext.ServiceID != client.document.ServiceID || request.ServiceContext.EnablementRevision < 1 ||
+		request.ServiceContext.IntentionalStopCount < 0 || request.HoldID != "res:"+request.CommandID {
+		return EffectAuthority{}, errors.New("invalid recovery authority registration")
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return EffectAuthority{}, err
+	}
+	var wire struct {
+		EffectAuthority EffectAuthority `json:"effect_authority"`
+		State           string          `json:"state"`
+		Replayed        *bool           `json:"replayed"`
+	}
+	status, err := client.do(ctx, http.MethodPost, "/v1/managed/recovery-authorities:register", body, &wire)
+	if err != nil {
+		return EffectAuthority{}, err
+	}
+	if (status != http.StatusCreated && status != http.StatusOK) || wire.Replayed == nil || (status == http.StatusCreated) == *wire.Replayed ||
+		wire.EffectAuthority.CommandID != request.CommandID || wire.EffectAuthority.Epoch < 1 {
+		return EffectAuthority{}, errors.New("Teamup returned an invalid recovery authority")
+	}
+	if wire.State != "active" {
+		return EffectAuthority{}, fmt.Errorf("Teamup recovery authority is %s, not active", wire.State)
+	}
+	return wire.EffectAuthority, nil
+}
+
+func validRecoveryID(commandID string) bool {
+	return strings.HasPrefix(commandID, "cmd_manager_recovery_") && validEffectAuthority(EffectAuthority{CommandID: commandID, Epoch: 1})
+}
+
+// reportRecoveryResult reports a recovery creator's outcome on its own
+// finalizer route. The report states the attempt's outcome; the answer's state
+// is the authority's current state and may differ.
+func (client *Client) reportRecoveryResult(ctx context.Context, commandID string, report Report) (string, error) {
+	if !validRecoveryID(commandID) || report.EffectAuthority == nil || report.EffectAuthority.CommandID != commandID || report.EffectAuthority.Epoch < 1 {
+		return "", errors.New("invalid recovery report")
+	}
+	body := map[string]any{"report_key": report.Key, "effect_authority": report.EffectAuthority, "state": report.Outcome, "result": nil, "failure": nil}
+	switch report.Outcome {
+	case "succeeded":
+		body["result"] = report.Result
+	case "failed", "outcome_unknown":
+		body["failure"] = map[string]string{"code": report.Code, "summary": report.Summary}
+	default:
+		return "", errors.New("invalid recovery report outcome")
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return "", err
+	}
+	var receipt struct {
+		EffectAuthority EffectAuthority `json:"effect_authority"`
+		State           string          `json:"state"`
+		Report          struct {
+			ReportKey   string `json:"report_key"`
+			Application string `json:"application"`
+		} `json:"report"`
+	}
+	if err := client.request(ctx, http.MethodPost, "/v1/managed/recovery-authorities/"+url.PathEscape(commandID)+":report-result", encoded, http.StatusOK, &receipt); err != nil {
+		return "", err
+	}
+	switch receipt.Report.Application {
+	case "applied", "duplicate", "late_evidence", "conflict_recorded":
+	default:
+		return "", errors.New("Teamup returned an unrecognized recovery report application")
+	}
+	if receipt.Report.ReportKey != report.Key || receipt.EffectAuthority != *report.EffectAuthority {
+		return "", errors.New("Teamup acknowledged a different recovery report")
+	}
+	return receipt.Report.Application, nil
 }

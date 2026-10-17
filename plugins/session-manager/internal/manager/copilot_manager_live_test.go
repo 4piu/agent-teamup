@@ -71,7 +71,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(context.Background(), statePath, projectID)
+	state, err := store.Open(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +91,12 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		closeCtx, cancel := context.WithTimeout(authorizedContext(), 10*time.Second)
 		defer cancel()
 		_ = manager.CloseOwned(closeCtx)
 	})
 
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
+	gateCtx, cancelGate := context.WithTimeout(authorizedContext(), 5*time.Minute)
 	defer cancelGate()
 	spawnOutcome := manager.Spawn(gateCtx, SpawnRequest{
 		CommandID: "cmd_copilot_live_spawn", InputDigest: testDigest("copilot-live-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot-live"},
@@ -179,7 +179,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawBridge, err := copilotRuntime.OpenBridge(context.Background(), profile)
+	rawBridge, err := copilotRuntime.OpenBridge(authorizedContext(), profile)
 	if err != nil {
 		t.Fatal(err)
 	}

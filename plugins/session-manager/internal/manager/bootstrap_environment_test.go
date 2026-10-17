@@ -93,11 +93,11 @@ func TestBootstrapServiceHelper(t *testing.T) {
 		Adapter: config.ClaudeAdapterID, ClaudeBinary: os.Args[0], Workspace: t.TempDir(),
 		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
-	controller, err := runtime.launch(context.Background(), profile, "00000000-0000-4000-8000-000000000001", false, "{}")
+	controller, err := runtime.launch(authorizedContext(), profile, "00000000-0000-4000-8000-000000000001", false, "{}")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 10*time.Second)
 	defer cancel()
 	defer func() { _ = controller.Close(ctx) }()
 	for {

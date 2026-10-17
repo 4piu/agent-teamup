@@ -84,7 +84,7 @@ func writeControllerStat(t *testing.T, observer nativeprocess.Observer, ticks ui
 }
 
 func TestRestartProcessEvidencePreservesExactIdentityAndAllowsNewAcquisition(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := nativeManagerFixture(t)
 	manager.processObserver = processObserverFixture(t)
 	manager.runtime = processTestRuntime{CodexRuntime: runtime, state: state, t: t, commandID: testCommand}
@@ -129,7 +129,7 @@ func TestRestartProcessEvidencePreservesExactIdentityAndAllowsNewAcquisition(t *
 }
 
 func TestRestartObservationFailureAndLostHandbackRemainRetryable(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := nativeManagerFixture(t)
 	manager.processObserver = processObserverFixture(t)
 	manager.runtime = processTestRuntime{CodexRuntime: runtime, state: state, t: t, commandID: testCommand}
@@ -195,7 +195,7 @@ func (runtime *processClaudeRuntime) OpenControl(bindingID, sessionID string) (C
 }
 
 func TestClaudeFailureBeforeLaunchReleasesNewClaimDespiteOldProcessRecord(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := claudeManagerFixture(t)
 	manager.processObserver = processObserverFixture(t)
 	wrapper := &processClaudeRuntime{ClaudeRuntime: runtime}

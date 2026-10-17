@@ -304,3 +304,21 @@ func (s *Store) CoreAuthorityEpoch(ctx context.Context, commandID string) (int64
 	}
 	return epoch.Int64, epoch.Valid, nil
 }
+
+// RecordRecoveryAuthority stores the effect epoch the core issued for an
+// automatic-recovery creator on its journal. It is written once; a replay of
+// the same epoch is unchanged and a different epoch is refused.
+func (s *Store) RecordRecoveryAuthority(ctx context.Context, commandID string, epoch int64) error {
+	if epoch < 1 {
+		return errors.New("invalid recovery effect epoch")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE journals SET core_authority_epoch=? WHERE command_id=? AND origin='manager_recovery' AND (core_authority_epoch IS NULL OR core_authority_epoch=?)`,
+		epoch, commandID, epoch)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrCommandConflict
+	}
+	return nil
+}

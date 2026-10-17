@@ -585,19 +585,19 @@ func (runtime *fakeRuntime) PublishAttach(_ config.Profile, bindingID string, _ 
 func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	created := manager.Spawn(context.Background(), spawn)
+	created := manager.Spawn(authorizedContext(), spawn)
 	projection := successfulProjection(t, created)
 	if projection.NativeConversationID == nil || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" {
 		t.Fatalf("spawn projection=%+v", projection)
 	}
-	if replayed := manager.Spawn(context.Background(), spawn); replayed.Terminal != "succeeded" || runtime.launched != 1 {
+	if replayed := manager.Spawn(authorizedContext(), spawn); replayed.Terminal != "succeeded" || runtime.launched != 1 {
 		t.Fatalf("spawn replay=%+v launches=%d", replayed, runtime.launched)
 	}
 	if len(runtime.planes) != 1 || runtime.planes[0].bound != runtime.controllers[0] || runtime.planes[0].threadID != nativeThread {
 		t.Fatalf("spawn control plane=%+v", runtime.planes)
 	}
 	already := MutationRequest{CommandID: "cmd_9123456789abcdefghjkmnpqrs", InputDigest: testDigest("already"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision}}
-	if outcome := manager.Mutate(context.Background(), already); outcome.Terminal != "failed" || outcome.Code != "already_acquired" || runtime.launched != 1 {
+	if outcome := manager.Mutate(authorizedContext(), already); outcome.Terminal != "failed" || outcome.Code != "already_acquired" || runtime.launched != 1 {
 		t.Fatalf("already acquired=%+v launches=%d", outcome, runtime.launched)
 	}
 	waitForCodexObserver(t, runtime.controllers[0])
@@ -605,23 +605,23 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	runtime.controllers[0].readCalls = 0
 
 	release := MutationRequest{CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision}}
-	released := successfulProjection(t, manager.Mutate(context.Background(), release))
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), release))
 	if released.ControllerState != "none" || released.AttachmentState != "unknown" || runtime.controllers[0].closed != 1 || runtime.controllers[0].readCalls < 3 || runtime.lifecycles[0].drains != 1 || !runtime.planes[0].closed {
 		t.Fatalf("released=%+v controller=%+v", released, runtime.controllers[0])
 	}
-	if replayed := manager.Mutate(context.Background(), release); replayed.Terminal != "succeeded" || runtime.controllers[0].closed != 1 {
+	if replayed := manager.Mutate(authorizedContext(), release); replayed.Terminal != "succeeded" || runtime.controllers[0].closed != 1 {
 		t.Fatalf("release replay=%+v close=%d", replayed, runtime.controllers[0].closed)
 	}
 
 	acquire := MutationRequest{CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: released.Revision}}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), acquire))
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), acquire))
 	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || acquired.ControllerState != "ready" || runtime.launched != 2 || runtime.controllers[1].resumeCalls != 1 {
 		t.Fatalf("acquired=%+v launches=%d resume=%d", acquired, runtime.launched, runtime.controllers[1].resumeCalls)
 	}
 	if len(runtime.planes) != 2 || runtime.planes[1].bound != runtime.controllers[1] || runtime.planes[1].threadID != nativeThread {
 		t.Fatalf("acquire control plane=%+v", runtime.planes)
 	}
-	stored, err := state.Get(context.Background(), projection.BindingID)
+	stored, err := state.Get(authorizedContext(), projection.BindingID)
 	if err != nil || stored.NativeLocator != nativeThread || stored.ActiveCommandID != "" {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
@@ -634,7 +634,7 @@ func TestCodexManagerRefusesRecognizedClaudeProfileBeforeLaunch(t *testing.T) {
 	profile.SupportedVersion = config.ClaudePinnedVersion
 	profile.Model = "haiku"
 	manager.config.Profiles["default"] = profile
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-not-routed"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	})
@@ -648,7 +648,7 @@ func TestCodexManagerPublishesAttachDescriptorOnlyForOptInProfile(t *testing.T) 
 	profile := manager.config.Profiles["default"]
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	})
@@ -664,7 +664,7 @@ func TestCodexManagerFailsClosedWhenAttachDescriptorCannotPublish(t *testing.T) 
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
 	runtime.publishErr = errors.New("fixture publish failure")
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-publish-failure"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	})
@@ -679,7 +679,7 @@ func TestAttachableCodexObserverReconcilesExternalSettingsAndTurnState(t *testin
 	profile := manager.config.Profiles["default"]
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-observer"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
@@ -721,7 +721,7 @@ func TestAttachableCodexObserverFailsUnknownThenRecoversFromStructuredRead(t *te
 	profile := manager.config.Profiles["default"]
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-observer-unknown"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
@@ -761,7 +761,7 @@ func TestAttachableCodexObserverRetriesAfterConcurrentCommandReservation(t *test
 	profile := manager.config.Profiles["default"]
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-observer-reservation"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
@@ -771,11 +771,11 @@ func TestAttachableCodexObserverRetriesAfterConcurrentCommandReservation(t *test
 		controller.mu.Unlock()
 		return waits > 0 && binding.Revision == created.Revision
 	})
-	current, err := state.Get(context.Background(), created.BindingID)
+	current, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reserved, _, _, err := state.Reserve(context.Background(), store.MutationRequest{
+	reserved, _, _, err := state.Reserve(authorizedContext(), store.MutationRequest{
 		CommandID: "cmd_attachable_observer_reserved", InputDigest: testDigest("attachable-observer-reserved"), BindingID: created.BindingID,
 		Operation: "worker.configure", ExpectedRevision: current.Revision, TargetSettings: &current.RequestedSettings,
 	})
@@ -789,11 +789,11 @@ func TestAttachableCodexObserverRetriesAfterConcurrentCommandReservation(t *test
 	controller.mu.Unlock()
 	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
 	time.Sleep(30 * time.Millisecond)
-	stillReserved, err := state.Get(context.Background(), created.BindingID)
+	stillReserved, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil || stillReserved.ActiveCommandID != "cmd_attachable_observer_reserved" || stillReserved.Revision != reserved.Revision {
 		t.Fatalf("observer disturbed reservation: %+v err=%v", stillReserved, err)
 	}
-	failed, err := state.Complete(context.Background(), "cmd_attachable_observer_reserved", "failed", store.Patch{
+	failed, err := state.Complete(authorizedContext(), "cmd_attachable_observer_reserved", "failed", store.Patch{
 		FailureCode: "provider_unavailable", FailureSummary: "fixture definite no effect",
 	})
 	if err != nil {
@@ -813,7 +813,7 @@ func TestAttachableCodexReleaseRefusesExternalTurnAfterDrain(t *testing.T) {
 	profile := manager.config.Profiles["default"]
 	profile.AllowExternalClients = true
 	manager.config.Profiles["default"] = profile
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("attachable-release-active"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
@@ -829,7 +829,7 @@ func TestAttachableCodexReleaseRefusesExternalTurnAfterDrain(t *testing.T) {
 	controller.readCalls = reads
 	controller.mu.Unlock()
 
-	outcome := manager.Mutate(context.Background(), MutationRequest{
+	outcome := manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_attachable_release_active", InputDigest: testDigest("attachable-release-active-command"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 	})
@@ -842,7 +842,7 @@ func TestAttachableCodexReleaseRefusesExternalTurnAfterDrain(t *testing.T) {
 	if closed != 0 || runtime.lifecycles[0].drains != 1 || runtime.planes[0].closed {
 		t.Fatalf("active external turn was disturbed: closed=%d drains=%d plane_closed=%v", closed, runtime.lifecycles[0].drains, runtime.planes[0].closed)
 	}
-	stored, err := state.Get(context.Background(), created.BindingID)
+	stored, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil || stored.ControllerState != "ready" || stored.ActiveCommandID != "" {
 		t.Fatalf("retained binding=%+v err=%v", stored, err)
 	}
@@ -852,7 +852,7 @@ func TestEnrollAdoptsExactConversationSettingsAndReusesLifecycle(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	reference := nativeThread
 	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-success"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	managed := successfulProjection(t, manager.Enroll(context.Background(), request))
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), request))
 	if managed.MemberID == nil || *managed.MemberID != nativeMember || managed.NativeConversationID == nil || *managed.NativeConversationID != reference || managed.ControllerState != "ready" || managed.AttachmentState != "online" {
 		t.Fatalf("managed enrollment=%+v", managed)
 	}
@@ -863,19 +863,19 @@ func TestEnrollAdoptsExactConversationSettingsAndReusesLifecycle(t *testing.T) {
 	if controller.resolveCalls != 0 || controller.readCalls < 1 || controller.startCalls != 0 || controller.resumeCalls != 1 || controller.onboardingCalls != 1 {
 		t.Fatalf("controller calls read=%d resolve=%d start=%d resume=%d onboarding=%d", controller.readCalls, controller.resolveCalls, controller.startCalls, controller.resumeCalls, controller.onboardingCalls)
 	}
-	stored, err := state.Get(context.Background(), managed.BindingID)
+	stored, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || stored.NativeLocator != nativeThread || stored.OriginCommandID != testCommand {
 		t.Fatalf("stored enrollment=%+v err=%v", stored, err)
 	}
-	if replay := successfulProjection(t, manager.Enroll(context.Background(), request)); replay.BindingID != managed.BindingID || runtime.launched != 1 {
+	if replay := successfulProjection(t, manager.Enroll(authorizedContext(), request)); replay.BindingID != managed.BindingID || runtime.launched != 1 {
 		t.Fatalf("replay=%+v launches=%d", replay, runtime.launched)
 	}
 
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
 	}))
-	reacquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	reacquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -891,17 +891,17 @@ func TestEnrollBusyReleasesReservationForExplicitRetry(t *testing.T) {
 		Kind: codex.ErrorBusy, Method: "thread/resume", Message: "thread already has an active writer", DefiniteNoEffect: true,
 	}}}
 	first := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-busy"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	outcome := manager.Enroll(context.Background(), first)
+	outcome := manager.Enroll(authorizedContext(), first)
 	if outcome.Terminal != "failed" || outcome.Code != "busy" {
 		t.Fatalf("busy enrollment=%+v", outcome)
 	}
-	failed, err := state.GetByOrigin(context.Background(), testCommand)
+	failed, err := state.GetByOrigin(authorizedContext(), testCommand)
 	if err != nil || failed.NativeLocator != "" || failed.Projection().NativeConversationID != nil {
 		t.Fatalf("failed reservation retained identity: binding=%+v err=%v", failed, err)
 	}
 
 	second := EnrollRequest{CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-retry"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	managed := successfulProjection(t, manager.Enroll(context.Background(), second))
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), second))
 	if managed.NativeConversationID == nil || *managed.NativeConversationID != reference || runtime.launched != 2 {
 		t.Fatalf("retry=%+v launches=%d", managed, runtime.launched)
 	}
@@ -914,20 +914,20 @@ func TestEnrollUncertainResumeRetainsIdentityAndDoesNotRetry(t *testing.T) {
 		Kind: codex.ErrorTransport, Method: "thread/resume", Message: "response was lost", OutcomeUnknown: true,
 	}}}
 	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-uncertain-resume"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	first := manager.Enroll(context.Background(), request)
+	first := manager.Enroll(authorizedContext(), request)
 	if first.Terminal != "outcome_unknown" || first.Code != "state_unknown" || runtime.controllers[0].resumeCalls != 1 || runtime.controllers[0].onboardingCalls != 0 {
 		t.Fatalf("uncertain enrollment=%+v controller=%+v", first, runtime.controllers[0])
 	}
-	binding, err := state.GetByOrigin(context.Background(), testCommand)
+	binding, err := state.GetByOrigin(authorizedContext(), testCommand)
 	if err != nil || binding.NativeLocator != nativeThread || binding.Projection().NativeConversationID == nil || *binding.Projection().NativeConversationID != reference || binding.ControllerState != "unknown" {
 		t.Fatalf("uncertain binding=%+v err=%v", binding, err)
 	}
-	if replay := manager.Enroll(context.Background(), request); replay.Terminal != "outcome_unknown" || runtime.launched != 1 {
+	if replay := manager.Enroll(authorizedContext(), request); replay.Terminal != "outcome_unknown" || runtime.launched != 1 {
 		t.Fatalf("same-command replay=%+v launches=%d", replay, runtime.launched)
 	}
 
 	other := EnrollRequest{CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-uncertain-conflict"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	conflict := manager.Enroll(context.Background(), other)
+	conflict := manager.Enroll(authorizedContext(), other)
 	if conflict.Terminal != "failed" || conflict.Code != "context_mismatch" || runtime.launched != 1 {
 		t.Fatalf("conflicting enrollment=%+v launches=%d", conflict, runtime.launched)
 	}
@@ -938,11 +938,11 @@ func TestEnrollMissingReferenceHasNoBindingOrNativeEffect(t *testing.T) {
 	reference := nativeThread
 	runtime.controllers = []*fakeNativeController{{readErr: &codex.ControllerError{Kind: codex.ErrorRPC, Method: "thread/read", Code: -32600, Message: "thread not found", DefiniteNoEffect: true}}}
 	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-missing"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
-	outcome := manager.Enroll(context.Background(), request)
+	outcome := manager.Enroll(authorizedContext(), request)
 	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || runtime.controllers[0].resumeCalls != 0 || runtime.controllers[0].onboardingCalls != 0 {
 		t.Fatalf("missing enrollment=%+v controller=%+v", outcome, runtime.controllers[0])
 	}
-	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+	if _, err := state.GetByOrigin(authorizedContext(), testCommand); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("pre-effect failure created binding: %v", err)
 	}
 }
@@ -950,11 +950,11 @@ func TestEnrollMissingReferenceHasNoBindingOrNativeEffect(t *testing.T) {
 func TestEnrollMalformedCodexIDFailsBeforeNativeLaunch(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-malformed"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: "not-a-codex-thread"}}
-	outcome := manager.Enroll(context.Background(), request)
+	outcome := manager.Enroll(authorizedContext(), request)
 	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || runtime.launched != 0 {
 		t.Fatalf("malformed enrollment=%+v launches=%d", outcome, runtime.launched)
 	}
-	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+	if _, err := state.GetByOrigin(authorizedContext(), testCommand); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("malformed enrollment created binding: %v", err)
 	}
 }
@@ -964,15 +964,15 @@ func TestNativeManagerDoesNotReplayUncertainThreadStart(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	runtime.controllers = []*fakeNativeController{{startErr: uncertain}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("unknown"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	first := manager.Spawn(context.Background(), request)
+	first := manager.Spawn(authorizedContext(), request)
 	if first.Terminal != "outcome_unknown" || first.Code != "state_unknown" || runtime.launched != 1 {
 		t.Fatalf("first=%+v launches=%d", first, runtime.launched)
 	}
-	second := manager.Spawn(context.Background(), request)
+	second := manager.Spawn(authorizedContext(), request)
 	if second.Terminal != "outcome_unknown" || runtime.launched != 1 {
 		t.Fatalf("replay=%+v launches=%d", second, runtime.launched)
 	}
-	binding, err := state.GetByOrigin(context.Background(), request.CommandID)
+	binding, err := state.GetByOrigin(authorizedContext(), request.CommandID)
 	if err != nil || binding.ControllerState != "unknown" || binding.ActiveCommandID != "" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -982,15 +982,15 @@ func TestSpawnPersistsNativeIdentityBeforeProxyConnection(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	runtime.lifecycles = []*fakeEvidence{{waitErr: errors.New("proxy did not connect")}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("proxy-failure"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	outcome := manager.Spawn(context.Background(), request)
+	outcome := manager.Spawn(authorizedContext(), request)
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	binding, err := state.GetByOrigin(context.Background(), request.CommandID)
+	binding, err := state.GetByOrigin(authorizedContext(), request.CommandID)
 	if err != nil || binding.NativeLocator != nativeThread || binding.SubjectNamespace != codexSubjectNamespace {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	journal, found, err := state.Journal(context.Background(), request.CommandID)
+	journal, found, err := state.Journal(authorizedContext(), request.CommandID)
 	if err != nil || !found || journal.Phase != "terminal" || journal.Terminal != "failed" {
 		t.Fatalf("journal=%+v found=%v err=%v", journal, found, err)
 	}
@@ -998,7 +998,7 @@ func TestSpawnPersistsNativeIdentityBeforeProxyConnection(t *testing.T) {
 
 func TestSpawnPersistsReturnedIdentityAfterCallerCancellation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authorizedContext())
 	runtime.controllers = []*fakeNativeController{{afterStart: cancel}}
 	runtime.lifecycles = []*fakeEvidence{{waitForContext: true}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cancel-after-start"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
@@ -1006,7 +1006,7 @@ func TestSpawnPersistsReturnedIdentityAfterCallerCancellation(t *testing.T) {
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	binding, err := state.GetByOrigin(context.Background(), request.CommandID)
+	binding, err := state.GetByOrigin(authorizedContext(), request.CommandID)
 	if err != nil || binding.NativeLocator != nativeThread || binding.SubjectNamespace != codexSubjectNamespace {
 		t.Fatalf("cancelled locator persistence: binding=%+v err=%v", binding, err)
 	}
@@ -1014,13 +1014,13 @@ func TestSpawnPersistsReturnedIdentityAfterCallerCancellation(t *testing.T) {
 
 func TestSpawnTerminalCommitSurvivesCallerCancellation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authorizedContext())
 	runtime.controllers = []*fakeNativeController{{afterRead: cancel}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cancel-before-complete"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
 	outcome := manager.Spawn(ctx, request)
 	projection := successfulProjection(t, outcome)
-	stored, err := state.Get(context.Background(), projection.BindingID)
-	journal, found, journalErr := state.Journal(context.Background(), request.CommandID)
+	stored, err := state.Get(authorizedContext(), projection.BindingID)
+	journal, found, journalErr := state.Journal(authorizedContext(), request.CommandID)
 	if err != nil || journalErr != nil || !found || stored.ControllerState != "ready" || journal.Terminal != "succeeded" || !journal.ReportPending {
 		t.Fatalf("detached terminal commit: stored=%+v journal=%+v found=%v errors=(%v,%v)", stored, journal, found, err, journalErr)
 	}
@@ -1028,14 +1028,14 @@ func TestSpawnTerminalCommitSurvivesCallerCancellation(t *testing.T) {
 
 func TestAcquireTerminalCommitSurvivesCallerCancellation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("acquire-cancel-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_acquire_cancel_release_12345", InputDigest: testDigest("acquire-cancel-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
-	ctx, cancel := context.WithCancel(context.Background())
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("acquire-cancel-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_acquire_cancel_release_12345", InputDigest: testDigest("acquire-cancel-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
+	ctx, cancel := context.WithCancel(authorizedContext())
 	runtime.controllers = append(runtime.controllers, &fakeNativeController{afterRead: cancel})
 	commandID := "cmd_acquire_cancel_commit_123456"
 	outcome := manager.Mutate(ctx, MutationRequest{CommandID: commandID, InputDigest: testDigest("acquire-cancel-commit"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}})
 	projection := successfulProjection(t, outcome)
-	journal, found, err := state.Journal(context.Background(), commandID)
+	journal, found, err := state.Journal(authorizedContext(), commandID)
 	if err != nil || !found || projection.BindingID != managed.BindingID || projection.MemberID == nil || *projection.MemberID != nativeMember || journal.Terminal != "succeeded" || !journal.ReportPending {
 		t.Fatalf("detached acquire commit: projection=%+v journal=%+v found=%v err=%v", projection, journal, found, err)
 	}
@@ -1043,13 +1043,13 @@ func TestAcquireTerminalCommitSurvivesCallerCancellation(t *testing.T) {
 
 func TestReleaseTerminalCommitSurvivesCallerCancellation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("release-cancel-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
-	ctx, cancel := context.WithCancel(context.Background())
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("release-cancel-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+	ctx, cancel := context.WithCancel(authorizedContext())
 	runtime.controllers[0].afterClose = cancel
 	commandID := "cmd_release_cancel_commit_123456"
 	outcome := manager.Mutate(ctx, MutationRequest{CommandID: commandID, InputDigest: testDigest("release-cancel-commit"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}})
 	projection := successfulProjection(t, outcome)
-	journal, found, err := state.Journal(context.Background(), commandID)
+	journal, found, err := state.Journal(authorizedContext(), commandID)
 	if err != nil || !found || projection.ControllerState != "none" || journal.Terminal != "succeeded" || !journal.ReportPending {
 		t.Fatalf("detached release commit: projection=%+v journal=%+v found=%v err=%v", projection, journal, found, err)
 	}
@@ -1059,7 +1059,7 @@ func TestNativeStartAndResumeHonorCallerDeadline(t *testing.T) {
 	t.Run("start", func(t *testing.T) {
 		manager, _, runtime := nativeManagerFixture(t)
 		runtime.controllers = []*fakeNativeController{{startWait: true}}
-		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		ctx, cancel := context.WithTimeout(authorizedContext(), 250*time.Millisecond)
 		defer cancel()
 		started := time.Now()
 		outcome := manager.Spawn(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("start-deadline"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
@@ -1069,10 +1069,10 @@ func TestNativeStartAndResumeHonorCallerDeadline(t *testing.T) {
 	})
 	t.Run("resume", func(t *testing.T) {
 		manager, _, runtime := nativeManagerFixture(t)
-		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("resume-deadline-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
-		released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_resume_deadline_release_12345", InputDigest: testDigest("resume-deadline-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
+		managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("resume-deadline-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+		released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_resume_deadline_release_12345", InputDigest: testDigest("resume-deadline-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
 		runtime.controllers = append(runtime.controllers, &fakeNativeController{resumeWait: true})
-		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		ctx, cancel := context.WithTimeout(authorizedContext(), 250*time.Millisecond)
 		defer cancel()
 		started := time.Now()
 		outcome := manager.Mutate(ctx, MutationRequest{CommandID: "cmd_resume_deadline_acquire_12345", InputDigest: testDigest("resume-deadline-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}})
@@ -1086,14 +1086,14 @@ func TestSpawnProxyWaitHonorsCallerDeadline(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	runtime.lifecycles = []*fakeEvidence{{waitForContext: true}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("proxy-timeout"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 250*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	outcome := manager.Spawn(ctx, request)
 	if time.Since(started) > time.Second || outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("duration=%s outcome=%+v", time.Since(started), outcome)
 	}
-	binding, err := state.GetByOrigin(context.Background(), request.CommandID)
+	binding, err := state.GetByOrigin(authorizedContext(), request.CommandID)
 	if err != nil || binding.NativeLocator != nativeThread {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -1102,21 +1102,21 @@ func TestSpawnProxyWaitHonorsCallerDeadline(t *testing.T) {
 func TestAcquireMapsOnlyPinnedActiveWriterToBusy(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("busy-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	release := MutationRequest{CommandID: "cmd_5123456789abcdefghjkmnpqrs", InputDigest: testDigest("busy-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
-	released := successfulProjection(t, manager.Mutate(context.Background(), release))
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), release))
 	runtime.controllers = append(runtime.controllers, &fakeNativeController{resumeErr: &codex.ControllerError{
 		Kind: codex.ErrorBusy, Method: "thread/resume", Message: "thread already has an active writer", DefiniteNoEffect: true,
 	}})
 	request := MutationRequest{CommandID: "cmd_6123456789abcdefghjkmnpqrs", InputDigest: testDigest("busy-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}}
-	outcome := manager.Mutate(context.Background(), request)
+	outcome := manager.Mutate(authorizedContext(), request)
 	if outcome.Terminal != "failed" || outcome.Code != "busy" || runtime.launched != 2 {
 		t.Fatalf("busy outcome=%+v launches=%d", outcome, runtime.launched)
 	}
-	if replay := manager.Mutate(context.Background(), request); replay.Terminal != "failed" || replay.Code != "busy" || runtime.launched != 2 {
+	if replay := manager.Mutate(authorizedContext(), request); replay.Terminal != "failed" || replay.Code != "busy" || runtime.launched != 2 {
 		t.Fatalf("busy replay=%+v launches=%d", replay, runtime.launched)
 	}
-	stored, err := state.Get(context.Background(), managed.BindingID)
+	stored, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || stored.AvailabilityCode != "busy" || stored.ConversationState != "available" {
 		t.Fatalf("busy projection=%+v err=%v", stored, err)
 	}
@@ -1125,21 +1125,21 @@ func TestAcquireMapsOnlyPinnedActiveWriterToBusy(t *testing.T) {
 func TestAcquireProjectsAuthenticationFailureWithoutReplacingIdentity(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("auth-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	release := MutationRequest{CommandID: "cmd_auth_release_123456789abcdefgh", InputDigest: testDigest("auth-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
-	released := successfulProjection(t, manager.Mutate(context.Background(), release))
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), release))
 	runtime.controllers = append(runtime.controllers, &fakeNativeController{preflightErr: &codex.PreflightError{Code: codex.PreflightAuthRequired, Summary: "login required"}})
 	acquire := MutationRequest{CommandID: "cmd_auth_acquire_123456789abcdefgh", InputDigest: testDigest("auth-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}}
-	outcome := manager.Mutate(context.Background(), acquire)
+	outcome := manager.Mutate(authorizedContext(), acquire)
 	if outcome.Terminal != "failed" || outcome.Code != "auth_required" {
 		t.Fatalf("auth outcome=%+v", outcome)
 	}
-	stored, err := state.Get(context.Background(), managed.BindingID)
+	stored, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || stored.AvailabilityCode != "auth_required" || stored.ConversationState != "unavailable" || stored.NativeLocator != nativeThread || stored.MemberID != nativeMember {
 		t.Fatalf("auth projection=%+v err=%v", stored, err)
 	}
 	retry := MutationRequest{CommandID: "cmd_auth_retry_123456789abcdefghjk", InputDigest: testDigest("auth-retry"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: stored.Revision}}
-	recovered := successfulProjection(t, manager.Mutate(context.Background(), retry))
+	recovered := successfulProjection(t, manager.Mutate(authorizedContext(), retry))
 	if recovered.BindingID != managed.BindingID || recovered.MemberID == nil || *recovered.MemberID != nativeMember || recovered.ConversationState != "available" {
 		t.Fatalf("auth recovery=%+v", recovered)
 	}
@@ -1148,13 +1148,13 @@ func TestAcquireProjectsAuthenticationFailureWithoutReplacingIdentity(t *testing
 func TestUnexpectedControllerExitBecomesExplicitlyAcquirable(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("exit-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	runtime.controllers[0].crash()
 	deadline := time.Now().Add(time.Second)
 	var exited store.Binding
 	for time.Now().Before(deadline) {
 		var err error
-		exited, err = state.Get(context.Background(), managed.BindingID)
+		exited, err = state.Get(authorizedContext(), managed.BindingID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1167,7 +1167,7 @@ func TestUnexpectedControllerExitBecomesExplicitlyAcquirable(t *testing.T) {
 		t.Fatalf("exit projection=%+v", exited)
 	}
 	acquire := MutationRequest{CommandID: "cmd_exit_acquire_123456789abcdef", InputDigest: testDigest("exit-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: exited.Revision}}
-	recovered := successfulProjection(t, manager.Mutate(context.Background(), acquire))
+	recovered := successfulProjection(t, manager.Mutate(authorizedContext(), acquire))
 	if recovered.BindingID != managed.BindingID || recovered.MemberID == nil || *recovered.MemberID != nativeMember || recovered.ControllerState != "ready" || runtime.launched != 2 {
 		t.Fatalf("recovered=%+v launches=%d", recovered, runtime.launched)
 	}
@@ -1176,8 +1176,8 @@ func TestUnexpectedControllerExitBecomesExplicitlyAcquirable(t *testing.T) {
 func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("exit-reserved-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
-	reserved, _, _, err := state.Reserve(context.Background(), store.MutationRequest{
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
+	reserved, _, _, err := state.Reserve(authorizedContext(), store.MutationRequest{
 		CommandID: "cmd_exit_reserved_release", InputDigest: testDigest("exit-reserved-release"),
 		BindingID: managed.BindingID, Operation: "controller.release", ExpectedRevision: managed.Revision,
 	})
@@ -1189,11 +1189,11 @@ func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(
 	// overwrite its reservation, and it must not give up on the stale revision.
 	runtime.controllers[0].crash()
 	time.Sleep(20 * time.Millisecond)
-	during, err := state.Get(context.Background(), managed.BindingID)
+	during, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || during.ActiveCommandID != "cmd_exit_reserved_release" || during.Revision != reserved.Revision {
 		t.Fatalf("reserved state overwritten: %+v err=%v", during, err)
 	}
-	terminal, err := state.Complete(context.Background(), "cmd_exit_reserved_release", "failed", store.Patch{FailureCode: "turn_active", FailureSummary: "definite no effect"})
+	terminal, err := state.Complete(authorizedContext(), "cmd_exit_reserved_release", "failed", store.Patch{FailureCode: "turn_active", FailureSummary: "definite no effect"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1201,7 +1201,7 @@ func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(
 	deadline := time.Now().Add(time.Second)
 	var exited store.Binding
 	for time.Now().Before(deadline) {
-		exited, err = state.Get(context.Background(), managed.BindingID)
+		exited, err = state.Get(authorizedContext(), managed.BindingID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1218,18 +1218,18 @@ func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(
 func TestReleasePreservesOwnedControllerWhenDrainIsUncertain(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("drain-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	forced := false
 	runtime.lifecycles[0].drainGraceful = &forced
 	release := MutationRequest{CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("drain-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
-	outcome := manager.Mutate(context.Background(), release)
+	outcome := manager.Mutate(authorizedContext(), release)
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.controllers[0].closed != 0 {
 		t.Fatalf("release=%+v closed=%d", outcome, runtime.controllers[0].closed)
 	}
 	manager.mu.Lock()
 	control := manager.controls[managed.BindingID]
 	manager.mu.Unlock()
-	stored, err := state.Get(context.Background(), managed.BindingID)
+	stored, err := state.Get(authorizedContext(), managed.BindingID)
 	if control == nil || err != nil || stored.ControllerState != "unknown" || stored.ActiveCommandID != "" {
 		t.Fatalf("control=%v stored=%+v err=%v", control != nil, stored, err)
 	}
@@ -1238,17 +1238,17 @@ func TestReleasePreservesOwnedControllerWhenDrainIsUncertain(t *testing.T) {
 func TestReleaseDrainHonorsDeadlineAndRetainsController(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("drain-timeout-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	runtime.lifecycles[0].drainWaitForContext = true
 	release := MutationRequest{CommandID: "cmd_drain_timeout_123456789abcdef", InputDigest: testDigest("drain-timeout"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	outcome := manager.Mutate(ctx, release)
 	if time.Since(started) > time.Second || outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.controllers[0].closed != 0 {
 		t.Fatalf("duration=%s outcome=%+v closed=%d", time.Since(started), outcome, runtime.controllers[0].closed)
 	}
-	stored, err := state.Get(context.Background(), managed.BindingID)
+	stored, err := state.Get(authorizedContext(), managed.BindingID)
 	manager.mu.Lock()
 	control := manager.controls[managed.BindingID]
 	manager.mu.Unlock()
@@ -1260,14 +1260,14 @@ func TestReleaseDrainHonorsDeadlineAndRetainsController(t *testing.T) {
 func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("restart-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
-	if _, _, _, err := state.Reserve(context.Background(), store.MutationRequest{
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
+	if _, _, _, err := state.Reserve(authorizedContext(), store.MutationRequest{
 		CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("restart-release"),
 		BindingID: managed.BindingID, Operation: "controller.release", ExpectedRevision: managed.Revision,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CloseOwned(context.Background()); err != nil {
+	if err := manager.CloseOwned(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
 	profile := manager.config.Profiles["default"]
@@ -1275,7 +1275,7 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = state.CreateSpawn(context.Background(), store.SpawnRequest{
+	if _, _, _, err = state.CreateSpawn(authorizedContext(), store.SpawnRequest{
 		CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("restart-reserved"),
 		ProfileID: "default", AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
 		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
@@ -1283,7 +1283,7 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 		t.Fatal(err)
 	}
 	recoveredCommand := "cmd_8123456789abcdefghjkmnpqrs"
-	recoveredBinding, _, _, err := state.CreateSpawn(context.Background(), store.SpawnRequest{
+	recoveredBinding, _, _, err := state.CreateSpawn(authorizedContext(), store.SpawnRequest{
 		CommandID: recoveredCommand, InputDigest: testDigest("restart-recovered"),
 		ProfileID: "default", AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
 		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
@@ -1291,40 +1291,40 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = state.Advance(context.Background(), recoveredCommand, "reserved", "thread_start_requested"); err != nil {
+	if err = state.Advance(authorizedContext(), recoveredCommand, "reserved", "thread_start_requested"); err != nil {
 		t.Fatal(err)
 	}
-	if err = state.SetNativeIdentity(context.Background(), recoveredCommand, codexSubjectNamespace, nativeThread2); err != nil {
+	if err = state.SetNativeIdentity(authorizedContext(), recoveredCommand, codexSubjectNamespace, nativeThread2); err != nil {
 		t.Fatal(err)
 	}
 	correlation := "teamup-onboarding:" + recoveredCommand
-	if err = state.RecordCorrelation(context.Background(), recoveredCommand, "native_identity_recorded", "onboarding_requested", correlation); err != nil {
+	if err = state.RecordCorrelation(authorizedContext(), recoveredCommand, "native_identity_recorded", "onboarding_requested", correlation); err != nil {
 		t.Fatal(err)
 	}
-	if err = state.RecordMemberEvidence(context.Background(), recoveredCommand, nativeMember2); err != nil {
+	if err = state.RecordMemberEvidence(authorizedContext(), recoveredCommand, nativeMember2); err != nil {
 		t.Fatal(err)
 	}
 	runtime.controllers = append(runtime.controllers, &fakeNativeController{threadID: nativeThread2, correlation: correlation})
-	if err = manager.ReconcileRestart(context.Background()); err != nil {
+	if err = manager.ReconcileRestart(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.launched != 2 || runtime.controllers[1].resumeCalls != 0 || runtime.controllers[1].readCalls != 1 || runtime.controllers[1].onboardingCalls != 0 || runtime.controllers[1].closed != 1 {
 		t.Fatalf("restart reconciliation launches=%d controller=%+v", runtime.launched, runtime.controllers[1])
 	}
-	released, err := state.Get(context.Background(), managed.BindingID)
+	released, err := state.Get(authorizedContext(), managed.BindingID)
 	// The fake's exact process record proves exit independently of handback.
 	if err != nil || released.ControllerState != "none" || released.TurnState != "idle" {
 		t.Fatalf("released=%+v err=%v", released, err)
 	}
-	failed, err := state.GetByOrigin(context.Background(), "cmd_4123456789abcdefghjkmnpqrs")
+	failed, err := state.GetByOrigin(authorizedContext(), "cmd_4123456789abcdefghjkmnpqrs")
 	if err != nil || failed.BindingState != "failed" || failed.ControllerState != "none" {
 		t.Fatalf("pre-effect spawn=%+v err=%v", failed, err)
 	}
-	recovered, err := state.Get(context.Background(), recoveredBinding.ID)
+	recovered, err := state.Get(authorizedContext(), recoveredBinding.ID)
 	if err != nil || recovered.BindingState != "managed" || recovered.ConversationState != "available" || recovered.ControllerState != "none" || recovered.TurnState != "idle" || recovered.AttachmentState != "unknown" || recovered.MemberID != nativeMember2 || recovered.NativeLocator != nativeThread2 {
 		t.Fatalf("recovered spawn=%+v err=%v", recovered, err)
 	}
-	recoveredJournal, found, err := state.Journal(context.Background(), recoveredCommand)
+	recoveredJournal, found, err := state.Journal(authorizedContext(), recoveredCommand)
 	if err != nil || !found || recoveredJournal.Terminal != "succeeded" || !recoveredJournal.ReportPending {
 		t.Fatalf("recovered journal=%+v found=%v err=%v", recoveredJournal, found, err)
 	}
@@ -1341,7 +1341,7 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 	}
 	settings := requestedSettings(profile, nativeAccount)
 	attachedCommand := "cmd_4123456789abcdefghjkmnpqrs"
-	attached, _, _, err := state.CreateEnroll(context.Background(), store.EnrollRequest{
+	attached, _, _, err := state.CreateEnroll(authorizedContext(), store.EnrollRequest{
 		CommandID: attachedCommand, InputDigest: testDigest("restart-attached-enroll"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
 		ProfileSnapshot: snapshot, NativeLocator: nativeThread, RequestedSettings: settings,
@@ -1349,21 +1349,21 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = state.Advance(context.Background(), attachedCommand, "reserved", "resume_requested"); err != nil {
+	if err = state.Advance(authorizedContext(), attachedCommand, "reserved", "resume_requested"); err != nil {
 		t.Fatal(err)
 	}
-	if err = state.Advance(context.Background(), attachedCommand, "resume_requested", "resume_observed"); err != nil {
+	if err = state.Advance(authorizedContext(), attachedCommand, "resume_requested", "resume_observed"); err != nil {
 		t.Fatal(err)
 	}
 	correlation := "teamup-onboarding:" + attachedCommand
-	if err = state.RecordCorrelation(context.Background(), attachedCommand, "resume_observed", "onboarding_requested", correlation); err != nil {
+	if err = state.RecordCorrelation(authorizedContext(), attachedCommand, "resume_observed", "onboarding_requested", correlation); err != nil {
 		t.Fatal(err)
 	}
-	if err = state.RecordMemberEvidence(context.Background(), attachedCommand, nativeMember); err != nil {
+	if err = state.RecordMemberEvidence(authorizedContext(), attachedCommand, nativeMember); err != nil {
 		t.Fatal(err)
 	}
 	reservedCommand := "cmd_5123456789abcdefghjkmnpqrs"
-	_, _, _, err = state.CreateEnroll(context.Background(), store.EnrollRequest{
+	_, _, _, err = state.CreateEnroll(authorizedContext(), store.EnrollRequest{
 		CommandID: reservedCommand, InputDigest: testDigest("restart-reserved-enroll"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
 		ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
@@ -1372,14 +1372,14 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 		t.Fatal(err)
 	}
 	runtime.controllers = []*fakeNativeController{{threadID: nativeThread, correlation: correlation}}
-	if err = manager.ReconcileRestart(context.Background()); err != nil {
+	if err = manager.ReconcileRestart(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := state.Get(context.Background(), attached.ID)
+	recovered, err := state.Get(authorizedContext(), attached.ID)
 	if err != nil || recovered.BindingState != "managed" || recovered.NativeLocator != nativeThread || recovered.MemberID != nativeMember || recovered.ControllerState != "none" || recovered.AttachmentState != "unknown" {
 		t.Fatalf("recovered enrollment=%+v err=%v", recovered, err)
 	}
-	reserved, err := state.GetByOrigin(context.Background(), reservedCommand)
+	reserved, err := state.GetByOrigin(authorizedContext(), reservedCommand)
 	if err != nil || reserved.BindingState != "failed" || reserved.NativeLocator != "" || reserved.Projection().NativeConversationID != nil {
 		t.Fatalf("reserved enrollment=%+v err=%v", reserved, err)
 	}
@@ -1388,7 +1388,7 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
 		ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
 	}
-	if _, _, replay, retryErr := state.CreateEnroll(context.Background(), retry); retryErr != nil || replay {
+	if _, _, replay, retryErr := state.CreateEnroll(authorizedContext(), retry); retryErr != nil || replay {
 		t.Fatalf("reserved identity retry replay=%v err=%v", replay, retryErr)
 	}
 }
@@ -1399,7 +1399,7 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1417,7 +1417,7 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 	manager.processObserver = processObserverFixture(t)
 	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(authorizedContext(), time.Second)
 		defer cancel()
 		_ = manager.CloseOwned(ctx)
 	})
@@ -1440,7 +1440,7 @@ func waitForStoredBinding(t *testing.T, state *store.Store, bindingID string, pr
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		binding, err := state.Get(context.Background(), bindingID)
+		binding, err := state.Get(authorizedContext(), bindingID)
 		if err == nil && predicate(binding) {
 			return binding
 		}
@@ -1454,4 +1454,50 @@ func waitForStoredBinding(t *testing.T, state *store.Store, bindingID string, pr
 func testDigest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// Every room effect of a spawn carries the dispatch authority of the spawn
+// itself: the registration, its confirmation, the ownership claim and the
+// managed context the connector later presents.
+func TestSpawnCarriesItsDispatchAuthorityOnEveryRoomEffect(t *testing.T) {
+	manager, _, runtime := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	outcome := manager.Spawn(store.WithCoreAuthority(context.Background(), 7), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("authority-everywhere"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+	successfulProjection(t, outcome)
+	want := teamup.EffectAuthority{CommandID: testCommand, Epoch: 7}
+	if len(owners.registerRequests) < 2 {
+		t.Fatalf("registrations = %+v", owners.registerRequests)
+	}
+	modes := map[string]bool{}
+	for _, request := range owners.registerRequests {
+		modes[request.Mode] = true
+		if request.EffectAuthority != want {
+			t.Fatalf("%s registration carried %+v, want %+v", request.Mode, request.EffectAuthority, want)
+		}
+	}
+	if !modes["new"] || !modes["confirm"] {
+		t.Fatalf("registration modes = %v", modes)
+	}
+	if len(owners.claimRequests) != 1 || owners.claimRequests[0].EffectAuthority != want {
+		t.Fatalf("claims = %+v", owners.claimRequests)
+	}
+	if len(runtime.planes) != 1 || runtime.planes[0].managed == nil || runtime.planes[0].managed.Owner.EffectAuthority != want {
+		t.Fatalf("the connector's managed context did not carry the acquiring authority: %+v", runtime.planes)
+	}
+}
+
+// A spawn dispatched without an epoch cannot register: nothing is launched and
+// the command fails with a named code.
+func TestSpawnWithoutDispatchAuthorityNeverReachesTheCoreOrNative(t *testing.T) {
+	manager, _, runtime := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	outcome := manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("no-authority"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+	if outcome.Terminal != "failed" || outcome.Code != "effect_authority_missing" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if len(owners.registerRequests) != 0 || len(owners.claimRequests) != 0 || runtime.launched != 0 {
+		t.Fatalf("registrations=%+v claims=%+v launches=%d", owners.registerRequests, owners.claimRequests, runtime.launched)
+	}
 }

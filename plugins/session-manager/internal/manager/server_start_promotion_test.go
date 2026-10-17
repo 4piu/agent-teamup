@@ -16,7 +16,7 @@ import (
 // returns the binding, the store, and a manager for the next server start.
 func clearedBindingAfterServerStop(t *testing.T, digestSeed string) (store.Binding, *store.Store, *NativeManager, teamup.ServiceContext) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authorizedContext()
 	first, state, runtime := nativeManagerFixture(t)
 	observer := processObserverFixture(t)
 	first.processObserver = observer
@@ -40,7 +40,7 @@ func clearedBindingAfterServerStop(t *testing.T, digestSeed string) (store.Bindi
 	next.processObserver = observer
 	next.SetControlOwnerClient(first.owners)
 	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		closeCtx, cancel := context.WithTimeout(authorizedContext(), time.Second)
 		defer cancel()
 		_ = next.CloseOwned(closeCtx)
 	})
@@ -64,7 +64,7 @@ func clearedBindingAfterServerStop(t *testing.T, digestSeed string) (store.Bindi
 // Under on, only a session the server start launched promotes, and only at
 // initialization.
 func TestOnPromotesOnlyInServerStartSessionAtInitialization(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	for _, test := range []struct {
 		name, purpose, agents string
 		promotes              bool
@@ -98,7 +98,7 @@ func TestOnPromotesOnlyInServerStartSessionAtInitialization(t *testing.T) {
 // Recovery passes refresh the service context repeatedly; none of them
 // promotes, so a binding the owner stops after promotion stays stopped.
 func TestRefreshNeverPromotesAndStoppedAfterPromotionStaysStopped(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	binding, state, manager, current := clearedBindingAfterServerStop(t, "promotion-refresh")
 	current.LaunchPurpose, current.AgentsAfterServerRestart = "requested", "on"
 	client := &fakeServiceContextClient{value: current}

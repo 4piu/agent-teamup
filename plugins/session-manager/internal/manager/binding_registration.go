@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -100,7 +101,7 @@ func (a *nativeAcquisition) registerBinding(ctx context.Context, bindingID strin
 	if err != nil {
 		return localRegistrationError(err)
 	}
-	a.authority, err = a.manager.registerCreatedBinding(ctx, binding)
+	a.authority, err = a.manager.registerCreatedBinding(ctx, a.commandID, binding)
 	return err
 }
 
@@ -143,7 +144,7 @@ func (manager *NativeManager) singleCommand(id string) func() {
 	}
 }
 
-func (manager *NativeManager) registerCreatedBinding(ctx context.Context, binding store.Binding) (RegisteredBinding, error) {
+func (manager *NativeManager) registerCreatedBinding(ctx context.Context, commandID string, binding store.Binding) (RegisteredBinding, error) {
 	if manager.registrationClient == nil {
 		return RegisteredBinding{}, errors.New("binding registration client is unavailable")
 	}
@@ -164,7 +165,16 @@ func (manager *NativeManager) registerCreatedBinding(ctx context.Context, bindin
 	if err != nil {
 		return RegisteredBinding{}, localRegistrationError(err)
 	}
-	request := teamup.BindingRegistration{Mode: "confirm", BindingID: binding.ID, ExpectedOrigin: r.Origin, AllowLegacyAdoption: r.Origin == "legacy"}
+	if strings.HasPrefix(commandID, "cmd_manager_recovery_") {
+		if err = manager.ensureRecoveryAuthority(ctx, commandID, binding, r); err != nil {
+			return RegisteredBinding{}, err
+		}
+	}
+	authority, err := manager.commandEffectAuthority(ctx, commandID)
+	if err != nil {
+		return RegisteredBinding{}, err
+	}
+	request := teamup.BindingRegistration{Mode: "confirm", BindingID: binding.ID, ExpectedOrigin: r.Origin, AllowLegacyAdoption: r.Origin == "legacy", EffectAuthority: authority}
 	if r.MemberID != "" {
 		member := r.MemberID
 		request.MemberID = &member
@@ -174,7 +184,7 @@ func (manager *NativeManager) registerCreatedBinding(ctx context.Context, bindin
 		request.ExpectedMemberEpoch = &epoch
 	}
 	if !r.Registered && r.Origin != "legacy" {
-		request = teamup.BindingRegistration{Mode: "new", BindingID: binding.ID, Origin: r.Origin, CommandID: binding.OriginCommandID}
+		request = teamup.BindingRegistration{Mode: "new", BindingID: binding.ID, Origin: r.Origin, CommandID: binding.OriginCommandID, EffectAuthority: authority}
 		if r.Origin == "enroll" {
 			request.Subject = &teamup.BindingSubject{Namespace: binding.SubjectNamespace, Value: binding.NativeLocator}
 		}
@@ -190,7 +200,7 @@ func (manager *NativeManager) registerCreatedBinding(ctx context.Context, bindin
 	// New-mode replies are immutable replay snapshots, not fresh authority.
 	// Always confirm the just-persisted link before crossing an effect boundary.
 	if request.Mode == "new" {
-		return manager.registerCreatedBinding(ctx, binding)
+		return manager.registerCreatedBinding(ctx, commandID, binding)
 	}
 	return manager.launchAuthority(binding.ID, binding.AdapterID), nil
 }
@@ -310,7 +320,11 @@ func (a *nativeAcquisition) beginReservation(ctx context.Context, request store.
 		return &reservationReplay{reservationOutcome(r)}
 	}
 	if r.State == "reserved" {
-		wire := teamup.BindingRegistration{Mode: "new", BindingID: r.BindingID, Origin: "spawn", CommandID: r.CommandID}
+		authority, err := reservationEffectAuthority(r)
+		if err != nil {
+			return &registrationFailure{err}
+		}
+		wire := teamup.BindingRegistration{Mode: "new", BindingID: r.BindingID, Origin: "spawn", CommandID: r.CommandID, EffectAuthority: authority}
 		if r.Operation == "worker.enroll" {
 			wire.Origin = "enroll"
 			wire.Subject = &teamup.BindingSubject{Namespace: r.SubjectNamespace, Value: r.NativeLocator}
@@ -335,6 +349,9 @@ func (a *nativeAcquisition) beginReservation(ctx context.Context, request store.
 	confirmation, err := reservationConfirmation(r)
 	if err != nil {
 		return err
+	}
+	if confirmation.EffectAuthority, err = reservationEffectAuthority(r); err != nil {
+		return &registrationFailure{err}
 	}
 	if _, err = m.registrationClient.RegisterBinding(ctx, confirmation); err != nil {
 		return &registrationFailure{err}
@@ -456,4 +473,62 @@ func (a *nativeAcquisition) finishLaunchFailure(ctx context.Context, summary str
 		return a.manager.finishFailure(ctx, a.commandID, "failed", "provider_unavailable", summary)
 	}
 	return a.manager.finishFailure(ctx, a.commandID, "outcome_unknown", "state_unknown", summary+"; native process absence is unproved")
+}
+
+// reservationEffectAuthority is the authority the reservation captured when
+// its command was dispatched, before any journal exists.
+func reservationEffectAuthority(r store.BindingReservation) (teamup.EffectAuthority, error) {
+	if r.CoreAuthorityEpoch < 1 {
+		return teamup.EffectAuthority{}, &registrationStateError{cause: errors.New("the reservation has no core effect authority"), code: "effect_authority_missing"}
+	}
+	return teamup.EffectAuthority{CommandID: r.CommandID, Epoch: r.CoreAuthorityEpoch}, nil
+}
+
+// RecoveryAuthorityClient registers an automatic recovery as an effect creator.
+type RecoveryAuthorityClient interface {
+	RegisterRecoveryAuthority(context.Context, teamup.RecoveryAuthorityRequest) (teamup.EffectAuthority, error)
+}
+
+func (manager *NativeManager) SetRecoveryAuthorityClient(client RecoveryAuthorityClient) {
+	manager.recoveryAuthorities = client
+}
+
+// ensureRecoveryAuthority registers the recovery journal with the core before
+// any native or room effect. The journal and its reservation hold are
+// committed first; a lost reply is retried with the same journal and body,
+// never with a fresh creator.
+func (manager *NativeManager) ensureRecoveryAuthority(ctx context.Context, commandID string, binding store.Binding, registration store.BindingRegistration) error {
+	if _, found, err := manager.store.CoreAuthorityEpoch(ctx, commandID); err != nil {
+		return localRegistrationError(err)
+	} else if found {
+		return nil
+	}
+	if manager.recoveryAuthorities == nil {
+		return &registrationStateError{cause: errors.New("the recovery authority client is unavailable"), code: "registration_unavailable"}
+	}
+	journal, found, err := manager.store.Journal(ctx, commandID)
+	if err != nil || !found || journal.Origin != store.JournalOriginManagerRecovery || !journal.HasServiceContext {
+		return localRegistrationError(errors.Join(errors.New("the recovery journal has no recorded service context"), err))
+	}
+	source := binding.ControlOwner
+	if source == nil || source.ControlMode != "byoc" || registration.MemberID == "" || registration.MemberEpoch < 1 {
+		return &registrationStateError{cause: errors.New("the recovery source owner or member incarnation is not recorded"), code: "local_state_unavailable"}
+	}
+	holdID := reservationHoldID(commandID)
+	if err = manager.openHold(ctx, holdID); err != nil {
+		return err
+	}
+	authority, err := manager.recoveryAuthorities.RegisterRecoveryAuthority(ctx, teamup.RecoveryAuthorityRequest{
+		CommandID: commandID, BindingID: binding.ID, BindingRevision: journal.TargetRevision,
+		MemberID: registration.MemberID, MemberEpoch: registration.MemberEpoch, SourceOwner: wireOwner(*source),
+		ServiceContext: teamup.RecoveryServiceContext{ServiceID: journal.ServiceID, EnablementRevision: journal.EnablementRevision, IntentionalStopCount: journal.IntentionalStopCount},
+		HoldID:         holdID,
+	})
+	if err != nil {
+		return err
+	}
+	if err = manager.store.RecordRecoveryAuthority(ctx, commandID, authority.Epoch); err != nil {
+		return localRegistrationError(err)
+	}
+	return nil
 }

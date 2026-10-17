@@ -54,7 +54,7 @@ func (c *configurableClaude) SetModel(_ context.Context, model string) (claude.A
 	if c.onSet != nil {
 		c.onSet()
 	}
-	if journal, found, err := c.state.Journal(context.Background(), c.commandID); err == nil && found {
+	if journal, found, err := c.state.Journal(authorizedContext(), c.commandID); err == nil && found {
 		c.setPhases = append(c.setPhases, journal.Phase)
 	}
 	if c.setErr != nil {
@@ -90,7 +90,7 @@ func configurableClaudeFixture(t *testing.T) (*NativeManager, *store.Store, stor
 	t.Helper()
 	manager, state, _ := claudeManagerFixture(t)
 	manager.config.Workspace = manager.config.Profiles["claude"].Workspace
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-switch-spawn"),
 		Input: operations.SpawnInput{HarnessID: "claude"},
 	}))
@@ -124,7 +124,7 @@ func switchClaude(manager *NativeManager, binding store.PublicBinding, model str
 // offered, and the applied settings as the effective pair.
 func TestClaudeConfigureOptionsOfferResolvedModelsWithoutEffort(t *testing.T) {
 	manager, _, spawned, _ := configurableClaudeFixture(t)
-	outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
+	outcome := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
 	result, ok := outcome.Result.(operations.ConfigurationOptionsResult)
 	if outcome.Terminal != "succeeded" || !ok {
 		t.Fatalf("options=%+v", outcome)
@@ -150,7 +150,7 @@ func TestClaudeConfigureOptionsOfferResolvedModelsWithoutEffort(t *testing.T) {
 // same conversation and member. Replay never calls the setter again.
 func TestClaudeConfigureSwitchesFromNoStoredModel(t *testing.T) {
 	manager, state, spawned, native := configurableClaudeFixture(t)
-	outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet"))
+	outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet"))
 	projection := successfulProjection(t, outcome)
 	if len(native.setCalls) != 1 || native.setCalls[0] != "claude-sonnet-5-5" || len(native.setPhases) != 1 || native.setPhases[0] != "settings_update_requested" {
 		t.Fatalf("setter calls=%v phases=%v", native.setCalls, native.setPhases)
@@ -160,11 +160,11 @@ func TestClaudeConfigureSwitchesFromNoStoredModel(t *testing.T) {
 		projection.EffectiveSettings.ReasoningEffort == nil || *projection.EffectiveSettings.ReasoningEffort != "low" || projection.EffectiveSettings.ObservedAt == nil {
 		t.Fatalf("settings requested=%+v effective=%+v", projection.RequestedSettings, projection.EffectiveSettings)
 	}
-	stored, err := state.Get(context.Background(), spawned.BindingID)
+	stored, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || stored.NativeLocator != native.SessionID() || stored.MemberID != nativeMember || stored.ControllerState != "ready" || stored.ActiveCommandID != "" {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
-	if replay := successfulProjection(t, manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet"))); replay.Revision != projection.Revision || len(native.setCalls) != 1 {
+	if replay := successfulProjection(t, manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet"))); replay.Revision != projection.Revision || len(native.setCalls) != 1 {
 		t.Fatalf("replay=%+v setter calls=%v", replay, native.setCalls)
 	}
 }
@@ -178,12 +178,12 @@ func TestClaudeConfigureRefusesEffortBeforeAnyEffect(t *testing.T) {
 		{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, ReasoningEffort: &effort},
 		{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &model, ReasoningEffort: &effort},
 	} {
-		outcome := manager.Configure(context.Background(), ConfigureRequest{CommandID: claudeSwitchCommand, InputDigest: testDigest("claude-effort"), Input: input})
+		outcome := manager.Configure(authorizedContext(), ConfigureRequest{CommandID: claudeSwitchCommand, InputDigest: testDigest("claude-effort"), Input: input})
 		if outcome.Terminal != "failed" || outcome.Code != "unsupported_configuration" {
 			t.Fatalf("effort input=%+v outcome=%+v", input, outcome)
 		}
 	}
-	if _, found, err := state.Journal(context.Background(), claudeSwitchCommand); err != nil || found || len(native.setCalls) != 0 || native.appliedRead != 0 {
+	if _, found, err := state.Journal(authorizedContext(), claudeSwitchCommand); err != nil || found || len(native.setCalls) != 0 || native.appliedRead != 0 {
 		t.Fatalf("journal found=%v err=%v setter=%v reads=%d", found, err, native.setCalls, native.appliedRead)
 	}
 }
@@ -195,7 +195,7 @@ func TestClaudeConfigureNeverCallsTheSetterWithoutItsBoundary(t *testing.T) {
 		manager, _, spawned, native := configurableClaudeFixture(t)
 		stale := spawned
 		stale.Revision--
-		outcome := manager.Configure(context.Background(), switchClaude(manager, stale, "sonnet"))
+		outcome := manager.Configure(authorizedContext(), switchClaude(manager, stale, "sonnet"))
 		if outcome.Terminal != "failed" || len(native.setCalls) != 0 {
 			t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 		}
@@ -210,7 +210,7 @@ func TestClaudeConfigureNeverCallsTheSetterWithoutItsBoundary(t *testing.T) {
 		if _, err = db.Exec(`CREATE TRIGGER refuse_settings_boundary BEFORE UPDATE OF phase ON journals WHEN NEW.phase='settings_update_requested' BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
 			t.Fatal(err)
 		}
-		outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet"))
+		outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet"))
 		if outcome.Terminal != "failed" || outcome.Code != "internal_error" || len(native.setCalls) != 0 {
 			t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 		}
@@ -218,7 +218,7 @@ func TestClaudeConfigureNeverCallsTheSetterWithoutItsBoundary(t *testing.T) {
 	t.Run("replaced controller", func(t *testing.T) {
 		manager, _, spawned, native := configurableClaudeFixture(t)
 		native.onRead = native.crash
-		outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet"))
+		outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet"))
 		if outcome.Terminal != "failed" || len(native.setCalls) != 0 {
 			t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 		}
@@ -226,7 +226,7 @@ func TestClaudeConfigureNeverCallsTheSetterWithoutItsBoundary(t *testing.T) {
 	t.Run("busy session", func(t *testing.T) {
 		manager, _, spawned, native := configurableClaudeFixture(t)
 		native.setErr = &claude.ControllerError{Kind: claude.ErrorProtocol, Operation: "set_model", Message: "busy", DefiniteNoEffect: true, Cause: claude.ErrNotIdle}
-		outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet"))
+		outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet"))
 		if outcome.Terminal != "failed" || outcome.Code != "turn_active" || len(native.setCalls) != 1 {
 			t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 		}
@@ -265,20 +265,20 @@ func TestClaudeConfigureUnknownSwitchIsNeverRepeated(t *testing.T) {
 			manager, state, spawned, native := configurableClaudeFixture(t)
 			arrange(native)
 			request := switchClaude(manager, spawned, "sonnet")
-			outcome := manager.Configure(context.Background(), request)
+			outcome := manager.Configure(authorizedContext(), request)
 			if outcome.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
 				t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 			}
-			stored, err := state.Get(context.Background(), spawned.BindingID)
+			stored, err := state.Get(authorizedContext(), spawned.BindingID)
 			if err != nil || stored.EffectiveSettings.Model != nil || stored.EffectiveSettings.ObservedAt != nil || stored.RequestedSettings.Model != nil {
 				t.Fatalf("stored=%+v err=%v", stored, err)
 			}
-			if replay := manager.Configure(context.Background(), request); replay.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
+			if replay := manager.Configure(authorizedContext(), request); replay.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
 				t.Fatalf("replay=%+v setter=%v", replay, native.setCalls)
 			}
 			again := switchClaude(manager, store.PublicBinding{BindingID: stored.ID, Revision: stored.Revision}, "sonnet")
 			again.CommandID, again.InputDigest = "cmd_5123456789abcdefghjkmnpqrs", testDigest("claude-switch-again")
-			if next := manager.Configure(context.Background(), again); next.Terminal != "failed" || len(native.setCalls) != 1 {
+			if next := manager.Configure(authorizedContext(), again); next.Terminal != "failed" || len(native.setCalls) != 1 {
 				t.Fatalf("new command after unknown=%+v setter=%v", next, native.setCalls)
 			}
 		})
@@ -292,11 +292,11 @@ func TestClaudeConfigureCatalogRefusalWithUnchangedReadbackIsDefinite(t *testing
 	manager, state, spawned, native := configurableClaudeFixture(t)
 	native.setErr = &claude.ControllerError{Kind: claude.ErrorProtocol, Operation: "set_model", OutcomeUnknown: true,
 		Cause: &claude.ModelRefusal{Code: "catalog_unknown", Message: "Model 'claude-nonexistent-9' not found", Applied: &claude.AppliedSettings{SessionID: native.SessionID(), Model: native.applied.Model}}}
-	outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "claude-nonexistent-9"))
+	outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "claude-nonexistent-9"))
 	if outcome.Terminal != "failed" || outcome.Code != "unsupported_configuration" || len(native.setCalls) != 1 || native.setCalls[0] != "claude-nonexistent-9" {
 		t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 	}
-	stored, err := state.Get(context.Background(), spawned.BindingID)
+	stored, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || stored.ControllerState != "ready" || stored.RequestedSettings.Model != nil {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
@@ -311,15 +311,15 @@ func TestClaudeConfigureRefusalAfterControllerLossIsUnknown(t *testing.T) {
 		Cause: &claude.ModelRefusal{Code: "catalog_unknown", Applied: &claude.AppliedSettings{SessionID: native.SessionID(), Model: native.applied.Model}}}
 	native.onSet = native.crash
 	request := switchClaude(manager, spawned, "claude-nonexistent-9")
-	outcome := manager.Configure(context.Background(), request)
+	outcome := manager.Configure(authorizedContext(), request)
 	if outcome.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
 		t.Fatalf("outcome=%+v setter=%v", outcome, native.setCalls)
 	}
-	stored, err := state.Get(context.Background(), spawned.BindingID)
+	stored, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || stored.EffectiveSettings.ObservedAt != nil || stored.RequestedSettings.Model != nil {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
-	if replay := manager.Configure(context.Background(), request); replay.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
+	if replay := manager.Configure(authorizedContext(), request); replay.Terminal != "outcome_unknown" || len(native.setCalls) != 1 {
 		t.Fatalf("replay=%+v setter=%v", replay, native.setCalls)
 	}
 }
@@ -328,7 +328,7 @@ func TestClaudeConfigureRefusalAfterControllerLossIsUnknown(t *testing.T) {
 // call and so no native validation call.
 func TestClaudeConfigureAlreadyAppliedModelMakesNoSwitch(t *testing.T) {
 	manager, _, spawned, native := configurableClaudeFixture(t)
-	projection := successfulProjection(t, manager.Configure(context.Background(), switchClaude(manager, spawned, "haiku")))
+	projection := successfulProjection(t, manager.Configure(authorizedContext(), switchClaude(manager, spawned, "haiku")))
 	if len(native.setCalls) != 0 || projection.EffectiveSettings.Model == nil || *projection.EffectiveSettings.Model != "claude-haiku-4-5-20251001" || projection.EffectiveSettings.ReasoningEffort != nil {
 		t.Fatalf("projection=%+v setter=%v", projection, native.setCalls)
 	}
@@ -341,10 +341,10 @@ func TestClaudeConfigureNeedsTheNativeSwitch(t *testing.T) {
 	control := manager.claudeControls[spawned.BindingID]
 	manager.claudeControls[spawned.BindingID] = &managedClaudeControl{controller: native.fakeManagedClaudeController, plane: control.plane, owner: control.owner, exit: control.exit}
 	manager.mu.Unlock()
-	if outcome := manager.Configure(context.Background(), switchClaude(manager, spawned, "sonnet")); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
+	if outcome := manager.Configure(authorizedContext(), switchClaude(manager, spawned, "sonnet")); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	if outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
+	if outcome := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
 		t.Fatalf("options=%+v", outcome)
 	}
 }
@@ -358,7 +358,7 @@ func TestClaudeConfigureOptionsHaveNoRowCap(t *testing.T) {
 		id := fmt.Sprintf("claude-test-%03d", index)
 		native.models = append(native.models, claude.ModelOption{Value: id, ResolvedModel: id, DisplayName: id})
 	}
-	outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
+	outcome := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
 	result, ok := outcome.Result.(operations.ConfigurationOptionsResult)
 	if outcome.Terminal != "succeeded" || !ok || len(result.Models) != 200 {
 		t.Fatalf("200 short rows: %+v", outcome)

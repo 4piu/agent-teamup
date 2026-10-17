@@ -217,11 +217,11 @@ func TestLocalRuntimeSelectsAttachableCodexLauncherOnlyWhenOptedIn(t *testing.T)
 		Adapter: config.CodexAdapterID, SupportedVersion: config.CodexPinnedVersion,
 		Workspace: directory, CodexBinary: codexExecutable,
 	}
-	if _, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 0 {
+	if _, err = runtime.Launch(authorizedContext(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 0 {
 		t.Fatalf("default launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
 	}
 	profile.AllowExternalClients = true
-	if _, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 1 {
+	if _, err = runtime.Launch(authorizedContext(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 1 {
 		t.Fatalf("attachable launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
 	}
 }
@@ -254,11 +254,11 @@ func TestDeferredCodexRuntimeExactControllerOwnership(t *testing.T) {
 	if err := deferred.Bind(native, nativeThread); err != nil {
 		t.Fatal(err)
 	}
-	got, err := deferred.RuntimeObservation(context.Background(), nativeThread)
+	got, err := deferred.RuntimeObservation(authorizedContext(), nativeThread)
 	if err != nil || got.Plan == nil || got.Plan.Name != "pro" || native.calls != 1 {
 		t.Fatalf("got=%+v err=%v", got, err)
 	}
-	if _, err := deferred.RuntimeObservation(context.Background(), nativeThread2); err == nil || native.calls != 1 {
+	if _, err := deferred.RuntimeObservation(authorizedContext(), nativeThread2); err == nil || native.calls != 1 {
 		t.Fatal("wrong thread reached native runtime")
 	}
 	successor := &runtimeNativeController{fakeNativeController: &fakeNativeController{}}
@@ -266,14 +266,14 @@ func TestDeferredCodexRuntimeExactControllerOwnership(t *testing.T) {
 		t.Fatal("old deferred rebound")
 	}
 	deferred.Close()
-	if _, err := deferred.RuntimeObservation(context.Background(), nativeThread); err == nil || native.calls != 1 {
+	if _, err := deferred.RuntimeObservation(authorizedContext(), nativeThread); err == nil || native.calls != 1 {
 		t.Fatal("closed acquisition reached runtime")
 	}
 	next := newDeferredCodexController()
 	if err := next.Bind(successor, nativeThread); err != nil {
 		t.Fatal(err)
 	}
-	got, err = next.RuntimeObservation(context.Background(), nativeThread)
+	got, err = next.RuntimeObservation(authorizedContext(), nativeThread)
 	if err != nil || !got.Empty() || successor.calls != 1 {
 		t.Fatal("successor inherited runtime")
 	}

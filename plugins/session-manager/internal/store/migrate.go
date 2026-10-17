@@ -269,7 +269,7 @@ CREATE TABLE inspection_attempts (
 CREATE TABLE operation_reports (
  report_key TEXT PRIMARY KEY,
  command_id TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('ordinary','reconciliation')),
+ kind TEXT NOT NULL CHECK(kind IN ('ordinary','reconciliation','recovery','cancellation')),
  effect_epoch INTEGER, body_json TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','acknowledged')),
  application TEXT CHECK(application IN ('applied','duplicate','late_evidence','conflict_recorded')),
@@ -277,6 +277,7 @@ CREATE TABLE operation_reports (
  created_at TEXT NOT NULL, acknowledged_at TEXT,
  CHECK((state = 'acknowledged') = (application IS NOT NULL)));
 CREATE UNIQUE INDEX operation_reports_ordinary ON operation_reports(command_id) WHERE kind = 'ordinary';
+CREATE UNIQUE INDEX operation_reports_recovery ON operation_reports(command_id) WHERE kind = 'recovery';
 ALTER TABLE binding_reservations ADD COLUMN core_authority_epoch INTEGER;
 CREATE TABLE native_ownerships (
  adapter_id TEXT NOT NULL, store_scope TEXT NOT NULL, locator TEXT NOT NULL,

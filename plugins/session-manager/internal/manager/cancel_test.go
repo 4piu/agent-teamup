@@ -19,8 +19,8 @@ const cancelCommandID = "cmd_0000000000000000000000000c"
 // worker.cancel admits a cutoff, cancels the hung spawn at once, and the
 // removal path then proves and releases the cancel's hold.
 func TestCancelPreemptsAHungSpawn(t *testing.T) {
-	ctx := context.Background()
-	manager, state, holds, _ := removalManager(t)
+	ctx := authorizedContext()
+	manager, state, holds, core := removalManager(t)
 	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_spawn_to_cancel"))
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +62,25 @@ func TestCancelPreemptsAHungSpawn(t *testing.T) {
 	if holds.isOpen(store.ControlHoldID(controlID)) {
 		t.Fatal("the finished cancel kept its hold")
 	}
+	// A cleaned cancel proves the cancellation to the core, once, against the
+	// spawn's captured authority and the cancel's own obligation and hold.
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	if len(core.reports) != 1 || core.reportedTo[0] != journal.CommandID {
+		t.Fatalf("cancellation reports = %+v to %v", core.reports, core.reportedTo)
+	}
+	proof := core.reports[0]
+	if proof.Kind != "cancellation" || proof.Outcome != "cancelled" || proof.Key != "rpt_can_"+controlID ||
+		proof.EffectAuthority == nil || proof.EffectAuthority.CommandID != journal.CommandID || proof.EffectAuthority.Epoch != 1 ||
+		proof.Obligation == nil || proof.Obligation.ID != controlID || proof.Obligation.Revision != 1 || proof.Obligation.HoldID != store.ControlHoldID(controlID) {
+		t.Fatalf("cancellation proof = %+v", proof)
+	}
 }
 
 // A cancel of a spawn that already succeeded here is not_applicable: the
 // spawn keeps its result and the cancel's hold is released.
 func TestCancelOfAFinishedSpawnIsNotApplicable(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _ := removalManager(t)
 	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_spawn_done"))
 	if err != nil {
@@ -96,7 +109,7 @@ func TestCancelOfAFinishedSpawnIsNotApplicable(t *testing.T) {
 // operator closes its captured creator as unresolved, and the dismissal then
 // finishes partial, reports and releases its hold, with the creator fenced.
 func TestCloseUnresolvedEndsAStuckRemoval(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_never_returns"))
 	if err != nil {
@@ -150,7 +163,7 @@ func TestCloseUnresolvedEndsAStuckRemoval(t *testing.T) {
 // live recorded process, gets that process stopped and recorded as late
 // evidence: no final result changes.
 func TestLateProcessAfterFinalCleanupIsStopped(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	manager.processObserver = nativeprocess.LocalObserver()
 	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_late_process"))

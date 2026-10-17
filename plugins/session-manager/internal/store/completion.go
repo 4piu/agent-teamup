@@ -70,6 +70,13 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
 	}
+	if patch.ClearNativeLocator {
+		// The conversation was never taken, so the claim this enrollment made
+		// on it ends with the locator; a later explicit enrollment can adopt it.
+		if e = releaseUnlaunchedOwnershipTx(ctx, tx, b, b.NativeLocator); e != nil {
+			return Binding{}, e
+		}
+	}
 	if patch.MemberID != nil && (*patch.MemberID == "" || (b.MemberID != "" && b.MemberID != *patch.MemberID)) {
 		return Binding{}, ErrIdentity
 	}

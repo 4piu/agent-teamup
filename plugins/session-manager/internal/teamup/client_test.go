@@ -3,9 +3,11 @@ package teamup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -111,36 +113,166 @@ func TestClientServiceContextUsesServiceSessionAndValidatesAuthority(t *testing.
 	}
 }
 
-func TestReportKeepsEveryConflictVisible(t *testing.T) {
+// A 409 resource_conflict to an ordinary report is the core refusing a report
+// from a session that is no longer the command's dispatch session (or a
+// contradiction it recorded). The same proof is sent once more as a
+// reconciliation under its own key; a conflict to that is the recorded
+// contradiction and acknowledges the report. Other errors stay errors.
+func TestReportConflictIsRetriedAsAReconciliationAndOtherErrorsStay(t *testing.T) {
 	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
 	if err != nil {
 		t.Fatal(err)
 	}
-	responses := []*http.Response{
-		response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"already terminal","details":{}}}`),
-		response(http.StatusConflict, `{"error":{"code":"revision_conflict","message":"other conflict","details":{}}}`),
-		response(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable","message":"offline","details":{}}}`),
+	conflict := func() *http.Response {
+		return response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"conflict","details":{}}}`)
 	}
-	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		result := responses[0]
-		responses = responses[1:]
-		return result, nil
+	receipt := func(key string) *http.Response {
+		return response(http.StatusOK, `{"command":{},"report":{"report_key":"`+key+`","application":"applied","replayed":false}}`)
+	}
+	for _, test := range []struct {
+		name        string
+		kind        string
+		answers     []*http.Response
+		application string
+		wantKinds   []string
+		wantErr     string
+	}{
+		{name: "ordinary refused then reconciled", kind: "ordinary", answers: []*http.Response{conflict(), receipt("rpt_rcn_cmd_target")}, application: "applied", wantKinds: []string{"ordinary", "reconciliation"}},
+		{name: "ordinary contradiction recorded", kind: "ordinary", answers: []*http.Response{conflict(), conflict()}, application: "conflict_recorded", wantKinds: []string{"ordinary", "reconciliation"}},
+		{name: "reconciliation contradiction recorded", kind: "reconciliation", answers: []*http.Response{conflict()}, application: "conflict_recorded", wantKinds: []string{"reconciliation"}},
+		{name: "other conflict stays an error", kind: "ordinary", answers: []*http.Response{response(http.StatusConflict, `{"error":{"code":"revision_conflict","message":"other conflict","details":{}}}`)}, wantKinds: []string{"ordinary"}, wantErr: "revision_conflict"},
+		{name: "offline stays an error", kind: "ordinary", answers: []*http.Response{response(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable","message":"offline","details":{}}}`)}, wantKinds: []string{"ordinary"}, wantErr: "service_unavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var kinds, keys []string
+			answers := test.answers
+			client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				var body struct{ Kind, ReportKey string }
+				data, _ := io.ReadAll(request.Body)
+				var fields map[string]any
+				_ = json.Unmarshal(data, &fields)
+				body.Kind, _ = fields["kind"].(string)
+				body.ReportKey, _ = fields["report_key"].(string)
+				kinds, keys = append(kinds, body.Kind), append(keys, body.ReportKey)
+				result := answers[0]
+				answers = answers[1:]
+				return result, nil
+			})}}
+			application, err := client.ReportResult(context.Background(), "cmd_target", Report{Key: "rpt_ord_cmd_target", Kind: test.kind, Outcome: "succeeded", Result: map[string]bool{"ok": true}})
+			if test.wantErr != "" {
+				var responseError *ResponseError
+				if err == nil || !errors.As(err, &responseError) || responseError.Code != test.wantErr {
+					t.Fatalf("error = %v", err)
+				}
+			} else if err != nil || application != test.application {
+				t.Fatalf("application = %q, %v", application, err)
+			}
+			if !reflect.DeepEqual(kinds, test.wantKinds) {
+				t.Fatalf("report kinds sent = %v, want %v", kinds, test.wantKinds)
+			}
+			if len(keys) == 2 && keys[1] != "rpt_rcn_cmd_target" {
+				t.Fatalf("the reconciliation twin used key %q", keys[1])
+			}
+		})
+	}
+}
+
+func TestCancellationReportCarriesTheObligationAndTheTargetAuthority(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/v1/service-commands/cmd_spawn:report-result" {
+			t.Fatalf("path = %s", request.URL.Path)
+		}
+		data, _ := io.ReadAll(request.Body)
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return response(http.StatusOK, `{"command":{},"report":{"report_key":"rpt_can_ctl_x","application":"applied","replayed":false}}`), nil
 	})}}
-	if _, err = client.ReportResult(context.Background(), "cmd_terminal", Report{Key: "rpt_ord_cmd_terminal", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
-		t.Fatal("resource conflict was hidden")
+	report := Report{Key: "rpt_can_ctl_x", Kind: "cancellation", Outcome: "cancelled",
+		EffectAuthority: &EffectAuthority{CommandID: "cmd_spawn", Epoch: 1}, Obligation: &ObligationHandover{ID: "ctl_x", Revision: 1, HoldID: "ctl:ctl_x"}}
+	if application, err := client.ReportResult(context.Background(), "cmd_spawn", report); err != nil || application != "applied" {
+		t.Fatalf("application = %q, %v", application, err)
 	}
-	var responseError *ResponseError
-	if !errors.As(err, &responseError) || responseError.Code != "resource_conflict" || responseError.Status != http.StatusConflict {
-		t.Fatalf("typed resource conflict=%#v %v", responseError, err)
+	for _, name := range []string{"report_key", "kind", "outcome", "effect_authority", "obligation"} {
+		if _, ok := fields[name]; !ok {
+			t.Fatalf("cancellation report lacks %s: %v", name, fields)
+		}
 	}
-	if _, err = client.ReportResult(context.Background(), "cmd_revision", Report{Key: "rpt_ord_cmd_revision", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
-		t.Fatalf("other conflict=%v", err)
+	if len(fields) != 5 {
+		t.Fatalf("cancellation report has extra fields: %v", fields)
 	}
-	if !errors.As(err, &responseError) || responseError.Code != "revision_conflict" || responseError.Status != http.StatusConflict {
-		t.Fatalf("typed conflict=%#v %v", responseError, err)
+	for _, bad := range []Report{
+		{Key: "k", Kind: "cancellation", Outcome: "cancelled", EffectAuthority: report.EffectAuthority},
+		{Key: "k", Kind: "cancellation", Outcome: "succeeded", EffectAuthority: report.EffectAuthority, Obligation: report.Obligation},
+		{Key: "k", Kind: "cancellation", Outcome: "cancelled", Obligation: report.Obligation},
+		{Key: "k", Kind: "ordinary", Outcome: "succeeded", Obligation: report.Obligation},
+	} {
+		if _, err := client.ReportResult(context.Background(), "cmd_spawn", bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
 	}
-	if _, err = client.ReportResult(context.Background(), "cmd_offline", Report{Key: "rpt_ord_cmd_offline", Kind: "ordinary", Outcome: "succeeded", Result: map[string]bool{"ok": true}}); err == nil {
-		t.Fatalf("service error=%v", err)
+}
+
+func TestRecoveryAuthorityRegistrationAndReport(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const recovery = "cmd_manager_recovery_0123456789abcdef0123456789abcdef"
+	request := RecoveryAuthorityRequest{CommandID: recovery, BindingID: "bnd_x", BindingRevision: 7, MemberID: "mem_0123456789abcdefghjkmnpqrs", MemberEpoch: 3,
+		SourceOwner:    ControlOwner{ControlMode: "byoc", ServiceID: document.ServiceID, EnablementRevision: 2, BindingID: "bnd_x", AcquisitionID: "previous/1", Revision: 5},
+		ServiceContext: RecoveryServiceContext{ServiceID: document.ServiceID, EnablementRevision: 2, IntentionalStopCount: 0}, HoldID: "res:" + recovery}
+	var registered, reported map[string]json.RawMessage
+	status := http.StatusCreated
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		data, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/v1/managed/recovery-authorities:register":
+			_ = json.Unmarshal(data, &registered)
+			replayed := status == http.StatusOK
+			return response(status, `{"effect_authority":{"command_id":"`+recovery+`","epoch":1},"state":"active","replayed":`+boolJSON(replayed)+`}`), nil
+		case "/v1/managed/recovery-authorities/" + recovery + ":report-result":
+			_ = json.Unmarshal(data, &reported)
+			return response(http.StatusOK, `{"effect_authority":{"command_id":"`+recovery+`","epoch":1},"state":"succeeded","report":{"report_key":"rpt_rec_x","application":"applied","replayed":false}}`), nil
+		}
+		t.Fatalf("unexpected path %s", r.URL.Path)
+		return nil, nil
+	})}}
+	authority, err := client.RegisterRecoveryAuthority(context.Background(), request)
+	if err != nil || authority != (EffectAuthority{CommandID: recovery, Epoch: 1}) {
+		t.Fatalf("authority = %+v, %v", authority, err)
+	}
+	for _, name := range []string{"command_id", "binding_id", "binding_revision", "member_id", "member_epoch", "source_owner", "service_context", "hold_id"} {
+		if _, ok := registered[name]; !ok {
+			t.Fatalf("registration lacks %s: %v", name, registered)
+		}
+	}
+	status = http.StatusOK
+	if replay, err := client.RegisterRecoveryAuthority(context.Background(), request); err != nil || replay != authority {
+		t.Fatalf("replay = %+v, %v", replay, err)
+	}
+	bad := request
+	bad.HoldID = "res:another"
+	if _, err := client.RegisterRecoveryAuthority(context.Background(), bad); err == nil {
+		t.Fatal("accepted a hold that is not the recovery's reservation hold")
+	}
+	application, err := client.ReportResult(context.Background(), recovery, Report{Key: "rpt_rec_x", Kind: "recovery", Outcome: "succeeded",
+		Result: map[string]bool{"ok": true}, EffectAuthority: &EffectAuthority{CommandID: recovery, Epoch: 1}})
+	if err != nil || application != "applied" {
+		t.Fatalf("recovery report = %q, %v", application, err)
+	}
+	for _, name := range []string{"report_key", "effect_authority", "state", "result", "failure"} {
+		if _, ok := reported[name]; !ok {
+			t.Fatalf("recovery report lacks %s: %v", name, reported)
+		}
+	}
+	if string(reported["failure"]) != "null" || string(reported["state"]) != `"succeeded"` {
+		t.Fatalf("recovery report = %v", reported)
 	}
 }
 

@@ -82,7 +82,7 @@ func TestLiveCopilotCurrentManagedRoundTrip(t *testing.T) {
 	}
 	// Register before bootstrap so even a setup assertion stops this test's core.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(authorizedContext(), 20*time.Second)
 		defer cancel()
 		if _, closeErr := runCurrentCopilotLiveCommand(ctx, workspace, teamupBinary, "server", "down", "--force"); closeErr != nil {
 			evidence.retain("test-owned core shutdown was not confirmed")
@@ -91,7 +91,7 @@ func TestLiveCopilotCurrentManagedRoundTrip(t *testing.T) {
 	})
 	projectID, serviceClient := initializeAuthenticatedLiveProject(t, teamupBinary, workspace)
 	t.Cleanup(serviceClient.Close)
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
+	gateCtx, cancelGate := context.WithTimeout(authorizedContext(), 5*time.Minute)
 	defer cancelGate()
 	if _, err = runCurrentCopilotLiveCommand(gateCtx, workspace, teamupBinary, "connector", "copilot", "install"); err != nil {
 		t.Fatalf("install disposable Copilot connector: %v", err)
@@ -122,7 +122,7 @@ func TestLiveCopilotCurrentManagedRoundTrip(t *testing.T) {
 	var identities []nativeprocess.Identity
 	observer := nativeprocess.LocalObserver()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(authorizedContext(), 20*time.Second)
 		defer cancel()
 		if closeErr := manager.CloseOwned(ctx); closeErr != nil {
 			evidence.retain("test-owned ACP cleanup was not confirmed")

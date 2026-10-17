@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestReviewB4R2D9IsNotProofOfWorkerStopBeforeDelete(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, runtime := disposalManager(t, true)
 	const command = "cmd_review_live_old_worker"
 	snapshot, err := encodeCodexProfileSnapshot(config.Profile{Adapter: config.CodexAdapterID, Model: "luna", ReasoningEffort: "low", Sandbox: "danger-full-access"}, "", disposeStore)

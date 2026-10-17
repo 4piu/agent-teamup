@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestLocalRuntimeEntriesRejectZeroAndStaleAuthorityBeforeLaunch(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	profile := config.Profile{}
 	codexRuntime := &LocalCodexRuntime{}
 	claudeRuntime := NewLocalClaudeRuntime([]string{})
@@ -54,7 +53,7 @@ func TestLocalRuntimeEntriesRejectZeroAndStaleAuthorityBeforeLaunch(t *testing.T
 }
 
 func TestLocalNonACPRuntimeExecFailureReturnsNoStartProof(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	missing := filepath.Join(t.TempDir(), "missing-harness")
 	profile := config.Profile{Workspace: t.TempDir(), CodexBinary: missing, OpenCodeBinary: missing, ClaudeBinary: missing, Sandbox: "danger-full-access", ApprovalPolicy: "never"}
 	codexRuntime := &LocalCodexRuntime{launchStdio: codex.Launch, launchUnix: codex.LaunchUnix}

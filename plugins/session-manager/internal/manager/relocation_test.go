@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,7 +27,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			state, err := store.Open(context.Background(), before.StatePath, "prj_0123456789abcdefghjkmnpqrs")
+			state, err := store.Open(authorizedContext(), before.StatePath, "prj_0123456789abcdefghjkmnpqrs")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,15 +39,15 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			firstManager.SetControlOwnerClient(newFakeControlOwnerClient())
 			firstManager.processObserver = processObserverFixture(t)
 			firstRuntime.onLaunch = fakeProcessLauncher(t, firstManager)
-			created := successfulProjection(t, firstManager.Spawn(context.Background(), SpawnRequest{
+			created := successfulProjection(t, firstManager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: "cmd_relocation_spawn", InputDigest: testDigest(move + "-spawn"),
 				Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 			}))
-			released := successfulProjection(t, firstManager.Mutate(context.Background(), MutationRequest{
+			released := successfulProjection(t, firstManager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_relocation_release", InputDigest: testDigest(move + "-release"),
 				Operation: "controller.release", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 			}))
-			if err := firstManager.CloseOwned(context.Background()); err != nil {
+			if err := firstManager.CloseOwned(authorizedContext()); err != nil {
 				t.Fatal(err)
 			}
 			if err := state.Close(); err != nil {
@@ -69,7 +68,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			movedState, err := store.Open(context.Background(), after.StatePath, "prj_0123456789abcdefghjkmnpqrs")
+			movedState, err := store.Open(authorizedContext(), after.StatePath, "prj_0123456789abcdefghjkmnpqrs")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,11 +81,11 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			secondManager.SetControlOwnerClient(firstManager.owners)
 			secondManager.processObserver = processObserverFixture(t)
 			secondRuntime.onLaunch = fakeProcessLauncher(t, secondManager)
-			defer secondManager.CloseOwned(context.Background())
-			if err := secondManager.ReconcileRestart(context.Background()); err != nil {
+			defer secondManager.CloseOwned(authorizedContext())
+			if err := secondManager.ReconcileRestart(authorizedContext()); err != nil {
 				t.Fatal(err)
 			}
-			acquired := successfulProjection(t, secondManager.Mutate(context.Background(), MutationRequest{
+			acquired := successfulProjection(t, secondManager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_relocation_acquire", InputDigest: testDigest(move + "-acquire"),
 				Operation: "controller.acquire", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: released.Revision},
 			}))

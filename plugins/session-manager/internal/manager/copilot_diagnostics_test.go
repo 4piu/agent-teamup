@@ -67,13 +67,13 @@ func TestCopilotLaunchPreservesCauseAndFailureStep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			binding, _, _, err := state.CreateSpawn(context.Background(), store.SpawnRequest{CommandID: testCommand, InputDigest: testDigest("diagnostic-launch"), ProfileID: "copilot", AdapterID: profile.Adapter, AdapterVersion: managedAdapterVersion, SubjectNamespace: "copilot", ProfileSnapshot: snapshot})
+			binding, _, _, err := state.CreateSpawn(authorizedContext(), store.SpawnRequest{CommandID: testCommand, InputDigest: testDigest("diagnostic-launch"), ProfileID: "copilot", AdapterID: profile.Adapter, AdapterVersion: managedAdapterVersion, SubjectNamespace: "copilot", ProfileSnapshot: snapshot})
 			if err != nil {
 				t.Fatal(err)
 			}
-			controller, _, err := manager.launchCopilot(context.Background(), &nativeAcquisition{manager: manager, commandID: testCommand, bindingID: binding.ID}, profile)
+			controller, _, err := manager.launchCopilot(authorizedContext(), &nativeAcquisition{manager: manager, commandID: testCommand, bindingID: binding.ID}, profile)
 			if controller != nil {
-				defer controller.Close(context.Background())
+				defer controller.Close(authorizedContext())
 			}
 			if !errors.Is(err, cause) || !strings.Contains(err.Error(), step+" Copilot ACP") {
 				t.Fatalf("failure cause/step lost: %v", err)
@@ -97,7 +97,7 @@ func TestCopilotSpawnSurfacesPrepareLaunchAndInitializeCauses(t *testing.T) {
 				diagnostic.initializeErr = cause
 			}
 			manager.copilotRuntime = diagnostic
-			outcome := manager.Spawn(context.Background(), SpawnRequest{
+			outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest("diagnostic-" + step),
 				Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 			})

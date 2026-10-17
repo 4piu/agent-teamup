@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
@@ -12,10 +11,10 @@ import (
 
 func TestExactResumeAdoptsCurrentAuthAndNativeSettingsWithoutRestoringIntent(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("current-auth-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_current_auth_release", InputDigest: testDigest("current-auth-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 	}))
@@ -26,31 +25,31 @@ func TestExactResumeAdoptsCurrentAuthAndNativeSettingsWithoutRestoringIntent(t *
 	runtime.controllers = append(runtime.controllers, current)
 	request := MutationRequest{CommandID: "cmd_current_auth_acquire", InputDigest: testDigest("current-auth-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: released.Revision}}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), request))
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), request))
 	if acquired.BindingID != created.BindingID || *acquired.MemberID != *created.MemberID || *acquired.NativeConversationID != *created.NativeConversationID ||
 		current.resumeOptions.Model != "" || current.resumeOptions.ReasoningEffort != "" || current.updateCalls != 0 ||
 		acquired.EffectiveSettings.Model == nil || *acquired.EffectiveSettings.Model != "terra" || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != "high" {
 		t.Fatalf("resume restored stale intent: acquired=%+v options=%+v updates=%d", acquired, current.resumeOptions, current.updateCalls)
 	}
-	stored, err := state.Get(context.Background(), created.BindingID)
+	stored, err := state.Get(authorizedContext(), created.BindingID)
 	if err != nil || stored.RequestedSettings.Model == nil || *stored.RequestedSettings.Model != "fixture-model" || stored.EffectiveSettings.AccountContext == nil || *stored.EffectiveSettings.AccountContext != currentAccount {
 		t.Fatalf("intent/evidence conflated: stored=%+v err=%v", stored, err)
 	}
-	if replay := successfulProjection(t, manager.Mutate(context.Background(), request)); replay.Revision != acquired.Revision || current.resumeCalls != 1 {
+	if replay := successfulProjection(t, manager.Mutate(authorizedContext(), request)); replay.Revision != acquired.Revision || current.resumeCalls != 1 {
 		t.Fatalf("replay duplicated resume: %+v calls=%d", replay, current.resumeCalls)
 	}
 }
 
 func TestConfigureOmittedValuesUseCurrentNativePair(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("native-pair-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
 	waitForCodexObserver(t, controller)
 	controller.profile.Model, controller.profile.ReasoningEffort = "terra", "high"
 	model := "terra"
-	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+	configured := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_native_pair_configure", InputDigest: testDigest("native-pair-configure"),
 		Input: operations.ConfigureInput{BindingID: created.BindingID, ExpectedRevision: created.Revision, Model: &model},
 	}))
@@ -61,15 +60,15 @@ func TestConfigureOmittedValuesUseCurrentNativePair(t *testing.T) {
 
 func TestOpenCodeAcquireAdoptsExternallyChangedDefaultsWithoutSwitch(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("native-defaults-opencode"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_native_defaults_release", InputDigest: testDigest("native-defaults-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 	}))
 	runtime.nextObservedModel = &managedopencode.ModelRef{ProviderID: "provider", ID: "plain"}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_native_defaults_acquire", InputDigest: testDigest("native-defaults-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -91,13 +90,13 @@ func TestUnobservedNativeSettingsStayUnknown(t *testing.T) {
 
 func TestOptionalReadbackDoesNotGateDiscoveryOrExplicitConfigure(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("optional-readback"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
 	waitForCodexObserver(t, controller)
 	controller.omitReadSettings = true
-	options := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: created.BindingID}})
+	options := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: created.BindingID}})
 	if options.Terminal != "succeeded" {
 		t.Fatalf("optional readback gated discovery: %+v", options)
 	}
@@ -106,7 +105,7 @@ func TestOptionalReadbackDoesNotGateDiscoveryOrExplicitConfigure(t *testing.T) {
 		t.Fatalf("discovery fabricated missing settings: %+v", result)
 	}
 	model, effort := "terra", "high"
-	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+	configured := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_explicit_pair", InputDigest: testDigest("explicit-pair"),
 		Input: operations.ConfigureInput{BindingID: created.BindingID, ExpectedRevision: created.Revision, Model: &model, ReasoningEffort: &effort},
 	}))

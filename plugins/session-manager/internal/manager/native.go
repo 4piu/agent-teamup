@@ -233,8 +233,9 @@ type NativeManager struct {
 	// memberDetails holds a running spawn or enroll command's requested
 	// member name and description until its claim is prepared, which then
 	// persists them (store.ControlClaim). Keyed by command ID.
-	memberDetails      sync.Map
-	registrationClient BindingRegistrationClient
+	memberDetails       sync.Map
+	registrationClient  BindingRegistrationClient
+	recoveryAuthorities RecoveryAuthorityClient
 	// controlCore is the core's service-control surface; nil disables the
 	// dismissal control path (unit tests without a core).
 	controlCore       ControlCoreClient

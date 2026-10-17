@@ -19,7 +19,7 @@ func TestReviewB4VersionParentExitLeavesNoChild(t *testing.T) {
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), time.Second)
 	defer cancel()
 	_, versionErr := HarnessVersion(ctx, binary)
 	data, err := os.ReadFile(pidFile)

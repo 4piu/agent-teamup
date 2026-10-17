@@ -11,7 +11,7 @@ import (
 )
 
 func TestReviewB2DeltaSweepKeepsUnreportedCancelDecisionHeld(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 100}
 	manager.controlCore = recorder
@@ -41,7 +41,7 @@ func TestReviewB2DeltaSweepKeepsUnreportedCancelDecisionHeld(t *testing.T) {
 }
 
 func TestReviewB2DeltaD9CannotInventNativeNoEffect(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_d9_unknown_native"))
 	if err != nil {
@@ -78,7 +78,7 @@ func TestReviewB2DeltaD9CannotInventNativeNoEffect(t *testing.T) {
 }
 
 func TestReviewB2DeltaPostCutoffFailureStillRegistersLateProcess(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	manager.processObserver = processObserverFixture(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_late_failed"))

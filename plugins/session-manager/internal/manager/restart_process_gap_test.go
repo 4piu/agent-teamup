@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func TestRestartMissingProcessCaptureRemainsUnknown(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _ := claudeManagerFixture(t)
 	snapshot, err := encodeProfileSnapshot(manager.config.Profiles["claude"], "")
 	if err != nil {
@@ -80,7 +79,7 @@ func TestRestartMissingProcessCaptureRemainsUnknown(t *testing.T) {
 func TestRestartMissingProcessReservedOperationsRemainPreEffect(t *testing.T) {
 	for _, operation := range []string{"worker.spawn", "worker.enroll"} {
 		t.Run(operation, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			manager, state, runtime := nativeManagerFixture(t)
 			profile := manager.config.Profiles["default"]
 			snapshot, err := encodeProfileSnapshot(profile, nativeAccount)
@@ -125,7 +124,7 @@ func TestRestartMissingProcessReservedOperationsRemainPreEffect(t *testing.T) {
 }
 
 func TestRestartMissingProcessSafelyReleasedBYOCRemainsSettled(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := nativeManagerFixture(t)
 	created := successfulProjection(t, manager.Spawn(ctx, SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("released-no-record-spawn"),

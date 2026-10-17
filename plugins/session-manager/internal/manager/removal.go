@@ -251,6 +251,13 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		}
 	}
 	if control.State == "final" {
+		if control.Source == "cancel" && control.Decision == "admitted" && control.Outcome == "cleaned" {
+			// Only a proved cancellation makes the spawn cancelled; a partial
+			// cleanup leaves its request outcome unproved.
+			if err := manager.reportCancellationProof(ctx, control); err != nil {
+				return err
+			}
+		}
 		if control.Source == "dismissal" || control.Source == "abandon" {
 			if manager.controlCore == nil {
 				return pending("no core client to report the result")

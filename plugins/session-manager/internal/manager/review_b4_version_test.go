@@ -22,7 +22,7 @@ func TestReviewB4VersionCheckHonorsCleanupDeadline(t *testing.T) {
 		launches++
 		return nil, ctx.Err()
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 25*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	_, _ = runtime.ConnectDisposition(ctx, config.Profile{CodexBinary: binary, TeamupBinary: "/bin/true"}, dir, "")

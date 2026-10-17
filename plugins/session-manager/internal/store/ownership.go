@@ -1027,3 +1027,24 @@ func requirePrerequisitesProvedTx(ctx context.Context, tx *sql.Tx, controlID str
 	}
 	return nil
 }
+
+// releaseUnlaunchedOwnershipTx releases the claim a binding holds on its own
+// conversation when its enrollment failed before any effect on it. Another
+// binding's claim, or a claim already released, is left untouched.
+func releaseUnlaunchedOwnershipTx(ctx context.Context, tx *sql.Tx, b Binding, locator string) error {
+	scope := snapshotStore(b.ProfileSnapshot)
+	if scope == "" || locator == "" {
+		return nil
+	}
+	o, found, err := getOwnershipTx(ctx, tx, b.AdapterID, scope, locator)
+	if err != nil || !found || o.State != OwnershipOwned || o.BindingID != b.ID {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `UPDATE native_ownerships SET state='released',revision=revision+1,updated_at=? WHERE adapter_id=? AND store_scope=? AND locator=? AND revision=?`,
+		now, o.AdapterID, o.StoreScope, o.Locator, o.Revision); err != nil {
+		return err
+	}
+	o.Revision++
+	return recordOwnershipHistoryTx(ctx, tx, o, OwnershipOwned, OwnershipReleased, "", 0, now)
+}

@@ -195,7 +195,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,45 +222,45 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 		CommandID: testCommand, InputDigest: testDigest("claude-spawn"),
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}
-	projection := successfulProjection(t, manager.Spawn(context.Background(), request))
+	projection := successfulProjection(t, manager.Spawn(authorizedContext(), request))
 	if projection.AdapterID != claude.AdapterID || projection.AdapterVersion != managedAdapterVersion || projection.SubjectNamespace != claude.SubjectNamespace || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" || projection.AttachmentState != "online" {
 		t.Fatalf("projection=%+v", projection)
 	}
 	if claudeRuntime.prepared != 1 || claudeRuntime.opened != 1 || claudeRuntime.launchedNew != 1 || len(claudeRuntime.launches) != 1 || claudeRuntime.launches[0].submits != 1 || claudeRuntime.launches[0].text != claudeOnboardingText(claudeRuntime.sessionID) || claudeRuntime.planes[0].bound != claudeRuntime.launches[0] {
 		t.Fatalf("runtime=%+v controller=%+v plane=%+v", claudeRuntime, claudeRuntime.launches[0], claudeRuntime.planes[0])
 	}
-	stored, err := state.Get(context.Background(), projection.BindingID)
+	stored, err := state.Get(authorizedContext(), projection.BindingID)
 	if err != nil || stored.NativeLocator != claudeRuntime.sessionID || stored.MemberID != nativeMember || stored.ActiveCommandID != "" {
 		t.Fatalf("stored=%+v err=%v", stored, err)
 	}
-	if replay := successfulProjection(t, manager.Spawn(context.Background(), request)); replay.BindingID != projection.BindingID || claudeRuntime.launchedNew != 1 {
+	if replay := successfulProjection(t, manager.Spawn(authorizedContext(), request)); replay.BindingID != projection.BindingID || claudeRuntime.launchedNew != 1 {
 		t.Fatalf("replay=%+v launches=%d", replay, claudeRuntime.launchedNew)
 	}
-	if outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: projection.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
+	if outcome := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: projection.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
 		t.Fatalf("Claude configure options=%+v", outcome)
 	}
 	model := "sonnet"
-	if outcome := manager.Configure(context.Background(), ConfigureRequest{
+	if outcome := manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-configure"),
 		Input: operations.ConfigureInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision, Model: &model},
 	}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
 		t.Fatalf("Claude configure=%+v", outcome)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision},
 	}))
 	if released.ControllerState != "none" || released.AttachmentState != "unknown" || claudeRuntime.launches[0].closed != 1 || claudeRuntime.planes[0].lifecycle.drains != 1 || claudeRuntime.planes[0].closed != 1 {
 		t.Fatalf("released=%+v controller=%+v plane=%+v", released, claudeRuntime.launches[0], claudeRuntime.planes[0])
 	}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: released.Revision},
 	}))
 	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || acquired.ControllerState != "ready" || claudeRuntime.launchedResume != 1 || claudeRuntime.sessionID != stored.NativeLocator || len(claudeRuntime.launches) != 2 || claudeRuntime.launches[1].submits != 1 {
 		t.Fatalf("acquired=%+v runtime=%+v", acquired, claudeRuntime)
 	}
-	if err = manager.CloseOwned(context.Background()); err != nil {
+	if err = manager.CloseOwned(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
 	if claudeRuntime.launches[1].closed != 1 || claudeRuntime.planes[1].lifecycle.drains != 1 || claudeRuntime.planes[1].closed != 1 {
@@ -286,17 +286,17 @@ func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			manager, state, runtime := claudeManagerFixture(t)
 			runtime.nextSubmitErr = test.err
-			outcome := manager.Spawn(context.Background(), SpawnRequest{
+			outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest(test.name), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 			})
 			if outcome.Terminal != test.terminal || outcome.Code != test.code || len(runtime.launches) != 1 || runtime.launches[0].closed != 1 || len(runtime.planes) != 1 || runtime.planes[0].closed != 1 {
 				t.Fatalf("outcome=%+v runtime=%+v", outcome, runtime)
 			}
-			journal, found, err := state.Journal(context.Background(), testCommand)
+			journal, found, err := state.Journal(authorizedContext(), testCommand)
 			if err != nil || !found {
 				t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 			}
-			binding, err := state.Get(context.Background(), journal.BindingID)
+			binding, err := state.Get(authorizedContext(), journal.BindingID)
 			if err != nil || binding.ControllerState != test.controllerState || binding.NativeLocator == "" || binding.MemberID != nativeMember || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "byoc" || binding.AttachmentState == "online" {
 				t.Fatalf("binding=%+v err=%v", binding, err)
 			}
@@ -306,7 +306,7 @@ func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T
 
 func TestClaudeManagerUnexpectedExitPreservesIdentityAndAllowsAcquire(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)
-	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-exit"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}))
 	runtime.launches[0].crash()
@@ -314,7 +314,7 @@ func TestClaudeManagerUnexpectedExitPreservesIdentityAndAllowsAcquire(t *testing
 	var current store.Binding
 	for {
 		var err error
-		current, err = state.Get(context.Background(), managed.BindingID)
+		current, err = state.Get(authorizedContext(), managed.BindingID)
 		if err == nil && current.ControllerState == "none" {
 			break
 		}
@@ -326,36 +326,36 @@ func TestClaudeManagerUnexpectedExitPreservesIdentityAndAllowsAcquire(t *testing
 	if current.NativeLocator == "" || current.MemberID != nativeMember || current.AttachmentState != "unknown" {
 		t.Fatalf("reconciled binding=%+v", current)
 	}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-exit-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: current.Revision},
 	}))
 	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || runtime.launchedResume != 1 {
 		t.Fatalf("acquired=%+v runtime=%+v", acquired, runtime)
 	}
-	_ = manager.CloseOwned(context.Background())
+	_ = manager.CloseOwned(authorizedContext())
 }
 
 func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.T) {
 	t.Run("active turn", func(t *testing.T) {
 		manager, state, runtime := claudeManagerFixture(t)
-		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 			CommandID: testCommand, InputDigest: testDigest("claude-active-release"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 		}))
 		runtime.launches[0].active = true
-		outcome := manager.Mutate(context.Background(), MutationRequest{
+		outcome := manager.Mutate(authorizedContext(), MutationRequest{
 			CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-active-rejected"), Operation: "controller.release",
 			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
 		})
 		if outcome.Terminal != "failed" || outcome.Code != "turn_active" || runtime.launches[0].closed != 0 || runtime.planes[0].closed != 0 {
 			t.Fatalf("outcome=%+v controller=%+v plane=%+v", outcome, runtime.launches[0], runtime.planes[0])
 		}
-		current, err := state.Get(context.Background(), managed.BindingID)
+		current, err := state.Get(authorizedContext(), managed.BindingID)
 		if err != nil || current.ControllerState != "ready" {
 			t.Fatalf("binding=%+v err=%v", current, err)
 		}
 		runtime.launches[0].active = false
-		_ = successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		_ = successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 			CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-idle-release"), Operation: "controller.release",
 			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: current.Revision},
 		}))
@@ -363,44 +363,44 @@ func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.
 
 	t.Run("uncertain drain", func(t *testing.T) {
 		manager, state, runtime := claudeManagerFixture(t)
-		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 			CommandID: testCommand, InputDigest: testDigest("claude-drain-loss"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 		}))
 		runtime.planes[0].lifecycle.drainGraceful = false
 		runtime.planes[0].lifecycle.drainErr = errors.New("lost drain acknowledgement")
-		outcome := manager.Mutate(context.Background(), MutationRequest{
+		outcome := manager.Mutate(authorizedContext(), MutationRequest{
 			CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-drain-unknown"), Operation: "controller.release",
 			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
 		})
 		if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.launches[0].closed != 0 || runtime.planes[0].closed != 0 {
 			t.Fatalf("outcome=%+v controller=%+v plane=%+v", outcome, runtime.launches[0], runtime.planes[0])
 		}
-		current, err := state.Get(context.Background(), managed.BindingID)
+		current, err := state.Get(authorizedContext(), managed.BindingID)
 		if err != nil || current.ControllerState != "unknown" || manager.claudeControls[managed.BindingID] == nil {
 			t.Fatalf("binding=%+v retained=%v err=%v", current, manager.claudeControls[managed.BindingID], err)
 		}
-		_ = manager.CloseOwned(context.Background())
+		_ = manager.CloseOwned(authorizedContext())
 	})
 }
 
 func TestClaudeAcquireRejectsDifferentRecoveredMember(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)
-	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-member-mismatch"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-member-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
 	}))
 	runtime.nextMember = nativeMember2
-	outcome := manager.Mutate(context.Background(), MutationRequest{
+	outcome := manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-member-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || runtime.launches[1].closed != 1 || runtime.planes[1].closed != 1 {
 		t.Fatalf("outcome=%+v runtime=%+v", outcome, runtime)
 	}
-	current, err := state.Get(context.Background(), managed.BindingID)
+	current, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || current.MemberID != nativeMember || current.NativeLocator == "" || current.ControllerState != "none" {
 		t.Fatalf("binding=%+v err=%v", current, err)
 	}
@@ -412,7 +412,7 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 func TestClaudeDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing.T) {
 	manager, _, runtime := claudeManagerFixture(t)
 	manager.config.Workspace = manager.config.Profiles["claude"].Workspace
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-direct-default"),
 		Input: operations.SpawnInput{HarnessID: "claude"},
 	}))
@@ -447,11 +447,11 @@ func TestClaudeDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing.
 		spawned.EffectiveSettings.Model != nil || spawned.EffectiveSettings.ReasoningEffort != nil || runtime.launchedNew != 1 {
 		t.Fatalf("direct Claude settings were fabricated: %+v", spawned)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_claude_direct_release", InputDigest: testDigest("claude-direct-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_claude_direct_acquire", InputDigest: testDigest("claude-direct-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))

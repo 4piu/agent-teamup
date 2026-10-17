@@ -20,7 +20,7 @@ func pausingCodexTask(t *testing.T) (*NativeManager, *store.Store, *fakeNativeCo
 	manager, state, runtime := nativeManagerFixture(t)
 	fences := &fakePauseFence{}
 	manager.SetPauseFenceClient(fences)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("stop-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
@@ -30,7 +30,7 @@ func pausingCodexTask(t *testing.T) (*NativeManager, *store.Store, *fakeNativeCo
 	controller.readStatus = "active"
 	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
 	controller.mu.Unlock()
-	pausing := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	pausing := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("stop-pause"), Operation: "controller.pause",
 		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
 	}))
@@ -48,22 +48,22 @@ func stopRequest(binding store.PublicBinding) MutationRequest {
 func TestStopTaskSucceedsOnlyForExactInterruptedTurnAndReplaysAfterPauseRelease(t *testing.T) {
 	manager, state, controller, fences, pausing := pausingCodexTask(t)
 	request := stopRequest(pausing)
-	result := successfulProjection(t, manager.Mutate(context.Background(), request))
+	result := successfulProjection(t, manager.Mutate(authorizedContext(), request))
 	if result.PauseState != "pausing" || result.Revision != pausing.Revision+2 || result.TurnState != "unknown" ||
 		controller.interruptCalls != 1 || controller.interruptThread != nativeThread || controller.interruptTurn != nativeTurn ||
 		fences.fence.State != "fenced" || controller.closed != 0 {
 		t.Fatalf("result=%+v controller=%+v fence=%+v", result, controller, fences.fence)
 	}
-	journal, found, err := state.Journal(context.Background(), stopCommand)
+	journal, found, err := state.Journal(authorizedContext(), stopCommand)
 	if err != nil || !found || journal.CorrelationKey != nativeTurn || journal.Terminal != "succeeded" || !journal.ReportPending {
 		t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 	}
-	manager.reconcilePauses(context.Background())
-	paused, err := state.Get(context.Background(), pausing.BindingID)
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil || paused.PauseState != "paused" || controller.closed != 1 || fences.fence.State != "fenced" {
 		t.Fatalf("release=%+v err=%v closed=%d fence=%+v", paused, err, controller.closed, fences.fence)
 	}
-	replay := successfulProjection(t, manager.Mutate(context.Background(), request))
+	replay := successfulProjection(t, manager.Mutate(authorizedContext(), request))
 	if replay.Revision != result.Revision || replay.PauseState != "pausing" || controller.interruptCalls != 1 {
 		t.Fatalf("replay=%+v calls=%d", replay, controller.interruptCalls)
 	}
@@ -97,15 +97,15 @@ func TestStopTaskRejectsAmbiguousTargetAndUncertainTerminal(t *testing.T) {
 			test.prepare(controller)
 			controller.mu.Unlock()
 			request := stopRequest(pausing)
-			outcome := manager.Mutate(context.Background(), request)
+			outcome := manager.Mutate(authorizedContext(), request)
 			if outcome.Terminal != test.wantTerminal || outcome.Code != test.wantCode || outcome.Result != nil || controller.interruptCalls != test.wantCalls || fences.fence.State != "fenced" {
 				t.Fatalf("outcome=%+v calls=%d fence=%+v", outcome, controller.interruptCalls, fences.fence)
 			}
-			replay := manager.Mutate(context.Background(), request)
+			replay := manager.Mutate(authorizedContext(), request)
 			if replay.Terminal != outcome.Terminal || replay.Code != outcome.Code || controller.interruptCalls != test.wantCalls {
 				t.Fatalf("replay=%+v calls=%d", replay, controller.interruptCalls)
 			}
-			journal, _, err := state.Journal(context.Background(), request.CommandID)
+			journal, _, err := state.Journal(authorizedContext(), request.CommandID)
 			if err != nil || journal.Terminal != test.wantTerminal || journal.ReportPending != (test.wantTerminal == "failed") {
 				t.Fatalf("journal=%+v err=%v", journal, err)
 			}
@@ -118,7 +118,7 @@ func TestStopTaskDoesNotRepeatAnUnknownInterruptInSamePause(t *testing.T) {
 	controller.mu.Lock()
 	controller.interruptErr = &codex.ControllerError{Kind: codex.ErrorTransport, Method: "turn/interrupt", OutcomeUnknown: true}
 	controller.mu.Unlock()
-	first := manager.Mutate(context.Background(), stopRequest(pausing))
+	first := manager.Mutate(authorizedContext(), stopRequest(pausing))
 	if first.Terminal != "outcome_unknown" || controller.interruptCalls != 1 {
 		t.Fatalf("first stop=%+v calls=%d", first, controller.interruptCalls)
 	}
@@ -128,16 +128,16 @@ func TestStopTaskDoesNotRepeatAnUnknownInterruptInSamePause(t *testing.T) {
 	second := stopRequest(pausing)
 	second.CommandID = "cmd_9123456789abcdefghjkmnpqrs"
 	second.InputDigest = testDigest("second-stop-after-unknown")
-	current, err := state.Get(context.Background(), pausing.BindingID)
+	current, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second.Input.ExpectedRevision = current.Revision
-	outcome := manager.Mutate(context.Background(), second)
+	outcome := manager.Mutate(authorizedContext(), second)
 	if outcome.Terminal != "failed" || outcome.Code != "state_unknown" || controller.interruptCalls != 1 {
 		t.Fatalf("second stop=%+v calls=%d", outcome, controller.interruptCalls)
 	}
-	if _, found, err := state.Journal(context.Background(), second.CommandID); err != nil || found {
+	if _, found, err := state.Journal(authorizedContext(), second.CommandID); err != nil || found {
 		t.Fatalf("duplicate stop was journaled: found=%t err=%v", found, err)
 	}
 }
@@ -146,19 +146,19 @@ func TestStopTaskRequiresMatchingFenceAndCurrentRevisionBeforeNativeEffect(t *te
 	manager, state, controller, fences, pausing := pausingCodexTask(t)
 	stale := stopRequest(pausing)
 	stale.Input.ExpectedRevision--
-	outcome := manager.Mutate(context.Background(), stale)
+	outcome := manager.Mutate(authorizedContext(), stale)
 	if outcome.Terminal != "failed" || outcome.Code != "revision_conflict" || controller.interruptCalls != 0 {
 		t.Fatalf("stale stop=%+v calls=%d", outcome, controller.interruptCalls)
 	}
-	if _, found, err := state.Journal(context.Background(), stopCommand); err != nil || found {
+	if _, found, err := state.Journal(authorizedContext(), stopCommand); err != nil || found {
 		t.Fatalf("stale command journaled: found=%t err=%v", found, err)
 	}
 	fences.fence.OperationToken = "other-fence"
-	outcome = manager.Mutate(context.Background(), stopRequest(pausing))
+	outcome = manager.Mutate(authorizedContext(), stopRequest(pausing))
 	if outcome.Terminal != "failed" || outcome.Code != "state_unknown" || controller.interruptCalls != 0 {
 		t.Fatalf("wrong fence stop=%+v calls=%d", outcome, controller.interruptCalls)
 	}
-	binding, err := state.Get(context.Background(), pausing.BindingID)
+	binding, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil || binding.PauseState != "pausing" || binding.ActiveCommandID != "" {
 		t.Fatalf("wrong fence changed Pause: binding=%+v err=%v", binding, err)
 	}
@@ -173,14 +173,14 @@ func TestStopTaskSerializesPauseReleaseUntilExactTerminal(t *testing.T) {
 	controller.interruptRelease = release
 	controller.mu.Unlock()
 	stopDone := make(chan service.Outcome, 1)
-	go func() { stopDone <- manager.Mutate(context.Background(), stopRequest(pausing)) }()
+	go func() { stopDone <- manager.Mutate(authorizedContext(), stopRequest(pausing)) }()
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("interrupt did not start")
 	}
 	pauseDone := make(chan struct{})
-	go func() { manager.reconcilePauses(context.Background()); close(pauseDone) }()
+	go func() { manager.reconcilePauses(authorizedContext()); close(pauseDone) }()
 	select {
 	case <-pauseDone:
 		t.Fatal("Pause released while exact interrupt was pending")
@@ -203,7 +203,7 @@ func TestStopTaskSerializesPauseReleaseUntilExactTerminal(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("pause did not finish")
 	}
-	binding, err := state.Get(context.Background(), pausing.BindingID)
+	binding, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil || binding.PauseState != "paused" || controller.closed != 1 || fences.fence.State != "fenced" {
 		t.Fatalf("binding=%+v err=%v closed=%d", binding, err, controller.closed)
 	}
@@ -218,25 +218,25 @@ func TestStopTaskRestartDoesNotRetrySubmittedInterrupt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			manager, state, controller, fences, pausing := pausingCodexTask(t)
 			request := stopRequest(pausing)
-			_, _, _, err := state.ReserveStopTask(context.Background(), store.MutationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID, Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision})
+			_, _, _, err := state.ReserveStopTask(authorizedContext(), store.MutationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID, Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if submitted {
-				if err := state.PinStopTask(context.Background(), request.CommandID, nativeTurn); err != nil {
+				if err := state.PinStopTask(authorizedContext(), request.CommandID, nativeTurn); err != nil {
 					t.Fatal(err)
 				}
-				if err := state.MarkStopTaskSubmitted(context.Background(), request.CommandID); err != nil {
+				if err := state.MarkStopTaskSubmitted(authorizedContext(), request.CommandID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := manager.CloseOwned(context.Background()); err != nil && !errors.Is(err, context.Canceled) {
+			if err := manager.CloseOwned(authorizedContext()); err != nil && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
-			if err := manager.ReconcileRestart(context.Background()); err != nil {
+			if err := manager.ReconcileRestart(authorizedContext()); err != nil {
 				t.Fatal(err)
 			}
-			journal, _, err := state.Journal(context.Background(), request.CommandID)
+			journal, _, err := state.Journal(authorizedContext(), request.CommandID)
 			want := "failed"
 			if submitted {
 				want = "outcome_unknown"

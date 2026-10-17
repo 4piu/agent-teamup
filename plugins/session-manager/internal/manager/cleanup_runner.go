@@ -333,3 +333,34 @@ func (manager *NativeManager) reportCancelDecision(ctx context.Context, control 
 	}
 	return manager.store.MarkDecisionReported(ctx, control.ControlID)
 }
+
+// CancellationReporter is the report sender that carries a cancel's proof.
+type CancellationReporter interface {
+	ReportResult(ctx context.Context, commandID string, report teamup.Report) (string, error)
+}
+
+// reportCancellationProof tells the core the cancelled spawn's cleanup was
+// proved. It is a durable step of the control: the stable key makes a retry
+// after a lost answer a duplicate, and any receipt acknowledges it.
+func (manager *NativeManager) reportCancellationProof(ctx context.Context, control store.BindingControl) error {
+	reporter, ok := manager.reportSender.(CancellationReporter)
+	if !ok || reporter == nil {
+		return pending("no report sender to carry the cancellation proof")
+	}
+	epoch, found, err := manager.store.CoreAuthorityEpoch(ctx, control.TargetCommandID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return pending("the cancelled spawn recorded no core effect authority to report cancellation against")
+	}
+	_, err = reporter.ReportResult(ctx, control.TargetCommandID, teamup.Report{
+		Key: "rpt_can_" + control.ControlID, Kind: "cancellation", Outcome: "cancelled",
+		EffectAuthority: &teamup.EffectAuthority{CommandID: control.TargetCommandID, Epoch: epoch},
+		Obligation:      &teamup.ObligationHandover{ID: control.ControlID, Revision: control.Revision, HoldID: control.HoldID},
+	})
+	if err != nil {
+		return pending("reporting the cancellation proof to the core: " + err.Error())
+	}
+	return nil
+}

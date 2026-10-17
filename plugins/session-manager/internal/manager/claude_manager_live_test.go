@@ -68,7 +68,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 			evidence.retain("Teamup server teardown failed")
 			t.Errorf("stop disposable Claude project server; retained %s: %v", artifacts, downErr)
 		}
-		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
+		cleanupCtx, cancelCleanup := context.WithTimeout(authorizedContext(), 30*time.Second)
 		defer cancelCleanup()
 		command := exec.CommandContext(cleanupCtx, claudeBinary, "project", "purge", "--yes", workspace)
 		command.Env = originalEnvironment
@@ -79,7 +79,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	})
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(context.Background(), statePath, projectID)
+	state, err := store.Open(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,12 +101,12 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		closeCtx, cancel := context.WithTimeout(authorizedContext(), 10*time.Second)
 		defer cancel()
 		_ = manager.CloseOwned(closeCtx)
 	})
 
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
+	gateCtx, cancelGate := context.WithTimeout(authorizedContext(), 5*time.Minute)
 	defer cancelGate()
 	manager.SetControlOwnerClient(serviceClient)
 	manager.SetPauseFenceClient(serviceClient)
@@ -392,7 +392,7 @@ func TestLiveServiceBootstrapHelper(t *testing.T) {
 	defer client.Close()
 	interval := time.Duration(document.HeartbeatIntervalMS) * time.Millisecond
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(authorizedContext(), 15*time.Second)
 		err = client.Publish(ctx, true, nil)
 		cancel()
 		if err != nil {

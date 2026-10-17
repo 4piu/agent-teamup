@@ -29,7 +29,7 @@ func TestLiveCopilotProbeListsSessions(t *testing.T) {
 	}
 	workspace = filepath.Clean(workspace)
 	profile := config.Profile{Adapter: config.CopilotAdapterID, Workspace: workspace, CopilotBinary: binary, Sandbox: "danger-full-access", ApprovalPolicy: "never"}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(authorizedContext(), time.Minute)
 	defer cancel()
 	probe, err := NewLocalCopilotRuntime(nil).LaunchProbe(ctx, profile)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestLiveCopilotProbeListsSessions(t *testing.T) {
 	// Cleanup is part of the gate: Close must succeed and the owned Copilot
 	// process must be gone (Codex review of d07c670c).
 	defer func() {
-		closeCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		closeCtx, stop := context.WithTimeout(authorizedContext(), 10*time.Second)
 		defer stop()
 		if err := probe.Close(closeCtx); err != nil {
 			t.Errorf("close Copilot probe: %v", err)

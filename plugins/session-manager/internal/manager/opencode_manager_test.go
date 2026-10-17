@@ -199,7 +199,7 @@ func (r *fakeOpenCodeRuntime) LaunchProbe(ctx context.Context, p config.Profile)
 
 func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	if spawned.AdapterID != managedopencode.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || spawned.NativeConversationID == nil {
@@ -209,11 +209,11 @@ func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 	if first.created != 1 || len(first.attached) != 1 || first.attached[0] != openCodeFixtureSession {
 		t.Fatalf("first controller=%+v", first)
 	}
-	binding, err := state.Get(context.Background(), spawned.BindingID)
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.ControllerState != "ready" || binding.AttachmentState != "online" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_release", InputDigest: testDigest("opencode-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
@@ -225,7 +225,7 @@ func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 	default:
 		t.Fatal("released OpenCode service is still running")
 	}
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_acquire", InputDigest: testDigest("opencode-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -252,11 +252,11 @@ func TestOpenCodeAcquireMovesExactSessionBeforeAttachment(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			manager, state, runtime := openCodeManagerFixture(t)
-			spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest(test.name + "-spawn"),
 				Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 			}))
-			released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+			released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_opencode_move_release", InputDigest: testDigest(test.name + "-release"),
 				Operation: "controller.release", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 			}))
@@ -265,7 +265,7 @@ func TestOpenCodeAcquireMovesExactSessionBeforeAttachment(t *testing.T) {
 			runtime.moveEffectOnError = test.moveEffectOnError
 			runtime.moveStaysOld = test.moveStaysOld
 			runtime.waitErr = test.waitErr
-			outcome := manager.Mutate(context.Background(), MutationRequest{
+			outcome := manager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_opencode_move_acquire", InputDigest: testDigest(test.name + "-acquire"),
 				Operation: "controller.acquire", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 			})
@@ -284,7 +284,7 @@ func TestOpenCodeAcquireMovesExactSessionBeforeAttachment(t *testing.T) {
 			if outcome.Terminal != "outcome_unknown" || outcome.Code != "context_mismatch" || len(controller.attached) != 0 {
 				t.Fatalf("unsafe native move was attached: outcome=%+v controller=%+v", outcome, controller)
 			}
-			binding, err := state.Get(context.Background(), spawned.BindingID)
+			binding, err := state.Get(authorizedContext(), spawned.BindingID)
 			if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.ConversationState != "unavailable" {
 				t.Fatalf("failed move lost pinned identity: binding=%+v err=%v", binding, err)
 			}
@@ -295,7 +295,7 @@ func TestOpenCodeAcquireMovesExactSessionBeforeAttachment(t *testing.T) {
 func TestOpenCodeEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
 	reference := openCodeFixtureSession
-	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-enroll"),
 		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: reference},
 	}))
@@ -304,7 +304,7 @@ func TestOpenCodeEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.
 		len(controller.loaded) != 2 || controller.loaded[0] != openCodeFixtureSession || controller.loaded[1] != openCodeFixtureSession {
 		t.Fatalf("managed=%+v controller=%+v", managed, controller)
 	}
-	binding, err := state.Get(context.Background(), managed.BindingID)
+	binding, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.ControllerState != "ready" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -312,28 +312,28 @@ func TestOpenCodeEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.
 
 func TestOpenCodeEnrollMissingExactIDDoesNotCreate(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
-	outcome := manager.Enroll(context.Background(), EnrollRequest{
+	outcome := manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-missing-exact"),
 		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: "ses_aaaaaaaaaaaaaaaa"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 1 || runtime.controllers[0].created != 0 || len(runtime.controllers[0].attached) != 0 {
 		t.Fatalf("missing exact ID caused native effect: outcome=%+v controllers=%+v", outcome, runtime.controllers)
 	}
-	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+	if _, err := state.GetByOrigin(authorizedContext(), testCommand); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing ID created a binding: %v", err)
 	}
 }
 
 func TestOpenCodeEnrollMalformedIDFailsBeforeNativeLaunch(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
-	outcome := manager.Enroll(context.Background(), EnrollRequest{
+	outcome := manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-malformed-exact"),
 		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: "not-an-opencode-session"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 0 {
 		t.Fatalf("malformed enrollment=%+v controllers=%+v", outcome, runtime.controllers)
 	}
-	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+	if _, err := state.GetByOrigin(authorizedContext(), testCommand); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("malformed ID created a binding: %v", err)
 	}
 }
@@ -341,7 +341,7 @@ func TestOpenCodeEnrollMalformedIDFailsBeforeNativeLaunch(t *testing.T) {
 func TestOpenCodeCreateLossIsUncertainAndClosesService(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
 	runtime.createErr = context.DeadlineExceeded
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-create-loss"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	})
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" {
@@ -357,7 +357,7 @@ func TestOpenCodeCreateLossIsUncertainAndClosesService(t *testing.T) {
 func TestOpenCodeSpawnRejectsMismatchedModelReceipt(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
 	runtime.nextObservedModel = &managedopencode.ModelRef{ProviderID: "provider", ID: "other", Variant: "low"}
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-model-mismatch"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "unsupported_configuration" {
@@ -367,15 +367,15 @@ func TestOpenCodeSpawnRejectsMismatchedModelReceipt(t *testing.T) {
 
 func TestOpenCodeAcquireRejectsDifferentMember(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-member-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_member_release", InputDigest: testDigest("opencode-member-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
 	runtime.nextMember = nativeMember2
-	outcome := manager.Mutate(context.Background(), MutationRequest{
+	outcome := manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_member_acquire", InputDigest: testDigest("opencode-member-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	})
@@ -386,19 +386,19 @@ func TestOpenCodeAcquireRejectsDifferentMember(t *testing.T) {
 
 func TestOpenCodeUnexpectedServiceExitReconciles(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-exit"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
-	_ = runtime.controllers[0].Close(context.Background())
+	_ = runtime.controllers[0].Close(authorizedContext())
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		binding, err := state.Get(context.Background(), spawned.BindingID)
+		binding, err := state.Get(authorizedContext(), spawned.BindingID)
 		if err == nil && binding.ControllerState == "none" && binding.AttachmentState == "unknown" {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	binding, _ := state.Get(context.Background(), spawned.BindingID)
+	binding, _ := state.Get(authorizedContext(), spawned.BindingID)
 	t.Fatalf("unexpected exit was not reconciled: %+v", binding)
 }
 
@@ -409,16 +409,16 @@ func TestOpenCodeConfigureOptionsAndSwitchPreserveIdentity(t *testing.T) {
 		{Model: "provider/nested/model", DisplayName: "Nested", Variants: []string{"medium", "high"}},
 		{Model: "provider/plain", DisplayName: "Plain"},
 	}
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-configure-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
-	optionsOutcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
+	optionsOutcome := manager.ConfigureOptions(authorizedContext(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
 	options, ok := optionsOutcome.Result.(operations.ConfigurationOptionsResult)
 	if optionsOutcome.Terminal != "succeeded" || !ok || len(options.Models) != 3 || options.Models[0].DefaultReasoningEffort != nil || options.Effective.Model == nil || *options.Effective.Model != "provider/model" {
 		t.Fatalf("options=%+v outcome=%+v", options, optionsOutcome)
 	}
 	model, effort := "provider/nested/model", "medium"
-	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+	configured := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_configure", InputDigest: testDigest("opencode-configure"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &model, ReasoningEffort: &effort},
 	}))
@@ -428,7 +428,7 @@ func TestOpenCodeConfigureOptionsAndSwitchPreserveIdentity(t *testing.T) {
 		len(controller.switched) != 1 || controller.switched[0].ProviderID != "provider" || controller.switched[0].ID != "nested/model" || controller.switched[0].Variant != "medium" {
 		t.Fatalf("spawned=%+v configured=%+v switches=%+v", spawned, configured, controller.switched)
 	}
-	binding, err := state.Get(context.Background(), spawned.BindingID)
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.RequestedSettings.Model == nil || *binding.RequestedSettings.Model != model ||
 		binding.RequestedSettings.ReasoningEffort == nil || *binding.RequestedSettings.ReasoningEffort != effort {
 		t.Fatalf("binding=%+v err=%v", binding, err)
@@ -441,22 +441,22 @@ func TestOpenCodeConfigureVariantlessModelAndActiveTurn(t *testing.T) {
 		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
 		{Model: "provider/plain", DisplayName: "Plain"},
 	}
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-plain-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	plain := "provider/plain"
-	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+	configured := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_plain", InputDigest: testDigest("opencode-plain"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &plain},
 	}))
 	if configured.RequestedSettings.ReasoningEffort != nil || configured.EffectiveSettings.ReasoningEffort != nil || runtime.controllers[0].switched[0].Variant != "" {
 		t.Fatalf("configured=%+v switches=%+v", configured, runtime.controllers[0].switched)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_plain_release", InputDigest: testDigest("opencode-plain-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: configured.BindingID, ExpectedRevision: configured.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_plain_acquire", InputDigest: testDigest("opencode-plain-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: configured.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -466,12 +466,12 @@ func TestOpenCodeConfigureVariantlessModelAndActiveTurn(t *testing.T) {
 
 	manager2, _, runtime2 := openCodeManagerFixture(t)
 	runtime2.models = runtime.models
-	spawned2 := successfulProjection(t, manager2.Spawn(context.Background(), SpawnRequest{
+	spawned2 := successfulProjection(t, manager2.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-active-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	runtime2.controllers[0].active = true
 	high := "low"
-	outcome := manager2.Configure(context.Background(), ConfigureRequest{
+	outcome := manager2.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_active", InputDigest: testDigest("opencode-active"),
 		Input: operations.ConfigureInput{BindingID: spawned2.BindingID, ExpectedRevision: spawned2.Revision, ReasoningEffort: &high},
 	})
@@ -486,11 +486,11 @@ func TestOpenCodeConfigureRequiresVariantWhenModelDoesNotShareCurrentOne(t *test
 		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
 		{Model: "provider/other", DisplayName: "Other", Variants: []string{"high"}},
 	}
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-variant-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	other := "provider/other"
-	outcome := manager.Configure(context.Background(), ConfigureRequest{
+	outcome := manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_variant", InputDigest: testDigest("opencode-variant"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &other},
 	})
@@ -505,7 +505,7 @@ func TestOpenCodeSpawnAllowsNativeDefaultVariant(t *testing.T) {
 	profile.Model = "provider/plain"
 	profile.ReasoningEffort = ""
 	manager.config.Profiles["opencode"] = profile
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-default-variant-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	if spawned.RequestedSettings.ReasoningEffort != nil || spawned.EffectiveSettings.ReasoningEffort != nil ||
@@ -520,19 +520,19 @@ func TestOpenCodeConfigureResponseLossIsUnknownWithoutRetry(t *testing.T) {
 		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
 		{Model: "provider/other", DisplayName: "Other", Variants: []string{"high"}},
 	}
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-loss-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	runtime.controllers[0].switchErr = context.DeadlineExceeded
 	model, effort := "provider/other", "high"
-	outcome := manager.Configure(context.Background(), ConfigureRequest{
+	outcome := manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_loss", InputDigest: testDigest("opencode-loss"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &model, ReasoningEffort: &effort},
 	})
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || len(runtime.controllers[0].switched) != 1 {
 		t.Fatalf("outcome=%+v switches=%+v", outcome, runtime.controllers[0].switched)
 	}
-	binding, err := state.Get(context.Background(), spawned.BindingID)
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || binding.EffectiveSettings.Model != nil || binding.EffectiveSettings.ReasoningEffort != nil {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -544,7 +544,7 @@ func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOp
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,18 +574,18 @@ func TestOpenCodeDirectSpawnCanReacquirePinnedConversationWithoutPreset(t *testi
 	manager, _, runtime := openCodeManagerFixture(t)
 	manager.config.Workspace = manager.config.Profiles["opencode"].Workspace
 	model, effort := "provider/model", "low"
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-direct"),
 		Input: operations.SpawnInput{HarnessID: "opencode", Model: &model, ReasoningEffort: &effort},
 	}))
 	if spawned.ProfileID != directProfileID || len(runtime.controllers) != 1 {
 		t.Fatalf("direct OpenCode binding=%+v", spawned)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_direct_release", InputDigest: testDigest("opencode-direct-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_opencode_direct_acquire", InputDigest: testDigest("opencode-direct-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))

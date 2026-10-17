@@ -11,7 +11,7 @@ import (
 func TestCatalogProbeWritesAheadAndCannotCreateOrResume(t *testing.T) {
 	for _, route := range []string{"codex", "opencode"} {
 		t.Run(route, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			m, profile, _, hook := registrationRouteFixture(t, route)
 			var id string
 			hook(func(any) {
@@ -55,7 +55,7 @@ func TestCatalogProbeWritesAheadAndCannotCreateOrResume(t *testing.T) {
 }
 
 func TestCatalogProbeMissingHandleKeepsDurableObligation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, _, _ := nativeManagerFixture(t)
 	want := errors.New("start response lost")
 	_, finish, err := launchCatalogProbe(ctx, m, config.Profile{Adapter: config.CodexAdapterID}, func(context.Context, config.Profile) (CodexCatalogProbe, error) { return nil, want })

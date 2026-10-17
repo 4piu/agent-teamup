@@ -49,7 +49,7 @@ func (r *readyACPFailureRuntime) Launch(ctx context.Context, authority Registere
 
 func awaitACPFailureBinding(t *testing.T, state *store.Store, id string) store.Binding {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 3*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -79,8 +79,8 @@ func TestReadyACPMonitorFailedCleanupRetainsHandlesAndPublishesUnavailableCause(
 				wrapped.closeErr = errors.New("owned stop failed")
 			}
 			manager.copilotRuntime = wrapped
-			created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("ready-acp-failed-" + failure), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
-			before, err := state.Get(context.Background(), created.BindingID)
+			created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("ready-acp-failed-" + failure), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+			before, err := state.Get(authorizedContext(), created.BindingID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,20 +109,20 @@ func TestReadyACPMonitorFailedCleanupRetainsHandlesAndPublishesUnavailableCause(
 				t.Fatal("failed cleanup handed back unverified writer ownership")
 			}
 			if failure == "group_proof" {
-				if record, found, err := state.NativeProcess(context.Background(), created.BindingID); err != nil || !found || record.Exited {
+				if record, found, err := state.NativeProcess(authorizedContext(), created.BindingID); err != nil || !found || record.Exited {
 					t.Fatalf("failed group proof fabricated absence: %+v found=%t err=%v", record, found, err)
 				}
 			}
-			_ = wrapped.controller.CopilotController.Close(context.Background())
-			_ = runtime.bridges[0].Close(context.Background())
+			_ = wrapped.controller.CopilotController.Close(authorizedContext())
+			_ = runtime.bridges[0].Close(authorizedContext())
 		})
 	}
 }
 
 func TestACPFailureMonitorIgnoresStaleGenerationAndAcquisition(t *testing.T) {
 	manager, state, _ := copilotManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cleanup-stale-generation"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
-	before, _ := state.Get(context.Background(), created.BindingID)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cleanup-stale-generation"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+	before, _ := state.Get(authorizedContext(), created.BindingID)
 	manager.mu.Lock()
 	control := manager.copilotControls[created.BindingID]
 	manager.mu.Unlock()
@@ -130,15 +130,15 @@ func TestACPFailureMonitorIgnoresStaleGenerationAndAcquisition(t *testing.T) {
 	stale := *control.owner
 	stale.Owner.AcquisitionID = "cmd_old_acquisition/1"
 	manager.recordACPControlCleanupFailure(created.BindingID, &stale, errors.New("stale acquisition"), func() bool { return manager.copilotControls[created.BindingID] == control })
-	if after, err := state.Get(context.Background(), created.BindingID); err != nil || !reflect.DeepEqual(after, before) {
+	if after, err := state.Get(authorizedContext(), created.BindingID); err != nil || !reflect.DeepEqual(after, before) {
 		t.Fatalf("old failure changed current controller: %+v err=%v", after, err)
 	}
-	_ = manager.CloseOwned(context.Background())
+	_ = manager.CloseOwned(authorizedContext())
 }
 
 func TestACPFailureMonitorBoundsAndNormalizesUnicodeCause(t *testing.T) {
 	manager, state, _ := copilotManagerFixture(t)
-	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cleanup-unicode-cause"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cleanup-unicode-cause"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
 	manager.mu.Lock()
 	control := manager.copilotControls[created.BindingID]
 	manager.mu.Unlock()
@@ -148,12 +148,12 @@ func TestACPFailureMonitorBoundsAndNormalizesUnicodeCause(t *testing.T) {
 	if !utf8.ValidString(after.AvailabilitySummary) || len(after.AvailabilitySummary) > 1024 || strings.ContainsRune(after.AvailabilitySummary, 0) || !strings.Contains(after.AvailabilitySummary, "界") {
 		t.Fatalf("invalid or lost actionable unicode cause: %q", after.AvailabilitySummary)
 	}
-	_ = manager.CloseOwned(context.Background())
+	_ = manager.CloseOwned(authorizedContext())
 }
 
 func TestACPFailureMonitorWaitsForReservedCommandWithoutRewritingReceipt(t *testing.T) {
 	manager, state, _ := copilotManagerFixture(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	created := successfulProjection(t, manager.Spawn(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cleanup-reservation"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
 	manager.mu.Lock()
 	control := manager.copilotControls[created.BindingID]

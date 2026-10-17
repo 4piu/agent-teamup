@@ -31,7 +31,7 @@ func TestControlOwnerWireRetainsExactClaimAndReleaseAuthority(t *testing.T) {
 			}
 			return response(http.StatusOK, `{"member_id":"","member_epoch":null,"owner":null}`), nil
 		case 2, 3:
-			if request.URL.Path != "/v1/managed/control-owners:claim" || len(body) != 7 || body["binding_id"] != owner.BindingID || body["acquisition_id"] != owner.AcquisitionID || body["expected_revision"] != float64(2) || body["description"] != nil {
+			if request.URL.Path != "/v1/managed/control-owners:claim" || len(body) != 8 || body["effect_authority"] == nil || body["binding_id"] != owner.BindingID || body["acquisition_id"] != owner.AcquisitionID || body["expected_revision"] != float64(2) || body["description"] != nil {
 				t.Fatalf("claim changed immutable acquisition: %s %+v", request.URL.Path, body)
 			}
 		case 4:
@@ -52,7 +52,8 @@ func TestControlOwnerWireRetainsExactClaimAndReleaseAuthority(t *testing.T) {
 	if result, err := client.InspectControlOwner(context.Background(), "codex", "exact-thread"); err != nil || result.MemberID != "" || result.Owner != nil {
 		t.Fatalf("absent owner: %+v err=%v", result, err)
 	}
-	claim := ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: owner.BindingID, AcquisitionID: owner.AcquisitionID, ExpectedRevision: 2}
+	claim := ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: owner.BindingID, AcquisitionID: owner.AcquisitionID, ExpectedRevision: 2,
+		EffectAuthority: EffectAuthority{CommandID: "cmd_exact_claim", Epoch: 3}}
 	first, err := client.ClaimControlOwner(context.Background(), claim)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,8 @@ func TestControlClaimRejectsDifferentReturnedAcquisition(t *testing.T) {
 		encoded, _ := json.Marshal(ControlOwnerResult{MemberID: "mem_exact", MemberEpoch: &epoch, Owner: &ControlOwner{ControlMode: "managed", ServiceID: document.ServiceID, EnablementRevision: 1, BindingID: "bnd_exact", AcquisitionID: "cmd_newer/3", Revision: 2}})
 		return response(http.StatusOK, string(encoded)), nil
 	})}}
-	if _, err := client.ClaimControlOwner(context.Background(), ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: "bnd_exact", AcquisitionID: "cmd_original/2", ExpectedRevision: 1}); err == nil {
+	if _, err := client.ClaimControlOwner(context.Background(), ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: "bnd_exact", AcquisitionID: "cmd_original/2", ExpectedRevision: 1,
+		EffectAuthority: EffectAuthority{CommandID: "cmd_original", Epoch: 1}}); err == nil {
 		t.Fatal("accepted another acquisition's ownership receipt")
 	}
 }
@@ -97,5 +99,19 @@ func TestControlOwnerResponseRequiresTheExactNullableEpoch(t *testing.T) {
 		if _, err := client.InspectControlOwner(context.Background(), "codex", "exact-thread"); err == nil {
 			t.Fatalf("accepted invalid incarnation: %s", body)
 		}
+	}
+}
+
+func TestControlClaimRequiresAnEffectAuthority(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("a claim without authority reached the core")
+		return nil, nil
+	})}}
+	if _, err := client.ClaimControlOwner(context.Background(), ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: "bnd_exact", AcquisitionID: "cmd_original/2", ExpectedRevision: 1}); err == nil {
+		t.Fatal("accepted a claim with no effect authority")
 	}
 }

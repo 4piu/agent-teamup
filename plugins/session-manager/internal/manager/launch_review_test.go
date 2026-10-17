@@ -31,7 +31,7 @@ func (r *failedLaunchRuntime) Launch(context.Context, RegisteredBinding, config.
 func TestFailedLaunchProofSettlesReservationAndTerminalReplay(t *testing.T) {
 	for _, kind := range []string{"never_started", "started_gone", "unobservable"} {
 		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			m, s, original := nativeManagerFixture(t)
 			m.processObserver = processObserverFixture(t)
 			launchErr := errors.New("startup failed")
@@ -85,7 +85,7 @@ func TestFailedLaunchProofSettlesReservationAndTerminalReplay(t *testing.T) {
 }
 
 func TestAcquireExecFailureDoesNotPermanentlyFenceBinding(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, runtime := nativeManagerFixture(t)
 	spawn := successfulProjection(t, m.Spawn(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
 	released := successfulProjection(t, m.Mutate(ctx, MutationRequest{CommandID: "cmd_release", InputDigest: testDigest("release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: spawn.BindingID, ExpectedRevision: spawn.Revision}}))
@@ -125,7 +125,7 @@ func TestPrelaunchRegistrationFailuresKeepCoreCodeAndNeverBecomeUnknown(t *testi
 					want = "registration_unavailable"
 				}
 				m.registrationClient = refusedRegistration{err}
-				outcome := m.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest(code), Input: operations.SpawnInput{HarnessID: route, ProfileID: profile}})
+				outcome := m.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest(code), Input: operations.SpawnInput{HarnessID: route, ProfileID: profile}})
 				if outcome.Terminal != "failed" || outcome.Code != want {
 					t.Fatalf("registration result=%+v", outcome)
 				}
@@ -135,7 +135,7 @@ func TestPrelaunchRegistrationFailuresKeepCoreCodeAndNeverBecomeUnknown(t *testi
 }
 
 func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _ := nativeManagerFixture(t)
 	snapshot, err := encodeProfileSnapshot(m.config.Profiles["default"], nativeAccount)
 	if err != nil {
@@ -155,7 +155,7 @@ func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.registerCreatedBinding(ctx, b); err != nil {
+	if _, err := m.registerCreatedBinding(ctx, testCommand, b); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", m.config.StatePath)
@@ -182,7 +182,7 @@ func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) 
 	if err != nil || b.PendingControlClaim == nil || !b.PendingControlClaim.NativeExited {
 		t.Fatalf("cleanup lost exited claim obligation: %+v %v", b, err)
 	}
-	if _, err := m.registerCreatedBinding(ctx, b); err == nil {
+	if _, err := m.registerCreatedBinding(ctx, testCommand, b); err == nil {
 		t.Fatal("failed link repair authorized a new launch")
 	}
 	if _, err := db.Exec(`DROP TRIGGER test_fail_link`); err != nil {
@@ -190,7 +190,7 @@ func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) 
 	}
 	// A later confirm repairs through exact claim replay before reading its
 	// link; no restart or subject-selected adoption is required.
-	if _, err := m.registerCreatedBinding(ctx, b); err != nil {
+	if _, err := m.registerCreatedBinding(ctx, testCommand, b); err != nil {
 		t.Fatalf("confirm did not repair exact prior claim: %v", err)
 	}
 	link, err := s.BindingRegistration(ctx, b.ID)
@@ -204,7 +204,7 @@ func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) 
 	if b.PendingControlClaim != nil {
 		t.Fatal("exact replay did not discharge claim")
 	}
-	if _, err := m.registerCreatedBinding(ctx, b); err != nil {
+	if _, err := m.registerCreatedBinding(ctx, testCommand, b); err != nil {
 		t.Fatalf("repaired link still cannot confirm: %v", err)
 	}
 }
@@ -233,7 +233,7 @@ func TestCommandFlightsRetainWaitersAndReleaseSettledEntries(t *testing.T) {
 }
 
 func TestUnlinkedClaimRepairNeverForgetsOrAdoptsASubjectReplacement(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _ := nativeManagerFixture(t)
 	owners := m.owners.(*fakeControlOwnerClient)
 	db, err := sql.Open("sqlite", m.config.StatePath)
@@ -272,7 +272,7 @@ func TestUnlinkedClaimRepairNeverForgetsOrAdoptsASubjectReplacement(t *testing.T
 	if err != nil || link.MemberID != "" {
 		t.Fatalf("replacement was adopted: %+v %v", link, err)
 	}
-	_, err = m.registerCreatedBinding(ctx, b)
+	_, err = m.registerCreatedBinding(ctx, testCommand, b)
 	if got := registrationOutcome(err); got.Terminal != "failed" || got.Code != "claim_repair_pending" {
 		t.Fatalf("unresolved claim mislabeled: %+v (%v)", got, err)
 	}

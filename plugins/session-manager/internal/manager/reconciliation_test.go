@@ -124,7 +124,7 @@ func reconcileManager(t *testing.T) (*NativeManager, *store.Store, *fakeHolds, *
 // turn was submitted and its member recorded.
 func lostEnroll(t *testing.T, state *store.Store, command string) store.Binding {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authorizedContext()
 	profile := config.Profile{Adapter: config.CodexAdapterID, CodexBinary: "/usr/bin/codex", Model: "fixture-model", ReasoningEffort: "low", Sandbox: "danger-full-access"}
 	account := "sha256:" + testDigest("reconcile-account")
 	snapshot, err := encodeCodexProfileSnapshot(profile, account, capturedStore)
@@ -163,7 +163,7 @@ func onboardingThread(command, status string) codex.Thread {
 // no resubmission, until the correlated turn completes; then it is proved
 // once and its own report is sent beside the unknown report.
 func TestReconcileOnboardingStaysPendingUntilTheTurnCompletes(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, runtime, reports := reconcileManager(t)
 	const command = "cmd_reconcile_onboarding"
 	lostEnroll(t, state, command)
@@ -211,7 +211,7 @@ func TestReconcileOnboardingStaysPendingUntilTheTurnCompletes(t *testing.T) {
 // A failed onboarding turn proves the command failed, never that nothing
 // happened.
 func TestReconcileFailedOnboardingIsProvedFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, runtime, _ := reconcileManager(t)
 	const command = "cmd_reconcile_failed_turn"
 	lostEnroll(t, state, command)
@@ -231,7 +231,7 @@ func TestReconcileFailedOnboardingIsProvedFailure(t *testing.T) {
 // kept only as late evidence, no proof is applied, and a cancel finds no
 // local terminal.
 func TestReconcileCutoffDuringTheReadKeepsLateEvidence(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, runtime, _ := reconcileManager(t)
 	const command = "cmd_reconcile_cut"
 	b := lostEnroll(t, state, command)
@@ -259,7 +259,7 @@ func TestReconcileCutoffDuringTheReadKeepsLateEvidence(t *testing.T) {
 // An inspection whose hold is refused launches nothing and closes as never
 // launched; the record stays pending with its reason.
 func TestReconcileRefusedInspectionHoldLaunchesNothing(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, runtime, _ := reconcileManager(t)
 	const command = "cmd_reconcile_refused"
 	lostEnroll(t, state, command)
@@ -282,7 +282,7 @@ func TestReconcileRefusedInspectionHoldLaunchesNothing(t *testing.T) {
 // Report retries have their own schedule: with the core unavailable, a
 // blocked record's unknown report keeps retrying across passes.
 func TestReconcileReportsRetryIndependentlyOfObservation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, reports := reconcileManager(t)
 	_, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_reconcile_blocked"))
 	if err != nil {
@@ -308,7 +308,7 @@ func TestReconcileReportsRetryIndependentlyOfObservation(t *testing.T) {
 // Claude and the ACP routes cannot observe: the record is blocked with a
 // named reason and no inspection is ever launched.
 func TestReconcileUnsupportedRouteIsBlocked(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, runtime, _ := reconcileManager(t)
 	request := holdsSpawn("cmd_reconcile_claude")
 	request.AdapterID = config.ClaudeAdapterID
@@ -365,7 +365,7 @@ func TestReconcileSettingsAndStopTaskObservationsAreUnresolved(t *testing.T) {
 // borrowed, the inspection launches against the captured store, and the
 // proof's evidence names it. A binding with no recorded store is blocked.
 func TestReconcileReadsOnlyTheCapturedStore(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, runtime, _ := reconcileManager(t)
 	const command = "cmd_reconcile_store"
 	b := lostEnroll(t, state, command)

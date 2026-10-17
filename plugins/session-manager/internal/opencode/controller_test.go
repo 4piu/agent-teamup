@@ -152,7 +152,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 		t.Fatalf("move session: %v", err)
 	}
 	managed := teamup.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "opencode", SubjectValue: sessionID,
-		Owner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1}}
+		Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1}, EffectAuthority: teamup.EffectAuthority{CommandID: "cmd_0123456789abcdefghjkmnpqrs", Epoch: 1}}}
 	attachment, err := controller.AttachManaged(context.Background(), sessionID, managed)
 	if err != nil || attachment.MemberID != "mem_open" || attachment.NativeSubject != sessionID {
 		t.Fatalf("attachment=%#v err=%v", attachment, err)

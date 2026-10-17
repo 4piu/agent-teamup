@@ -93,7 +93,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 				continue
 			}
 			seen[nativeID] = struct{}{}
-			cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 20*time.Second)
+			cleanupCtx, cancelCleanup := context.WithTimeout(authorizedContext(), 20*time.Second)
 			command := exec.CommandContext(cleanupCtx, codexBinary, "delete", "--force", nativeID)
 			command.Dir = workspace
 			command.Env = os.Environ()
@@ -123,7 +123,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(context.Background(), statePath, projectID)
+	state, err := store.Open(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		closeCtx, cancel := context.WithTimeout(authorizedContext(), 10*time.Second)
 		defer cancel()
 		_ = manager.CloseOwned(closeCtx)
 	})
@@ -158,7 +158,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	logPhase := func(label string) {
 		t.Logf("live phase %s elapsed=%s", label, time.Since(gateStarted).Round(time.Millisecond))
 	}
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 10*time.Minute)
+	gateCtx, cancelGate := context.WithTimeout(authorizedContext(), 10*time.Minute)
 	defer cancelGate()
 	manager.SetControlOwnerClient(serviceClient)
 	manager.SetPauseFenceClient(serviceClient)
@@ -319,7 +319,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	rawClosed := false
 	t.Cleanup(func() {
 		if !rawClosed {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			closeCtx, cancel := context.WithTimeout(authorizedContext(), 5*time.Second)
 			defer cancel()
 			_ = rawController.Close(closeCtx)
 		}
@@ -395,7 +395,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	resumedClosed := false
 	t.Cleanup(func() {
 		if !resumedClosed {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			closeCtx, cancel := context.WithTimeout(authorizedContext(), 5*time.Second)
 			defer cancel()
 			_ = resumedController.Close(closeCtx)
 		}
@@ -523,7 +523,7 @@ func trustDisposableCodexHook(t *testing.T, binary, workspace, codexHome string)
 	if err := os.WriteFile(configPath, []byte(projectTrust), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 30*time.Second)
 	defer cancel()
 	controller, err := codex.Launch(ctx, codex.LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,

@@ -192,7 +192,7 @@ func (runtime *fakeCopilotRuntime) LaunchProbe(context.Context, config.Profile) 
 func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
 	reference := copilotFixtureSession
-	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	}))
@@ -203,7 +203,7 @@ func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T
 	if controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 1 || controller.loads[0] != copilotFixtureSession || controller.prompts != 1 {
 		t.Fatalf("controller=%+v", controller)
 	}
-	binding, err := state.Get(context.Background(), managed.BindingID)
+	binding, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || binding.NativeLocator != copilotFixtureSession || binding.ControllerState != "ready" || binding.AttachmentState != "online" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -212,7 +212,7 @@ func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T
 func TestCopilotEnrollMissingReferenceHasNoBindingOrResumeEffect(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
 	reference := "00000000-0000-4000-8000-000000000099"
-	outcome := manager.Enroll(context.Background(), EnrollRequest{
+	outcome := manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-missing"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	})
@@ -225,18 +225,18 @@ func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testin
 	manager, state, runtime := copilotManagerFixture(t)
 	runtime.loadErr = &acp.ControllerError{Operation: "session/load", Message: "busy", DefiniteNoEffect: true}
 	reference := copilotFixtureSession
-	outcome := manager.Enroll(context.Background(), EnrollRequest{
+	outcome := manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-load-rejected"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	journal, found, err := state.Journal(context.Background(), testCommand)
+	journal, found, err := state.Journal(authorizedContext(), testCommand)
 	if err != nil || !found {
 		t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 	}
-	binding, err := state.Get(context.Background(), journal.BindingID)
+	binding, err := state.Get(authorizedContext(), journal.BindingID)
 	if err != nil || binding.NativeLocator != "" || binding.Projection().NativeConversationID != nil {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -244,11 +244,11 @@ func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testin
 
 func TestCopilotManagerKeepsTwoLiveBindingsIsolated(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
-	first := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	first := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-isolation-first"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
 	runtime.nextMember = nativeMember2
-	second := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	second := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: "cmd_copilot_isolation_second", InputDigest: testDigest("copilot-isolation-second"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
 	if first.BindingID == second.BindingID || first.NativeConversationID == nil || second.NativeConversationID == nil || *first.NativeConversationID == *second.NativeConversationID || first.MemberID == nil || second.MemberID == nil || *first.MemberID == *second.MemberID {
@@ -266,17 +266,17 @@ func TestCopilotUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
 	for _, loss := range []string{"controller", "bridge"} {
 		t.Run(loss, func(t *testing.T) {
 			manager, state, runtime := copilotManagerFixture(t)
-			managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest("copilot-loss-" + loss), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 			}))
 			if loss == "controller" {
-				_ = runtime.controllers[0].Close(context.Background())
+				_ = runtime.controllers[0].Close(authorizedContext())
 			} else {
-				_ = runtime.bridges[0].Close(context.Background())
+				_ = runtime.bridges[0].Close(authorizedContext())
 			}
 			deadline := time.Now().Add(2 * time.Second)
 			for {
-				binding, err := state.Get(context.Background(), managed.BindingID)
+				binding, err := state.Get(authorizedContext(), managed.BindingID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -294,18 +294,18 @@ func TestCopilotUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
 
 func TestCopilotReleaseRejectsActivePrompt(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
-	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-active-release-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
 	runtime.controllers[0].active = true
-	outcome := manager.Mutate(context.Background(), MutationRequest{
+	outcome := manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_active_release", InputDigest: testDigest("copilot-active-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "turn_active" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	binding, err := state.Get(context.Background(), managed.BindingID)
+	binding, err := state.Get(authorizedContext(), managed.BindingID)
 	if err != nil || binding.ControllerState != "ready" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -313,21 +313,21 @@ func TestCopilotReleaseRejectsActivePrompt(t *testing.T) {
 
 func TestCopilotManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
 	if spawned.AdapterID != acp.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.controllers[0].newCalls != 1 || runtime.controllers[0].prompts != 1 {
 		t.Fatalf("spawned=%+v controller=%+v", spawned, runtime.controllers[0])
 	}
-	binding, err := state.Get(context.Background(), spawned.BindingID)
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
 	if err != nil || binding.NativeLocator != copilotFixtureSession {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_release", InputDigest: testDigest("copilot-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_acquire", InputDigest: testDigest("copilot-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))
@@ -338,15 +338,15 @@ func TestCopilotManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 
 func TestCopilotAcquireRejectsDifferentRecoveredMember(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-member-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_member_release", InputDigest: testDigest("copilot-member-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
 	runtime.nextMember = "mem_different"
-	outcome := manager.Mutate(context.Background(), MutationRequest{
+	outcome := manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_member_acquire", InputDigest: testDigest("copilot-member-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	})
@@ -361,7 +361,7 @@ func copilotManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCop
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func copilotManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCop
 func TestCopilotDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
 	manager.config.Workspace = manager.config.Profiles["copilot"].Workspace
-	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-direct-default"),
 		Input: operations.SpawnInput{HarnessID: "copilot"},
 	}))
@@ -396,11 +396,11 @@ func TestCopilotDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing
 		spawned.EffectiveSettings.Model != nil || spawned.EffectiveSettings.ReasoningEffort != nil || len(runtime.controllers) != 1 {
 		t.Fatalf("direct Copilot settings were fabricated: %+v", spawned)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_direct_release", InputDigest: testDigest("copilot-direct-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_copilot_direct_acquire", InputDigest: testDigest("copilot-direct-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))

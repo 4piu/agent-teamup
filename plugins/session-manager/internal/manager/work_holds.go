@@ -186,9 +186,19 @@ type acquisitionHolds struct {
 func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, acquisitions acquisitionHolds) (bool, error) {
 	switch {
 	case strings.HasPrefix(holdID, holdPrefixReservation):
-		reservation, found, err := manager.store.BindingReservation(ctx, strings.TrimPrefix(holdID, holdPrefixReservation))
-		if err != nil || !found {
+		commandID := strings.TrimPrefix(holdID, holdPrefixReservation)
+		reservation, found, err := manager.store.BindingReservation(ctx, commandID)
+		if err != nil {
 			return false, err
+		}
+		if !found && strings.HasPrefix(commandID, "cmd_manager_recovery_") {
+			// An automatic recovery's reservation hold ends with its journal:
+			// the acquisition or launch holds cover any process it started.
+			journal, journalFound, err := manager.store.Journal(ctx, commandID)
+			return journalFound && journal.Terminal != "", err
+		}
+		if !found {
+			return false, nil
 		}
 		// failed is reached only by a never-started or verified-absent
 		// outcome; consumed transferred to an acquisition held first.

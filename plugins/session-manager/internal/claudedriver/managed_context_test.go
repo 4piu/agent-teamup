@@ -14,7 +14,7 @@ func TestManagedBootstrapArmingDoesNotSubmitInput(t *testing.T) {
 		t.Fatalf("unarmed bootstrap: %+v", response)
 	}
 	value := teamup.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSession,
-		Owner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBinding, AcquisitionID: "acquisition-one", Revision: 1}}
+		Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBinding, AcquisitionID: "acquisition-one", Revision: 1}, EffectAuthority: teamup.EffectAuthority{CommandID: "cmd_0123456789abcdefghjkmnpqrs", Epoch: 1}}}
 	if err := server.SetManagedContext(value); err != nil {
 		t.Fatal(err)
 	}

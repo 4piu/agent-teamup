@@ -9,7 +9,7 @@ import (
 )
 
 func TestReviewB4SuccessfulEffectIsNeverRepeatedWithoutProof(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, s, "cmd_review_success")
 	runtime.proves = []bool{false, true}
@@ -37,7 +37,7 @@ func (r *reviewHookRuntime) ConnectDisposition(ctx context.Context, p config.Pro
 }
 
 func TestReviewB4D9DuringConnectionAdmissionPreventsNewEffect(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, s, "cmd_review_d9")
 	const control = "ctl_0123456789abcdefghjkmnpq12"
@@ -79,7 +79,7 @@ func (c *reviewCaptureConnection) Effect(ctx context.Context, action, locator st
 	return ErrDispositionNotPerformed
 }
 func TestReviewB4ProcessIdentityPersistsBeforeDestructiveRPC(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, s, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, s, "cmd_review_capture")
 	m.runtime = &reviewHookRuntime{fakeDisposer: runtime, hook: func(c DispositionConnection) DispositionConnection { return &reviewCaptureConnection{c, t, s} }}

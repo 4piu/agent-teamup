@@ -100,7 +100,7 @@ func holdsTestManager(t *testing.T) (*NativeManager, *store.Store, *fakeHolds) {
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestAcquisitionHoldIDMatchesSharedFixture(t *testing.T) {
 // never-started proof and the error is returned.
 func TestLaunchRefusedWithoutHold(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	binding, _, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_hold_refused"))
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestLaunchRefusedWithoutHold(t *testing.T) {
 func TestTransferOpensAcquisitionHoldFirst(t *testing.T) {
 	manager, _, holds := holdsTestManager(t)
 	committed := false
-	err := manager.transferToAcquisition(context.Background(), "cmd_x/1", func() error {
+	err := manager.transferToAcquisition(authorizedContext(), "cmd_x/1", func() error {
 		if !holds.isOpen(acquisitionHoldID("cmd_x/1")) {
 			t.Fatal("the store commit ran before the acquisition hold was open")
 		}
@@ -162,7 +162,7 @@ func TestTransferOpensAcquisitionHoldFirst(t *testing.T) {
 		t.Fatalf("transfer err=%v committed=%v", err, committed)
 	}
 	holds.failOpen = errors.New("core unavailable")
-	err = manager.transferToAcquisition(context.Background(), "cmd_y/1", func() error {
+	err = manager.transferToAcquisition(authorizedContext(), "cmd_y/1", func() error {
 		t.Fatal("a transfer committed without its acquisition hold")
 		return nil
 	})
@@ -175,7 +175,7 @@ func TestTransferOpensAcquisitionHoldFirst(t *testing.T) {
 // acquisitions, and keeps unsettled and unrecognized holds.
 func TestSweepReleasesOnlyProvenSettlement(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_sweep"))
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestSweepReleasesOnlyProvenSettlement(t *testing.T) {
 // acquisition hold between its PUT and the commit that refers to it.
 func TestSweepWaitsForInflightTransfer(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	entered, release := make(chan struct{}), make(chan struct{})
 	transferDone := make(chan error, 1)
 	go func() {
@@ -268,7 +268,7 @@ func TestSweepWaitsForInflightTransfer(t *testing.T) {
 // Startup re-opens the hold of every unsettled episode before any effect.
 func TestRestoreReopensUnsettledEpisodes(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_restore"))
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +296,7 @@ func TestProbeRefusedWithoutHold(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
 	holds.failOpen = errors.New("core unavailable")
 	launched := false
-	_, finish, err := launchCatalogProbe(context.Background(), manager, config.Profile{Adapter: config.CodexAdapterID}, func(context.Context, config.Profile) (CodexCatalogProbe, error) {
+	_, finish, err := launchCatalogProbe(authorizedContext(), manager, config.Profile{Adapter: config.CodexAdapterID}, func(context.Context, config.Profile) (CodexCatalogProbe, error) {
 		launched = true
 		return nil, nil
 	})
@@ -304,7 +304,7 @@ func TestProbeRefusedWithoutHold(t *testing.T) {
 	if err == nil || launched {
 		t.Fatalf("probe launched without a hold: err=%v launched=%v", err, launched)
 	}
-	unsettled, listErr := state.ListUnsettledProbes(context.Background())
+	unsettled, listErr := state.ListUnsettledProbes(authorizedContext())
 	if listErr != nil || len(unsettled) != 0 {
 		t.Fatalf("refused probe left unsettled: %+v %v", unsettled, listErr)
 	}
@@ -317,7 +317,7 @@ var _ WorkHoldClient = (*teamup.Client)(nil)
 // released hold is not authority, so restore fails.
 func TestRestoreFailsOnReleasedReferencedAcquisition(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	_, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_tombstoned"))
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +333,7 @@ func TestSweepKeepsUnknownAcquisitionOnEmptyStore(t *testing.T) {
 	manager, _, holds := holdsTestManager(t)
 	unknown := acquisitionHoldID("cmd_never_here/1")
 	holds.open[unknown] = true
-	if err := manager.sweepWorkHolds(context.Background()); err != nil {
+	if err := manager.sweepWorkHolds(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
 	if !holds.isOpen(unknown) {
@@ -347,7 +347,7 @@ func TestRestoreFailsOnReleasedLiveProcessOrOwner(t *testing.T) {
 	for _, reference := range []string{"process", "owner"} {
 		t.Run(reference, func(t *testing.T) {
 			manager, state, holds := holdsTestManager(t)
-			ctx := context.Background()
+			ctx := authorizedContext()
 			binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_ref_"+reference))
 			if err != nil {
 				t.Fatal(err)
@@ -360,7 +360,7 @@ func TestRestoreFailsOnReleasedLiveProcessOrOwner(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "owner":
-				claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+				claim := store.ControlClaim{EffectEpoch: 1, CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
 					BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
 				if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
 					t.Fatal(err)
@@ -396,7 +396,7 @@ func (c *acceptRegistration) RegisterBinding(context.Context, teamup.BindingRegi
 // registered, outside the unsettled inventory, and the error is returned.
 func TestReservationRefusedWithoutHold(t *testing.T) {
 	manager, state, holds := holdsTestManager(t)
-	ctx := context.Background()
+	ctx := authorizedContext()
 	registration := &acceptRegistration{}
 	manager.SetBindingRegistrationClient(registration)
 	for index, failure := range []error{errors.New("core unavailable"), teamup.ErrHoldReleased} {

@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -56,7 +55,7 @@ func TestACPManagedOnboardingHasNoDefaultTaskDeadline(t *testing.T) {
 						return deadlines, texts
 					}
 				}
-				ctx := context.Background()
+				ctx := authorizedContext()
 				wantPrompts := 1
 				if operation == "enroll" {
 					successfulProjection(t, manager.Enroll(ctx, EnrollRequest{

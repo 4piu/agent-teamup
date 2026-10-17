@@ -123,13 +123,19 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	if command.Destructive != expectedDestructive {
 		return failure("invalid_command", "the command safety classification is invalid")
 	}
+	// The core issues effect authority for exactly the commands that create a
+	// room effect. Without it such a command could not register, confirm or
+	// claim, so it is refused before anything is reserved.
+	creates := command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" || command.OperationID == "controller.acquire"
 	if authority := command.EffectAuthority; authority != nil {
 		// The command's journal records the core effect epoch it was
 		// dispatched with.
-		if authority.CommandID != command.ID || authority.Epoch < 1 {
+		if !creates || authority.CommandID != command.ID || authority.Epoch < 1 {
 			return failure("invalid_command", "the command's effect authority is invalid")
 		}
 		ctx = store.WithCoreAuthority(ctx, authority.Epoch)
+	} else if creates {
+		return failure("invalid_command", "the command carries no effect authority")
 	}
 
 	switch command.OperationID {

@@ -374,7 +374,7 @@ func recoveryHealthyBinding(t *testing.T, state *Store, command string) Binding 
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := ControlClaim{CommandID: command, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Recovery worker", BindingID: binding.ID, AcquisitionID: AcquisitionID(journal)}
+	claim := ControlClaim{EffectEpoch: 1, CommandID: command, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Recovery worker", BindingID: binding.ID, AcquisitionID: AcquisitionID(journal)}
 	owner := ControlOwner{ControlMode: "managed", ServiceID: recoveryServiceContext.ServiceID, EnablementRevision: recoveryServiceContext.EnablementRevision, BindingID: binding.ID, AcquisitionID: claim.AcquisitionID, Revision: 1}
 	if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
 		t.Fatal(err)

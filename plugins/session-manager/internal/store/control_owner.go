@@ -28,7 +28,10 @@ type ControlClaim struct {
 	BindingID        string  `json:"binding_id"`
 	AcquisitionID    string  `json:"acquisition_id"`
 	ExpectedRevision int64   `json:"expected_revision"`
-	NativeExited     bool    `json:"native_exited"`
+	// EffectEpoch is the core effect epoch of CommandID's authority, retained
+	// with the exact request so a replay carries the same tuple.
+	EffectEpoch  int64 `json:"effect_epoch"`
+	NativeExited bool  `json:"native_exited"`
 }
 
 type ControlRelease struct {
@@ -41,7 +44,7 @@ func AcquisitionID(journal Journal) string {
 }
 
 func (s *Store) PrepareControlClaim(ctx context.Context, claim ControlClaim) (Binding, error) {
-	if claim.ExpectedRevision < 0 || claim.NativeExited || !validText(claim.DisplayName, 256) {
+	if claim.ExpectedRevision < 0 || claim.EffectEpoch < 1 || claim.NativeExited || !validText(claim.DisplayName, 256) {
 		return Binding{}, errors.New("invalid control claim")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -227,6 +230,9 @@ func (s *Store) ConfirmControlRelease(ctx context.Context, release ControlReleas
 	}
 	if found && journal.Operation == "worker.enroll" && journal.Terminal == "failed" && journal.CorrelationKey == "" &&
 		binding.PendingControlClaim == nil && binding.BindingState == "failed" && binding.ControllerState == "none" {
+		if err := releaseUnlaunchedOwnershipTx(ctx, tx, binding, binding.NativeLocator); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULL WHERE id=?`, binding.ID); err != nil {
 			return err
 		}

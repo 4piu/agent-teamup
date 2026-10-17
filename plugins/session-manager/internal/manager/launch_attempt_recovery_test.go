@@ -15,7 +15,7 @@ import (
 func TestRestartLaunchAttemptsAreObservedNeverRelaunched(t *testing.T) {
 	for _, evidence := range []string{"missing", "alive", "gone", "unreadable"} {
 		t.Run(evidence, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			manager, state, runtime := nativeManagerFixture(t)
 			trapRestartLaunches(t, manager)
 			manager.processObserver = processObserverFixture(t)
@@ -111,7 +111,7 @@ func TestRestartLaunchAttemptsAreObservedNeverRelaunched(t *testing.T) {
 func TestRestartFailsPreAttemptReservationsAndReleasesLocator(t *testing.T) {
 	for _, registered := range []bool{false, true} {
 		t.Run(fmt.Sprint(registered), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			manager, state, _ := nativeManagerFixture(t)
 			trapRestartLaunches(t, manager)
 			request := store.BindingReservationRequest{CommandID: testCommand, InputDigest: testDigest("pre-attempt"), Operation: "worker.enroll", ProfileID: "default", AdapterID: config.CodexAdapterID, SubjectNamespace: "codex", NativeLocator: "exact-thread"}
@@ -221,7 +221,7 @@ func (r noRestartCandidateLaunch) Launch(context.Context, RegisteredBinding, con
 }
 
 func TestRepeatedRestartCannotRecoverNewLiveWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _ := nativeManagerFixture(t)
 	trapRestartLaunches(t, manager)
 	if err := manager.ReconcileRestart(ctx); err != nil {

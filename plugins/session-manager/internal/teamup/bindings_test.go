@@ -23,11 +23,11 @@ func bindingTestClient(t *testing.T, call roundTripFunc) *Client {
 
 func TestBindingRegistrationWireAndReplay(t *testing.T) {
 	for _, request := range []BindingRegistration{
-		{Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_spawn"},
-		{Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_enroll", Subject: &BindingSubject{"codex", "thread"}},
-		{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn"},
-		{Mode: "confirm", BindingID: "binding", MemberID: stringRef(bindingTestMember), ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3)},
-		{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy", AllowLegacyAdoption: true},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_spawn"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_enroll", Subject: &BindingSubject{"codex", "thread"}},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", MemberID: stringRef(bindingTestMember), ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3)},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy", AllowLegacyAdoption: true},
 	} {
 		t.Run(request.Mode+request.Origin+stringValue(request.MemberID), func(t *testing.T) {
 			client := bindingTestClient(t, func(r *http.Request) (*http.Response, error) {
@@ -43,11 +43,15 @@ func TestBindingRegistrationWireAndReplay(t *testing.T) {
 					t.Fatal(err)
 				}
 				if request.Mode == "confirm" {
-					if _, exists := fields["member_id"]; !exists || len(fields) != 3 {
+					if _, exists := fields["member_id"]; !exists || len(fields) != 4 {
 						t.Fatalf("confirmation must contain member_id, including null: %s", body)
 					}
 				} else if _, exists := fields["member_id"]; exists {
 					t.Fatalf("new mode leaked confirm field: %s", body)
+				}
+				var authority EffectAuthority
+				if err := json.Unmarshal(fields["effect_authority"], &authority); err != nil || authority != (EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}) {
+					t.Fatalf("registration did not carry its effect authority: %s", body)
 				}
 				origin := request.Origin
 				if origin == "" {
@@ -72,16 +76,16 @@ func TestBindingRegistrationRejectsBadRequestsBeforeHTTP(t *testing.T) {
 	client := bindingTestClient(t, func(*http.Request) (*http.Response, error) { t.Fatal("invalid request reached HTTP"); return nil, nil })
 	for _, request := range []BindingRegistration{
 		{}, {Mode: "confirm", BindingID: " bad"}, {Mode: "confirm", BindingID: "binding", MemberID: stringRef("not-member")},
-		{Mode: "confirm", BindingID: "binding", Origin: "spawn"},
-		{Mode: "confirm", BindingID: "binding"},
-		{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy"},
-		{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", MemberID: stringRef(bindingTestMember)},
-		{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn", AllowLegacyAdoption: true},
-		{Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_ok", Subject: &BindingSubject{"codex", "thread"}},
-		{Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok"},
-		{Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok", Subject: &BindingSubject{"codex", strings.Repeat("x", 1025)}},
-		{Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok", Subject: &BindingSubject{strings.Repeat("x", 129), "thread"}},
-		{Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "bad"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", Origin: "spawn"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", MemberID: stringRef(bindingTestMember)},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn", AllowLegacyAdoption: true},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_ok", Subject: &BindingSubject{"codex", "thread"}},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok"},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok", Subject: &BindingSubject{"codex", strings.Repeat("x", 1025)}},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "enroll", CommandID: "cmd_ok", Subject: &BindingSubject{strings.Repeat("x", 129), "thread"}},
+		{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "bad"},
 	} {
 		if _, err := client.RegisterBinding(context.Background(), request); err == nil {
 			t.Fatalf("accepted %+v", request)
@@ -102,7 +106,7 @@ func TestBindingRegistrationRejectsMalformedOrDifferentSnapshots(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := bindingTestClient(t, func(*http.Request) (*http.Response, error) { return response(200, body), nil })
-			if _, err := client.RegisterBinding(context.Background(), BindingRegistration{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3), MemberID: stringRef(bindingTestMember)}); err == nil {
+			if _, err := client.RegisterBinding(context.Background(), BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3), MemberID: stringRef(bindingTestMember)}); err == nil {
 				t.Fatalf("accepted malformed/different snapshot: %s", body)
 			}
 		})
@@ -117,7 +121,7 @@ func TestBindingConfirmationRequiresNullableFieldsAndExactMember(t *testing.T) {
 		`{"binding_id":"binding","origin":"legacy","linked":true,"member_id":"` + bindingTestMember + `","member_epoch":1,"replayed":false}`,
 	} {
 		client := bindingTestClient(t, func(*http.Request) (*http.Response, error) { return response(200, body), nil })
-		if _, err := client.RegisterBinding(context.Background(), BindingRegistration{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy", AllowLegacyAdoption: true}); err == nil {
+		if _, err := client.RegisterBinding(context.Background(), BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "legacy", AllowLegacyAdoption: true}); err == nil {
 			t.Fatalf("accepted missing nullable fields or unexpected member: %s", body)
 		}
 	}
@@ -127,7 +131,7 @@ func TestBindingRegistrationPreservesCoreRefusal(t *testing.T) {
 	client := bindingTestClient(t, func(*http.Request) (*http.Response, error) {
 		return response(409, `{"error":{"code":"member_dismissed","message":"dismissed"}}`), nil
 	})
-	_, err := client.RegisterBinding(context.Background(), BindingRegistration{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3), MemberID: stringRef(bindingTestMember)})
+	_, err := client.RegisterBinding(context.Background(), BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", ExpectedMemberEpoch: epochRef(3), MemberID: stringRef(bindingTestMember)})
 	var refusal *ResponseError
 	if !errors.As(err, &refusal) || refusal.Code != "member_dismissed" {
 		t.Fatalf("refusal=%v", err)
@@ -143,9 +147,9 @@ func TestBindingConfirmationRejectsChangedEpochAndLegacyAdoption(t *testing.T) {
 		request BindingRegistration
 		body    string
 	}{
-		{"changed_epoch", BindingRegistration{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", MemberID: stringRef(bindingTestMember), ExpectedMemberEpoch: epochRef(3)}, `{"binding_id":"binding","origin":"enroll","linked":true,"member_id":"` + bindingTestMember + `","member_epoch":4,"replayed":false}`},
-		{"modern_unlinked_adopted", BindingRegistration{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn"}, `{"binding_id":"binding","origin":"legacy","linked":false,"member_id":null,"member_epoch":null,"replayed":false}`},
-		{"linked_spawn", BindingRegistration{Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_spawn"}, `{"binding_id":"binding","origin":"spawn","linked":true,"member_id":"` + bindingTestMember + `","member_epoch":3,"replayed":false}`},
+		{"changed_epoch", BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "enroll", MemberID: stringRef(bindingTestMember), ExpectedMemberEpoch: epochRef(3)}, `{"binding_id":"binding","origin":"enroll","linked":true,"member_id":"` + bindingTestMember + `","member_epoch":4,"replayed":false}`},
+		{"modern_unlinked_adopted", BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn"}, `{"binding_id":"binding","origin":"legacy","linked":false,"member_id":null,"member_epoch":null,"replayed":false}`},
+		{"linked_spawn", BindingRegistration{EffectAuthority: EffectAuthority{CommandID: "cmd_authorized", Epoch: 2}, Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_spawn"}, `{"binding_id":"binding","origin":"spawn","linked":true,"member_id":"` + bindingTestMember + `","member_epoch":3,"replayed":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := bindingTestClient(t, func(*http.Request) (*http.Response, error) { return response(200, tc.body), nil })
@@ -166,4 +170,23 @@ func boolJSON(value bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// The core refuses a registration or confirmation without an effect
+// authority, so the client never sends one.
+func TestBindingRegistrationRequiresAnEffectAuthority(t *testing.T) {
+	client := bindingTestClient(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("a request without authority reached the core")
+		return nil, nil
+	})
+	for _, authority := range []EffectAuthority{{}, {CommandID: "cmd_a"}, {CommandID: "cmd_a", Epoch: 0}, {Epoch: 1}, {CommandID: "not a command", Epoch: 1}} {
+		for _, request := range []BindingRegistration{
+			{Mode: "new", BindingID: "binding", Origin: "spawn", CommandID: "cmd_spawn", EffectAuthority: authority},
+			{Mode: "confirm", BindingID: "binding", ExpectedOrigin: "spawn", EffectAuthority: authority},
+		} {
+			if _, err := client.RegisterBinding(context.Background(), request); err == nil {
+				t.Fatalf("accepted %+v", request)
+			}
+		}
+	}
 }

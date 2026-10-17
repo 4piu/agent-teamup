@@ -15,7 +15,7 @@ import (
 )
 
 func TestReviewB2AbandonDoesNotRetireBinding(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_abandon_scope"))
 	if err != nil {
@@ -35,9 +35,9 @@ func TestReviewB2AbandonDoesNotRetireBinding(t *testing.T) {
 
 func TestReviewB2TrackingReplayDoesNotLoseOriginalCancel(t *testing.T) {
 	var contexts commandContexts
-	first, doneFirst := contexts.track(context.Background(), "cmd_same")
+	first, doneFirst := contexts.track(authorizedContext(), "cmd_same")
 	defer doneFirst()
-	second, doneSecond := contexts.track(context.Background(), "cmd_same")
+	second, doneSecond := contexts.track(authorizedContext(), "cmd_same")
 	defer doneSecond()
 	contexts.cancel("cmd_same")
 	if first.Err() == nil || second.Err() == nil {
@@ -46,7 +46,7 @@ func TestReviewB2TrackingReplayDoesNotLoseOriginalCancel(t *testing.T) {
 }
 
 func TestReviewB2PrecutoffSuccessReplayStaysSucceeded(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_success_before_cutoff")
 	if _, _, err := state.AdmitRemoval(ctx, "ctl_later_remove", b.ID, "operator", keepRemoval, nil); err != nil {
@@ -77,7 +77,7 @@ func (c *reviewCancelCore) RecordCancel(context.Context, teamup.CancelRecord) er
 }
 
 func TestReviewB2RecordCancelFailureRetriesBeforeRelease(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	recorder := &reviewCancelCore{fakeControlCore: core}
 	manager.controlCore = recorder
@@ -102,7 +102,7 @@ func TestReviewB2RecordCancelFailureRetriesBeforeRelease(t *testing.T) {
 }
 
 func TestReviewB2CancelReplayAfterReleaseReturnsDecision(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_replay"))
 	if err != nil {
@@ -123,7 +123,7 @@ func TestReviewB2CancelReplayAfterReleaseReturnsDecision(t *testing.T) {
 }
 
 func TestReviewB2SharedProcessHasOneCleanupAttempt(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	manager.processObserver = processObserverFixture(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_shared_process"))

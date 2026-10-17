@@ -110,7 +110,7 @@ func disposalManager(t *testing.T, verified bool) (*NativeManager, *store.Store,
 // store; its locator claims the conversation.
 func ownedCodexWorker(t *testing.T, state *store.Store, command string) store.Binding {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authorizedContext()
 	snapshot, err := encodeCodexProfileSnapshot(config.Profile{Adapter: config.CodexAdapterID, Model: "luna", ReasoningEffort: "low", Sandbox: "danger-full-access"}, "", disposeStore)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func ownedCodexWorker(t *testing.T, state *store.Store, command string) store.Bi
 func removeConversation(t *testing.T, manager *NativeManager, command string, b store.Binding, conversation string) {
 	t.Helper()
 	confirm := map[string]string{"archive": operations.ArchiveConversationConfirmation, "delete": operations.DeleteConversationConfirmation}[conversation]
-	outcome := manager.Remove(context.Background(), RemoveRequest{CommandID: command, InputDigest: "digest-" + command,
+	outcome := manager.Remove(authorizedContext(), RemoveRequest{CommandID: command, InputDigest: "digest-" + command,
 		Input: operations.RemoveInput{BindingID: b.ID, ExpectedRevision: b.Revision, Conversation: conversation, Confirm: confirm}})
 	if outcome.Terminal != "succeeded" {
 		t.Fatalf("remove = %+v", outcome)
@@ -146,7 +146,7 @@ func removeConversation(t *testing.T, manager *NativeManager, command string, b 
 
 func controlResult(t *testing.T, state *store.Store, controlID string) (store.BindingControl, RemovalResult) {
 	t.Helper()
-	control, _, err := state.BindingControl(context.Background(), controlID)
+	control, _, err := state.BindingControl(authorizedContext(), controlID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func controlResult(t *testing.T, state *store.Store, controlID string) (store.Bi
 // after the worker is stopped, is proved, finishes cleaned and deleted, and
 // its connection settles and releases its hold.
 func TestDeleteRunsOverACleanupConnectionToProof(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, state, "cmd_dispose_delete")
 	runtime.proves = []bool{true}
@@ -194,7 +194,7 @@ func TestDeleteRunsOverACleanupConnectionToProof(t *testing.T) {
 // A lost delete reply is never resent: later passes only observe until the
 // proof arrives.
 func TestLostDeleteReplyIsOnlyObserved(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, state, "cmd_dispose_lost")
 	runtime.effects = []error{errors.New("response was lost")}
@@ -216,7 +216,7 @@ func TestLostDeleteReplyIsOnlyObserved(t *testing.T) {
 // A definite no-effect is not_performed: the conversation keeps its owner
 // state, and the removal finishes partial.
 func TestDefiniteNoEffectDeleteIsNotPerformed(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, state, "cmd_dispose_noeffect")
 	runtime.effects = []error{ErrDispositionNotPerformed}
@@ -236,7 +236,7 @@ func TestDefiniteNoEffectDeleteIsNotPerformed(t *testing.T) {
 // Without a verified route, a requested delete keeps the conversation,
 // launches nothing, and ends partial with the refusal.
 func TestUnverifiedDeleteKeepsTheConversation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, runtime := disposalManager(t, false)
 	b := ownedCodexWorker(t, state, "cmd_dispose_unverified")
 	removeConversation(t, manager, "cmd_0123456789abcdefghjkmnpq04", b, "delete")
@@ -255,7 +255,7 @@ func TestUnverifiedDeleteKeepsTheConversation(t *testing.T) {
 // Keep, then a confirmed delete upgrade: revision 2 runs the delete under
 // its own hold; revision 1 stays kept.
 func TestKeepThenDeleteUpgrade(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, state, "cmd_dispose_upgrade")
 	removeConversation(t, manager, "cmd_0123456789abcdefghjkmnpq05", b, "keep")
@@ -291,7 +291,7 @@ func TestKeepThenDeleteUpgrade(t *testing.T) {
 // D9 closing only the conversation's link leaves its unsettled connection
 // pending: the revision does not finish until that settles or is closed.
 func TestClosingOnlyTheConversationLinkKeepsTheConnectionPending(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _, runtime := disposalManager(t, true)
 	b := ownedCodexWorker(t, state, "cmd_dispose_d9")
 	runtime.effects = []error{errors.New("response was lost")}
@@ -382,7 +382,7 @@ func TestHarnessVersionTimeoutLeavesNoProcess(t *testing.T) {
 		launches++
 		return nil, ctx.Err()
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	if _, err := runtime.ConnectDisposition(ctx, config.Profile{CodexBinary: binary, TeamupBinary: "/bin/true"}, dir, ""); err == nil {

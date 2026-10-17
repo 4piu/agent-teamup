@@ -14,11 +14,11 @@ import (
 
 func TestPauseControlLocksArePerBindingAndCancelledWaitersAreRemoved(t *testing.T) {
 	manager := &NativeManager{}
-	unlockA, err := manager.lockPauseAction(context.Background(), "worker-A")
+	unlockA, err := manager.lockPauseAction(authorizedContext(), "worker-A")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 50*time.Millisecond)
 	defer cancel()
 	blocked := make(chan error, 1)
 	go func() {
@@ -28,7 +28,7 @@ func TestPauseControlLocksArePerBindingAndCancelledWaitersAreRemoved(t *testing.
 		}
 		blocked <- err
 	}()
-	otherCtx, cancelOther := context.WithTimeout(context.Background(), time.Second)
+	otherCtx, cancelOther := context.WithTimeout(authorizedContext(), time.Second)
 	defer cancelOther()
 	unlockB, err := manager.lockPauseAction(otherCtx, "worker-B")
 	if err != nil {
@@ -60,28 +60,28 @@ func TestBackgroundPauseReleasesOtherBindingAndJoinsCancelledLockWaiter(t *testi
 	runtime := manager.runtime.(*fakeRuntime)
 	runtime.controllers = append(runtime.controllers, &fakeNativeController{threadID: nativeThread2})
 	runtime.member = nativeMember2
-	createdB := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+	createdB := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: "cmd_9123456789abcdefghjkmnpqrs", InputDigest: testDigest("second-pause-worker"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	waitForCodexObserver(t, runtime.controllers[1])
 	manager.SetPauseFenceClient(&fakePauseFence{})
-	successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_a123456789abcdefghjkmnpqrs", InputDigest: testDigest("second-worker-pause"), Operation: "controller.pause",
 		Input: operations.MutationInput{BindingID: createdB.BindingID, ExpectedRevision: createdB.Revision},
 	}))
-	unlockA, err := manager.lockPauseAction(context.Background(), pausingA.BindingID)
+	unlockA, err := manager.lockPauseAction(authorizedContext(), pausingA.BindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlockA()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authorizedContext())
 	defer cancel()
 	done := make(chan struct{})
 	go func() { manager.RunPauseReconciler(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 	waitForStoredBinding(t, state, createdB.BindingID, func(binding store.Binding) bool { return binding.PauseState == "paused" })
-	currentA, err := state.Get(context.Background(), pausingA.BindingID)
+	currentA, err := state.Get(authorizedContext(), pausingA.BindingID)
 	if err != nil || currentA.PauseState != "pausing" {
 		t.Fatalf("blocked worker changed: %+v %v", currentA, err)
 	}
@@ -104,7 +104,7 @@ func TestCompetingStopRequestsHaveOneNativeEffect(t *testing.T) {
 	controller.mu.Lock()
 	controller.interruptStarted, controller.interruptRelease = started, release
 	controller.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 2*time.Second)
 	defer cancel()
 	firstDone, secondDone := make(chan service.Outcome, 1), make(chan service.Outcome, 1)
 	go func() { firstDone <- manager.Mutate(ctx, stopRequest(pausing)) }()
@@ -131,26 +131,26 @@ func TestCompetingStopRequestsHaveOneNativeEffect(t *testing.T) {
 
 func TestCompletedResumeReturnsOriginalReceiptAfterLiveBindingChanges(t *testing.T) {
 	manager, state, _, _, pausing := pausingCodexTask(t)
-	successfulProjection(t, manager.Mutate(context.Background(), stopRequest(pausing)))
-	manager.reconcilePauses(context.Background())
-	paused, err := state.Get(context.Background(), pausing.BindingID)
+	successfulProjection(t, manager.Mutate(authorizedContext(), stopRequest(pausing)))
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), pausing.BindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := MutationRequest{CommandID: "cmd_d123456789abcdefghjkmnpqrs", InputDigest: testDigest("resume-receipt"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: paused.ID, ExpectedRevision: paused.Revision}}
-	original := successfulProjection(t, manager.Mutate(context.Background(), request))
+	original := successfulProjection(t, manager.Mutate(authorizedContext(), request))
 	runtime := manager.runtime.(*fakeRuntime)
 	waitForCodexObserver(t, runtime.controllers[1])
-	current, err := state.Get(context.Background(), paused.ID)
+	current, err := state.Get(authorizedContext(), paused.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	model, observedAt := "changed-after-resume", "2026-10-03T21:00:00Z"
-	if _, err = state.ReconcileLiveObservation(context.Background(), current.ID, current.Revision, "working", &store.Settings{Model: &model, ObservedAt: &observedAt}); err != nil {
+	if _, err = state.ReconcileLiveObservation(authorizedContext(), current.ID, current.Revision, "working", &store.Settings{Model: &model, ObservedAt: &observedAt}); err != nil {
 		t.Fatal(err)
 	}
-	repeated := successfulProjection(t, manager.finishPausedAcquire(context.Background(), request.CommandID, paused.ID))
+	repeated := successfulProjection(t, manager.finishPausedAcquire(authorizedContext(), request.CommandID, paused.ID))
 	if !reflect.DeepEqual(original, repeated) {
 		t.Fatalf("completed resume changed its receipt: original=%+v repeated=%+v", original, repeated)
 	}
@@ -158,12 +158,12 @@ func TestCompletedResumeReturnsOriginalReceiptAfterLiveBindingChanges(t *testing
 
 func TestStopTaskProgressesWhileUnrelatedPauseControlIsHeld(t *testing.T) {
 	manager, _, controller, _, pausing := pausingCodexTask(t)
-	unlockOther, err := manager.lockPauseAction(context.Background(), "another-worker")
+	unlockOther, err := manager.lockPauseAction(authorizedContext(), "another-worker")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlockOther()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), time.Second)
 	defer cancel()
 	result := manager.Mutate(ctx, stopRequest(pausing))
 	if result.Terminal != "succeeded" || controller.interruptCalls != 1 {

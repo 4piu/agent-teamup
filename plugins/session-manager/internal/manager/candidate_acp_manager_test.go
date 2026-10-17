@@ -68,21 +68,21 @@ func TestCandidateACPManagerLifecycleForFrozenRoster(t *testing.T) {
 	for _, adapter := range []string{config.GrokAdapterID, config.KimiAdapterID, config.QwenAdapterID} {
 		t.Run(adapter, func(t *testing.T) {
 			manager, state, runtime := candidateACPManagerFixture(t, adapter, true)
-			spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest(adapter + "-spawn"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 			}))
 			if spawned.AdapterID != adapter || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.authenticated != 1 || runtime.configured != 1 {
 				t.Fatalf("spawned=%+v runtime=%+v", spawned, runtime)
 			}
-			binding, err := state.Get(context.Background(), spawned.BindingID)
+			binding, err := state.Get(authorizedContext(), spawned.BindingID)
 			if err != nil || binding.NativeLocator != copilotFixtureSession || binding.SubjectNamespace != runtime.descriptor.SubjectNamespace {
 				t.Fatalf("binding=%+v err=%v", binding, err)
 			}
-			released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+			released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_candidate_release", InputDigest: testDigest(adapter + "-release"), Operation: "controller.release",
 				Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
 			}))
-			acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+			acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 				CommandID: "cmd_candidate_acquire", InputDigest: testDigest(adapter + "-acquire"), Operation: "controller.acquire",
 				Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 			}))
@@ -98,7 +98,7 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 		t.Run(adapter, func(t *testing.T) {
 			manager, _, runtime := candidateACPManagerFixture(t, adapter, true)
 			reference := copilotFixtureSession
-			managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+			managed := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 				CommandID: testCommand, InputDigest: testDigest(adapter + "-enroll"),
 				Input: operations.EnrollInput{HarnessID: "candidate", ProfileID: "candidate", NativeConversationID: reference},
 			}))
@@ -112,13 +112,13 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 
 func TestCandidateACPProfilesRemainDisabledWithoutInjectedRuntime(t *testing.T) {
 	manager, state, _ := candidateACPManagerFixture(t, config.GrokAdapterID, false)
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-disabled"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "setup_required" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	if _, found, err := state.Journal(context.Background(), testCommand); err != nil || found {
+	if _, found, err := state.Journal(authorizedContext(), testCommand); err != nil || found {
 		t.Fatalf("disabled candidate spawn journal found=%t err=%v", found, err)
 	}
 }
@@ -126,17 +126,17 @@ func TestCandidateACPProfilesRemainDisabledWithoutInjectedRuntime(t *testing.T) 
 func TestCandidateACPConfigurationFailureIsOutcomeUnknown(t *testing.T) {
 	manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
 	runtime.configureErr = &acp.ControllerError{Operation: "session/set_config_option", Message: "lost response", OutcomeUnknown: true}
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-config-unknown"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 	})
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
-	journal, found, err := state.Journal(context.Background(), testCommand)
+	journal, found, err := state.Journal(authorizedContext(), testCommand)
 	if err != nil || !found {
 		t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 	}
-	binding, err := state.Get(context.Background(), journal.BindingID)
+	binding, err := state.Get(authorizedContext(), journal.BindingID)
 	if err != nil || binding.NativeLocator != copilotFixtureSession || binding.EffectiveSettings.ObservedAt != nil {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
@@ -146,17 +146,17 @@ func TestCandidateACPUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
 	for _, loss := range []string{"controller", "bridge"} {
 		t.Run(loss, func(t *testing.T) {
 			manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
-			managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			managed := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest("candidate-loss-" + loss), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 			}))
 			if loss == "controller" {
-				_ = runtime.controllers[0].Close(context.Background())
+				_ = runtime.controllers[0].Close(authorizedContext())
 			} else {
-				_ = runtime.bridges[0].Close(context.Background())
+				_ = runtime.bridges[0].Close(authorizedContext())
 			}
 			deadline := time.Now().Add(2 * time.Second)
 			for {
-				binding, err := state.Get(context.Background(), managed.BindingID)
+				binding, err := state.Get(authorizedContext(), managed.BindingID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -192,7 +192,7 @@ func candidateACPManagerFixture(t *testing.T, adapter string, enabled bool) (*Na
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}

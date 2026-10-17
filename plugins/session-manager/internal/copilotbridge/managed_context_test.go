@@ -6,7 +6,7 @@ import (
 )
 
 func fixtureManagedContext(namespace string) teamup.ManagedContext {
-	return teamup.ManagedContext{SessionHandle: "fixture-service-authority", SubjectNamespace: namespace, SubjectValue: bridgeSessionID, Owner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "svc_fixture", EnablementRevision: 1, BindingID: "bnd_fixture", AcquisitionID: "acquire-fixture/1", Revision: 1}}
+	return teamup.ManagedContext{SessionHandle: "fixture-service-authority", SubjectNamespace: namespace, SubjectValue: bridgeSessionID, Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "svc_fixture", EnablementRevision: 1, BindingID: "bnd_fixture", AcquisitionID: "acquire-fixture/1", Revision: 1}, EffectAuthority: teamup.EffectAuthority{CommandID: "cmd_0123456789abcdefghjkmnpqrs", Epoch: 1}}}
 }
 
 func TestBridgeRefusesUnarmedManagedAttachment(t *testing.T) {

@@ -115,7 +115,7 @@ func TestLocalClaudeControlBindsExactControllerAndServesDriver(t *testing.T) {
 func TestDeferredClaudeControllerCloseBeforeBindIsDefiniteNoEffect(t *testing.T) {
 	deferred := newDeferredClaudeController("11111111-1111-4111-8111-111111111111")
 	deferred.Close()
-	_, err := deferred.Submit(context.Background(), "22222222-2222-4222-8222-222222222222", "message")
+	_, err := deferred.Submit(authorizedContext(), "22222222-2222-4222-8222-222222222222", "message")
 	controllerError, ok := claude.AsControllerError(err)
 	if !ok || !controllerError.DefiniteNoEffect || controllerError.OutcomeUnknown {
 		t.Fatalf("error=%+v", err)

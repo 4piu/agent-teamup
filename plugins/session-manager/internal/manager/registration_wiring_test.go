@@ -62,7 +62,7 @@ func TestEveryWorkerRouteConfirmsAndWritesAheadBeforeLaunch(t *testing.T) {
 				continue
 			} // no Claude enroll route
 			t.Run(route+"/"+kind, func(t *testing.T) {
-				ctx := context.Background()
+				ctx := authorizedContext()
 				m, profile, subject, hook := registrationRouteFixture(t, route)
 				harness := profile
 				if route == "codex" {
@@ -127,9 +127,9 @@ func TestRegistrationFailurePreventsEveryWorkerLaunch(t *testing.T) {
 				trace := &registrationTrace{BindingRegistrationClient: m.registrationClient, reject: true}
 				m.SetBindingRegistrationClient(trace)
 				if kind == "spawn" {
-					m.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("refused"), Input: operations.SpawnInput{HarnessID: harness, ProfileID: profile}})
+					m.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("refused"), Input: operations.SpawnInput{HarnessID: harness, ProfileID: profile}})
 				} else {
-					m.Enroll(context.Background(), EnrollRequest{CommandID: testCommand, InputDigest: testDigest("refused"), Input: operations.EnrollInput{HarnessID: harness, ProfileID: profile, NativeConversationID: subject}})
+					m.Enroll(authorizedContext(), EnrollRequest{CommandID: testCommand, InputDigest: testDigest("refused"), Input: operations.EnrollInput{HarnessID: harness, ProfileID: profile, NativeConversationID: subject}})
 				}
 				if trace.requests != 1 {
 					t.Fatalf("registration path not exercised: %d", trace.requests)
@@ -162,7 +162,7 @@ func (c *replayDismissedRegistration) RegisterBinding(_ context.Context, r teamu
 }
 
 func TestLostNewResponseThenDismissAndRejoinNeverLaunches(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	m, state, runtime := nativeManagerFixture(t)
 	r, _, err := state.ReserveBinding(ctx, store.BindingReservationRequest{CommandID: testCommand, InputDigest: testDigest("lost-new"), Operation: "worker.enroll", ProfileID: "default", AdapterID: config.CodexAdapterID, SubjectNamespace: "codex", NativeLocator: nativeThread})
 	if err != nil {
@@ -203,7 +203,7 @@ func TestRegisteredBindingRejectsZeroWrongScopeAndPriorLifetime(t *testing.T) {
 	if err := wrong.validate(runtime); err == nil {
 		t.Fatal("another binding accepted authority")
 	}
-	if err := m.ReconcileRestart(context.Background()); err != nil {
+	if err := m.ReconcileRestart(authorizedContext()); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.validate(runtime); err == nil {

@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +19,7 @@ func TestSpawnOptionsReadsExactCodexCatalogWithoutCreatingConversationOrProjectH
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	outcome := manager.SpawnOptions(context.Background(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "codex"}})
+	outcome := manager.SpawnOptions(authorizedContext(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "codex"}})
 	if outcome.Terminal != "succeeded" {
 		t.Fatalf("options=%+v", outcome)
 	}
@@ -55,14 +54,14 @@ func TestDirectSpawnWithoutObservableDefaultModelFailsBeforeNativeEffect(t *test
 				launched = func() int { return len(runtime.controllers) }
 			}
 			manager.config.Workspace = t.TempDir()
-			outcome := manager.Spawn(context.Background(), SpawnRequest{
+			outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 				CommandID: testCommand, InputDigest: testDigest("unobserved-default-" + harness),
 				Input: operations.SpawnInput{HarnessID: harness},
 			})
 			if outcome.Terminal != "failed" || outcome.Code != "setup_required" || launched() != 0 {
 				t.Fatalf("spawn=%+v native launches=%d", outcome, launched())
 			}
-			if _, found, err := state.Journal(context.Background(), testCommand); err != nil || found {
+			if _, found, err := state.Journal(authorizedContext(), testCommand); err != nil || found {
 				t.Fatalf("unexpected spawn journal: found=%v err=%v", found, err)
 			}
 		})
@@ -85,7 +84,7 @@ func TestSpawnOptionsOpenCodeDoesNotInventDefaultModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	outcome := manager.SpawnOptions(context.Background(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "opencode"}})
+	outcome := manager.SpawnOptions(authorizedContext(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "opencode"}})
 	result, ok := outcome.Result.(spawnOptionsResult)
 	if outcome.Terminal != "succeeded" || !ok || len(result.Harnesses) != 1 ||
 		result.Harnesses[0].AvailabilityCode != "ready" || result.Harnesses[0].ModelSelection != "catalog" ||
@@ -109,7 +108,7 @@ func TestSpawnOptionsDoesNotGateOnNativeVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	outcome := manager.SpawnOptions(context.Background(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "codex"}})
+	outcome := manager.SpawnOptions(authorizedContext(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "codex"}})
 	result, ok := outcome.Result.(spawnOptionsResult)
 	if !ok || len(result.Harnesses) != 1 || result.Harnesses[0].AvailabilityCode != "ready" || runtime.launched != 1 {
 		t.Fatalf("native version gated options=%+v launches=%d", outcome, runtime.launched)
@@ -125,7 +124,7 @@ func TestDirectCodexSpawnUsesExplicitModelAndCatalogDefaultEffort(t *testing.T) 
 	}
 	t.Setenv("PATH", bin)
 	model := "luna"
-	outcome := manager.Spawn(context.Background(), SpawnRequest{
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("direct-codex"),
 		Input: operations.SpawnInput{HarnessID: "codex", Model: &model},
 	})
@@ -137,11 +136,11 @@ func TestDirectCodexSpawnUsesExplicitModelAndCatalogDefaultEffort(t *testing.T) 
 		projection.RequestedSettings.ReasoningEffort == nil || *projection.RequestedSettings.ReasoningEffort != "low" || runtime.launched != 1 {
 		t.Fatalf("direct binding=%+v", projection)
 	}
-	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_codex_direct_release", InputDigest: testDigest("codex-direct-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision},
 	}))
-	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
 		CommandID: "cmd_codex_direct_acquire", InputDigest: testDigest("codex-direct-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: released.Revision},
 	}))

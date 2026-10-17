@@ -11,7 +11,7 @@ import (
 )
 
 func TestReservationConfirmationKeepsOriginalIncarnationAfterNewReplay(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	_, state, _ := nativeManagerFixture(t)
 	r, _, err := state.ReserveBinding(ctx, store.BindingReservationRequest{CommandID: testCommand, InputDigest: testDigest("confirmation"), Operation: "worker.enroll", ProfileID: "default", AdapterID: config.CodexAdapterID, SubjectNamespace: "codex", NativeLocator: "exact-thread"})
 	if err != nil {

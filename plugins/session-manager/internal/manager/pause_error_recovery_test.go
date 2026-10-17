@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -29,7 +28,7 @@ func (plane *failingPausePlane) Close() error {
 }
 
 func TestPauseExitMonitorPreservesFailedConnectorCleanupForRetry(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, controller, _, created := pausingCodexTask(t)
 	manager.mu.Lock()
 	control := manager.controls[created.BindingID]
@@ -68,7 +67,7 @@ func TestPauseExitMonitorPreservesFailedConnectorCleanupForRetry(t *testing.T) {
 }
 
 func TestPauseErrorRetriesSafeReleaseAndExplicitSameIDResume(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, controller, fences, created := pausingCodexTask(t)
 	controller.mu.Lock()
 	controller.readStatus = "idle"
@@ -115,7 +114,7 @@ func TestPauseErrorRetriesSafeReleaseAndExplicitSameIDResume(t *testing.T) {
 }
 
 func TestPauseErrorAfterRestartWaitsForExactProcessAndOwnershipHandback(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := nativeManagerFixture(t)
 	manager.processObserver = processObserverFixture(t)
 	var groupAlive atomic.Bool
@@ -165,7 +164,7 @@ func TestPauseErrorAfterRestartWaitsForExactProcessAndOwnershipHandback(t *testi
 }
 
 func TestPauseErrorWithoutControllerOrProcessProofRemainsFenced(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, controller, fences, created := pausingCodexTask(t)
 	manager.mu.Lock()
 	delete(manager.controls, created.BindingID)
@@ -183,7 +182,7 @@ func TestPauseErrorWithoutControllerOrProcessProofRemainsFenced(t *testing.T) {
 }
 
 func TestRecoveredUnknownResumeReturnsToPausedWithoutLateSuccess(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, controller, fences, created := pausingCodexTask(t)
 	controller.mu.Lock()
 	controller.readStatus = "idle"

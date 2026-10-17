@@ -2,7 +2,6 @@ package manager
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -109,7 +108,7 @@ func TestLocalCodexControlServesStartTurnOnExactBoundThread(t *testing.T) {
 func TestDeferredCodexControllerCloseBeforeBindIsDefiniteNoEffect(t *testing.T) {
 	deferred := newDeferredCodexController()
 	deferred.Close()
-	_, err := deferred.Read(context.Background(), nativeThread, true)
+	_, err := deferred.Read(authorizedContext(), nativeThread, true)
 	controllerError, ok := codex.AsControllerError(err)
 	if !ok || !controllerError.DefiniteNoEffect || controllerError.OutcomeUnknown {
 		t.Fatalf("error=%+v", err)

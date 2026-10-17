@@ -31,6 +31,18 @@ type fakeControlCore struct {
 	retired   map[string]int
 	results   map[string]RemovalResult
 	reportErr error
+	// reports are the command reports the manager sent, in order.
+	reports    []teamup.Report
+	reportedTo []string
+}
+
+// ReportResult records a command report and acknowledges it.
+func (f *fakeControlCore) ReportResult(_ context.Context, commandID string, report teamup.Report) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, report)
+	f.reportedTo = append(f.reportedTo, commandID)
+	return "applied", nil
 }
 
 func newFakeControlCore(controls ...ServiceControl) *fakeControlCore {
@@ -93,12 +105,13 @@ func removalManager(t *testing.T, controls ...ServiceControl) (*NativeManager, *
 	manager, state, holds := holdsTestManager(t)
 	core := newFakeControlCore(controls...)
 	manager.controlCore = core
+	manager.reportSender = core
 	return manager, state, holds, core
 }
 
 func managedRemovalBinding(t *testing.T, state *store.Store, command string) store.Binding {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authorizedContext()
 	b, _, _, err := state.CreateSpawn(ctx, holdsSpawn(command))
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +135,7 @@ var keepRemoval = json.RawMessage(`{"delete_native_session":false}`)
 // retired in the core, proved and reported; then its hold is released and
 // the server can idle.
 func TestDismissalControlEndToEnd(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_dismissed_worker")
 	core.controls = []ServiceControl{{ControlID: "ctl_dismissed", BindingID: b.ID, Options: keepRemoval}}
@@ -165,7 +178,7 @@ func TestDismissalControlEndToEnd(t *testing.T) {
 // An operation admitted before the cutoff keeps the removal pending, and its
 // hold open, until the operation's journal is terminal.
 func TestRemovalWaitsForAnInFlightOperation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b, _, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_inflight_spawn"))
 	if err != nil {
@@ -205,7 +218,7 @@ func TestRemovalWaitsForAnInFlightOperation(t *testing.T) {
 // A control that asked for deletion ends with the owner's final-partial
 // result: the conversation is retained and deletion is unsupported.
 func TestRemovalWithDeletionRequestedIsFinalPartial(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_delete_requested")
 	core.controls = []ServiceControl{{ControlID: "ctl_delete", BindingID: b.ID, Options: json.RawMessage(`{"delete_native_session":true}`)}}
@@ -220,7 +233,7 @@ func TestRemovalWithDeletionRequestedIsFinalPartial(t *testing.T) {
 
 // A control for a binding this manager never created proves no effect.
 func TestRemovalOfAnUnknownBindingIsNoEffect(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, _, _, core := removalManager(t, ServiceControl{ControlID: "ctl_unknown", BindingID: "bnd_unknown", Options: keepRemoval})
 	if err := manager.RunRemovalPass(ctx); err != nil {
 		t.Fatal(err)
@@ -234,7 +247,7 @@ func TestRemovalOfAnUnknownBindingIsNoEffect(t *testing.T) {
 // A lost report response is retried by control ID with the same frozen
 // result; cleanup never runs again just to report.
 func TestRemovalReportRetryKeepsTheFrozenResult(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_report_retry")
 	core.controls = []ServiceControl{{ControlID: "ctl_retry", BindingID: b.ID, Options: keepRemoval}}
@@ -260,7 +273,7 @@ func TestRemovalReportRetryKeepsTheFrozenResult(t *testing.T) {
 
 // Restart reopens the hold of every unfinished removal before any effect.
 func TestRestartRestoresRemovalHolds(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _ := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_restart_hold")
 	if _, _, err := state.AdmitRemoval(ctx, "ctl_restart", b.ID, "dismissal", keepRemoval, nil); err != nil {
@@ -279,14 +292,14 @@ func TestRestartRestoresRemovalHolds(t *testing.T) {
 
 func operatorRemove(t *testing.T, manager *NativeManager, command string, b store.Binding, revision int64) service.Outcome {
 	t.Helper()
-	return manager.Remove(context.Background(), RemoveRequest{CommandID: command, InputDigest: "digest-" + command,
+	return manager.Remove(authorizedContext(), RemoveRequest{CommandID: command, InputDigest: "digest-" + command,
 		Input: operations.RemoveInput{BindingID: b.ID, ExpectedRevision: revision, Conversation: "keep"}})
 }
 
 // An operator remove is admitted at once and replays by command; a stale
 // revision is refused. Its cleanup is local: nothing is reported to the core.
 func TestOperatorRemoveAdmitsReplaysAndCleansUpLocally(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_operator_target")
 	if outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrs", b, b.Revision+5); outcome.Code != "revision_conflict" {
@@ -324,7 +337,7 @@ func TestOperatorRemoveAdmitsReplaysAndCleansUpLocally(t *testing.T) {
 // An operator remove hands the recorded managed owner back by exact
 // compare-and-swap after retirement, even with no live controller.
 func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	owners := newFakeControlOwnerClient()
 	manager.owners = owners
@@ -333,7 +346,7 @@ func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	acquisition := store.AcquisitionID(journal)
-	claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+	claim := store.ControlClaim{EffectEpoch: 1, CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
 		BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
 	if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
 		t.Fatal(err)
@@ -373,7 +386,7 @@ func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
 // A recorded process group with no live controller (as after a manager
 // crash) is terminated by its verified identity and proved absent.
 func TestRemovalTerminatesARecordedProcessWithoutAController(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	manager.processObserver = nativeprocess.LocalObserver()
 	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_orphan_process"))
@@ -433,14 +446,14 @@ func (core *retiringCore) RetireServiceBinding(ctx context.Context, bindingID st
 func TestRemovalReconcilesAGapClaimFromTheRetirementSnapshot(t *testing.T) {
 	for _, committed := range []bool{true, false} {
 		t.Run(map[bool]string{true: "committed", false: "not committed"}[committed], func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			manager, state, _, core := removalManager(t)
 			binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_gap_claim"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			acquisition := store.AcquisitionID(journal)
-			claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+			claim := store.ControlClaim{EffectEpoch: 1, CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
 				BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
 			if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
 				t.Fatal(err)
@@ -473,7 +486,7 @@ func TestRemovalReconcilesAGapClaimFromTheRetirementSnapshot(t *testing.T) {
 // An operator removal hands the owner back only after the recorded process
 // group is proved gone. A failed termination keeps the owner and records why.
 func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	owners := newFakeControlOwnerClient()
 	manager.owners = owners
@@ -483,7 +496,7 @@ func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	acquisition := store.AcquisitionID(journal)
-	claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+	claim := store.ControlClaim{EffectEpoch: 1, CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
 		BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
 	if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
 		t.Fatal(err)
@@ -551,7 +564,7 @@ func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
 // A binding change that lands while the operator remove opens its hold makes
 // the remove stale: no obligation is admitted and the hold is released.
 func TestOperatorRemoveRefusesARevisionChangedDuringTheHold(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _ := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_raced_remove")
 	const controlID = "ctl_0123456789abcdefghjkmnpqrv"
@@ -583,7 +596,7 @@ func TestOperatorRemoveRefusesARevisionChangedDuringTheHold(t *testing.T) {
 // During a server drain hold listing is refused but hold release is not, so
 // a reported removal releases its own hold by ID.
 func TestReportedRemovalReleasesItsHoldWithoutListing(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_drain_release")
 	core.controls = []ServiceControl{{ControlID: "ctl_drain_release", BindingID: b.ID, Options: keepRemoval}}
@@ -605,7 +618,7 @@ func TestReportedRemovalReleasesItsHoldWithoutListing(t *testing.T) {
 // control reported with a recorded reason, the next pass retries it, and a
 // restart never reopens a reported control's hold.
 func TestRemovalHoldReleaseIsRetriedAndNeverReopened(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b := managedRemovalBinding(t, state, "cmd_release_retry")
 	core.controls = []ServiceControl{{ControlID: "ctl_release_retry", BindingID: b.ID, Options: keepRemoval}}
@@ -669,7 +682,7 @@ func (f *committedLostRelease) ReleaseWorkHold(ctx context.Context, id string) (
 // as reported with a reason; restore does not reopen the released hold, and
 // the retry closes the control.
 func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, _, holds, core := removalManager(t)
 	path := filepath.Join(t.TempDir(), "restart.sqlite3")
 	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
@@ -728,7 +741,7 @@ func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
 // cancels the cut-off operation's context; the operation ends outcome_unknown
 // with code cut_off (never success); the removal then proves and reports.
 func TestRemovalPreemptsAHungOperation(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_hung_spawn"))
 	if err != nil {

@@ -202,7 +202,7 @@ func TestACPStartupFailedCloseRetainsExactHandlesAndUnknownReceipt(t *testing.T)
 	for _, harness := range []string{"copilot", "cursor", "candidate"} {
 		for _, operation := range []string{"spawn", "enroll", "acquire"} {
 			t.Run(harness+"/"+operation, func(t *testing.T) {
-				ctx := context.Background()
+				ctx := authorizedContext()
 				var manager *NativeManager
 				var state *store.Store
 				var install func(*startupCleanupFault)
@@ -304,7 +304,7 @@ func TestACPStartupFailedCloseRetainsExactHandlesAndUnknownReceipt(t *testing.T)
 }
 
 func TestACPStartupPreOwnerGroupProofRetainsController(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := copilotManagerFixture(t)
 	manager.processObserver = processObserverFixture(t)
 	var groupExists atomic.Bool
@@ -343,7 +343,7 @@ func TestACPStartupPreOwnerGroupProofRetainsController(t *testing.T) {
 }
 
 func TestACPStartupInitializationFailureRetainsPrebindingHandle(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := copilotManagerFixture(t)
 	fault := &startupCleanupFault{initializeFailure: true}
 	fault.nativeFailure.Store(true)
@@ -372,7 +372,7 @@ func TestACPStartupInitializationFailureRetainsPrebindingHandle(t *testing.T) {
 }
 
 func TestACPStartupLaunchFailureRetainsBridgeOnlyHandle(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := copilotManagerFixture(t)
 	fault := &startupCleanupFault{launchFailure: true}
 	fault.bridgeFailure.Store(true)
@@ -399,7 +399,7 @@ func TestACPStartupLaunchFailureRetainsBridgeOnlyHandle(t *testing.T) {
 }
 
 func TestACPStartupBridgeFailureAfterNativeExitRetainsHandle(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, runtime := copilotManagerFixture(t)
 	fault := &startupCleanupFault{}
 	fault.bridgeFailure.Store(true)
@@ -441,7 +441,7 @@ func TestNativeAcquisitionUnavailableJournalStillStopsWithoutHandback(t *testing
 	control := &managedCopilotControl{controller: controller, exit: &acquisition.exit}
 	manager.copilotControls[acquisition.bindingID] = control
 	for retry := 0; retry < 2; retry++ {
-		if err := manager.CloseOwned(context.Background()); err == nil || !strings.Contains(err.Error(), "correlation") {
+		if err := manager.CloseOwned(authorizedContext()); err == nil || !strings.Contains(err.Error(), "correlation") {
 			t.Fatalf("retry %d invented missing correlation: %v", retry, err)
 		}
 		if retained, _, _ := startupCleanupRetained(manager, acquisition.bindingID); retained != control || acquisition.exit.verified {
@@ -477,7 +477,7 @@ func startupCleanupProcessFixture(t *testing.T, harness string, fault *startupCl
 func TestACPLaunchCapturesExactProcessBeforeInitializeAndReusesIdentity(t *testing.T) {
 	for _, harness := range []string{"copilot", "cursor", "candidate"} {
 		t.Run(harness, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			fault := &startupCleanupFault{process: true}
 			manager, state, profileID, _ := startupCleanupProcessFixture(t, harness, fault)
 			acquisition := nativeAcquisition{manager: manager, commandID: testCommand}
@@ -529,7 +529,7 @@ func TestACPLaunchCapturesExactProcessBeforeInitializeAndReusesIdentity(t *testi
 func TestACPPrebindingCleanupRequiresCapturedGroupAbsence(t *testing.T) {
 	for _, harness := range []string{"copilot", "cursor", "candidate"} {
 		t.Run(harness, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			fault := &startupCleanupFault{process: true, initializeFailure: true}
 			manager, state, profileID, sessionID := startupCleanupProcessFixture(t, harness, fault)
 			var groupExists atomic.Bool
@@ -570,7 +570,7 @@ func TestACPPrebindingCleanupRequiresCapturedGroupAbsence(t *testing.T) {
 func TestACPPrebindingCaptureFailureRemainsUnverifiedAfterClose(t *testing.T) {
 	for _, harness := range []string{"copilot", "cursor", "candidate"} {
 		t.Run(harness, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authorizedContext()
 			fault := &startupCleanupFault{process: true}
 			manager, state, profileID, sessionID := startupCleanupProcessFixture(t, harness, fault)
 			if err := os.Remove(filepath.Join(manager.processObserver.ProcRoot, "301", "stat")); err != nil {

@@ -47,17 +47,17 @@ func TestFailedOnboardingCancelsAndJoinsAttachmentWaiter(t *testing.T) {
 		t.Fatal(err)
 	}
 	commandID := "cmd_c123456789abcdefghjkmnpqrs"
-	_, _, _, err = state.CreateSpawn(context.Background(), store.SpawnRequest{
+	_, _, _, err = state.CreateSpawn(authorizedContext(), store.SpawnRequest{
 		CommandID: commandID, InputDigest: testDigest("join-onboarding"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: "fixture", SubjectNamespace: "codex", ProfileSnapshot: profile,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = state.Advance(context.Background(), commandID, "reserved", "thread_start_requested"); err != nil {
+	if err = state.Advance(authorizedContext(), commandID, "reserved", "thread_start_requested"); err != nil {
 		t.Fatal(err)
 	}
-	if err = state.SetNativeIdentity(context.Background(), commandID, "codex", nativeThread); err != nil {
+	if err = state.SetNativeIdentity(authorizedContext(), commandID, "codex", nativeThread); err != nil {
 		t.Fatal(err)
 	}
 	evidence := &joiningAttachEvidence{fakeEvidence: &fakeEvidence{}, started: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{}), joined: make(chan struct{})}
@@ -65,7 +65,7 @@ func TestFailedOnboardingCancelsAndJoinsAttachmentWaiter(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(evidence.release) }) }
 	defer release()
 	controller := &failedOnboardingController{fakeNativeController: &fakeNativeController{}, attachStarted: evidence.started}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 2*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {

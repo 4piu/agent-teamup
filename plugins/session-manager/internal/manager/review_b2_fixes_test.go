@@ -20,7 +20,7 @@ import (
 // finishes cleaned with no native effect, reports, and releases its hold,
 // without retiring any binding.
 func TestAbandonOfAnUnseenCommandFinishesWithoutRetirement(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	const controlID = "ctl_abandon_unseen"
 	if err := manager.openHold(ctx, store.ControlHoldID(controlID)); err != nil {
@@ -48,7 +48,7 @@ func TestAbandonOfAnUnseenCommandFinishesWithoutRetirement(t *testing.T) {
 // An abandon stops the process its own command recorded, and never one that
 // another command of the same binding recorded; the binding stays.
 func TestAbandonStopsOnlyItsOwnCommandsProcess(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	manager.processObserver = processObserverFixture(t)
 	signals := 0
@@ -110,7 +110,7 @@ func TestAbandonStopsOnlyItsOwnCommandsProcess(t *testing.T) {
 // An admitted cancel replays its stored decision after its cleanup finished
 // and its hold was released, without reopening the hold.
 func TestAdmittedCancelReplaysAfterRelease(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, _ := removalManager(t)
 	b, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_cancel_admitted_replay"))
 	if err != nil {
@@ -159,7 +159,7 @@ func (r *flakyCancelRecorder) RecordCancel(context.Context, teamup.CancelRecord)
 // The record-cancel handshake is durable: a failure keeps the hold, and the
 // next pass that succeeds marks the decision reported and releases it.
 func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 2}
 	manager.controlCore = recorder
@@ -197,7 +197,7 @@ func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
 // closed facts as unresolved and the conversation as unknown, never as
 // resolved or no_effect.
 func TestAbandonClosedByOperatorReportsUnresolved(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, core := removalManager(t)
 	_, j, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_abandon_closed"))
 	if err != nil {
@@ -240,7 +240,7 @@ func TestAbandonClosedByOperatorReportsUnresolved(t *testing.T) {
 // A success committed before a cutoff keeps its result on replay, while a
 // live process it recorded is still handed to the coordinator (fenced).
 func TestPreCutoffSuccessReplayStillHandsOffItsProcess(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, _, _ := removalManager(t)
 	manager.processObserver = processObserverFixture(t)
 	const command = "cmd_success_with_process"
@@ -290,7 +290,7 @@ func TestPreCutoffSuccessReplayStillHandsOffItsProcess(t *testing.T) {
 // A consume answer lost after the cleanup released its hold is replayed with
 // the stored tuple, without reopening that hold.
 func TestAbandonFromTheOutboxHandsOverExactly(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	b, j, _, err := state.CreateSpawn(store.WithCoreAuthority(ctx, 1), holdsSpawn("cmd_outbox_abandon"))
 	if err != nil {
@@ -335,7 +335,7 @@ func TestAbandonFromTheOutboxHandsOverExactly(t *testing.T) {
 // A cancel whose record-cancel answer is lost keeps its hold through a
 // restart's hold restore and sweep; the replayed handshake then releases it.
 func TestCancelHandshakeSurvivesRestartAndLostAnswers(t *testing.T) {
-	ctx := context.Background()
+	ctx := authorizedContext()
 	manager, state, holds, core := removalManager(t)
 	recorder := &flakyCancelRecorder{fakeControlCore: core, failures: 2}
 	manager.controlCore = recorder

@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -71,7 +70,7 @@ func listAll(t *testing.T, manager *NativeManager, harness string) ([]enrollCand
 	var rows []enrollCandidate
 	var cursor *string
 	for calls := 1; calls <= 20; calls++ {
-		result := candidatesResult(t, manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: harness, Cursor: cursor}}))
+		result := candidatesResult(t, manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: harness, Cursor: cursor}}))
 		if result.HarnessID != harness || result.Conversations == nil {
 			t.Fatalf("page=%+v", result)
 		}
@@ -154,11 +153,11 @@ func TestCodexCandidatesRefuseCursorThatDoesNotAdvance(t *testing.T) {
 		value := "same"
 		return codex.ThreadListPage{Threads: []codex.ThreadSummary{}, NextCursor: &value}, nil
 	}
-	first := candidatesResult(t, manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}))
+	first := candidatesResult(t, manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}))
 	if first.NextCursor == nil || *first.NextCursor != "same" {
 		t.Fatalf("first=%+v", first)
 	}
-	outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex", Cursor: first.NextCursor}})
+	outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex", Cursor: first.NextCursor}})
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" || !strings.Contains(outcome.Summary, "same page cursor") {
 		t.Fatalf("repeated cursor=%+v", outcome)
 	}
@@ -166,13 +165,13 @@ func TestCodexCandidatesRefuseCursorThatDoesNotAdvance(t *testing.T) {
 		huge := strings.Repeat("c", operations.MaximumArgumentsBytes)
 		return codex.ThreadListPage{Threads: []codex.ThreadSummary{}, NextCursor: &huge}, nil
 	}
-	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "provider_unavailable" {
+	if outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "provider_unavailable" {
 		t.Fatalf("unsendable cursor=%+v", outcome)
 	}
 	runtime.threadList = func(string, *string) (codex.ThreadListPage, error) {
 		return codex.ThreadListPage{}, &codex.ControllerError{Kind: codex.ErrorProtocol, Method: "thread/list", Message: "changed format"}
 	}
-	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "provider_unavailable" {
+	if outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "provider_unavailable" {
 		t.Fatalf("native list failure=%+v", outcome)
 	}
 }
@@ -182,12 +181,12 @@ func TestCodexCandidateStatesComeFromTheStore(t *testing.T) {
 	workspace := manager.config.Profiles["default"].Workspace
 	manager.config.Workspace = workspace
 	codexOnPath(t)
-	enrolled := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	enrolled := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-enroll"),
 		Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: nativeThread},
 	}))
 	reserving, free := candidateThreadID(8), candidateThreadID(9)
-	if _, _, err := state.ReserveBinding(context.Background(), store.BindingReservationRequest{
+	if _, _, err := state.ReserveBinding(authorizedContext(), store.BindingReservationRequest{
 		CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("candidate-reserve"), Operation: "worker.enroll",
 		ProfileID: "default", AdapterID: codex.AdapterID, SubjectNamespace: codex.SubjectNamespace, NativeLocator: reserving,
 	}); err != nil {
@@ -197,7 +196,7 @@ func TestCodexCandidateStatesComeFromTheStore(t *testing.T) {
 		return codex.ThreadListPage{Threads: []codex.ThreadSummary{rootThread(nativeThread, workspace, 3), rootThread(reserving, workspace, 2), rootThread(free, workspace, 1)}}, nil
 	}
 	states := func() map[string]enrollCandidate {
-		result := candidatesResult(t, manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}))
+		result := candidatesResult(t, manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}))
 		byID := make(map[string]enrollCandidate)
 		for _, row := range result.Conversations {
 			byID[row.NativeConversationID] = row
@@ -211,7 +210,7 @@ func TestCodexCandidateStatesComeFromTheStore(t *testing.T) {
 	if rows[reserving].State != "adding" || rows[reserving].MemberID != nil || rows[free].State != "adoptable" {
 		t.Fatalf("rows=%+v", rows)
 	}
-	if _, _, err := state.AdmitRemoval(context.Background(), "ctl_candidate", enrolled.BindingID, "operator", json.RawMessage(`{"delete_native_session":false}`), nil); err != nil {
+	if _, _, err := state.AdmitRemoval(authorizedContext(), "ctl_candidate", enrolled.BindingID, "operator", json.RawMessage(`{"delete_native_session":false}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	if row := states()[nativeThread]; row.State != "removed" || row.MemberID != nil {
@@ -224,7 +223,7 @@ func TestOpenCodeCandidatesPageFilterAndState(t *testing.T) {
 	workspace := manager.config.Profiles["opencode"].Workspace
 	manager.config.Workspace = workspace
 	openCodeOnPath(t, workspace)
-	successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-opencode-enroll"),
 		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: openCodeFixtureSession},
 	}))
@@ -257,7 +256,7 @@ func TestOpenCodeCandidatesPageFilterAndState(t *testing.T) {
 		t.Fatalf("enrolled row=%+v", rows[1])
 	}
 	pages["o3"] = managedopencode.SessionListPage{Sessions: []managedopencode.SessionSummary{}, NextCursor: next("o3")}
-	outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "opencode", Cursor: next("o3")}})
+	outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "opencode", Cursor: next("o3")}})
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("repeated OpenCode cursor=%+v", outcome)
 	}
@@ -267,12 +266,12 @@ func TestEnrollCandidatesRefuseAppsWithoutAListing(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	manager.config.Workspace = t.TempDir()
 	codexOnPath(t)
-	outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "claude"}})
+	outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "claude"}})
 	if outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" || !strings.Contains(outcome.Summary, "not supported") || runtime.launched != 0 {
 		t.Fatalf("claude=%+v launches=%d", outcome, runtime.launched)
 	}
 	manager.config.Workspace = ""
-	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "setup_required" || runtime.launched != 0 {
+	if outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "codex"}}); outcome.Code != "setup_required" || runtime.launched != 0 {
 		t.Fatalf("no workspace=%+v", outcome)
 	}
 }
@@ -281,7 +280,7 @@ func TestCopilotCandidatesPageStateAndTimes(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
 	workspace := manager.config.Profiles["copilot"].Workspace
 	manager.config.Workspace = workspace
-	successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+	successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-copilot-enroll"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: copilotFixtureSession},
 	}))
@@ -313,7 +312,7 @@ func TestCopilotCandidatesPageStateAndTimes(t *testing.T) {
 	runtime.sessionList = func(cwd string, _ *string) (acp.SessionPage, error) {
 		return acp.SessionPage{Sessions: []acp.SessionInfo{{ID: copilotFixtureSessionTwo, CWD: cwd}}}, nil
 	}
-	if outcome := manager.EnrollCandidates(context.Background(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "copilot"}}); outcome.Code != "provider_unavailable" {
+	if outcome := manager.EnrollCandidates(authorizedContext(), EnrollCandidatesRequest{Input: operations.EnrollCandidatesInput{HarnessID: "copilot"}}); outcome.Code != "provider_unavailable" {
 		t.Fatalf("timeless row=%+v", outcome)
 	}
 }

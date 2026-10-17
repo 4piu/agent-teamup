@@ -113,7 +113,7 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 		t.Run(test.operation, func(t *testing.T) {
 			recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: binding.Projection()}}
 			handler := Handler{Queries: queryStore{binding: binding}, Mutator: recorder}
-			outcome := handler.Handle(context.Background(), command(test.operation, test.destructive, test.arguments))
+			outcome := handler.Handle(authorizedContext(), command(test.operation, test.destructive, test.arguments))
 			if outcome.Terminal != "succeeded" || outcome.Result == nil {
 				t.Fatalf("outcome=%+v", outcome)
 			}
@@ -166,7 +166,7 @@ func TestHandlerRefusesPredecessorSpawnAndEnrollVersions(t *testing.T) {
 	for operation, old := range map[string]int{"worker.spawn": 2, "worker.enroll": 3} {
 		value := command(operation, true, `{"harness_id":"codex"}`)
 		value.OperationVersion = old
-		if outcome := handler.Handle(context.Background(), value); outcome.Code != "unsupported_operation" {
+		if outcome := handler.Handle(authorizedContext(), value); outcome.Code != "unsupported_operation" {
 			t.Fatalf("%s version %d = %+v", operation, old, outcome)
 		}
 	}
@@ -180,14 +180,14 @@ func TestHandlerGatesEnrollCandidatesVersionAndSafety(t *testing.T) {
 	for _, version := range []int{0, 2} {
 		value := command("worker.enroll-candidates", false, `{"harness_id":"codex"}`)
 		value.OperationVersion = version
-		if outcome := handler.Handle(context.Background(), value); outcome.Code != "unsupported_operation" {
+		if outcome := handler.Handle(authorizedContext(), value); outcome.Code != "unsupported_operation" {
 			t.Fatalf("version %d = %+v", version, outcome)
 		}
 	}
-	if outcome := handler.Handle(context.Background(), command("worker.enroll-candidates", true, `{"harness_id":"codex"}`)); outcome.Code != "invalid_command" {
+	if outcome := handler.Handle(authorizedContext(), command("worker.enroll-candidates", true, `{"harness_id":"codex"}`)); outcome.Code != "invalid_command" {
 		t.Fatalf("destructive classification = %+v", outcome)
 	}
-	if outcome := handler.Handle(context.Background(), command("worker.enroll-candidates", false, `{"harness_id":"claude"}`)); outcome.Code != "invalid_arguments" {
+	if outcome := handler.Handle(authorizedContext(), command("worker.enroll-candidates", false, `{"harness_id":"claude"}`)); outcome.Code != "invalid_arguments" {
 		t.Fatalf("non-enroll harness = %+v", outcome)
 	}
 	if len(recorder.candidates) != 0 {
@@ -217,7 +217,7 @@ func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 			handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder}
 			value := command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`)
 			mutate(&value)
-			outcome := handler.Handle(context.Background(), value)
+			outcome := handler.Handle(authorizedContext(), value)
 			if outcome.Terminal != "failed" || outcome.Code == "" || len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 {
 				t.Fatalf("outcome=%+v spawn=%+v enroll=%+v mutate=%+v", outcome, recorder.spawn, recorder.enroll, recorder.mutate)
 			}
@@ -228,32 +228,32 @@ func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 	recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "outcome_unknown", Code: "native_response_lost", Summary: "native effect could not be established"}}
 	handler := Handler{Queries: queryStore{err: store.ErrNotFound}, Mutator: recorder}
-	inspect := handler.Handle(context.Background(), command("worker.inspect", false, `{"binding_id":"`+testBinding+`"}`))
+	inspect := handler.Handle(authorizedContext(), command("worker.inspect", false, `{"binding_id":"`+testBinding+`"}`))
 	if inspect.Terminal != "failed" || inspect.Code != "binding_not_found" {
 		t.Fatalf("inspect=%+v", inspect)
 	}
-	spawn := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
+	spawn := handler.Handle(authorizedContext(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if spawn.Terminal != "outcome_unknown" || spawn.Code != "native_response_lost" {
 		t.Fatalf("spawn=%+v", spawn)
 	}
 	recorder.outcome = service.Outcome{Terminal: "succeeded"}
-	invalid := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
+	invalid := handler.Handle(authorizedContext(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if invalid.Terminal != "failed" || invalid.Code != "internal_error" {
 		t.Fatalf("invalid native outcome=%+v", invalid)
 	}
 	fatal := errors.New("terminal persistence is ambiguous")
 	recorder.outcome = service.Outcome{Fatal: fatal}
-	aborted := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
+	aborted := handler.Handle(authorizedContext(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if !errors.Is(aborted.Fatal, fatal) || aborted.Terminal != "" {
 		t.Fatalf("fatal native outcome was converted: %+v", aborted)
 	}
 	recorder.outcome = service.Outcome{Terminal: "failed", Code: "bad", Summary: "bad", Fatal: fatal}
-	malformedFatal := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
+	malformedFatal := handler.Handle(authorizedContext(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if !errors.Is(malformedFatal.Fatal, fatal) || malformedFatal.Terminal != "" || malformedFatal.Code != "" {
 		t.Fatalf("malformed fatal outcome became reportable: %+v", malformedFatal)
 	}
 	handler.Queries = queryStore{err: errors.New("database unavailable")}
-	list := handler.Handle(context.Background(), command("worker.list", false, `{}`))
+	list := handler.Handle(authorizedContext(), command("worker.list", false, `{}`))
 	if list.Terminal != "failed" || list.Code != "internal_error" {
 		t.Fatalf("list=%+v", list)
 	}
@@ -267,10 +267,16 @@ func command(operation string, destructive bool, arguments string) teamup.Comman
 	if operation == "worker.enroll" {
 		version = 4
 	}
-	return teamup.Command{
+	result := teamup.Command{
 		ID: testCommand, OperationID: operation, OperationVersion: version,
 		Destructive: destructive, Arguments: json.RawMessage(arguments), RequesterRole: "operator",
 	}
+	// The core issues effect authority for the commands that create a room
+	// effect, and only those.
+	if operation == "worker.spawn" || operation == "worker.enroll" || operation == "controller.acquire" {
+		result.EffectAuthority = &teamup.EffectAuthority{CommandID: testCommand, Epoch: 1}
+	}
+	return result
 }
 
 func fixtureBinding() store.Binding {
@@ -286,4 +292,42 @@ func fixtureBinding() store.Binding {
 
 func (source queryStore) BindingRemoval(context.Context, string) (*store.RemovalView, error) {
 	return nil, nil
+}
+
+// The core issues effect authority to exactly the commands that create a room
+// effect; the handler refuses a creating command without it and any other
+// command with it, before reserving anything.
+func TestHandlerRequiresEffectAuthorityExactlyForCreatingCommands(t *testing.T) {
+	for _, test := range []struct {
+		operation   string
+		destructive bool
+		arguments   string
+		creates     bool
+	}{
+		{"worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`, true},
+		{"worker.enroll", true, `{"harness_id":"codex","profile_id":"default","native_conversation_id":"00000000-0000-7000-8000-000000000002"}`, true},
+		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`, true},
+		{"controller.release", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`, false},
+	} {
+		t.Run(test.operation, func(t *testing.T) {
+			handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: map[string]any{}}}}
+			missing := command(test.operation, test.destructive, test.arguments)
+			missing.EffectAuthority = nil
+			extra := command(test.operation, test.destructive, test.arguments)
+			extra.EffectAuthority = &teamup.EffectAuthority{CommandID: testCommand, Epoch: 1}
+			foreign := command(test.operation, test.destructive, test.arguments)
+			foreign.EffectAuthority = &teamup.EffectAuthority{CommandID: "cmd_zzzzzzzzzzzzzzzzzzzzzzzzzz", Epoch: 1}
+			if outcome := handler.Handle(authorizedContext(), missing); (outcome.Code == "invalid_command") != test.creates {
+				t.Fatalf("missing authority: %+v", outcome)
+			}
+			if outcome := handler.Handle(authorizedContext(), extra); (outcome.Code == "invalid_command") != !test.creates {
+				t.Fatalf("authority on %s: %+v", test.operation, outcome)
+			}
+			if test.creates {
+				if outcome := handler.Handle(authorizedContext(), foreign); outcome.Code != "invalid_command" {
+					t.Fatalf("another command's authority: %+v", outcome)
+				}
+			}
+		})
+	}
 }
