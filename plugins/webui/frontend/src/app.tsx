@@ -4,6 +4,8 @@ import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField} from "./priority-field";
+import {DragHandle, OrderMenu, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
+import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {ActivityLine, MemberAvatar} from "./member-card";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
@@ -153,9 +155,15 @@ export function App({controller, browserAccess}: AppProps) {
   const liveByMember = useMemo(() => new Map((room.live?.members ?? []).map((value) => [value.id, value])), [room.live]);
   const memberByID = useMemo(() => new Map((snapshot?.members ?? []).map((value) => [value.id, liveByMember.get(value.id) ?? value])), [snapshot, liveByMember]);
   const memberNames = useMemo(() => new Map([...memberByID].map(([id, member]) => [id, member.display_name])), [memberByID]);
-  const channels = (snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
-    .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name));
+  const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
+  // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
+  const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
+    .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name)), sidebar.order.channels);
   const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
+  const rosterMembers = effectiveOrder(members.filter((member) => member.id !== snapshot?.caller.member_id), sidebar.order.members);
+  const channelLabel = (id: string) => { const channel = channels.find((item) => item.id === id); return channel ? (channel.global ? "# global" : `# ${channel.name}`) : id; };
+  const channelOrder = useReorder("channels", controller.sidebarOrder, sidebar.order.channels, channels.map((channel) => channel.id), sidebar.busy, channelLabel);
+  const memberOrder = useReorder("members", controller.sidebarOrder, sidebar.order.members, rosterMembers.map((member) => member.id), sidebar.busy, (id) => memberByID.get(id)?.display_name ?? id);
   const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
   const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
@@ -443,6 +451,7 @@ export function App({controller, browserAccess}: AppProps) {
       <div className="banner-actions">
       {/* Connection changes remain announced; the only visible indicator is
           the profile dot, which greys on a confirmed disconnect. */}
+      <p className="visually-hidden" role="status" aria-live="polite">{sidebar.announcement}</p>
       <div className="connection visually-hidden" data-state={room.connection} role="status" aria-live="polite">
         {connectionLabel(room.connection)}
       </div>
@@ -478,8 +487,10 @@ export function App({controller, browserAccess}: AppProps) {
       {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
         onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
         {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button>}
+      <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
-        {channels.map((channel) => <li key={channel.id}>
+        {channels.map((channel) => <li key={channel.id} className="orderable" {...channelOrder.rowProps(channel.id)}>
+          <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
           <button className="channel-button" data-current={view === "channel" && channel.id === selected?.id} aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
@@ -494,6 +505,7 @@ export function App({controller, browserAccess}: AppProps) {
             aria-label={`Jump to first unread in # ${channel.name}: ${room.inbox?.byChannel[channel.id]} unread messages`}
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
+          <OrderMenu label={channelLabel(channel.id)} order={channelOrder.menuOrder(channel.id)} />
           <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
@@ -701,16 +713,18 @@ export function App({controller, browserAccess}: AppProps) {
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
-      <ul>{members.filter((member) => member.id !== self?.id).map((member) => {
+      <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
+      <ul>{rosterMembers.filter((member) => member.id !== self?.id).map((member) => {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
-        return <li key={member.id} className="person">
+        return <li key={member.id} className="person orderable" {...memberOrder.rowProps(member.id)}>
+          <DragHandle label={member.display_name} busy={sidebar.busy} {...memberOrder.handleProps(member.id)} />
           <MemberAvatar member={condition} controller={controller} />
           <div className="person-body">
             <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
               {condition.kind === "human" && condition.human_status && <span className="human-status"><i className="declared-status-dot" data-status={condition.human_status.state} aria-hidden="true" />{humanize(condition.human_status.state)}</span>}
               </span>
-              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible}
+              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible} order={memberOrder.menuOrder(member.id)}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <ActivityLine member={condition} />
 

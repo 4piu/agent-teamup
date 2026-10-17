@@ -22,6 +22,12 @@ interface MenuAction {
   run: () => void;
 }
 
+/** The two moves a list row offers; the reason a move is unavailable, if it is. */
+export interface MenuOrder { up: () => void; down: () => void; upUnavailable?: string; downUnavailable?: string }
+export function orderActions(order: MenuOrder): MenuAction[] {
+  return [{icon: "up", label: "Move up", unavailable: order.upUnavailable, run: order.up}, {icon: "down", label: "Move down", unavailable: order.downUnavailable, run: order.down}];
+}
+
 interface ActionError {line: string; detail?: string}
 const actionError = (cause: unknown): ActionError => cause instanceof WorkerActionRefusal
   ? {line: cause.line, detail: cause.message} : {line: cause instanceof Error ? cause.message : "That action failed."};
@@ -35,7 +41,9 @@ const actionError = (cause: unknown): ActionError => cause instanceof WorkerActi
  * not apply right now stays visible, greyed out, and explains why when
  * chosen; a consequential one is confirmed in a dialog first.
  */
-export function MemberMenu({member, room, controller, onMessage, channelName, preload = false}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
+export function MemberMenu({member, room, controller, onMessage, channelName, preload = false, order}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
+  /** Move up / Move down in the owner's order of this list; absent where the member is not in it. */
+  order?: MenuOrder;
   /** The open channel: a message goes there, readable by the whole room. */
   channelName?: string;
   /** Prepare this listed worker while the Members pane is visible. */
@@ -95,6 +103,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   };
 
   const actions: MenuAction[] = [];
+  if (order) actions.push(...orderActions(order));
   if (!self) actions.push({icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member)});
   if (member.kind === "agent" && snapshot?.caller.role === "operator") {
     if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform));
@@ -155,7 +164,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
  * it. It sits left of its trigger, or below it when there is no room, and
  * above the trigger in the sidebar profile; it follows scrolling and resizing.
  */
-function useFloatingRow(open: boolean, row: React.RefObject<HTMLDivElement | null>, trigger: React.RefObject<HTMLButtonElement | null>): void {
+export function useFloatingRow(open: boolean, row: React.RefObject<HTMLDivElement | null>, trigger: React.RefObject<HTMLButtonElement | null>): void {
   useEffect(() => {
     const element = row.current, anchor = trigger.current;
     if (!open || !element || !anchor || element.hidden || typeof element.showPopover !== "function") return;

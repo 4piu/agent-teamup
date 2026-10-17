@@ -58,6 +58,7 @@ let messagesByKey = new Map();
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
 let avatarChoices = {revision: 0, members: {}};
+let sidebarOrder = {revision: 0, channels: [], members: []}; let sidebarOrderPuts = []; let sidebarOrderFailNext;
 let projectName = {revision: 0, alias: null};
 const roomStreams = new Set();
 
@@ -210,6 +211,20 @@ createServer(async (request, response) => {
     avatarChoices = {revision: avatarChoices.revision + 1, members};
     return json(response, avatarChoices);
   }
+  // The owner's order for the channel and member lists: one revisioned document, replaced whole.
+  if (url.pathname === "/test-launch/sidebar-order" && request.method === "GET") return json(response, sidebarOrder);
+  if (url.pathname === "/test-launch/sidebar-order" && request.method === "PUT") {
+    const input = await body(request);
+    sidebarOrderPuts.push(input);
+    if (sidebarOrderFailNext) { const failure = sidebarOrderFailNext; sidebarOrderFailNext = undefined; return json(response, failure.body, failure.status); }
+    if (input.expected_revision !== sidebarOrder.revision) return json(response, {error: {code: "revision_conflict",
+      message: "The order was changed elsewhere. The current order is shown; repeat your move."}, current: sidebarOrder}, 409);
+    sidebarOrder = {revision: sidebarOrder.revision + 1, channels: input.channels, members: input.members};
+    return json(response, sidebarOrder);
+  }
+  if (url.pathname === "/test/sidebar-order" && request.method === "POST") { sidebarOrder = await body(request); return json(response, {ok: true}); }
+  if (url.pathname === "/test/sidebar-order" && request.method === "GET") return json(response, {document: sidebarOrder, puts: sidebarOrderPuts});
+  if (url.pathname === "/test/sidebar-order-fail-next" && request.method === "POST") { sidebarOrderFailNext = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/avatars" && request.method === "POST") { avatarChoices = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/room-instruction-calls") return json(response, roomInstructionCalls);
@@ -236,6 +251,7 @@ createServer(async (request, response) => {
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectName = {revision: 0, alias: null};
     avatarChoices = {revision: 0, members: {}};
+    sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
     searchCalls = [];

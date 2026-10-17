@@ -2,6 +2,7 @@ import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBo
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
+import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
@@ -114,10 +115,11 @@ export class RoomController {
 
   readonly runtime: RuntimeController;
   readonly avatars: AvatarStore;
+  readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
   readonly roomInstructions: RoomInstructionsStore;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
 
   subscribe(listener: (state: RoomView) => void): () => void {
     this.listeners.add(listener);

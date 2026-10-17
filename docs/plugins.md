@@ -151,7 +151,15 @@ fetched. A member's Edit details offers other pictures; the choice is saved in
 and launch for the project shows it. The Web UI's project alias is shared by
 browsers through `project.json` in the same directory; it does not change the
 project's identity in the CLI or agents. Only the Web UI uses it. A member without
-a choice gets a picture drawn from its member ID. Turning on the bell shows a test
+a choice gets a picture drawn from its member ID. The owner's order for the channel and
+member lists is saved the same way, in `sidebar-order.json` in that directory:
+one document with both lists of IDs, replaced whole under a revision, so a
+second browser's stale move is refused with the current order and repeated
+rather than merged. It is read on load, after the browser's own save and when the window
+gains focus; agents never see it and it changes nothing about messaging or
+membership. The file is at most 256 KiB (about 8,000 IDs in total): a larger save is refused
+with `order_too_large` and the saved order is kept, and a larger file on disk is
+reported like an invalid one and never reset. Turning on the bell shows a test
 notification, so a browser or system setting that hides notifications shows
 up right away; the speaker beside it turns the short chime on or off. If a channel-create response is
 lost, the UI keeps that exact submitted draft for an explicit retry; it does

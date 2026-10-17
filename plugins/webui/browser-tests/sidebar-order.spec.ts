@@ -1,0 +1,175 @@
+import {openPaired} from "./auth-helpers";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+
+// AT-29: the owner's order for the channel and member lists, saved as one
+// revisioned document and shown in every browser. Drag, menu and Alt+↑/↓ moves.
+const mock = "http://127.0.0.1:4179";
+const demoChannels = ["# global", "# ops", "# p3b-manager", "# reviews", "# webui"];
+
+async function load(page: Page) {
+  await openPaired(page);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+}
+const phone = (page: Page) => page.viewportSize()!.width < 600;
+async function showChannels(page: Page) { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); }
+async function showMembers(page: Page) { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); }
+const channelRows = (page: Page) => page.locator(".channels li[data-order-id]");
+const channelNames = (page: Page) => channelRows(page).locator(".channel-label");
+const memberRows = (page: Page) => page.locator("#roster-panel .person[data-order-id]");
+const memberNames = (page: Page) => memberRows(page).locator(".person-title > strong");
+const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
+const memberRow = (page: Page, name: string) => memberRows(page).filter({hasText: name});
+const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
+
+test.beforeEach(async ({request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+});
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("with nothing saved the lists keep today's order", async ({page}) => {
+  await load(page);
+  await showChannels(page);
+  await expect(channelNames(page)).toHaveText(demoChannels);
+});
+
+test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce it", async ({page, request}, testInfo) => {
+  test.skip(phone(page), "keyboard shortcut flow");
+  await load(page);
+  await channelRow(page, "# ops").locator(".channel-button").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(channelNames(page)).toHaveText(["# global", "# p3b-manager", "# ops", "# reviews", "# webui"]);
+  await expect(page.getByRole("status").filter({hasText: "Moved # ops above # reviews"})).toBeAttached();
+  // The row keeps keyboard focus after it moved.
+  await expect(channelRow(page, "# ops").locator(".channel-button")).toBeFocused();
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(channelNames(page)).toHaveText(["# ops", "# global", "# p3b-manager", "# reviews", "# webui"]);
+  const {document, puts} = await saved(request);
+  expect(document.revision).toBe(3);
+  expect(document.channels).toEqual(expect.arrayContaining(["chn_global"]));
+  expect(puts.map((put: {expected_revision: number}) => put.expected_revision)).toEqual([0, 1, 2]);
+  expect(testInfo.project.name).toBe("desktop");
+});
+
+test("Move up and Move down in a channel's menu and a member's menu", async ({page, request}) => {
+  await load(page);
+  await showChannels(page);
+  const row = channelRow(page, "# webui");
+  await row.getByRole("button", {name: "Reorder # webui"}).click();
+  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  // The first row cannot move up, and says so.
+  await channelRow(page, "# global").getByRole("button", {name: "Reorder # global"}).click();
+  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: "Move up is not available"}).or(page.getByRole("alert").filter({hasText: "already first"}))).toBeVisible();
+  if (phone(page)) await page.keyboard.press("Escape");
+  await showMembers(page);
+  const before = await memberNames(page).allTextContents();
+  const first = memberRow(page, before[0]);
+  await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
+  await page.getByRole("button", {name: "Move down", exact: true}).click();
+  await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);
+  expect((await saved(request)).document.members).toHaveLength(before.length);
+});
+
+test("dragging a row by its handle moves it", async ({page, request}) => {
+  test.skip(phone(page), "drag is a pointer behaviour");
+  await load(page);
+  await channelRow(page, "# webui").hover();
+  await channelRow(page, "# webui").getByRole("button", {name: "Reorder # webui"}).dragTo(channelRow(page, "# ops"), {targetPosition: {x: 40, y: 2}});
+  await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
+  const names = await memberNames(page).allTextContents();
+  const last = memberRow(page, names.at(-1)!);
+  await last.hover();
+  await last.getByRole("button", {name: `Reorder ${names.at(-1)}`}).dragTo(memberRow(page, names[0]), {targetPosition: {x: 60, y: 2}});
+  await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
+  expect((await saved(request)).document.revision).toBe(2);
+});
+
+test("a saved order is shown after a reload, with new channels last and deleted ones skipped", async ({page, request}) => {
+  await request.post(`${mock}/test/sidebar-order`, {data: {revision: 5, channels: ["chn_deleted", "chn_webui", "chn_global"], members: []}});
+  await load(page);
+  await showChannels(page);
+  const names = await channelNames(page).allTextContents();
+  expect(names.slice(0, 2)).toEqual(["# webui", "# global"]);
+  expect(names).toHaveLength(demoChannels.length);
+  await page.reload();
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await showChannels(page);
+  await expect(channelNames(page)).toHaveText(names);
+});
+
+test("two browsers see the same order, and a stale move gets the current order and a notice", async ({browser, page, request}) => {
+  await load(page);
+  await showChannels(page);
+  const second = await browser.newContext({viewport: page.viewportSize()!});
+  const other = await second.newPage();
+  await load(other);
+  await showChannels(other);
+  await expect(channelNames(other)).toHaveText(demoChannels);
+  // The first browser moves a channel.
+  await channelRow(page, "# webui").getByRole("button", {name: "Reorder # webui"}).click();
+  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  // The second still shows the old order until it refreshes; its move is stale.
+  await expect(channelNames(other)).toHaveText(demoChannels);
+  await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
+  await other.getByRole("button", {name: "Move down", exact: true}).click();
+  await expect(other.getByRole("alert").filter({hasText: "The order was changed elsewhere"})).toBeVisible();
+  await expect(channelNames(other)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  // Nothing was overwritten, and the repeated move succeeds.
+  expect((await saved(request)).document.revision).toBe(1);
+  await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
+  await other.getByRole("button", {name: "Move down", exact: true}).click();
+  await expect(channelNames(other)).toHaveText(["# global", "# p3b-manager", "# ops", "# webui", "# reviews"]);
+  expect((await saved(request)).document.revision).toBe(2);
+  await second.close();
+});
+
+test("a failed save puts the previous order back with a notice", async ({page, request}) => {
+  await load(page);
+  await showChannels(page);
+  await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
+  await channelRow(page, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
+  await page.getByRole("button", {name: "Move down", exact: true}).click();
+  await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
+  await expect(channelNames(page)).toHaveText(demoChannels);
+  await page.getByRole("alert").filter({hasText: "cannot save the order"}).getByRole("button", {name: "Dismiss"}).click();
+  await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toHaveCount(0);
+});
+
+test("the window gaining focus refreshes the order", async ({browser, page, request}) => {
+  await load(page);
+  await showChannels(page);
+  await request.post(`${mock}/test/sidebar-order`, {data: {revision: 2, channels: ["chn_webui"], members: []}});
+  await expect(channelNames(page)).toHaveText(demoChannels);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(channelNames(page).first()).toHaveText("# webui");
+  expect(browser).toBeTruthy();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the handle, the menu and a notice in ${colorScheme}`, async ({page, request}, testInfo) => {
+    await page.emulateMedia({colorScheme});
+    await load(page);
+    await showChannels(page);
+    const row = channelRow(page, "# ops");
+    if (!phone(page)) {
+      await row.hover();
+      await expect(row.getByRole("button", {name: "Reorder # ops"}).first()).toBeVisible();
+    }
+    await page.screenshot({path: testInfo.outputPath(`channel-handle-${colorScheme}-${testInfo.project.name}.png`)});
+    await row.getByRole("button", {name: "Reorder # ops"}).last().click();
+    await page.screenshot({path: testInfo.outputPath(`channel-menu-${colorScheme}-${testInfo.project.name}.png`)});
+    await page.keyboard.press("Escape");
+    await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
+    await row.getByRole("button", {name: "Reorder # ops"}).last().click();
+    await page.getByRole("button", {name: "Move down", exact: true}).click();
+    await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
+    await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});
+    if (phone(page)) await page.keyboard.press("Escape");
+    await showMembers(page);
+    await page.screenshot({path: testInfo.outputPath(`member-list-${colorScheme}-${testInfo.project.name}.png`)});
+  });
+}

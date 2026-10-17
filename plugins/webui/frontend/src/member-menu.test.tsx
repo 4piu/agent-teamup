@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it, vi} from "vitest";
-import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, ModelListResult, modelListState, shouldAutoRequestModelList} from "./member-menu";
+import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, orderActions, ModelListResult, modelListState, shouldAutoRequestModelList} from "./member-menu";
 import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
@@ -146,4 +146,12 @@ it("a local model-list failure is dismissed by attempt identity, not message", (
 it("Change model stays offered whatever the worker's app", () => {
   const actions = managedActions(worker, runtimeWith([options(5, "failed")]), {} as RoomController, () => {}, async () => {});
   expect(actions.find((action) => action.label === "Change model")?.unavailable).toBeUndefined();
+});
+
+it("a list row's menu starts with Move up and Move down, and names why one is unavailable", () => {
+  const run = vi.fn();
+  const actions = orderActions({up: run, down: run, upUnavailable: "It is already first."});
+  expect(actions.map((action) => [action.label, action.icon, action.unavailable])).toEqual([["Move up", "up", "It is already first."], ["Move down", "down", undefined]]);
+  actions[1].run();
+  expect(run).toHaveBeenCalledTimes(1);
 });
