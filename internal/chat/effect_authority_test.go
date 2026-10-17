@@ -73,6 +73,20 @@ func TestRecoveryAuthorityCannotCrossItsRegisteredTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unknown := RecoveryAuthorityReportRequest{ReportKey: "recovery-report-1", EffectAuthority: authority, State: "outcome_unknown", Result: []byte("null"), Failure: []byte(`{"code":"lost"}`)}
+	firstReport, err := room.repo.ReportRecoveryAuthorityResult(room.ctx, actor, command, unknown)
+	if err != nil || firstReport.State != "outcome_unknown" || firstReport.Report.Application != "applied" {
+		t.Fatalf("unknown report=%+v err=%v", firstReport, err)
+	}
+	refined := RecoveryAuthorityReportRequest{ReportKey: "recovery-report-2", EffectAuthority: authority, State: "succeeded", Result: []byte(`{}`), Failure: []byte("null")}
+	finalReport, err := room.repo.ReportRecoveryAuthorityResult(room.ctx, actor, command, refined)
+	if err != nil || finalReport.State != "succeeded" || finalReport.Report.Application != "applied" {
+		t.Fatalf("refined report=%+v err=%v", finalReport, err)
+	}
+	replayed, err := room.repo.ReportRecoveryAuthorityResult(room.ctx, actor, command, refined)
+	if err != nil || !replayed.Report.Replayed {
+		t.Fatalf("report replay=%+v err=%v", replayed, err)
+	}
 	if _, err := room.store.DB().Exec(`INSERT INTO worker_bindings(binding_id,service_id,origin,registered_at_us) VALUES('binding-recovery-other',?,'legacy',?)`, actor.ServiceID, room.clock.Now().UnixMicro()); err != nil {
 		t.Fatal(err)
 	}

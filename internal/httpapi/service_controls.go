@@ -116,11 +116,15 @@ func (server *Server) serviceControlAction(writer http.ResponseWriter, request *
 	var result any
 	var err error
 	if action == "consume" {
-		if err = requireEmptyBody(request); err != nil {
+		var body chat.ServiceControlHandover
+		if err = decodeStrict(request, &body); err != nil || body.ObligationID == "" || body.ObligationRevision < 1 || body.HoldID == "" {
+			if err == nil {
+				err = errors.New("obligation_id, obligation_revision and hold_id are required")
+			}
 			writeError(writer, invalidRequest(err))
 			return
 		}
-		result, err = server.repository.ConsumeServiceControl(request.Context(), actor, id)
+		result, err = server.repository.ConsumeServiceControl(request.Context(), actor, id, body)
 	} else {
 		// Pointers keep required zero/null values distinct from omitted fields.
 		var body struct {

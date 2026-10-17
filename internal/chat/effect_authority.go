@@ -14,6 +14,24 @@ import (
 
 var ErrRecoveryAuthorityConflict = errors.New("recovery authority conflicts with current state")
 
+type RecoveryAuthorityReportRequest struct {
+	ReportKey       string          `json:"report_key"`
+	EffectAuthority EffectAuthority `json:"effect_authority"`
+	State           string          `json:"state"`
+	Result          json.RawMessage `json:"result"`
+	Failure         json.RawMessage `json:"failure"`
+}
+type RecoveryAuthorityReportReceipt struct {
+	ReportKey   string `json:"report_key"`
+	Application string `json:"application"`
+	Replayed    bool   `json:"replayed"`
+}
+type RecoveryAuthorityReportResult struct {
+	EffectAuthority EffectAuthority                `json:"effect_authority"`
+	State           string                         `json:"state"`
+	Report          RecoveryAuthorityReportReceipt `json:"report"`
+}
+
 type EffectAuthority struct {
 	CommandID string `json:"command_id"`
 	Epoch     int64  `json:"epoch"`
@@ -157,6 +175,85 @@ func (r *Repository) RegisterRecoveryAuthority(ctx context.Context, actor Manage
 		return err
 	})
 	return out, err
+}
+
+func (r *Repository) ReportRecoveryAuthorityResult(ctx context.Context, actor ManagedServiceActor, commandID string, req RecoveryAuthorityReportRequest) (RecoveryAuthorityReportResult, error) {
+	if commandID == "" || !validControlCorrelation(req.ReportKey) || req.EffectAuthority.CommandID != commandID || req.EffectAuthority.Epoch < 1 || (req.State != "succeeded" && req.State != "failed" && req.State != "outcome_unknown") || (req.State == "succeeded") != (len(req.Result) > 0 && string(req.Result) != "null") || (req.State == "succeeded") == (len(req.Failure) > 0 && string(req.Failure) != "null") {
+		return RecoveryAuthorityReportResult{}, ErrInvalidRequest
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return RecoveryAuthorityReportResult{}, err
+	}
+	digest := sha256.Sum256(body)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := RecoveryAuthorityReportResult{EffectAuthority: req.EffectAuthority, Report: RecoveryAuthorityReportReceipt{ReportKey: req.ReportKey}}
+	conflict := false
+	err = r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeCleanupServiceTx(ctx, tx, actor); err != nil {
+			return err
+		}
+		var stored []byte
+		var application string
+		err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256,application FROM recovery_authority_report_ledger WHERE service_id=? AND command_id=? AND report_key=?`, actor.ServiceID, commandID, req.ReportKey).Scan(&stored, &application)
+		if err == nil {
+			if string(stored) != string(digest[:]) {
+				return ErrIdempotencyConflict
+			}
+			out.Report.Application = application
+			out.Report.Replayed = true
+			return tx.QueryRowContext(ctx, `SELECT state FROM managed_recovery_authorities WHERE service_id=? AND command_id=?`, actor.ServiceID, commandID).Scan(&out.State)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var state string
+		var epoch int64
+		if err := tx.QueryRowContext(ctx, `SELECT state,epoch FROM managed_recovery_authorities WHERE service_id=? AND command_id=?`, actor.ServiceID, commandID).Scan(&state, &epoch); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if epoch != req.EffectAuthority.Epoch {
+			return ErrConflict
+		}
+		application = "applied"
+		next := state
+		switch {
+		case state == "cut_off":
+			application = "late_evidence"
+		case state == "succeeded" || state == "failed":
+			if state == req.State {
+				application = "duplicate"
+			} else {
+				application = "conflict_recorded"
+				conflict = true
+			}
+		case state == "active" || state == "outcome_unknown":
+			next = req.State
+		default:
+			return ErrInvariant
+		}
+		if application == "applied" {
+			if _, err := tx.ExecContext(ctx, `UPDATE managed_recovery_authorities SET state=? WHERE service_id=? AND command_id=?`, next, actor.ServiceID, commandID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO recovery_authority_report_ledger(service_id,command_id,report_key,service_session_id,request_digest_sha256,body_json,application,received_at_us) VALUES(?,?,?,?,?,?,?,?)`, actor.ServiceID, commandID, req.ReportKey, actor.SessionID, digest[:], string(body), application, r.now().UnixMicro()); err != nil {
+			return err
+		}
+		out.State = next
+		out.Report.Application = application
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	if conflict {
+		return out, ErrConflict
+	}
+	return out, nil
 }
 
 func sameManagedOwner(a, b ManagedControlOwner) bool {

@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -93,10 +94,24 @@ type SubmitServiceCommandResult struct {
 }
 
 type ReportServiceCommandRequest struct {
-	Outcome        ServiceCommandState `json:"outcome"`
-	Result         json.RawMessage     `json:"result,omitempty"`
-	FailureCode    string              `json:"failure_code,omitempty"`
-	FailureSummary string              `json:"failure_summary,omitempty"`
+	ReportKey       string                `json:"report_key,omitempty"`
+	Kind            string                `json:"kind,omitempty"`
+	EffectAuthority *chat.EffectAuthority `json:"effect_authority,omitempty"`
+	Outcome         ServiceCommandState   `json:"outcome"`
+	Result          json.RawMessage       `json:"result,omitempty"`
+	FailureCode     string                `json:"failure_code,omitempty"`
+	FailureSummary  string                `json:"failure_summary,omitempty"`
+	Evidence        json.RawMessage       `json:"evidence,omitempty"`
+}
+
+type ServiceCommandReportReceipt struct {
+	ReportKey   string `json:"report_key"`
+	Application string `json:"application"`
+	Replayed    bool   `json:"replayed"`
+}
+type ServiceCommandReportResult struct {
+	Command ServiceCommand              `json:"command"`
+	Report  ServiceCommandReportReceipt `json:"report"`
 }
 
 type ServiceCommandPage struct {
@@ -1127,6 +1142,10 @@ func (host *Host) AbandonServiceCommand(ctx context.Context, actor session.Sessi
 	return host.repository.AbandonServiceCommand(ctx, actor, commandID, request)
 }
 
+func (host *Host) RecordServiceCommandCancel(ctx context.Context, serviceID, serviceSessionID, targetID string, request RecordServiceCommandCancelRequest) (RecordServiceCommandCancelResult, error) {
+	return host.repository.RecordServiceCommandCancel(ctx, serviceID, serviceSessionID, targetID, request)
+}
+
 func (host *Host) ReportServiceCommandResult(
 	ctx context.Context,
 	credential session.Credential,
@@ -1134,6 +1153,10 @@ func (host *Host) ReportServiceCommandResult(
 	request ReportServiceCommandRequest,
 ) (ServiceCommand, error) {
 	return host.repository.ReportServiceCommandResult(ctx, credential, commandID, request)
+}
+
+func (host *Host) ReportServiceCommandEvidence(ctx context.Context, credential session.Credential, commandID string, request ReportServiceCommandRequest) (ServiceCommandReportResult, error) {
+	return host.repository.ReportServiceCommandEvidence(ctx, credential, commandID, request)
 }
 
 func (host *Host) GetServiceCommand(ctx context.Context, actor session.Session, commandID string) (ServiceCommand, error) {

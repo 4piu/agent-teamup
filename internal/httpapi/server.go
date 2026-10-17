@@ -234,6 +234,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/service-bindings/{binding_action}", server.retireServiceBinding)
 	mux.HandleFunc("POST /v1/managed/bindings:register", server.registerWorkerBinding)
 	mux.HandleFunc("POST /v1/managed/recovery-authorities:register", server.registerRecoveryAuthority)
+	mux.HandleFunc("POST /v1/managed/recovery-authorities/{recovery_action}", server.reportRecoveryAuthorityResult)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)

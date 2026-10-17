@@ -74,6 +74,7 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 	handle, _ := installCleanupHTTPFixture(t, f)
 	control, _ := cleanupHTTPControl(t, f, handle)
 	consume := "/v1/service-controls/" + control.ControlID + ":consume"
+	consumeBody := `{"obligation_id":"obligation-1","obligation_revision":1,"hold_id":"ctl:` + control.ControlID + `"}`
 	report := "/v1/service-controls/" + control.ControlID + ":report-result"
 	check := func(response *httptest.ResponseRecorder, status int, code string) {
 		t.Helper()
@@ -84,11 +85,11 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 			t.Fatal("cleanup response is cacheable")
 		}
 	}
-	check(f.request(http.MethodPost, consume, "", handle, nil), 409, "cleanup_hold_required")
+	check(f.request(http.MethodPost, consume, consumeBody, handle, nil), 409, "cleanup_hold_required")
 	if _, err := f.store.DB().Exec("INSERT INTO service_work_holds(service_id,hold_id,created_at_us) VALUES(?,?,1)", fixtureServiceID, "ctl:"+control.ControlID); err != nil {
 		t.Fatal(err)
 	}
-	response := f.request(http.MethodPost, consume, "", handle, nil)
+	response := f.request(http.MethodPost, consume, consumeBody, handle, nil)
 	check(response, 200, "")
 	assertContractSchema(t, "/components/schemas/ServiceControlConsumed", response.Body.Bytes())
 	var consumed chat.ServiceControlConsumed
@@ -107,7 +108,7 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 	if _, err := f.store.DB().Exec("UPDATE service_work_holds SET released_at_us=2 WHERE hold_id=?", "ctl:"+control.ControlID); err != nil {
 		t.Fatal(err)
 	}
-	response = f.request(http.MethodPost, consume, "", handle, nil)
+	response = f.request(http.MethodPost, consume, consumeBody, handle, nil)
 	check(response, 200, "")
 	var replay chat.ServiceControlConsumed
 	decodeResponse(t, response, &replay)
@@ -266,7 +267,7 @@ func TestCleanupHTTPDrainIsPassiveButStartupStaysFenced(t *testing.T) {
 	release, _ := json.Marshal(map[string]any{"member_id": claim.MemberID, "service_id": claim.Owner.ServiceID, "enablement_revision": claim.Owner.EnablementRevision, "binding_id": claim.Owner.BindingID, "acquisition_id": claim.Owner.AcquisitionID, "revision": claim.Owner.Revision})
 	for _, request := range []struct{ method, path, body string }{
 		{"GET", "/v1/service-controls", ""},
-		{"POST", "/v1/service-controls/" + control.ControlID + ":consume", ""},
+		{"POST", "/v1/service-controls/" + control.ControlID + ":consume", `{"obligation_id":"obligation-drain","obligation_revision":1,"hold_id":"ctl:` + control.ControlID + `"}`},
 		{"POST", "/v1/service-bindings/binding:cleanup:retire", ""},
 		{"POST", "/v1/managed/control-owners:inspect", `{"subject_namespace":"codex","subject_value":"native-cleanup"}`},
 		{"POST", "/v1/managed/control-owners:release", string(release)},

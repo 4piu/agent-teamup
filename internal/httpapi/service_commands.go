@@ -22,9 +22,11 @@ type ServiceCommands interface {
 	ClaimServiceCommand(context.Context, session.Credential) (*plugins.ServiceCommand, error)
 	CancelServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
+	ReportServiceCommandEvidence(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommandReportResult, error)
 	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ListServiceCommands(context.Context, session.Session, int64, int) (plugins.ServiceCommandPage, error)
 	AbandonServiceCommand(context.Context, session.Session, string, plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error)
+	RecordServiceCommandCancel(context.Context, string, string, string, plugins.RecordServiceCommandCancelRequest) (plugins.RecordServiceCommandCancelResult, error)
 }
 
 const maxServiceCommandBodyBytes = plugins.MaxServiceCommandJSONBytes + 8<<10
@@ -229,9 +231,30 @@ func (server *Server) serviceCommandActionRoute(writer http.ResponseWriter, requ
 		server.reportServiceCommandResult(writer, request)
 	case "abandon":
 		server.authenticatedNoQuery(server.abandonServiceCommand)(writer, request)
+	case "record-cancel":
+		server.recordServiceCommandCancel(writer, request)
 	default:
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 	}
+}
+
+func (server *Server) recordServiceCommandCancel(writer http.ResponseWriter, request *http.Request) {
+	actor, auth, ok := server.cleanupServiceActor(writer, request, false)
+	if !ok {
+		return
+	}
+	var body plugins.RecordServiceCommandCancelRequest
+	if err := decodeStrictLimit(request, &body, maxServiceCommandBodyBytes); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.serviceCommands.RecordServiceCommandCancel(request.Context(), actor.ServiceID, actor.SessionID, request.PathValue("command_id"), body)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	setExpiryHeader(writer, auth)
+	writeJSON(writer, http.StatusOK, result)
 }
 
 func (server *Server) abandonServiceCommand(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
@@ -345,14 +368,14 @@ func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, req
 		writeError(writer, mapError(err))
 		return
 	}
-	command, err := server.serviceCommands.ReportServiceCommandResult(
+	result, err := server.serviceCommands.ReportServiceCommandEvidence(
 		request.Context(), credential, request.PathValue("command_id"), body,
 	)
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(result.Command), "report": result.Report})
 }
 
 func waitTestServiceReportGate(ctx context.Context) error {

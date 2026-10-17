@@ -378,3 +378,36 @@ func TestServiceControlTraversalRestartsToFindNewIDsBeforeCursor(t *testing.T) {
 		t.Fatalf("rescan lost control: %+v %v", restart, err)
 	}
 }
+
+func TestOperationControlListsAndConsumesExactHandover(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	authority := seedEffectCommand(t, room, actor, "worker.spawn")
+	controlID := mustGenerateID(t, "ctl")
+	if _, err := room.store.DB().Exec(`INSERT INTO service_command_abandon_controls(control_id,command_id,service_id,target_effect_epoch,hold_id,created_at_us) VALUES(?,?,?,?,?,1)`, controlID, authority.CommandID, actor.ServiceID, authority.Epoch, "ctl:"+controlID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := room.repo.ListServiceControls(room.ctx, actor, 100, "")
+	if err != nil || len(page.Controls) != 1 || page.Controls[0].TargetKind != "operation" || page.Controls[0].TargetCommandID != authority.CommandID || page.Controls[0].EffectEpochCaptured != authority.Epoch || page.Controls[0].EffectEpochAfter != authority.Epoch+1 {
+		t.Fatalf("page=%+v err=%v", page, err)
+	}
+	handover := ServiceControlHandover{ObligationID: "obligation-operation", ObligationRevision: 3, HoldID: "operation-successor"}
+	if _, err := room.store.DB().Exec(`INSERT INTO service_work_holds(service_id,hold_id,created_at_us) VALUES(?,?,1)`, actor.ServiceID, handover.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	first, err := room.repo.ConsumeServiceControl(room.ctx, actor, controlID, handover)
+	if err != nil || first.Replayed {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	if _, err := room.store.DB().Exec(`UPDATE service_work_holds SET released_at_us=2 WHERE service_id=? AND hold_id=?`, actor.ServiceID, handover.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := room.repo.ConsumeServiceControl(room.ctx, actor, controlID, handover)
+	if err != nil || !replay.Replayed || !replay.ConsumedAt.Equal(first.ConsumedAt) {
+		t.Fatalf("replay=%+v err=%v", replay, err)
+	}
+	handover.ObligationRevision++
+	if _, err := room.repo.ConsumeServiceControl(room.ctx, actor, controlID, handover); !errors.Is(err, ErrControlResultConflict) {
+		t.Fatalf("changed handover=%v", err)
+	}
+}

@@ -277,7 +277,7 @@ func claimAndExecute(ctx context.Context, client *http.Client, document bootstra
 }
 
 func reportSuccess(ctx context.Context, client *http.Client, document bootstrapDocument, commandID, text string) error {
-	body, err := json.Marshal(map[string]any{"outcome": "succeeded", "result": map[string]string{"text": text}})
+	body, err := json.Marshal(map[string]any{"report_key": "report-" + commandID, "kind": "ordinary", "outcome": "succeeded", "result": map[string]string{"text": text}})
 	if err != nil {
 		return err
 	}
@@ -285,7 +285,7 @@ func reportSuccess(ctx context.Context, client *http.Client, document bootstrapD
 }
 
 func reportFailure(ctx context.Context, client *http.Client, document bootstrapDocument, commandID, code, summary string) error {
-	body, err := json.Marshal(map[string]any{"outcome": "failed", "failure_code": code, "failure_summary": summary})
+	body, err := json.Marshal(map[string]any{"report_key": "report-" + commandID, "kind": "ordinary", "outcome": "failed", "failure_code": code, "failure_summary": summary})
 	if err != nil {
 		return err
 	}

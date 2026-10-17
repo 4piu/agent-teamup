@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -177,4 +178,28 @@ func (server *Server) registerRecoveryAuthority(writer http.ResponseWriter, requ
 		status = http.StatusOK
 	}
 	writeJSON(writer, status, result)
+}
+
+func (server *Server) reportRecoveryAuthorityResult(writer http.ResponseWriter, request *http.Request) {
+	actor, auth, ok := server.cleanupServiceActor(writer, request, false)
+	if !ok {
+		return
+	}
+	commandID, found := strings.CutSuffix(request.PathValue("recovery_action"), ":report-result")
+	if !found {
+		writeError(writer, mapError(chat.ErrNotFound))
+		return
+	}
+	var body chat.RecoveryAuthorityReportRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.repository.ReportRecoveryAuthorityResult(request.Context(), actor, commandID, body)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	setExpiryHeader(writer, auth)
+	writeJSON(writer, http.StatusOK, result)
 }
