@@ -5,7 +5,7 @@ import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField} from "./priority-field";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
-import {BoundMemberRuntimeSummary} from "./member-runtime";
+import {ActivityLine, MemberAvatar} from "./member-card";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
@@ -705,22 +705,14 @@ export function App({controller, browserAccess}: AppProps) {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
         return <li key={member.id} className="person">
-          <Avatar memberID={member.id} size={36} />
+          <MemberAvatar member={condition} controller={controller} />
           <div className="person-body">
             <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
-              {condition.activity && <span className="activity" data-status={condition.activity.status} data-historical={condition.activity.historical}
-                title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
-                {activityLabel(condition.activity)}</span>}
               {condition.kind === "human" && condition.human_status && <span className="human-status"><i className="declared-status-dot" data-status={condition.human_status.state} aria-hidden="true" />{humanize(condition.human_status.state)}</span>}
               </span>
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
-            <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}
-              {condition.presence !== "online" && condition.last_online_at ? ` · last online ${formatTime(condition.last_online_at)}` : ""}
-              {condition.delivery_paused ? " · delivery paused" : ""}</span>
-            {connectorBuildDiffers(condition) && <span className="connector-skew" role="note" title={connectorBuildNote}>Connector build differs · reconnect its Teamup MCP server</span>}
-            {condition.activity?.reason && <span className="activity-reason">{condition.activity.reason.summary}{condition.activity.reason.retry_at ? ` · until ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
-            <BoundMemberRuntimeSummary member={condition} controller={controller} />
+            <ActivityLine member={condition} />
 
           </div>
         </li>;

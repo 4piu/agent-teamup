@@ -40,6 +40,9 @@ const paths = {
   search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.6-4.6" /></>,
   refresh: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M18.2 9A7 7 0 006.4 6.4L4 9M5.8 15A7 7 0 0017.6 17.6L20 15" /></>,
   sound: <path d="M4 9h4l5-4v14l-5-4H4V9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" />,
+  bolt: <path d="M13 3L5 13h6l-1 8 8-10h-6l1-8z" />,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  blocked: <><circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" /></>,
   soundOff: <path d="M4 9h4l5-4v14l-5-4H4V9zM16 9l5 6M21 9l-5 6" />
 } satisfies Record<string, ReactNode>;
 

@@ -1,5 +1,6 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
+import {openMemberCard} from "./member-card-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
@@ -184,14 +185,17 @@ test("a managed worker's Pause is greyed out here and explains where it lives", 
   await expect(page.getByRole("dialog", {name: "Pause is not available"})).toBeVisible();
 });
 
-test("the people panel shows a glance, not diagnostics", async ({page}) => {
+test("the people panel shows a glance, and its card shows the session without diagnostics", async ({page}) => {
   await loadDemo(page);
   await openPeople(page);
   const claude = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
-  await expect(claude.locator(".runtime-glance")).toContainText("claude-opus-5-5 · high");
-  await expect(claude.locator(".runtime-glance")).toContainText("38% context");
-  await expect(claude.locator(".runtime-glance")).toContainText("2 subagents");
-  await claude.getByText("More", {exact: true}).click();
+  await expect(claude.locator(".activity-line")).toHaveText("Working");
+  for (const moved of ["claude-opus-5-5", "context", "subagents"]) await expect(claude).not.toContainText(moved);
+  const card = await openMemberCard(page, claude);
+  await expect(card).toContainText("claude-opus-5-5 · high");
+  await expect(card).toContainText("38%");
+  await expect(card.locator("dd", {hasText: /^2 running$/})).toBeVisible();
+  for (const debug of ["from hooks", "Control", "Last observed"]) await expect(card).not.toContainText(debug);
   for (const debug of ["observed", "from hooks", "Kind", "Control", "Last observed"]) await expect(claude).not.toContainText(debug);
 });
 

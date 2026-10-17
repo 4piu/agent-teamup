@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Locator, type Page} from "@playwright/test";
+import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 
 async function loadRoom(page: Page) {
@@ -338,6 +339,13 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await expect(peopleDialog.getByRole("button", {name: "Close"})).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(peopleDialog.locator(":focus")).toHaveCount(1);
+  // The first stop is a member's avatar, whose focus opens its profile card; the
+  // first Escape dismisses the card and the drawer stays, the second closes the drawer.
+  await expect(peopleDialog.locator(":focus")).toHaveClass(/member-avatar-button/);
+  await expect(page.locator(".member-card")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".member-card")).toHaveCount(0);
+  await expect(peopleDialog).toBeVisible();
   await page.keyboard.press("Escape"); await expect(people).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
@@ -356,26 +364,35 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"Members",exact:true}).click();
   const roster=page.locator("#roster-panel");
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
-  await expect(busy.getByText("Online · delivery paused",{exact:true})).toBeVisible();
-  await expect(busy.getByText("Busy",{exact:true})).toBeVisible();
-  // The row is a glance: model and effort, context, a limit only when it is
-  // nearly used up, running subagents and compaction; the rest is in More.
-  const runtime=busy.locator(".runtime-glance");
-  await expect(runtime).toContainText("gpt-x · high");
-  await expect(runtime).toContainText("40% context");
-  await expect(runtime).toContainText("Weekly limit 87%");
-  await expect(runtime).toContainText("2 subagents");
-  await expect(runtime).toContainText("Compacting…");
+  // The row is a glance: the avatar with its dot, the name and the activity line;
+  // the model, context, limit, subagents, compaction and pause state are in the card.
+  await expect(busy.locator(".activity-line")).toHaveText("Working");
+  await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
-  await busy.getByText("More",{exact:true}).click();
-  await expect(busy.locator(".runtime-details")).toContainText("Release review");
-  await expect(busy.locator(".runtime-details")).toContainText("Branch");
-  await expect(busy.locator(".runtime-details")).toContainText("87% used");
-  await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
-  // An offline member shows presence, its retained last state and when it was last online.
+  const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
+  let card=await openMemberCard(page,busy);
+  await expect(fact(card,"Delivery")).toContainText("Paused");
+  await expect(fact(card,"Activity")).toContainText("Working");
+  await expect(fact(card,"Model")).toContainText("gpt-x · high");
+  await expect(fact(card,"Context")).toContainText("40%");
+  await expect(fact(card,"Weekly limit")).toContainText("87% used");
+  await expect(fact(card,"Subagents")).toContainText("2 running");
+  await expect(fact(card,"Compaction")).toContainText("In progress");
+  await expect(fact(card,"Conversation")).toContainText("Release review");
+  await expect(card.locator("dt",{hasText:/^Branch$/})).toHaveCount(1);
+  await closeMemberCard(page);
+  card=await openMemberCard(page,roster.locator(".person").filter({hasText:"Quota worker"}));
+  await expect(card.getByText(/Quota exhausted/)).toBeVisible();
+  await closeMemberCard(page);
+  // An offline member shows a hollow dot and no activity line; the card has its retained last state and when it was last observed online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  await expect(offline.locator('.activity[data-historical="true"]')).toHaveText("Idle");
-  await expect(offline.locator(".presence")).toContainText("Offline · last online");
+  await expect(offline.locator(".activity-line")).toHaveCount(0);
+  await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
+  card=await openMemberCard(page,offline);
+  await expect(fact(card,"Activity")).toHaveAttribute("data-historical","true");
+  await expect(fact(card,"Activity")).toContainText("Idle");
+  await expect(fact(card,"Presence")).toContainText("Offline · last observed online");
+  await closeMemberCard(page);
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await clearDefaultRecipients(page);
   for(const name of ["Busy worker","Offline worker","Quota worker"]) await chooseRecipient(page, {label:name});
@@ -454,10 +471,14 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
   await expect(confirm).toContainText("stay unread in its mailbox");
   await confirm.getByRole("button",{name:"Pause delivery"}).click();
-  await expect(person.getByText("Online · delivery paused",{exact:true})).toBeVisible();
+  let card=await openMemberCard(page,person);
+  await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Paused");
+  await closeMemberCard(page);
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await person.getByRole("button",{name:"Resume room delivery"}).click();
-  await expect(person.getByText("Online",{exact:true})).toBeVisible();
+  card=await openMemberCard(page,person);
+  await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Active");
+  await closeMemberCard(page);
   expect(posts).toHaveLength(2);
   expect(posts[0].path).toContain("/v1/members/agent_byoc:fence-deliveries");
   expect(posts[0].body.expected_revision).toBe(0);

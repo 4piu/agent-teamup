@@ -1,3 +1,4 @@
+import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
@@ -64,14 +65,25 @@ for (const colorScheme of ["light", "dark"] as const) {
     await dialog.getByRole("button", {name: "Close", exact: true}).click();
 
     let person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
-    await expect(person.locator(".runtime-glance")).toContainText("opencode/big-pickle › opencode/canonical");
-    await expect(person.locator('[aria-label="next turn"]')).toHaveText("›");
-    await expect(person.locator(".runtime-glance")).not.toContainText("opencode/alias");
+    // The row no longer carries the model; the profile card does.
+    await expect(person).not.toContainText("opencode/big-pickle");
+    let card = await openMemberCard(page, person);
+    const modelFact = () => card.locator(".fact").filter({has: page.locator("dt", {hasText: /^Model$/})});
+    await expect(modelFact()).toContainText("opencode/big-pickle › opencode/canonical");
+    await expect(modelFact().locator('[aria-label="next turn"]')).toHaveText("›");
+    await expect(modelFact()).not.toContainText("opencode/alias");
+    await closeMemberCard(page);
     await page.reload();
     await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
     person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
-    await expect(person.locator(".runtime-glance")).toContainText("opencode/big-pickle › opencode/canonical");
+    card = await openMemberCard(page, person);
+    await expect(modelFact()).toContainText("opencode/big-pickle › opencode/canonical");
+    const cardAccessibility = await new AxeBuilder({page}).include(".member-card").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(cardAccessibility.violations).toEqual([]);
+    const cardWidth = testInfo.project.name === "phone" ? "390" : "desktop";
+    await card.screenshot({path: testInfo.outputPath(`next-turn-card-${colorScheme}-${cardWidth}.png`)});
+    await closeMemberCard(page);
     const accessibility = await new AxeBuilder({page}).include("#roster-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(accessibility.violations).toEqual([]);
     const width = testInfo.project.name === "phone" ? "390" : "desktop";

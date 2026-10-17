@@ -1,0 +1,46 @@
+/* The members list's avatar presence dot, activity line and profile card, and
+   the usage-limit bars (AT-46). Imported by member-card.tsx; colours come from
+   the theme variables, so both themes follow. */
+
+.member-avatar-button { position: relative; display: block; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; align-self: start; }
+.member-avatar-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.member-avatar-button .member-avatar { display: block; }
+
+/* Presence: a filled dot when connected, a hollow ring when not, so the two
+   differ by shape as well as colour; the panel-coloured halo keeps it
+   legible over any picture. */
+.presence-dot { position: absolute; right: -2px; bottom: -2px; width: .8rem; height: .8rem; box-sizing: border-box; border-radius: 50%; background: var(--presence-on); border: 2px solid var(--presence-on); box-shadow: 0 0 0 2px var(--panel); }
+.presence-dot[data-online="false"] { background: var(--panel); border-color: var(--presence-off); }
+:root { --presence-on: #16845d; --presence-off: #6f7773; --limit-l: 32%; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --presence-on: #46c993; --presence-off: #9aa39e; --limit-l: 58%; } }
+:root[data-theme="dark"] { --presence-on: #46c993; --presence-off: #9aa39e; --limit-l: 58%; }
+
+.activity-line { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); font-size: .78rem; }
+.activity-line .icon { width: .85rem; height: .85rem; flex: none; }
+.activity-line[data-status="busy"] { color: var(--accent-ink); font-weight: 650; }
+.activity-line[data-historical="true"] { font-style: italic; }
+
+.member-card { position: fixed; z-index: 60; box-sizing: border-box; width: max-content; max-width: min(22rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  padding: .7rem .8rem; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: .65rem; box-shadow: 0 8px 24px #0004; font-size: .8rem; }
+.member-card[data-placed="false"] { visibility: hidden; }
+.member-card-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .4rem; min-width: 0; }
+.member-card-head > div { min-width: 0; }
+.member-card-head strong { display: block; font-size: .95rem; overflow-wrap: anywhere; }
+.member-card-head p { margin: .1rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.member-facts { margin: 0; }
+.member-facts .fact { grid-template-columns: 6rem minmax(0, 1fr); }
+.member-facts .fact[role="note"] dd { color: var(--ink); }
+.member-facts .fact[data-historical="true"] dd { color: var(--muted); }
+.fact-sub { display: block; color: var(--muted); }
+.fact-note { color: var(--muted); font-style: italic; }
+.member-facts .activity-reason { display: block; color: var(--ink); }
+
+/* A usage limit: the fill runs from green (0% used) to red (100%) on one
+   hue run; the number and reset time stay beside the bar, and the bar is a
+   meter with that same text as its value. The unfilled part is the panel
+   itself, so the fill is measured against the panel in both themes. */
+.limit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .5rem; }
+.limit-track { flex: none; box-sizing: border-box; width: 5rem; height: .6rem; border: 1px solid var(--muted); border-radius: 999px; background: var(--panel); overflow: hidden; }
+.limit-fill { display: block; height: 100%; background: var(--accent); }
+.limit-fill[data-gradient] { background: hsl(var(--limit-hue) 70% var(--limit-l)); }
+.limit-text { min-width: 0; overflow-wrap: anywhere; }

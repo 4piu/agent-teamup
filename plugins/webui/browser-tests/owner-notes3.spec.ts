@@ -144,7 +144,7 @@ test("Reply is one click beside the menu; Send shows a spinner, not a notice, wh
   await expect(page.getByRole("button", {name: "Send message"})).toBeVisible();
 });
 
-for (const edge of ["Home", "End"] as const) test(`names stay on one line and the row's badge and menu stay inside the panel at its ${edge === "Home" ? "narrowest" : "widest"}`, async ({page}, testInfo) => {
+for (const edge of ["Home", "End"] as const) test(`names stay on one line and the row's activity line, avatar and menu stay inside the panel at its ${edge === "Home" ? "narrowest" : "widest"}`, async ({page}, testInfo) => {
   desktopOnly(testInfo);
   await loadDemo(page);
   await page.getByRole("separator", {name: "Resize members"}).focus();
@@ -155,7 +155,9 @@ for (const edge of ["Home", "End"] as const) test(`names stay on one line and th
     const strong = row.locator(".person-title > strong");
     expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
     await expect(strong).toHaveAttribute("title", name);
-    for (const part of [row.locator(".activity"), row.getByRole("button", {name: /^Actions for/})]) {
+    // An offline member has no activity line; its avatar button and menu are checked.
+    const activity = row.locator(".activity-line");
+    for (const part of [...(await activity.count() ? [activity] : []), row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
     }

@@ -1,5 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
+import {memberFacts} from "./member-runtime";
+import {connectorBuildNote} from "./composition";
 import {App, disconnectedNotice} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
@@ -85,8 +87,8 @@ describe("room shell", () => {
     expect(markup).toContain("⚠ Cyd: recipient dismissed");
     // The channel list carries unread counts; the top bar has no total.
     expect(markup).not.toContain('class="unread-total"');
-    expect(markup).toContain("Busy");
-    expect(markup).toContain("delivery paused");
+    // The row keeps the activity line; delivery state lives in the profile card.
+    expect(markup).toContain("Working");
     expect(markup).toContain("Resume room delivery");
     expect(markup).toContain("Shown on your next read or wake.");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
@@ -106,13 +108,10 @@ describe("room shell", () => {
         caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
     const runtime = {current: () => ({bindings: [], commands: [], plugins: [], services: []}), subscribe: () => () => undefined};
     const controller = {current: () => view, subscribe: () => () => undefined, runtime} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<App controller={controller} />);
-    // Exactly one card carries the flag, and only the differing build does.
-    expect(markup.match(/class="connector-skew"/g)).toHaveLength(1);
-    expect(markup).toContain("Connector build differs · reconnect its Teamup MCP server");
-    const cards = markup.split('<li class="person"').slice(1);
-    const flaggedNames = ["Aaa", "Bbb", "Ccc", "Ddd"].filter((name) => cards.some((card) => card.includes(`>${name}</strong>`) && card.includes("connector-skew")));
-    expect(flaggedNames).toEqual(["Aaa"]);
+    // The row no longer carries the note; the profile card does, for a differing build only.
+    expect(renderToStaticMarkup(<App controller={controller} />)).not.toContain("connector-skew");
+    const note = (member: typeof members[number]) => memberFacts(member as never, undefined, String).some((fact) => fact.label === "Connector" && fact.value === connectorBuildNote);
+    expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
   });
 
   it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {
