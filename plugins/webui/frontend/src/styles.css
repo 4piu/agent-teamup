@@ -129,7 +129,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .reaction-dialog h3 { font-size: .9rem; margin: .4rem 0; }
 .reaction-dialog-current { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .35rem; }
 .reaction-dialog label { display: grid; gap: .3rem; margin: .7rem 0 .4rem; }
-.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: .25rem; max-height: min(45vh, 22rem); overflow: auto; }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: .25rem; max-height: min(45vh, 22rem); overflow: auto; list-style: none; margin: 0; padding: 0; }
+.emoji-grid li { display: contents; }
 .emoji-grid button { min-width: 2.5rem; min-height: 2.5rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; font-size: 1.35rem; cursor: pointer; }
 .emoji-grid button:hover, .emoji-grid button:focus-visible, .emoji-grid button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .reactor-list { max-height: min(50vh, 24rem); overflow: auto; padding-left: 1.4rem; }

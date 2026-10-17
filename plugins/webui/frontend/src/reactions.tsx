@@ -14,6 +14,13 @@ export function reactionLabel(item: ReactionSummary): string {
 
 type PendingReaction = {emoji: string; add: boolean; key: string};
 
+export function ReactionError({failure, archived, pending, retry, dismiss}: {failure: PendingReaction & {message: string}; archived: boolean; pending: boolean;
+  retry: () => void; dismiss: () => void}) {
+  return <p className="reaction-error" role="alert"><span title={failure.message}>Couldn&apos;t {failure.add ? "add" : "remove"} {failure.emoji}.</span>
+    <button type="button" disabled={archived || pending} onClick={retry}>Retry</button>
+    <button type="button" onClick={dismiss}>Dismiss</button></p>;
+}
+
 export function MessageReactions({message, controller, archived}: {message: Message; controller: RoomController; archived: boolean}) {
   const [picker, setPicker] = useState(false);
   const [detail, setDetail] = useState<ReactionSummary>();
@@ -45,9 +52,7 @@ export function MessageReactions({message, controller, archived}: {message: Mess
       {!archived && <button ref={opener} type="button" className="reaction-add" aria-label="Add reaction" disabled={Boolean(pending)} onClick={() => setPicker(true)}>+</button>}
       {archived && items.length === 0 && <span className="visually-hidden">No reactions</span>}
     </div>
-    {failed && <p className="reaction-error" role="alert"><span title={failed.message}>Couldn&apos;t {failed.add ? "add" : "remove"} {failed.emoji}.</span>
-      <button type="button" disabled={Boolean(pending)} onClick={() => void mutate(failed)}>Retry</button>
-      <button type="button" onClick={() => setFailed(undefined)}>Dismiss</button></p>}
+    {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     {picker && <ReactionPicker message={message} controller={controller} archived={archived} pending={Boolean(pending)}
       choose={choose} close={() => setPicker(false)} showDetail={(item) => {setPicker(false); setDetail(item);}} returnTo={opener} />}
     {detail && <ReactionDetail messageID={message.id} summary={detail} controller={controller} close={() => setDetail(undefined)} />}
@@ -93,11 +98,11 @@ function ReactionPicker({message, controller, archived, pending, choose, close, 
     })()}>{summaryBusy ? "Loading…" : "More reactions"}</button>}
     {summaryError && <p role="alert">Couldn&apos;t load more reactions.</p>}</section>}
     {!archived && <><label>Find an emoji<input value={query} onChange={(event) => {setQuery(event.target.value); setLimit(pageSize);}} autoFocus /></label>
-      <div className="emoji-grid" role="list" aria-label="Standard emoji">
-        {choices.slice(0, limit).map(([emoji, name]) => { const item = existing.get(emoji); const own = item?.reacted_by_caller ?? false; return <button type="button" role="listitem" key={emoji}
+      <ul className="emoji-grid" aria-label="Standard emoji">
+        {choices.slice(0, limit).map(([emoji, name]) => { const item = existing.get(emoji); const own = item?.reacted_by_caller ?? false; return <li key={emoji}><button type="button"
           aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pending}
-          onClick={() => {choose(emoji, !own); close();}}><span aria-hidden="true">{emoji}</span></button>; })}
-      </div>
+          onClick={() => {choose(emoji, !own); close();}}><span aria-hidden="true">{emoji}</span></button></li>; })}
+      </ul>
       {limit < choices.length && <button type="button" onClick={() => setLimit(limit + pageSize)}>Show more emoji</button>}</>}
     {archived && <p>This channel is archived. Reactions are read-only.</p>}
     <div className="dialog-actions"><button type="button" onClick={close}>Close</button></div>

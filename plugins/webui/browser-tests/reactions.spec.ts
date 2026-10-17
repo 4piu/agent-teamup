@@ -47,6 +47,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     if (testInfo.project.name !== "desktop") return;
     for (const colorScheme of ["light", "dark"] as const) for (const width of [1280, 390, 320]) {
       await page.emulateMedia({colorScheme}); await page.setViewportSize({width, height: 900});
+      if (width === 390 && ["chips", "pending", "error"].includes(name)) await page.waitForTimeout(220); // the 180ms drawer transition
       if (colorScheme === "light" && width === 1280) expect((await new AxeBuilder({page}).include(axeTarget).analyze()).violations, name).toEqual([]);
       await target.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width}.png`)});
     }
@@ -118,7 +119,13 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await page.waitForTimeout(150);
   await expect(chip(page)).toContainText("5");
 
-  // Archived channels expose detail, but no add/remove affordance.
+  // A local failure may predate archival; its exact-request Retry locks too.
+  await page.route("**/api/v1/messages/msg_reactions/reactions", (route) => route.fulfill({status: 503, contentType: "application/json",
+    headers: {"X-Teamup-Proxy-Admission": "not-sent"}, body: JSON.stringify({error: {code: "upstream_unavailable", message: "offline"}})}), {times: 1});
+  await chip(page).click();
+  await expect(message.getByRole("alert")).toContainText("Couldn't remove 👍");
+
+  // Archived channels expose detail, but no add/remove or retained Retry mutation.
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
   snapshot.through_sequence++;
@@ -126,6 +133,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(chip(page)).toBeDisabled();
   await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
   await expect(message.getByRole("button", {name: "See who reacted 👍", exact: true})).toBeEnabled();
+  await expect(message.getByRole("button", {name: "Retry", exact: true})).toBeDisabled();
   await capture("archived", message, '[data-message-id="msg_reactions"]');
 
   // Reaction UI never emits message admission, receipt mutation, notification,

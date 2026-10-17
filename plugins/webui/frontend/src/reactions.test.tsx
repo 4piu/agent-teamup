@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {MessageRow} from "./message-row";
-import {MessageReactions, reactionLabel} from "./reactions";
+import {MessageReactions, ReactionError, reactionLabel} from "./reactions";
 import {newerReactions, RoomController} from "./state";
 import type {Message, ReactionSummaryPage} from "./types";
 
@@ -27,6 +27,13 @@ describe("message reactions", () => {
     expect(markup).toContain("See who reacted");
     expect(markup).toContain('disabled=""');
     expect(markup).not.toContain('aria-label="Add reaction"');
+  });
+
+  it("disables a retained failed-mutation retry after archival", () => {
+    const markup = renderToStaticMarkup(<ReactionError failure={{emoji: "👍", add: true, key: "same-key", message: "offline"}} archived pending={false}
+      retry={() => undefined} dismiss={() => undefined} />);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Retry<\/button>/);
+    expect(markup).toContain(">Dismiss</button>");
   });
 
   it("renders reactions between attachments and receipts", () => {
