@@ -73,6 +73,17 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 	if cancel.OperationID != "worker.cancel" || (cancel.State != ServiceCommandDispatched && cancel.State != ServiceCommandOutcomeUnknown) {
 		return RecordServiceCommandCancelResult{}, ErrServiceCommandStateConflict
 	}
+	var cancelInput struct {
+		BindingID string `json:"binding_id"`
+		CommandID string `json:"command_id"`
+	}
+	if target.OperationID != "worker.spawn" || json.Unmarshal(cancel.Arguments, &cancelInput) != nil || cancelInput.CommandID != targetID || cancelInput.BindingID == "" {
+		return RecordServiceCommandCancelResult{}, ErrServiceCommandStateConflict
+	}
+	var targetBinding string
+	if err := tx.QueryRowContext(ctx, `SELECT binding_id FROM worker_bindings WHERE service_id=? AND command_id=?`, serviceID, targetID).Scan(&targetBinding); err != nil || targetBinding != cancelInput.BindingID {
+		return RecordServiceCommandCancelResult{}, ErrServiceCommandStateConflict
+	}
 	if target.EffectEpoch != req.TargetEffectEpoch {
 		return RecordServiceCommandCancelResult{}, ErrServiceCommandRevisionConflict
 	}

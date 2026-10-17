@@ -58,6 +58,11 @@ func TestCommandReportLedgerRefinesUncertaintyAndRecordsConflict(t *testing.T) {
 
 func TestRecordCancelCutsOffOnceAndReplaysTuple(t *testing.T) {
 	fixture, host, bootstrap, target := newAbandonCommand(t, true)
+	if _, err := fixture.store.DB().Exec(`UPDATE plugin_service_commands SET operation_id='worker.spawn' WHERE command_id=?`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	target.OperationID = "worker.spawn"
+	seedAbandonBinding(t, fixture, target, "spawn", "cancel-target-binding", nil, nil)
 	created, err := host.SubmitServiceCommand(context.Background(), fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"cancel"}`), IdempotencyKey: "cancel-command"})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +74,7 @@ func TestRecordCancelCutsOffOnceAndReplaysTuple(t *testing.T) {
 	if cancel.ID != created.Command.ID {
 		t.Fatal("wrong cancel claim")
 	}
-	if _, err := fixture.store.DB().Exec(`UPDATE plugin_service_commands SET operation_id='worker.cancel' WHERE command_id=?`, cancel.ID); err != nil {
+	if _, err := fixture.store.DB().Exec(`UPDATE plugin_service_commands SET operation_id='worker.cancel',arguments_json=? WHERE command_id=?`, `{"binding_id":"cancel-target-binding","command_id":"`+target.ID+`"}`, cancel.ID); err != nil {
 		t.Fatal(err)
 	}
 	holdID := "cancel-obligation-hold"

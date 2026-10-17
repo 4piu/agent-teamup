@@ -79,7 +79,7 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	}
 	application = "applied"
 	conflict := false
-	if command.State == ServiceCommandForced || command.State == ServiceCommandCancelled {
+	if command.State == ServiceCommandForced || command.State == ServiceCommandCancelled || command.EffectCutoffReason != "" {
 		application = "late_evidence"
 	} else if command.State == ServiceCommandSucceeded || command.State == ServiceCommandFailed {
 		if terminalReportMatches(command, request, prepared) {
@@ -88,7 +88,12 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 			application = "conflict_recorded"
 			conflict = true
 		}
+	} else if command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
+		application = "duplicate"
 	} else {
+		if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
+			return out, ErrServiceCommandStateConflict
+		}
 		if request.Kind == "ordinary" && command.State == ServiceCommandDispatched && command.ServiceSessionID != authenticated.Session.ID {
 			return out, ErrServiceCommandStateConflict
 		}
