@@ -24,6 +24,7 @@ type ServiceCommands interface {
 	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
 	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ListServiceCommands(context.Context, session.Session, int64, int) (plugins.ServiceCommandPage, error)
+	AbandonServiceCommand(context.Context, session.Session, string, plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error)
 }
 
 const maxServiceCommandBodyBytes = plugins.MaxServiceCommandJSONBytes + 8<<10
@@ -226,9 +227,42 @@ func (server *Server) serviceCommandActionRoute(writer http.ResponseWriter, requ
 		server.authenticatedNoQuery(server.cancelServiceCommand)(writer, request)
 	case "report-result":
 		server.reportServiceCommandResult(writer, request)
+	case "abandon":
+		server.authenticatedNoQuery(server.abandonServiceCommand)(writer, request)
 	default:
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 	}
+}
+
+func (server *Server) abandonServiceCommand(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	var body struct {
+		ExpectedRevision *int64 `json:"expected_revision"`
+		Confirm          *bool  `json:"confirm"`
+	}
+	if err := decodeStrictLimit(request, &body, maxServiceCommandBodyBytes); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if body.ExpectedRevision == nil || body.Confirm == nil {
+		writeError(writer, invalidRequest(errors.New("expected_revision and confirm are required")))
+		return
+	}
+	key, err := idempotencyKey(request.Header)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.serviceCommands.AbandonServiceCommand(request.Context(), snapshot, request.PathValue("command_id"), plugins.AbandonServiceCommandRequest{ExpectedRevision: *body.ExpectedRevision, Confirm: *body.Confirm, IdempotencyKey: key})
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(result.Command), "abandon": result.Abandon, "replayed": result.Replayed})
 }
 
 func (server *Server) cancelServiceCommand(

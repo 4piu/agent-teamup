@@ -101,6 +101,10 @@ func (fixture *fixtureServiceCommands) ListServiceCommands(
 	return plugins.ServiceCommandPage{Commands: []plugins.ServiceCommand{fixture.command}, ThroughSequence: 1}, nil
 }
 
+func (fixture *fixtureServiceCommands) AbandonServiceCommand(_ context.Context, _ session.Session, _ string, _ plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error) {
+	return plugins.AbandonServiceCommandResult{}, plugins.ErrServiceCommandNotFound
+}
+
 func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) {
 	api := newAPIFixture(t, nil)
 	operator, _ := bootstrapOperator(t, api, false)

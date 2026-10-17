@@ -85,6 +85,8 @@ func mapPluginErrorCause(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier service command"}
 	case errors.Is(err, plugins.ErrServiceCommandStateConflict):
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "service command state no longer permits the operation"}
+	case errors.Is(err, plugins.ErrServiceCommandRevisionConflict):
+		return apiError{Status: http.StatusConflict, Code: "stale_revision", Message: err.Error()}
 	case errors.Is(err, plugins.ErrServiceCommandResourceLimit):
 		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: err.Error()}
 	default:
