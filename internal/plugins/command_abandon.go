@@ -43,7 +43,10 @@ func resolveAbandonTarget(ctx context.Context, tx *sql.Tx, command ServiceComman
 	var err error
 	switch command.OperationID {
 	case "worker.spawn", "worker.enroll":
-		rows, err = tx.QueryContext(ctx, `SELECT binding_id,member_id,member_epoch,NULL FROM worker_bindings WHERE service_id=? AND command_id=? ORDER BY binding_id LIMIT 2`, command.ServiceID, command.ID)
+		rows, err = tx.QueryContext(ctx, `SELECT b.binding_id,b.member_id,b.member_epoch,o.owner_acquisition_id
+FROM worker_bindings b LEFT JOIN agent_control_owners o
+ON o.owner_service_id=b.service_id AND o.owner_binding_id=b.binding_id AND o.authority_command_id=b.command_id
+WHERE b.service_id=? AND b.command_id=? ORDER BY b.binding_id,o.member_id LIMIT 2`, command.ServiceID, command.ID)
 	case "controller.acquire":
 		rows, err = tx.QueryContext(ctx, `SELECT o.owner_binding_id,o.member_id,b.member_epoch,o.owner_acquisition_id FROM agent_control_owners o JOIN worker_bindings b ON b.binding_id=o.owner_binding_id WHERE o.owner_service_id=? AND o.authority_command_id=? ORDER BY o.member_id LIMIT 2`, command.ServiceID, command.ID)
 	default:

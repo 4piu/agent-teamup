@@ -81,7 +81,11 @@ func BootstrapBodyWithAuthority(profile Profile, subject string, managed *Manage
 		if err := managed.Validate(profile.SubjectNamespace, subject); err != nil {
 			return nil, err
 		}
-		body["managed_owner"] = map[string]any{"binding_id": managed.Owner.BindingID, "acquisition_id": managed.Owner.AcquisitionID, "revision": managed.Owner.Revision}
+		owner := map[string]any{"binding_id": managed.Owner.BindingID, "acquisition_id": managed.Owner.AcquisitionID, "revision": managed.Owner.Revision}
+		if managed.Owner.EffectAuthority.CommandID != "" && managed.Owner.EffectAuthority.Epoch > 0 {
+			owner["effect_authority"] = managed.Owner.EffectAuthority
+		}
+		body["managed_owner"] = owner
 	}
 	if pin != nil {
 		body["pinned_member"] = *pin

@@ -170,7 +170,7 @@ func TestAbandonCapturesTargetsByAuthorityOrigin(t *testing.T) {
 			bindingID := "binding-" + operation
 			seedAbandonBinding(t, fixture, command, map[bool]string{true: "enroll", false: "spawn"}[operation == "worker.enroll"], bindingID, agent.ActingMemberID, 7)
 			wantAcquisition := ""
-			if operation == "controller.acquire" {
+			if operation == "controller.acquire" || operation == "worker.spawn" {
 				wantAcquisition = "acquisition-one"
 				if _, err := fixture.store.DB().Exec(`INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision,authority_kind,authority_command_id,authority_epoch) VALUES(?,'managed',?,1,?,?,1,'core_command',?,?)`, agent.ActingMemberID, command.ServiceID, bindingID, wantAcquisition, command.ID, command.EffectEpoch); err != nil {
 					t.Fatal(err)

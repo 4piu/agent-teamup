@@ -524,7 +524,7 @@ func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 		Name: "attach", Arguments: map[string]any{"native_subject": sessionID},
 	})
 	if err != nil || attached.IsError {
-		t.Fatalf("attach = %+v, %v", attached, err)
+		t.Fatalf("attach = %+v, %v: %s", attached, err, claudeToolText(attached))
 	}
 	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
 	if err != nil || status.IsError {
@@ -1051,7 +1051,8 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 	if err := os.WriteFile(filepath.Join(bundle, "fixture-service"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	manifest := map[string]any{"manifest_version": 2, "plugin_id": "teamup.session-manager", "component_kind": "service", "display_name": "Managed fixture authority", "plugin_version": "1.0.0", "protocol": map[string]int{"min": 2, "max": 2}, "entrypoint": map[string]any{"executable": "fixture-service", "arguments": []string{}}, "managed_adapters": []any{map[string]string{"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": "claude"}}, "operations": []any{}}
+	emptySchema := map[string]any{"type": "object", "additionalProperties": false}
+	manifest := map[string]any{"manifest_version": 2, "plugin_id": "teamup.session-manager", "component_kind": "service", "display_name": "Managed fixture authority", "plugin_version": "1.0.0", "protocol": map[string]int{"min": 2, "max": 2}, "entrypoint": map[string]any{"executable": "fixture-service", "arguments": []string{}}, "managed_adapters": []any{map[string]string{"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": "claude"}}, "operations": []any{map[string]any{"id": "worker.spawn", "version": 1, "description": "Fixture spawn authority", "destructive": true, "allowed_callers": []string{"operator"}, "input_schema": emptySchema, "result_schema": emptySchema}}}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -1066,6 +1067,9 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 		t.Fatal(err)
 	}
 	armed := make(chan error, 4)
+	var authorityCommandID string
+	var authorityDocument map[string]any
+	var authorityOwner connectorchat.ManagedControlOwner
 	go func() {
 		for {
 			connection, err := listener.AcceptUnix()
@@ -1075,6 +1079,7 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 			var bootstrap struct {
 				SocketPath    string `json:"socket_path"`
 				SessionHandle string `json:"session_handle"`
+				ServiceID     string `json:"service_id"`
 			}
 			err = json.NewDecoder(connection).Decode(&bootstrap)
 			_ = connection.Close()
@@ -1083,14 +1088,48 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 				continue
 			}
 			api := newExternalAPIClient(bootstrap.SocketPath)
-			// The fixture plays the manager: register the binding before claiming it.
-			registration, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": bindingID, "origin": "spawn", "command_id": "cmd_fixture_acquisition"})
+			var code int
+			var data []byte
+			publication := `{"ready":true,"operations":[{"id":"worker.spawn","version":1,"allowed_callers":["operator"]}]}`
+			if code, data := api.request(t, http.MethodPost, "/v1/services/"+bootstrap.ServiceID+":health-and-operations", publication, bootstrap.SessionHandle, nil); code != http.StatusOK {
+				armed <- fmt.Errorf("service publication status=%d body=%s", code, data)
+				continue
+			}
+			if authorityOwner.BindingID != "" {
+				managed := connectorchat.ManagedContext{SessionHandle: bootstrap.SessionHandle, SubjectNamespace: "claude", SubjectValue: subject, Owner: authorityOwner}
+				driver.contextMu.Lock()
+				driver.managed = &managed
+				driver.contextMu.Unlock()
+				armed <- nil
+				continue
+			}
+			if authorityCommandID == "" {
+				operator, _ := externalOperator(t, api, false)
+				code, data = api.request(t, http.MethodPost, "/v1/services/"+bootstrap.ServiceID+"/commands", `{"operation_id":"worker.spawn","operation_version":1,"arguments":{}}`, operator, map[string]string{"Idempotency-Key": "fixture-spawn-authority"})
+				if code != http.StatusCreated {
+					armed <- fmt.Errorf("spawn admission status=%d body=%s", code, data)
+					continue
+				}
+				code, data = api.request(t, http.MethodPost, "/v1/service-commands:claim", "", bootstrap.SessionHandle, nil)
+				var claimedCommand struct {
+					Command struct {
+						ID              string         `json:"command_id"`
+						EffectAuthority map[string]any `json:"effect_authority"`
+					} `json:"command"`
+				}
+				if code != http.StatusOK || json.Unmarshal(data, &claimedCommand) != nil || claimedCommand.Command.ID == "" {
+					armed <- fmt.Errorf("spawn dispatch status=%d body=%s", code, data)
+					continue
+				}
+				authorityCommandID, authorityDocument = claimedCommand.Command.ID, claimedCommand.Command.EffectAuthority
+			}
+			registration, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": bindingID, "origin": "spawn", "command_id": authorityCommandID, "effect_authority": authorityDocument})
 			if code, data := api.request(t, http.MethodPost, "/v1/managed/bindings:register", string(registration), bootstrap.SessionHandle, nil); code != http.StatusOK {
 				armed <- fmt.Errorf("binding registration status=%d body=%s", code, data)
 				continue
 			}
-			body, _ := json.Marshal(map[string]any{"subject_namespace": "claude", "subject_value": subject, "display_name": "Claude " + subject[:8], "description": nil, "binding_id": bindingID, "acquisition_id": "cmd_fixture_acquisition/1", "expected_revision": 0})
-			code, data := api.request(t, http.MethodPost, "/v1/managed/control-owners:claim", string(body), bootstrap.SessionHandle, nil)
+			body, _ := json.Marshal(map[string]any{"subject_namespace": "claude", "subject_value": subject, "display_name": "Claude " + subject[:8], "description": nil, "binding_id": bindingID, "acquisition_id": authorityCommandID + "/1", "expected_revision": 0, "effect_authority": authorityDocument})
+			code, data = api.request(t, http.MethodPost, "/v1/managed/control-owners:claim", string(body), bootstrap.SessionHandle, nil)
 			if code != http.StatusOK {
 				armed <- fmt.Errorf("managed claim status=%d body=%s", code, data)
 				continue
@@ -1101,6 +1140,12 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 			}
 			if err := json.Unmarshal(data, &claimed); err != nil {
 				armed <- err
+				continue
+			}
+			claimed.Owner.EffectAuthority = connectorchat.EffectAuthority{CommandID: authorityCommandID, Epoch: 1}
+			authorityOwner = claimed.Owner
+			if code, report := api.request(t, http.MethodPost, "/v1/service-commands/"+authorityCommandID+":report-result", `{"report_key":"fixture-spawn-result","kind":"ordinary","outcome":"succeeded","result":{},"effect_authority":{"command_id":"`+authorityCommandID+`","epoch":1}}`, bootstrap.SessionHandle, nil); code != http.StatusOK {
+				armed <- fmt.Errorf("spawn result status=%d body=%s", code, report)
 				continue
 			}
 			managed := connectorchat.ManagedContext{SessionHandle: bootstrap.SessionHandle, SubjectNamespace: "claude", SubjectValue: subject, Owner: claimed.Owner}

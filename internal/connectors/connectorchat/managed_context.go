@@ -35,12 +35,18 @@ type ManagedContext struct {
 }
 
 type ManagedControlOwner struct {
-	ControlMode        string `json:"control_mode"`
-	ServiceID          string `json:"service_id"`
-	EnablementRevision int64  `json:"enablement_revision"`
-	BindingID          string `json:"binding_id"`
-	AcquisitionID      string `json:"acquisition_id"`
-	Revision           int64  `json:"revision"`
+	ControlMode        string          `json:"control_mode"`
+	ServiceID          string          `json:"service_id"`
+	EnablementRevision int64           `json:"enablement_revision"`
+	BindingID          string          `json:"binding_id"`
+	AcquisitionID      string          `json:"acquisition_id"`
+	Revision           int64           `json:"revision"`
+	EffectAuthority    EffectAuthority `json:"effect_authority"`
+}
+
+type EffectAuthority struct {
+	CommandID string `json:"command_id"`
+	Epoch     int64  `json:"epoch"`
 }
 
 func (value ManagedContext) Validate(namespace, subject string) error {
