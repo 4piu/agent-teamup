@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -43,24 +42,49 @@ func openControlHold(t *testing.T, room *roomFixture, serviceID, controlID strin
 	}
 }
 
-func controlSummary(subject string) ServiceControlSummary {
-	namespace := "codex"
-	return ServiceControlSummary{ControllerProcess: "proved", NativeSession: CleanupNativeSession{State: "retained", SubjectNamespace: &namespace, SubjectValue: &subject}, Deletion: "not_requested", Creators: CleanupCreators{State: "resolved", Count: 1}}
+func strRef(value string) *string { return &value }
+
+// controlReport is a dismissal's cleaned report: the exact conversation kept
+// and the creator settled.
+func controlReport(key, subject string) ControlCleanupReport {
+	return ControlCleanupReport{ReportKey: key, Revision: 1, Kind: "dismissal", Outcome: "cleaned", Links: []CleanupLink{
+		{Resource: "native_session", ResourceID: "res_native", Action: "retain", Disposition: "satisfied", ItemState: strRef("retained"), Subject: &CleanupSubject{Namespace: "codex", Value: subject}},
+		{Resource: "creator", ResourceID: "res_creator", Action: "settle", Disposition: "satisfied"},
+	}}
 }
 
 func TestServiceControlHandoverFinalReplayAndConflict(t *testing.T) {
 	room := newRoomFixture(t)
 	manager := installManagedServiceFixture(t, room)
 	control, _ := removalControl(t, room, manager, "report")
-	summary := controlSummary("native-report")
-	for _, state := range []string{"pending", "unknown", ""} {
-		unfinished := summary
-		unfinished.ControllerProcess = state
-		if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, unfinished); !errors.Is(err, ErrInvalidRequest) {
-			t.Fatalf("non-final result accepted: %q %v", state, err)
+	report := controlReport("rk-first", "native-report")
+	for name, mutate := range map[string]func(*ControlCleanupReport){
+		"unknown kind":             func(r *ControlCleanupReport) { r.Kind = "operator" },
+		"outcome vs links":         func(r *ControlCleanupReport) { r.Outcome = "partial" },
+		"not_applicable":           func(r *ControlCleanupReport) { r.Outcome = "not_applicable" },
+		"nil links":                func(r *ControlCleanupReport) { r.Links = nil },
+		"bad key":                  func(r *ControlCleanupReport) { r.ReportKey = "has space" },
+		"revision zero":            func(r *ControlCleanupReport) { r.Revision = 0 },
+		"pending disposition":      func(r *ControlCleanupReport) { r.Links[1].Disposition = "pending" },
+		"duplicate link":           func(r *ControlCleanupReport) { r.Links = append(r.Links, r.Links[1]) },
+		"item state on a creator":  func(r *ControlCleanupReport) { r.Links[1].ItemState = strRef("retained") },
+		"reason on a retained":     func(r *ControlCleanupReport) { r.Links[0].Reason = strRef("why") },
+		"retained without subject": func(r *ControlCleanupReport) { r.Links[0].Subject = nil },
+		"subject on a deleted": func(r *ControlCleanupReport) {
+			r.Links[0].Action, r.Links[0].ItemState = "delete", strRef("deleted")
+		},
+		"refused without reason": func(r *ControlCleanupReport) { r.Links[0].ItemState, r.Links[0].Subject = strRef("refused"), nil },
+		"retained over delete":   func(r *ControlCleanupReport) { r.Links[0].Action = "delete" },
+		"inspection as unknown":  func(r *ControlCleanupReport) { r.Links[1].Resource = "invented" },
+	} {
+		invalid := controlReport("rk-invalid", "native-report")
+		invalid.Links = append([]CleanupLink(nil), invalid.Links...)
+		mutate(&invalid)
+		if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, invalid); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("%s accepted: %v", name, err)
 		}
 	}
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, summary); !errors.Is(err, ErrControlNotConsumed) {
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, report); !errors.Is(err, ErrControlNotConsumed) {
 		t.Fatalf("report before consume: %v", err)
 	}
 	if _, err := room.repo.ConsumeServiceControl(room.ctx, manager, control.ControlID); !errors.Is(err, ErrCleanupHoldRequired) {
@@ -76,23 +100,26 @@ func TestServiceControlHandoverFinalReplayAndConflict(t *testing.T) {
 	if err != nil || consumed.Replayed {
 		t.Fatalf("consume: %+v %v", consumed, err)
 	}
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, summary); !errors.Is(err, ErrBindingNotRetired) {
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, report); !errors.Is(err, ErrBindingNotRetired) {
 		t.Fatalf("report before retire: %v", err)
 	}
 	if _, err := room.repo.RetireServiceBinding(room.ctx, manager, control.BindingID); err != nil {
 		t.Fatal(err)
 	}
-	wrong := controlSummary("wrong-thread")
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, wrong); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("wrong locator: %v", err)
+	wrongRevision := report
+	wrongRevision.Revision = 2
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, wrongRevision); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("a revision the core never recorded: %v", err)
 	}
-	noEffect := summary
-	noEffect.NativeSession = CleanupNativeSession{State: "no_effect"}
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, noEffect); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("no_effect over known native identity: %v", err)
+	wrongKind := report
+	wrongKind.Kind = "abandon"
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, wrongKind); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an abandon report for a dismissal control: %v", err)
 	}
-	reported, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, summary)
-	if err != nil || reported.Replayed {
+
+	// Row 1: first key, first body.
+	reported, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, report)
+	if err != nil || reported.Report.Application != "applied" || reported.Report.Replayed || reported.Revision != 1 {
 		t.Fatalf("report: %+v %v", reported, err)
 	}
 	if _, err := room.store.DB().Exec("UPDATE service_work_holds SET released_at_us=created_at_us WHERE service_id=? AND hold_id=?", manager.ServiceID, "ctl:"+control.ControlID); err != nil {
@@ -102,36 +129,72 @@ func TestServiceControlHandoverFinalReplayAndConflict(t *testing.T) {
 	if replay, err := room.repo.ConsumeServiceControl(room.ctx, manager, control.ControlID); err != nil || !replay.Replayed || !replay.ConsumedAt.Equal(consumed.ConsumedAt) {
 		t.Fatalf("consume replay after release: %+v %v", replay, err)
 	}
-	if replay, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, summary); err != nil || !replay.Replayed {
+	// Row 2: same key, same body replays the stored application.
+	if replay, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, report); err != nil || replay.Report.Application != "applied" || !replay.Report.Replayed {
 		t.Fatalf("report replay after release: %+v %v", replay, err)
 	}
-	changed := summary
-	changed.Creators.Count = 2
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, changed); !errors.Is(err, ErrControlResultConflict) {
-		t.Fatalf("conflict: %v", err)
+	// Row 3: same key, different body is an idempotency conflict with no row.
+	changed := report
+	changed.Links = append([]CleanupLink(nil), report.Links...)
+	changed.Links[1].ResourceID = "res_another"
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, changed); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("same key, different body: %v", err)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM control_result_conflicts", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM service_control_report_conflicts", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM service_control_report_ledger", 1)
+	// Row 4: a new key with the stored result is a duplicate, persisted so its
+	// own replay is a duplicate too.
+	second := report
+	second.ReportKey = "rk-second"
+	duplicate, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, second)
+	if err != nil || duplicate.Report.Application != "duplicate" || duplicate.Report.Replayed {
+		t.Fatalf("duplicate: %+v %v", duplicate, err)
+	}
+	if again, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, second); err != nil || again.Report.Application != "duplicate" || !again.Report.Replayed {
+		t.Fatalf("duplicate replay: %+v %v", again, err)
+	}
+	// Row 5: a new key with a different result is retained as a conflict, one
+	// row per (control, revision, key), and the stored result never changes.
+	different := changed
+	different.ReportKey = "rk-different"
+	conflicted, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, different)
+	if !errors.Is(err, ErrControlReportConflict) || conflicted.Report.Application != "conflict_recorded" || conflicted.Report.ReportKey != "rk-different" {
+		t.Fatalf("conflict: %+v %v", conflicted, err)
+	}
+	if again, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, different); !errors.Is(err, ErrControlReportConflict) || again.Report.Application != "conflict_recorded" || !again.Report.Replayed {
+		t.Fatalf("conflict replay: %+v %v", again, err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM service_control_report_conflicts", 1)
 	var body, reporter string
-	if err := room.store.DB().QueryRow("SELECT result_json, service_session_id FROM control_result_conflicts").Scan(&body, &reporter); err != nil {
+	if err := room.store.DB().QueryRow("SELECT result_json, service_session_id FROM service_control_report_conflicts WHERE report_key='rk-different'").Scan(&body, &reporter); err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(changed)
-	if body != string(want) || reporter != manager.SessionID {
+	_, wantBody, _ := different.canonical()
+	_ = wantBody
+	wantResult, _, _ := different.canonical()
+	if body != string(wantResult) || reporter != manager.SessionID {
 		t.Fatalf("conflict not retained: %s %s", body, reporter)
 	}
-	var original string
+	storedResult, _, _ := report.canonical()
+	var original, immutable string
 	if err := room.store.DB().QueryRow("SELECT result_json FROM control_outbox WHERE control_id=?", control.ControlID).Scan(&original); err != nil {
 		t.Fatal(err)
 	}
-	want, _ = json.Marshal(summary)
-	if original != string(want) {
-		t.Fatalf("original overwritten: %s", original)
+	if err := room.store.DB().QueryRow("SELECT result_json FROM service_control_results WHERE control_id=? AND revision=1", control.ControlID).Scan(&immutable); err != nil {
+		t.Fatal(err)
+	}
+	if original != string(storedResult) || immutable != string(storedResult) {
+		t.Fatalf("the stored result changed: outbox=%s results=%s", original, immutable)
 	}
 	for _, statement := range []string{
 		"UPDATE control_outbox SET result_json=NULL",
 		"UPDATE control_outbox SET consumed_at_us=NULL",
-		"DELETE FROM control_result_conflicts",
-		"UPDATE control_result_conflicts SET result_json='{}'",
+		"DELETE FROM service_control_results",
+		"UPDATE service_control_results SET result_json='{}'",
+		"DELETE FROM service_control_report_ledger",
+		"UPDATE service_control_report_ledger SET application='applied'",
+		"DELETE FROM service_control_report_conflicts",
+		"UPDATE service_control_report_conflicts SET result_json='{}'",
 		"DELETE FROM control_outbox",
 	} {
 		if _, err := room.store.DB().Exec(statement); err == nil {
@@ -176,12 +239,16 @@ func TestServiceControlCurrentCleanupViewDoesNotRewriteMutationReplay(t *testing
 			if _, err := room.repo.RetireServiceBinding(room.ctx, manager, control.BindingID); err != nil {
 				t.Fatal(err)
 			}
-			summary := controlSummary("native")
+			report := controlReport("rk-view", "native")
 			want := CleanupProved
 			if deletion {
-				summary.Deletion, want = "unsupported", CleanupPartial
+				// A requested delete the route could not perform keeps the
+				// conversation: partial.
+				report.Outcome, want = "partial", CleanupPartial
+				report.Links[0].Action, report.Links[0].Disposition = "delete", "not_performed"
+				report.Links[0].ItemState, report.Links[0].Reason, report.Links[0].Subject = strRef("unsupported"), strRef("native_delete_unsupported"), nil
 			}
-			if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, summary); err != nil {
+			if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, report); err != nil {
 				t.Fatal(err)
 			}
 			current, err := room.repo.GetDismissal(room.ctx, member.ID)
@@ -221,7 +288,7 @@ func TestServiceControlsScopePagesAndServiceReplacement(t *testing.T) {
 	if _, err := room.repo.ConsumeServiceControl(room.ctx, manager, foreignID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("foreign consume: %v", err)
 	}
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, foreignID, controlSummary("native")); !errors.Is(err, ErrForbidden) {
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, foreignID, controlReport("rk-foreign", "native")); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("foreign report: %v", err)
 	}
 	newManager := replaceServiceSession(t, room, manager)
@@ -340,7 +407,7 @@ func TestServiceControlRepositoryFinalizersDuringDrain(t *testing.T) {
 	if _, err := room.repo.RetireServiceBinding(room.ctx, manager, control.BindingID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.ReportServiceControlResult(room.ctx, manager, control.ControlID, controlSummary("native-drain")); err != nil {
+	if _, err := room.repo.ReportControlCleanup(room.ctx, manager, control.ControlID, controlReport("rk-drain", "native-drain")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner}); err != nil {

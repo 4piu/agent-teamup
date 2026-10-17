@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -113,55 +112,83 @@ func (server *Server) serviceControlAction(writer http.ResponseWriter, request *
 		writeError(writer, invalidRequest(errors.New("invalid control ID")))
 		return
 	}
-	var result any
-	var err error
-	if action == "consume" {
-		var body chat.ServiceControlHandover
-		if err = decodeStrict(request, &body); err != nil || body.ObligationID == "" || body.ObligationRevision < 1 || body.HoldID == "" {
-			if err == nil {
-				err = errors.New("obligation_id, obligation_revision and hold_id are required")
-			}
-			writeError(writer, invalidRequest(err))
-			return
-		}
-		result, err = server.repository.ConsumeServiceControl(request.Context(), actor, id, body)
-	} else {
-		// Pointers keep required zero/null values distinct from omitted fields.
-		var body struct {
-			ControllerProcess string `json:"controller_process"`
-			NativeSession     *struct {
-				State     string          `json:"state"`
-				Namespace json.RawMessage `json:"subject_namespace"`
-				Value     json.RawMessage `json:"subject_value"`
-			} `json:"native_session"`
-			Deletion string `json:"deletion"`
-			Creators *struct {
-				State string `json:"state"`
-				Count *int64 `json:"count"`
-			} `json:"creators"`
-		}
-		if err = decodeStrict(request, &body); err != nil {
-			writeError(writer, invalidRequest(err))
-			return
-		}
-		if body.NativeSession == nil || body.Creators == nil || body.Creators.Count == nil {
-			writeError(writer, invalidRequest(errors.New("native_session and creators with count are required")))
-			return
-		}
-		var namespace, value *string
-		if len(body.NativeSession.Namespace) == 0 || len(body.NativeSession.Value) == 0 ||
-			json.Unmarshal(body.NativeSession.Namespace, &namespace) != nil || json.Unmarshal(body.NativeSession.Value, &value) != nil {
-			writeError(writer, invalidRequest(errors.New("native identity fields must be explicit strings or null")))
-			return
-		}
-		result, err = server.repository.ReportServiceControlResult(request.Context(), actor, id, chat.ServiceControlSummary{
-			ControllerProcess: body.ControllerProcess, Deletion: body.Deletion,
-			NativeSession: chat.CleanupNativeSession{State: body.NativeSession.State, SubjectNamespace: namespace, SubjectValue: value},
-			Creators:      chat.CleanupCreators{State: body.Creators.State, Count: *body.Creators.Count},
-		})
+	if action == "report-result" {
+		server.reportControlCleanup(writer, request, actor, auth, id)
+		return
 	}
+	var body chat.ServiceControlHandover
+	if err := decodeStrict(request, &body); err != nil || body.ObligationID == "" || body.ObligationRevision < 1 || body.HoldID == "" {
+		if err == nil {
+			err = errors.New("obligation_id, obligation_revision and hold_id are required")
+		}
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.repository.ConsumeServiceControl(request.Context(), actor, id, body)
 	if err != nil {
 		writeError(writer, mapError(err))
+		return
+	}
+	setExpiryHeader(writer, auth)
+	writeJSON(writer, http.StatusOK, result)
+}
+
+// reportControlCleanup decodes the one control cleanup report. Every field is
+// required unless the wire marks it optional; a field the wire does not call
+// for is an error, which is why optional fields are pointers.
+func (server *Server) reportControlCleanup(writer http.ResponseWriter, request *http.Request, actor chat.ManagedServiceActor, auth session.Session, controlID string) {
+	var body struct {
+		ReportKey *string `json:"report_key"`
+		Revision  *int64  `json:"revision"`
+		Kind      *string `json:"kind"`
+		Outcome   *string `json:"outcome"`
+		Links     *[]struct {
+			Resource    *string `json:"resource"`
+			ResourceID  *string `json:"resource_id"`
+			Action      *string `json:"action"`
+			Disposition *string `json:"disposition"`
+			ItemState   *string `json:"item_state"`
+			Reason      *string `json:"reason"`
+			Subject     *struct {
+				Namespace *string `json:"namespace"`
+				Value     *string `json:"value"`
+			} `json:"subject"`
+		} `json:"links"`
+	}
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if body.ReportKey == nil || body.Revision == nil || body.Kind == nil || body.Outcome == nil || body.Links == nil {
+		writeError(writer, invalidRequest(errors.New("report_key, revision, kind, outcome and links are required")))
+		return
+	}
+	report := chat.ControlCleanupReport{ReportKey: *body.ReportKey, Revision: *body.Revision, Kind: *body.Kind, Outcome: *body.Outcome, Links: []chat.CleanupLink{}}
+	for _, link := range *body.Links {
+		if link.Resource == nil || link.ResourceID == nil || link.Action == nil || link.Disposition == nil {
+			writeError(writer, invalidRequest(errors.New("each link requires resource, resource_id, action and disposition")))
+			return
+		}
+		converted := chat.CleanupLink{Resource: *link.Resource, ResourceID: *link.ResourceID, Action: *link.Action, Disposition: *link.Disposition,
+			ItemState: link.ItemState, Reason: link.Reason}
+		if link.Subject != nil {
+			if link.Subject.Namespace == nil || link.Subject.Value == nil {
+				writeError(writer, invalidRequest(errors.New("subject requires namespace and value")))
+				return
+			}
+			converted.Subject = &chat.CleanupSubject{Namespace: *link.Subject.Namespace, Value: *link.Subject.Value}
+		}
+		report.Links = append(report.Links, converted)
+	}
+	result, err := server.repository.ReportControlCleanup(request.Context(), actor, controlID, report)
+	if err != nil {
+		mapped := mapError(err)
+		if errors.Is(err, chat.ErrControlReportConflict) {
+			mapped = apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "a different cleanup result is recorded for this revision"}
+			writeReportError(writer, mapped, map[string]string{"report_key": result.Report.ReportKey, "application": "conflict_recorded"})
+			return
+		}
+		writeError(writer, mapped)
 		return
 	}
 	setExpiryHeader(writer, auth)

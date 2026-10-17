@@ -550,14 +550,13 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 				record.Cleanup = CleanupPending
 				break
 			}
-			var summary ServiceControlSummary
-			if err := json.Unmarshal(control.Result, &summary); err != nil {
-				return DismissalRecord{}, fmt.Errorf("%w: control result: %v", ErrInvariant, err)
+			var result struct {
+				Outcome string `json:"outcome"`
 			}
-			if err := summary.validate(); err != nil {
+			if err := json.Unmarshal(control.Result, &result); err != nil || (result.Outcome != "cleaned" && result.Outcome != "partial") {
 				return DismissalRecord{}, fmt.Errorf("%w: invalid final control result", ErrInvariant)
 			}
-			if summary.Deletion == "unsupported" {
+			if result.Outcome == "partial" {
 				record.Cleanup = CleanupPartial
 			}
 		}

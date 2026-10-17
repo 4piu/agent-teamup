@@ -94,7 +94,7 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 	assertContractSchema(t, "/components/schemas/ServiceControlConsumed", response.Body.Bytes())
 	var consumed chat.ServiceControlConsumed
 	decodeResponse(t, response, &consumed)
-	body := `{"controller_process":"proved","native_session":{"state":"retained","subject_namespace":"codex","subject_value":"native-cleanup"},"deletion":"not_requested","creators":{"state":"resolved","count":1}}`
+	body := `{"report_key":"rk-http","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"res_native","action":"retain","disposition":"satisfied","item_state":"retained","subject":{"namespace":"codex","value":"native-cleanup"}}]}`
 	check(f.request(http.MethodPost, report, body, handle, nil), 409, "binding_not_retired")
 	response = f.request(http.MethodPost, "/v1/service-bindings/binding:cleanup:retire", "", handle, nil)
 	check(response, 200, "")
@@ -104,7 +104,7 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 	}
 	response = f.request(http.MethodPost, report, body, handle, nil)
 	check(response, 200, "")
-	assertContractSchema(t, "/components/schemas/ServiceControlReported", response.Body.Bytes())
+	assertContractSchema(t, "/components/schemas/ControlCleanupReported", response.Body.Bytes())
 	if _, err := f.store.DB().Exec("UPDATE service_work_holds SET released_at_us=2 WHERE hold_id=?", "ctl:"+control.ControlID); err != nil {
 		t.Fatal(err)
 	}
@@ -139,9 +139,15 @@ func TestCleanupHTTPContractAndFinalReplay(t *testing.T) {
 		t.Fatalf("new key after cleanup: %d %s", response.Code, response.Body)
 	}
 	assertContractSchema(t, "/components/schemas/DismissalResult", response.Body.Bytes())
-	check(f.request(http.MethodPost, report, strings.Replace(body, `"count":1`, `"count":2`, 1), handle, nil), 409, "control_result_conflict")
+	other := strings.Replace(strings.Replace(strings.Replace(body, `rk-http`, `rk-http-2`, 1), `"retained"`, `"archived"`, 1), `"action":"retain"`, `"action":"archive"`, 1)
+	response = f.request(http.MethodPost, report, other, handle, nil)
+	check(response, 409, "resource_conflict")
+	if !strings.Contains(response.Body.String(), `"application":"conflict_recorded"`) || !strings.Contains(response.Body.String(), `"report_key":"rk-http-2"`) {
+		t.Fatalf("conflict body: %s", response.Body)
+	}
+	check(f.request(http.MethodPost, report, strings.Replace(other, `rk-http-2`, `rk-http`, 1), handle, nil), 409, "idempotency_conflict")
 	var conflicts int
-	if err := f.store.DB().QueryRow("SELECT count(*) FROM control_result_conflicts").Scan(&conflicts); err != nil || conflicts != 1 {
+	if err := f.store.DB().QueryRow("SELECT count(*) FROM service_control_report_conflicts").Scan(&conflicts); err != nil || conflicts != 1 {
 		t.Fatalf("durable conflicts=%d %v", conflicts, err)
 	}
 	response = f.request(http.MethodGet, "/v1/service-controls", "", handle, nil)
@@ -163,11 +169,13 @@ func TestCleanupHTTPStrictRequestsAndServiceAuthority(t *testing.T) {
 	control, _ := cleanupHTTPControl(t, f, handle)
 	path := "/v1/service-controls/" + control.ControlID + ":report-result"
 	for _, body := range []string{
-		`{}`, `null`, `{} {}`, `{"controller_process":"proved","controller_process":"proved"}`,
-		`{"controller_process":"proved","native_session":{"state":"no_effect","subject_namespace":null},"deletion":"not_requested","creators":{"state":"resolved","count":0}}`,
-		`{"controller_process":"proved","native_session":{"state":"no_effect","subject_namespace":null,"subject_value":null,"extra":1},"deletion":"not_requested","creators":{"state":"resolved","count":0}}`,
-		`{"controller_process":"proved","native_session":{"state":"no_effect","subject_namespace":null,"subject_value":null},"deletion":"not_requested","creators":{"state":"resolved"}}`,
-		`{"controller_process":"proved","native_session":{"state":"no_effect","subject_namespace":null,"subject_value":null},"deletion":"not_requested","creators":{"state":"resolved","count":-1}}`,
+		`{}`, `null`, `{} {}`, `{"report_key":"a","report_key":"a"}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[],"extra":1}`,
+		`{"report_key":"bad key","revision":1,"kind":"dismissal","outcome":"cleaned","links":[]}`,
+		`{"report_key":"rk","revision":0,"kind":"dismissal","outcome":"cleaned","links":[]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned"}`,
+		`{"report_key":"rk","revision":1,"kind":"nope","outcome":"cleaned","links":[]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":"retained","reason":"x"}]}`,
 	} {
 		response := f.request(http.MethodPost, path, body, handle, nil)
 		if response.Code != 400 || errorCode(t, response) != "invalid_request" {
@@ -271,7 +279,7 @@ func TestCleanupHTTPDrainIsPassiveButStartupStaysFenced(t *testing.T) {
 		{"POST", "/v1/service-bindings/binding:cleanup:retire", ""},
 		{"POST", "/v1/managed/control-owners:inspect", `{"subject_namespace":"codex","subject_value":"native-cleanup"}`},
 		{"POST", "/v1/managed/control-owners:release", string(release)},
-		{"POST", "/v1/service-controls/" + control.ControlID + ":report-result", `{"controller_process":"proved","native_session":{"state":"retained","subject_namespace":"codex","subject_value":"native-cleanup"},"deletion":"not_requested","creators":{"state":"resolved","count":1}}`},
+		{"POST", "/v1/service-controls/" + control.ControlID + ":report-result", `{"report_key":"rk-http","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"res_native","action":"retain","disposition":"satisfied","item_state":"retained","subject":{"namespace":"codex","value":"native-cleanup"}}]}`},
 	} {
 		response := f.request(request.method, request.path, request.body, handle, map[string]string{activity.IntentHeader: activity.IntentUse})
 		if response.Code != 200 {

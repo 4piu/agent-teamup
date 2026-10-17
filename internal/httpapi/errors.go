@@ -134,6 +134,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "control_not_consumed", Message: err.Error()}
 	case errors.Is(err, chat.ErrBindingNotRetired):
 		return apiError{Status: http.StatusConflict, Code: "binding_not_retired", Message: err.Error()}
+	case errors.Is(err, chat.ErrControlNotRecorded):
+		return apiError{Status: http.StatusConflict, Code: "control_not_recorded", Message: err.Error()}
 	case errors.Is(err, chat.ErrControlResultConflict):
 		return apiError{Status: http.StatusConflict, Code: "control_result_conflict", Message: err.Error()}
 	case errors.Is(err, chat.ErrNativeDeletionUnsupported):

@@ -166,7 +166,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ServiceCommandCancelObligation", "ServiceCommandCancelRecordRequest", "ServiceCommandCancelRecordResult", "ServiceCommandReportReceipt", "ServiceCommandReportResponse",
 		"ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
 		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed", "ServiceControlHandover",
-		"CleanupNativeSession", "CleanupCreators", "ServiceControlSummary", "ServiceControlReported", "BindingRetirement", "BindingRetirementResult",
+		"ControlCleanupSubject", "ControlCleanupLink", "ControlCleanupReport", "ControlCleanupReceipt", "ControlCleanupReported", "ControlCleanupRecordedConflict", "BindingRetirement", "BindingRetirementResult",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
