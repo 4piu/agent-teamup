@@ -135,23 +135,40 @@ func TestManagedWorkerDismissalProvesRemoval(t *testing.T) {
 	if inspect["binding_state"] != "removed" || control["state"] != "released" || control["source"] != "dismissal" || control["pending_reason"] != nil {
 		t.Fatalf("inspect after removal=%#v", inspect)
 	}
-	// The reported result pins the exact retained conversation and the
-	// creator and deletion facts, in the manager's record and the core's.
+	// The manager's local result keeps its journal projection, while the
+	// core stores the generalized P3b cleanup report. Both pin the exact
+	// retained conversation, and the core report carries the stopped process
+	// as a satisfied link.
 	result, _ := control["result"].(map[string]any)
+	native, _ := result["native_session"].(map[string]any)
+	creators, _ := result["creators"].(map[string]any)
+	if result["controller_process"] != "proved" || result["deletion"] != "not_requested" ||
+		native["state"] != "retained" || native["subject_namespace"] != "codex" || native["subject_value"] != spawn["native_conversation_id"] ||
+		creators["state"] != "resolved" || fmt.Sprint(creators["count"]) != "1" {
+		t.Fatalf("manager removal result=%#v (spawned conversation %v)", result, spawn["native_conversation_id"])
+	}
 	coreControls, _ := cleanup["controls"].([]any)
 	if len(coreControls) != 1 {
 		t.Fatalf("core cleanup controls=%#v", cleanup)
 	}
 	coreControl, _ := coreControls[0].(map[string]any)
-	for name, reported := range map[string]any{"manager": result, "core": coreControl["result"]} {
-		document, _ := reported.(map[string]any)
-		native, _ := document["native_session"].(map[string]any)
-		creators, _ := document["creators"].(map[string]any)
-		if document["controller_process"] != "proved" || document["deletion"] != "not_requested" ||
-			native["state"] != "retained" || native["subject_namespace"] != "codex" || native["subject_value"] != spawn["native_conversation_id"] ||
-			creators["state"] != "resolved" || fmt.Sprint(creators["count"]) != "1" {
-			t.Fatalf("%s removal result=%#v (spawned conversation %v)", name, document, spawn["native_conversation_id"])
+	coreResult, _ := coreControl["result"].(map[string]any)
+	links, _ := coreResult["links"].([]any)
+	var retained, stopped bool
+	for _, item := range links {
+		link, _ := item.(map[string]any)
+		switch link["resource"] {
+		case "native_session":
+			subject, _ := link["subject"].(map[string]any)
+			retained = link["action"] == "retain" && link["disposition"] == "satisfied" && link["item_state"] == "retained" &&
+				subject["namespace"] == "codex" && subject["value"] == spawn["native_conversation_id"]
+		case "process":
+			stopped = link["action"] == "stop" && link["disposition"] == "satisfied"
 		}
+	}
+	if coreResult["kind"] != "dismissal" || coreResult["outcome"] != "cleaned" || fmt.Sprint(coreResult["revision"]) != "1" ||
+		len(links) != 2 || !retained || !stopped {
+		t.Fatalf("core removal result=%#v (spawned conversation %v)", coreResult, spawn["native_conversation_id"])
 	}
 	// The core's own record shows the control's exact hold released and no
 	// open hold left for the manager.
