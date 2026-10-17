@@ -30,7 +30,7 @@ func TestWithConnectorBuildAddsOnlyTheReport(t *testing.T) {
 		t.Fatalf("report=%v fields=%v", build, fields)
 	}
 	managed := ManagedContext{SessionHandle: "secret", SubjectNamespace: "fixture/v1", SubjectValue: "11111111-1111-4111-8111-111111111111",
-		Owner: ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1}}
+		Owner: ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1, EffectAuthority: EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
 	managedBody, err := BootstrapBodyWithManagedContext(profile, managed.SubjectValue, &managed)
 	if err != nil {
 		t.Fatal(err)

@@ -101,7 +101,6 @@ func TestRecordCancelCutsOffOnceAndReplaysTuple(t *testing.T) {
 		t.Fatalf("replay=%+v err=%v", replay, err)
 	}
 	req.Decision = "not_applicable"
-	req.Obligation = nil
 	if _, err := fixture.repository.RecordServiceCommandCancel(context.Background(), target.ServiceID, bootstrap.Issued.Session.ID, target.ID, req); !errors.Is(err, ErrServiceCommandIdempotencyConflict) {
 		t.Fatalf("changed=%v", err)
 	}

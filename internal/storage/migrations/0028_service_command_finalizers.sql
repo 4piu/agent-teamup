@@ -16,13 +16,13 @@ CREATE TABLE service_command_cancel_records (
  request_digest_sha256 BLOB NOT NULL CHECK(length(request_digest_sha256)=32),
  decision TEXT NOT NULL CHECK(decision IN ('admitted','not_applicable')),
  target_effect_epoch INTEGER NOT NULL CHECK(target_effect_epoch>0),
- obligation_id TEXT,
- obligation_revision INTEGER,
- hold_id TEXT,
+ obligation_id TEXT NOT NULL,
+ obligation_revision INTEGER NOT NULL CHECK(obligation_revision>0),
+ hold_id TEXT NOT NULL,
  target_final TEXT NOT NULL,
  result_json TEXT NOT NULL CHECK(json_valid(result_json)),
  created_at_us INTEGER NOT NULL CHECK(created_at_us>=0),
- CHECK((decision='admitted')=(obligation_id IS NOT NULL AND obligation_revision IS NOT NULL AND hold_id IS NOT NULL))
+ CHECK(obligation_id<>'' AND hold_id<>'')
 ) STRICT;
 
 CREATE TABLE service_command_report_ledger (

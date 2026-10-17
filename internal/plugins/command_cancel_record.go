@@ -30,7 +30,7 @@ type RecordServiceCommandCancelResult struct {
 }
 
 func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Context, serviceID, serviceSessionID, targetID string, req RecordServiceCommandCancelRequest) (RecordServiceCommandCancelResult, error) {
-	if identity.Validate(targetID, "cmd") != nil || identity.Validate(req.CancelCommandID, "cmd") != nil || req.TargetEffectEpoch < 1 || (req.Decision != "admitted" && req.Decision != "not_applicable") || (req.Decision == "admitted") != (req.Obligation != nil) || (req.Obligation != nil && (req.Obligation.ID == "" || req.Obligation.Revision < 1 || req.Obligation.HoldID == "")) {
+	if identity.Validate(targetID, "cmd") != nil || identity.Validate(req.CancelCommandID, "cmd") != nil || req.TargetEffectEpoch < 1 || (req.Decision != "admitted" && req.Decision != "not_applicable") || req.Obligation == nil || req.Obligation.ID == "" || req.Obligation.Revision < 1 || req.Obligation.HoldID == "" {
 		return RecordServiceCommandCancelResult{}, ErrServiceCommandInvalid
 	}
 	body, _ := json.Marshal(req)
@@ -87,14 +87,12 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 	if target.EffectEpoch != req.TargetEffectEpoch {
 		return RecordServiceCommandCancelResult{}, ErrServiceCommandRevisionConflict
 	}
-	if req.Obligation != nil {
-		var held bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM service_work_holds WHERE service_id=? AND hold_id=? AND released_at_us IS NULL)`, serviceID, req.Obligation.HoldID).Scan(&held); err != nil {
-			return RecordServiceCommandCancelResult{}, err
-		}
-		if !held {
-			return RecordServiceCommandCancelResult{}, ErrServiceCommandStateConflict
-		}
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM service_work_holds WHERE service_id=? AND hold_id=? AND released_at_us IS NULL)`, serviceID, req.Obligation.HoldID).Scan(&held); err != nil {
+		return RecordServiceCommandCancelResult{}, err
+	}
+	if !held {
+		return RecordServiceCommandCancelResult{}, ErrServiceCommandStateConflict
 	}
 	out := RecordServiceCommandCancelResult{TargetCommandID: targetID, CancelCommandID: req.CancelCommandID, Decision: req.Decision, TargetFinal: string(target.State)}
 	now := repository.now().UTC().UnixMicro()
@@ -125,12 +123,7 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 		return out, err
 	}
 	encoded, _ := json.Marshal(out)
-	var oid, hold any
-	var orev any
-	if req.Obligation != nil {
-		oid, orev, hold = req.Obligation.ID, req.Obligation.Revision, req.Obligation.HoldID
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO service_command_cancel_records(cancel_command_id,target_command_id,service_id,request_digest_sha256,decision,target_effect_epoch,obligation_id,obligation_revision,hold_id,target_final,result_json,created_at_us) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, req.CancelCommandID, targetID, serviceID, digest[:], req.Decision, req.TargetEffectEpoch, oid, orev, hold, out.TargetFinal, string(encoded), now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO service_command_cancel_records(cancel_command_id,target_command_id,service_id,request_digest_sha256,decision,target_effect_epoch,obligation_id,obligation_revision,hold_id,target_final,result_json,created_at_us) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, req.CancelCommandID, targetID, serviceID, digest[:], req.Decision, req.TargetEffectEpoch, req.Obligation.ID, req.Obligation.Revision, req.Obligation.HoldID, out.TargetFinal, string(encoded), now)
 	if err != nil {
 		return out, err
 	}

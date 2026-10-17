@@ -50,7 +50,7 @@ type EffectAuthority struct {
 }
 
 func (value ManagedContext) Validate(namespace, subject string) error {
-	if value.SessionHandle == "" || value.SubjectNamespace != namespace || value.SubjectValue != subject || value.Owner.ControlMode != "managed" || value.Owner.ServiceID == "" || value.Owner.EnablementRevision < 1 || value.Owner.BindingID == "" || value.Owner.AcquisitionID == "" || value.Owner.Revision < 1 {
+	if value.SessionHandle == "" || value.SubjectNamespace != namespace || value.SubjectValue != subject || value.Owner.ControlMode != "managed" || value.Owner.ServiceID == "" || value.Owner.EnablementRevision < 1 || value.Owner.BindingID == "" || value.Owner.AcquisitionID == "" || value.Owner.Revision < 1 || value.Owner.EffectAuthority.CommandID == "" || value.Owner.EffectAuthority.Epoch < 1 {
 		return errors.New("managed connector bootstrap context is unavailable or belongs to another acquisition")
 	}
 	return nil

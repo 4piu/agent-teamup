@@ -56,7 +56,7 @@ func TestDriverClientRoundTrip(t *testing.T) {
 
 func TestDriverManagedContextQueryIsSeparateFromNativeInput(t *testing.T) {
 	value := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
-		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
 	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
 		return DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", ManagedContext: &value}
 	})
@@ -83,7 +83,7 @@ func TestDriverManagedContextQueryIsSeparateFromNativeInput(t *testing.T) {
 // fields is refused, as status refuses a managed context (review of f624930).
 func TestDriverManagedContextRejectsStatusFields(t *testing.T) {
 	value := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
-		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
 	path, requests, closeServer := startDriverServer(t, func(map[string]any) DriverResponse {
 		return DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", ManagedContext: &value,
 			Status: "idle", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}

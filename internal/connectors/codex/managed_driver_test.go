@@ -219,5 +219,5 @@ func (driver fakeManagedDriver) Execute(context.Context, string, string, string)
 func (driver fakeManagedDriver) ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error) {
 	return connectorchat.ManagedContext{SessionHandle: "ses_managed", SubjectNamespace: SubjectNamespace, SubjectValue: testThreadID,
 		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "svc_fixture", EnablementRevision: 1,
-			BindingID: testBindingID, AcquisitionID: "cmd_fixture/1", Revision: 1}}, nil
+			BindingID: testBindingID, AcquisitionID: "cmd_fixture/1", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}, nil
 }

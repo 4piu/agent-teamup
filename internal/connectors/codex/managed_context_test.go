@@ -15,7 +15,7 @@ import (
 
 func TestManagedContextResponseCannotBecomeAnInputReceipt(t *testing.T) {
 	value := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "codex", SubjectValue: testThreadID,
-		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
 	response := ManagedDriverResponse{Version: managedDriverProtocolVersion, NativeThreadID: testThreadID, Outcome: "succeeded", ManagedContext: &value}
 	if err := validateManagedDriverResponse(response, "codex/managed-context", "", testThreadID); err != nil {
 		t.Fatal(err)

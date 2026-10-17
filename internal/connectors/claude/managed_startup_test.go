@@ -24,7 +24,7 @@ func TestManagedStartupIsPassive(t *testing.T) {
 		})
 	t.Cleanup(restore)
 	managed := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
-		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
 	_, err := NewManagedLocalRoom(context.Background(), testSessionID, managed)
 	if ensures != 0 || probes != 1 {
 		t.Fatalf("managed startup: err=%v probes=%d ensures=%d", err, probes, ensures)
