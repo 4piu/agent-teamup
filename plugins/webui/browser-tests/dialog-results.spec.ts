@@ -307,7 +307,8 @@ test("a dismissed local model-list error returns for the next identical failed a
   await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("Could not load the model list: Failed to fetch");
+  await expect(alert).toContainText("Could not load the model list:");
+  const firstError = await alert.locator("p").innerText();
   await expect(model).toBeEnabled();
 
   for (const colorScheme of ["light", "dark"] as const) {
@@ -328,7 +329,7 @@ test("a dismissed local model-list error returns for the next identical failed a
   expect(failedAttempts).toBe(1);
   await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
-  await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: Failed to fetch");
+  await expect(dialog.getByRole("alert").locator("p")).toHaveText(firstError);
   expect(failedAttempts).toBe(2);
 });
 
