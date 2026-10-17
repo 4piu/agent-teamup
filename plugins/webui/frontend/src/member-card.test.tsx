@@ -101,11 +101,11 @@ describe("opening and closing the card", () => {
     m.hoverEnter("mouse"); timers.advance(hoverDelayMs); m.hoverLeave("mouse"); timers.advance(100); m.hoverEnter("mouse"); timers.advance(1000);
     expect(m.open).toBe(true);
   });
-  it("opens at once on keyboard focus, closes on blur after the grace, and ignores a click's focus", () => {
+  it("opens at once on keyboard focus, closes at once on blur, and ignores a click's focus", () => {
     const {timers, m} = machine();
     m.focus(false); expect(m.open).toBe(false);
     m.focus(true); expect(m.open).toBe(true);
-    m.blur(); expect(m.open).toBe(true); timers.advance(graceMs); expect(m.open).toBe(false);
+    m.blur(); expect(m.open).toBe(false);
   });
   it("opens and closes by tap on touch, and touch never hovers", () => {
     const {timers, m} = machine();
@@ -139,6 +139,12 @@ describe("placing the card", () => {
   });
   it("flips above when there is no room below", () => {
     expect(placeCard(avatar(16, 560), {width: 304, height: 300}, viewport).top).toBe(560 - 6 - 300);
+  });
+  it("goes beside the avatar when it fits neither below nor above, so it never covers it", () => {
+    const placed = placeCard({left: 900, right: 936, top: 200, bottom: 280}, {width: 288, height: 520}, {width: 1100, height: 700});
+    expect(placed.left + 288).toBeLessThanOrEqual(900);
+    expect(placed.top).toBe(172);
+    expect(placed.top + 520).toBeLessThanOrEqual(700 - 8);
   });
   it("pins a tall card inside the viewport when neither side fits", () => {
     const placed = placeCard(avatar(16, 300), {width: 304, height: 620}, viewport);

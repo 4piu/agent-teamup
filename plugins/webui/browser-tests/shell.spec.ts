@@ -38,7 +38,7 @@ for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {widt
     if (await roster.evaluate((element) => getComputedStyle(element).position !== "fixed")) {
       const box = (await roster.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1);
-      const control = roster.locator("summary").first();
+      const control = roster.locator(".member-avatar-button").first();
       await control.scrollIntoViewIfNeeded();
       const controlBox = (await control.boundingBox())!;
       expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(size.width + 1);

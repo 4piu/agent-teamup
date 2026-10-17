@@ -29,7 +29,8 @@ export class CardMachine {
   cardLeave(): void { this.overCard = false; this.later(false, graceMs); }
   /** Only keyboard-visible focus opens it; a click's focus does not. */
   focus(keyboard: boolean): void { if (keyboard) { this.cancel(); this.set(true); } }
-  blur(): void { if (this.open && !this.overCard) this.later(false, graceMs); }
+  /** Focus leaving closes it at once (the next Tab stop must not sit under it), unless the pointer rests on the card. */
+  blur(): void { if (this.open && !this.overCard) { this.cancel(); this.set(false); } }
   /** A mouse or key activation opens; a touch tap toggles. */
   activate(pointer: string): void { this.cancel(); this.set(pointer === "touch" ? !this.open : true); }
   escape(): void { this.cancel(); this.set(false); }
@@ -41,16 +42,23 @@ export interface Rect { left: number; top: number; right: number; bottom: number
 export interface Size { width: number; height: number }
 
 /**
- * Where the card goes: below the avatar, or above when there is no room
- * below, shifted so it stays inside the viewport; a card taller than the
- * viewport is pinned to its top edge (the caller scrolls it).
+ * Where the card goes: below the anchor, or above when there is no room
+ * below, shifted so it stays inside the viewport. When neither fits (a short
+ * viewport), beside the anchor, left first, so it never covers what it
+ * describes; a card that fits nowhere is pinned inside the viewport (the
+ * caller scrolls it).
  */
 export function placeCard(anchor: Rect, card: Size, viewport: Size, margin = 8, gap = 6): {left: number; top: number} {
   const left = Math.max(margin, Math.min(anchor.left, viewport.width - card.width - margin));
   const below = anchor.bottom + gap;
   const above = anchor.top - gap - card.height;
-  const top = below + card.height <= viewport.height - margin ? below : above >= margin ? above : Math.max(margin, viewport.height - card.height - margin);
-  return {left, top};
+  if (below + card.height <= viewport.height - margin) return {left, top: below};
+  if (above >= margin) return {left, top: above};
+  const top = Math.max(margin, Math.min(anchor.top, viewport.height - card.height - margin));
+  const beside = anchor.left - gap - card.width >= margin ? anchor.left - gap - card.width
+    : anchor.right + gap + card.width <= viewport.width - margin ? anchor.right + gap : undefined;
+  if (beside !== undefined) return {left: beside, top};
+  return {left, top: Math.max(margin, viewport.height - card.height - margin)};
 }
 
 /** Green at 0% used, through yellow, to red at 100%, on one continuous hue run. */
