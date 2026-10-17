@@ -11,8 +11,17 @@ async function load(page: Page) {
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
 }
 const phone = (page: Page) => page.viewportSize()!.width < 600;
-async function showChannels(page: Page) { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); }
-async function showMembers(page: Page) { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); }
+// A phone drawer slides in; a step or picture that follows waits until it has settled in place.
+async function showChannels(page: Page) {
+  if (!phone(page)) return;
+  await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await expect.poll(() => page.locator("#channel-panel").evaluate((element) => Math.round(element.getBoundingClientRect().left))).toBeGreaterThanOrEqual(0);
+}
+async function showMembers(page: Page) {
+  if (!phone(page)) return;
+  await page.getByRole("button", {name: "Members", exact: true}).click();
+  await expect.poll(() => page.locator("#roster-panel").evaluate((element) => Math.round(element.getBoundingClientRect().right - window.innerWidth))).toBeLessThanOrEqual(0);
+}
 const channelRows = (page: Page) => page.locator(".channels li[data-order-id]");
 const channelNames = (page: Page) => channelRows(page).locator(".channel-label");
 const memberRows = (page: Page) => page.locator("#roster-panel .person[data-order-id]");
