@@ -1501,3 +1501,32 @@ func TestSpawnWithoutDispatchAuthorityNeverReachesTheCoreOrNative(t *testing.T) 
 		t.Fatalf("registrations=%+v claims=%+v launches=%d", owners.registerRequests, owners.claimRequests, runtime.launched)
 	}
 }
+
+// An explicit acquire is its own effect creator: its confirmation and claim
+// carry the acquire command's tuple, never the originating spawn's.
+func TestAcquireCarriesItsOwnAuthorityNotTheSpawns(t *testing.T) {
+	manager, _, _ := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	managed := successfulProjection(t, manager.Spawn(store.WithCoreAuthority(context.Background(), 7), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("acquire-authority-spawn"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+	released := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_acquire_authority_release_1", InputDigest: testDigest("acquire-authority-release"),
+		Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
+	registrationsBefore, claimsBefore := len(owners.registerRequests), len(owners.claimRequests)
+	const acquire = "cmd_acquire_authority_acquire"
+	successfulProjection(t, manager.Mutate(store.WithCoreAuthority(context.Background(), 9), MutationRequest{CommandID: acquire, InputDigest: testDigest("acquire-authority-acquire"),
+		Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}}))
+	want := teamup.EffectAuthority{CommandID: acquire, Epoch: 9}
+	confirmations := owners.registerRequests[registrationsBefore:]
+	if len(confirmations) == 0 {
+		t.Fatal("the acquire never confirmed its binding")
+	}
+	for _, request := range confirmations {
+		if request.Mode != "confirm" || request.EffectAuthority != want {
+			t.Fatalf("acquire confirmation = %+v, want authority %+v", request, want)
+		}
+	}
+	claims := owners.claimRequests[claimsBefore:]
+	if len(claims) != 1 || claims[0].EffectAuthority != want {
+		t.Fatalf("acquire claims = %+v, want authority %+v", claims, want)
+	}
+}

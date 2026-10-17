@@ -261,7 +261,7 @@ func TestUncertainClaimSurvivesAbsentInspectAndReplaysExactBodyAfterExit(t *test
 			manager, state, runtime := nativeManagerFixture(t)
 			owners := manager.owners.(*fakeControlOwnerClient)
 			owners.setClaimFailure(errors.New("claim receipt lost"), !commit)
-			outcome := manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("lost-owner-claim"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+			outcome := manager.Spawn(store.WithCoreAuthority(context.Background(), 4), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("lost-owner-claim"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
 			binding, err := state.GetByOrigin(authorizedContext(), testCommand)
 			if outcome.Terminal != "outcome_unknown" || err != nil || binding.PendingControlClaim == nil || !binding.PendingControlClaim.NativeExited || runtime.controllers[0].onboardingCalls != 0 || runtime.planes[0].bound != nil || owners.releaseCalls != 0 {
 				t.Fatalf("uncertainty erased or native invoked: outcome=%+v binding=%+v err=%v", outcome, binding, err)
@@ -272,6 +272,9 @@ func TestUncertainClaimSurvivesAbsentInspectAndReplaysExactBodyAfterExit(t *test
 			binding, err = state.Get(authorizedContext(), binding.ID)
 			if err != nil || binding.PendingControlClaim != nil || binding.PendingOwnerRelease != nil || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "byoc" || binding.ControlOwner.Revision != 1 || owners.releaseCalls != 1 {
 				t.Fatalf("claim replay/handback did not settle: %+v err=%v", binding, err)
+			}
+			if original.EffectAuthority != (teamup.EffectAuthority{CommandID: testCommand, Epoch: 4}) {
+				t.Fatalf("the first claim lost its authority: %+v", original)
 			}
 			for _, replay := range owners.claimRequests {
 				if replay != original {
