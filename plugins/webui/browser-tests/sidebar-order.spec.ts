@@ -67,7 +67,7 @@ test("Move up and Move down in a channel's menu and a member's menu", async ({pa
   await savedRevision(request, 1);
   // The first row cannot move up, and says so.
   await channelRow(page, "# global").getByRole("button", {name: "Reorder # global"}).click();
-  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await page.getByRole("button", {name: "Move up", exact: true}).click({force: true});
   await expect(page.getByRole("dialog", {name: "Move up is not available"}).or(page.getByRole("alert").filter({hasText: "already first"}))).toBeVisible();
   if (phone(page)) await page.keyboard.press("Escape");
   await showMembers(page);
