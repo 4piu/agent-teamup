@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {createBrowserTransport, HTTPError, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
@@ -108,6 +108,13 @@ function deferred<T>() {
 }
 
 describe("RoomController synchronization", () => {
+  it("keeps an open channel visible when it becomes archived", () => {
+    const value = snapshot(9);
+    value.channels[0] = {...value.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
+    expect(initialChannel(value, "chn_global")).toBe("chn_global");
+    expect(initialChannel(value)).toBe("chn_build");
+  });
+
   it("loads global history at the snapshot watermark and requires live.snapshot before connected", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(9), page(8, true, 7)];

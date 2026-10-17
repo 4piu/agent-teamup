@@ -1,0 +1,134 @@
+import {openPaired} from "./auth-helpers";
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
+
+const mock = "http://127.0.0.1:4179";
+const summary = (emoji: string, count: number, own = false) => ({emoji, count, reacted_by_caller: own, member_ids: ["human_peer"], more_members: Math.max(0, count - 1)});
+const reactors = ["Ada", "Bob", "Cyd", "Dee"].map((display_name, index) => ({member_id: `mem_${display_name.toLowerCase()}`, display_name,
+  membership: index === 3 ? "dismissed" : "active", created_at: `2026-10-15T00:00:0${index}Z`}));
+
+function fixture() {
+  const all = [summary("👍", 1), summary("✅", 1), summary("🎉", 2), summary("😂", 1)];
+  return {history: [{id: "msg_reactions", accepted_sequence: 1, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
+    content: {format: "text/plain", text: "Reaction browser oracle"}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:00:00Z",
+    read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:01:00Z"}],
+    attachments: [{id: "att_reactions", file_name: "evidence.txt", media_type: "text/plain", size_bytes: 8, sha256: "0".repeat(64), removed: false}],
+    reactions: {sequence: 5, items: all.slice(0, 2), more_emoji: 2, next_cursor: "emoji-2"}, all_reactions: all,
+    reactor_pages: {"👍": reactors, "✅": reactors.slice(0, 1), "🎉": reactors.slice(0, 2), "😂": reactors.slice(0, 1)}, question_batch: null}],
+    lose: {POST: 1, DELETE: 1}, summary_conflict: true, reactor_conflict: true};
+}
+
+async function seed(request: APIRequestContext) { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/reactions-seed`, {data: fixture()}); }
+async function load(page: Page) { await openPaired(page); await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible(); }
+const row = (page: Page) => page.locator('[data-message-id="msg_reactions"]');
+const chip = (page: Page) => row(page).getByRole("button", {name: /^👍, /});
+
+test.beforeEach(async ({request}) => seed(request));
+test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("reactions remain local, ordered, retryable, live, paged, accessible, and archived read-only", async ({page, request}, testInfo) => {
+  test.setTimeout(120_000);
+  const apiMutations: string[] = [];
+  page.on("request", (value) => { if (!["GET", "HEAD"].includes(value.method()) && value.url().includes("/api/")) apiMutations.push(new URL(value.url()).pathname); });
+  await load(page);
+  const message = row(page);
+  await expect(message).toBeVisible();
+
+  // Attachments, then reactions, then the receipt footer: the frozen visual order.
+  expect(await message.locator(".message-main").evaluate((main) => {
+    const children = [...main.children];
+    return [children.findIndex((node) => node.classList.contains("message-attachments")), children.findIndex((node) => node.classList.contains("message-reactions")),
+      children.findIndex((node) => node.tagName === "FOOTER")];
+  })).toEqual([2, 3, 4]);
+  await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(chip(page)).toHaveAccessibleName("👍, 1 reaction; add your reaction");
+
+  const capture = async (name: string, target: Locator, axeTarget: string) => {
+    if (testInfo.project.name !== "desktop") return;
+    for (const colorScheme of ["light", "dark"] as const) for (const width of [1280, 390, 320]) {
+      await page.emulateMedia({colorScheme}); await page.setViewportSize({width, height: 900});
+      if (colorScheme === "light" && width === 1280) expect((await new AxeBuilder({page}).include(axeTarget).analyze()).violations, name).toEqual([]);
+      await target.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width}.png`)});
+    }
+  };
+  await capture("chips", message, '[data-message-id="msg_reactions"]');
+
+  // Hold the first add at the network boundary for pending evidence, then let
+  // the mock commit it and lose the reply. Retry must reuse the exact key.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let hold = true;
+  await page.route("**/api/v1/messages/msg_reactions/reactions", async (route) => {
+    if (route.request().method() === "POST" && hold) { hold = false; await held; }
+    return route.continue();
+  });
+  const pendingClick = chip(page).click();
+  await expect(chip(page)).toBeDisabled();
+  await capture("pending", message, '[data-message-id="msg_reactions"]');
+  release();
+  await pendingClick;
+  await expect(message.getByRole("alert")).toContainText("Couldn't add 👍");
+  await capture("error", message, '[data-message-id="msg_reactions"]');
+  await message.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect(chip(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(chip(page)).toHaveAccessibleName("👍, 2 reactions; remove your reaction");
+
+  await chip(page).click();
+  await expect(message.getByRole("alert")).toContainText("Couldn't remove 👍");
+  await message.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
+  const ledger = await (await request.get(`${mock}/test/reaction-calls`)).json();
+  const writes = ledger.calls.filter((call: {method: string}) => ["POST", "DELETE"].includes(call.method));
+  expect(writes.map((call: {method: string}) => call.method)).toEqual(["POST", "POST", "DELETE", "DELETE"]);
+  expect(writes[0].key).toBe(writes[1].key); expect(writes[2].key).toBe(writes[3].key); expect(writes[0].key).not.toBe(writes[2].key);
+  expect(ledger.messageAdmissions).toBe(0);
+
+  // Keyboard and touch both open the standard picker; the pinned six lead it.
+  const add = message.getByRole("button", {name: "Add reaction", exact: true});
+  if (testInfo.project.name === "phone") await add.tap(); else { await add.focus(); await page.keyboard.press("Enter"); }
+  let dialog = page.getByRole("dialog", {name: "Reactions", exact: true});
+  await expect(dialog).toBeVisible();
+  const firstSix = await dialog.locator(".emoji-grid button").evaluateAll((buttons) => buttons.slice(0, 6).map((button) => button.textContent));
+  expect(firstSix).toEqual(["👍", "✅", "👀", "❤️", "😂", "🎉"]);
+  await capture("picker", dialog, ".reaction-dialog");
+  await dialog.getByRole("button", {name: "More reactions", exact: true}).click(); // one 409, automatic page-one restart
+  await dialog.getByRole("button", {name: "More reactions", exact: true}).click();
+  await expect(dialog.getByRole("button", {name: "🎉 2", exact: true})).toBeVisible();
+  if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // Reactor paging restarts once after reactions_changed, then reaches all names.
+  const detailButton = message.getByRole("button", {name: "See who reacted 👍", exact: true});
+  if (testInfo.project.name === "phone") await detailButton.tap(); else { await detailButton.focus(); await page.keyboard.press("Enter"); }
+  dialog = page.getByRole("dialog", {name: "👍 reactions", exact: true});
+  await expect(dialog).toContainText("Ada");
+  await capture("detail", dialog, ".reaction-dialog");
+  await dialog.getByRole("button", {name: "More reactors", exact: true}).click(); // one 409, automatic restart
+  await dialog.getByRole("button", {name: "More reactors", exact: true}).click();
+  await expect(dialog.locator(".reactor-list")).toContainText("Dee (dismissed)");
+  if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
+
+  // A held older reaction read may arrive last, but sequence 20 cannot replace 21.
+  await request.post(`${mock}/test/reactions-hold-next-message`);
+  await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 20, items: [summary("👍", 4, true)], more_emoji: 0, next_cursor: null}}});
+  await expect.poll(async () => ((await (await request.get(`${mock}/test/reaction-calls`)).json()).calls as Array<{method: string; sequence: number}>).some((call) => call.method === "GET_MESSAGE" && call.sequence === 20)).toBe(true);
+  await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 21, items: [summary("👍", 5, true)], more_emoji: 0, next_cursor: null}}});
+  await expect(chip(page)).toContainText("5");
+  await request.post(`${mock}/test/reactions-release-message`);
+  await page.waitForTimeout(150);
+  await expect(chip(page)).toContainText("5");
+
+  // Archived channels expose detail, but no add/remove affordance.
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
+  snapshot.through_sequence++;
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await expect(chip(page)).toBeDisabled();
+  await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
+  await expect(message.getByRole("button", {name: "See who reacted 👍", exact: true})).toBeEnabled();
+  await capture("archived", message, '[data-message-id="msg_reactions"]');
+
+  // Reaction UI never emits message admission, receipt mutation, notification,
+  // or wake endpoints. Test controls are outside /api and excluded here.
+  expect(apiMutations.filter((path) => path.endsWith("/api/v1/messages") || /inbox:acknowledge|read.state|notification|wake/.test(path))).toEqual([]);
+});

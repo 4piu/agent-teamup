@@ -26,7 +26,9 @@ function activeChannels(snapshot: RoomSnapshot): Channel[] {
 
 export function initialChannel(snapshot: RoomSnapshot, prior?: string): string | undefined {
   const channels = activeChannels(snapshot);
-  if (prior && channels.some((channel) => channel.id === prior)) return prior;
+  // Keep an already-open channel visible when it becomes archived so its
+  // messages (including reactions) remain readable while mutations lock.
+  if (prior && snapshot.channels.some((channel) => channel.id === prior)) return prior;
   return channels.find((channel) => channel.global)?.id ?? channels[0]?.id;
 }
 

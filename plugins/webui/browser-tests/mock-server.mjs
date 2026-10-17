@@ -55,6 +55,12 @@ let holdNextMessageResponse = false; let heldMessageReleases = [];
 let messageAdmissions = 0;
 let messageAttempts = [];
 let messagesByKey = new Map();
+let reactionCalls = [];
+let reactionOperations = new Map();
+let reactionLose = {POST: 0, DELETE: 0};
+let reactionSummaryConflict = false;
+let reactionReactorConflict = false;
+let heldReactionReads = [];
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
 let avatarChoices = {revision: 0, members: {}};
@@ -237,6 +243,28 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
   if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
   if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
+  if (url.pathname === "/test/reaction-calls") return json(response, {calls: reactionCalls, messageAdmissions, mailboxCalls});
+  if (url.pathname === "/test/reactions-seed" && request.method === "POST") {
+    const input = await body(request);
+    history = input.history;
+    reactionLose = input.lose ?? {POST: 0, DELETE: 0};
+    reactionSummaryConflict = Boolean(input.summary_conflict);
+    reactionReactorConflict = Boolean(input.reactor_conflict);
+    reactionCalls = []; reactionOperations = new Map(); heldReactionReads = [];
+    return json(response, {ok: true});
+  }
+  if (url.pathname === "/test/reactions-hold-next-message" && request.method === "POST") { heldReactionReads.push([]); return json(response, {ok: true}); }
+  if (url.pathname === "/test/reactions-release-message" && request.method === "POST") { for (const release of heldReactionReads.shift() ?? []) release(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/reactions-event" && request.method === "POST") {
+    const {message_id, reactions} = await body(request);
+    const message = history.find((item) => item.id === message_id);
+    if (!message) return json(response, {error: "unknown message"}, 404);
+    message.reactions = reactions;
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    const event = {sequence: snapshot.through_sequence, event_type: "message.reactions.updated", resource_type: "message", resource_id: message_id};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+    return json(response, {ok: true});
+  }
   if (url.pathname === "/test/hold-next-message-response" && request.method === "POST") { holdNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/release-message-response" && request.method === "POST") { for (const release of heldMessageReleases.splice(0)) release(); return json(response, {ok: true}); }
   if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
@@ -254,6 +282,8 @@ createServer(async (request, response) => {
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
+    reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
+    for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
     return json(response, {ok: true});
   }
@@ -430,9 +460,52 @@ createServer(async (request, response) => {
     const hasMore = eligible.length > page.length;
     return json(response, {messages: page, has_more: hasMore, next_at_or_before_sequence: hasMore ? page[0].accepted_sequence - 1 : null});
   }
+  const reactionRoute = /^\/api\/v1\/messages\/([^/]+)\/reactions$/.exec(path);
+  if (reactionRoute && request.method === "GET") {
+    const message = history.find((item) => item.id === decodeURIComponent(reactionRoute[1]));
+    if (!message) return json(response, {error: {code: "not_found"}}, 404);
+    const emoji = url.searchParams.get("emoji"), cursor = url.searchParams.get("cursor");
+    reactionCalls.push({method: "GET", message_id: message.id, emoji, cursor});
+    if (cursor && !emoji && reactionSummaryConflict) { reactionSummaryConflict = false; return json(response, {error: {code: "reactions_changed", message: "reactions changed"}}, 409); }
+    if (cursor && emoji && reactionReactorConflict) { reactionReactorConflict = false; return json(response, {error: {code: "reactions_changed", message: "reactions changed"}}, 409); }
+    if (emoji) {
+      const all = message.reactor_pages?.[emoji] ?? [];
+      const index = cursor ? Number(cursor.replace("reactors-", "")) : 0;
+      const items = all.slice(index, index + 2), next = index + items.length < all.length ? `reactors-${index + items.length}` : null;
+      return json(response, {sequence: message.reactions.sequence, items, next_cursor: next});
+    }
+    const all = message.all_reactions ?? message.reactions.items;
+    const index = cursor ? Number(cursor.replace("emoji-", "")) : 0;
+    const items = all.slice(index, index + 2), next = index + items.length < all.length ? `emoji-${index + items.length}` : null;
+    return json(response, {sequence: message.reactions.sequence, items, next_cursor: next});
+  }
+  if (reactionRoute && ["POST", "DELETE"].includes(request.method)) {
+    const message = history.find((item) => item.id === decodeURIComponent(reactionRoute[1]));
+    if (!message) return json(response, {error: {code: "not_found"}}, 404);
+    const input = await body(request), key = request.headers["idempotency-key"] ?? "";
+    reactionCalls.push({method: request.method, message_id: message.id, emoji: input.emoji, key});
+    const operationKey = `${request.method}:${key}`, prior = reactionOperations.get(operationKey);
+    let receipt = prior;
+    if (!receipt) {
+      const item = message.reactions.items.find((entry) => entry.emoji === input.emoji);
+      const add = request.method === "POST";
+      const changed = add ? !item?.reacted_by_caller : Boolean(item?.reacted_by_caller);
+      if (item && changed) { item.reacted_by_caller = add; item.count += add ? 1 : -1; }
+      message.reactions.sequence++;
+      receipt = {message_id: message.id, emoji: input.emoji, changed, reactions_sequence: message.reactions.sequence};
+      reactionOperations.set(operationKey, receipt);
+    }
+    if (reactionLose[request.method] > 0) { reactionLose[request.method]--; response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"}); response.write('{"message_id":', () => response.destroy()); return; }
+    return json(response, receipt);
+  }
   if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
     const message = history.find((item) => item.id === path.slice("/api/v1/messages/".length));
-    return message ? json(response, message) : json(response, {error: {code: "not_found"}}, 404);
+    if (!message) return json(response, {error: {code: "not_found"}}, 404);
+    const copy = structuredClone(message), held = heldReactionReads.at(-1);
+    reactionCalls.push({method: "GET_MESSAGE", message_id: message.id, sequence: copy.reactions?.sequence ?? 0});
+    if (held?.length === 0) await new Promise((resolve) => held.push(resolve));
+    const {all_reactions, reactor_pages, ...wire} = copy;
+    return json(response, wire);
   }
   // Q&A batches (AT-25): the answerer's queue, submit and withdraw with
   // idempotent replay by key, and scripted outcomes. The mock keeps no rules
