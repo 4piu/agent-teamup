@@ -256,7 +256,7 @@ async function changeModel(page: Page) {
   return page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
 }
 
-test("the newest model-list attempt decides, over an older success", async ({page, request}) => {
+test("a known model list is reused until an explicit failed refresh", async ({page, request}) => {
   await load(page);
   let dialog = await changeModel(page);
   await expect(dialog.getByRole("combobox", {name: "Model"}).locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
@@ -264,9 +264,12 @@ test("the newest model-list attempt decides, over an older success", async ({pag
   const before = (await commands(request, "worker.configure-options")).length;
   await script(request, [{operation_id: "worker.configure-options", state: "failed", terminal_code: "unsupported_operation", terminal_summary: "this worker's app cannot change models"}]);
   dialog = await changeModel(page);
+  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(await commands(request, "worker.configure-options")).toHaveLength(before);
+  await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: this worker's app cannot change models");
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toHaveCount(0);
-  await expect(dialog.getByRole("textbox", {name: "Model"})).toHaveAttribute("placeholder", "Model ID");
+  await expect(dialog.getByRole("combobox", {name: "Model"}).locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
   expect(await commands(request, "worker.configure-options")).toHaveLength(before + 1);
 });
 
