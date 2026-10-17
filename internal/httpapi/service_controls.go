@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -133,6 +135,33 @@ func (server *Server) serviceControlAction(writer http.ResponseWriter, request *
 	writeJSON(writer, http.StatusOK, result)
 }
 
+// present is an optional field that, when it appears, must carry a value: an
+// explicit null is an error, not an absent field.
+type present[T any] struct {
+	set   bool
+	value T
+}
+
+func (field *present[T]) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("an optional field is either omitted or has a value, never null")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&field.value); err != nil {
+		return err
+	}
+	field.set = true
+	return nil
+}
+
+func (field present[T]) pointer() *T {
+	if !field.set {
+		return nil
+	}
+	return &field.value
+}
+
 // reportControlCleanup decodes the one control cleanup report. Every field is
 // required unless the wire marks it optional; a field the wire does not call
 // for is an error, which is why optional fields are pointers.
@@ -143,16 +172,16 @@ func (server *Server) reportControlCleanup(writer http.ResponseWriter, request *
 		Kind      *string `json:"kind"`
 		Outcome   *string `json:"outcome"`
 		Links     *[]struct {
-			Resource    *string `json:"resource"`
-			ResourceID  *string `json:"resource_id"`
-			Action      *string `json:"action"`
-			Disposition *string `json:"disposition"`
-			ItemState   *string `json:"item_state"`
-			Reason      *string `json:"reason"`
-			Subject     *struct {
+			Resource    *string         `json:"resource"`
+			ResourceID  *string         `json:"resource_id"`
+			Action      *string         `json:"action"`
+			Disposition *string         `json:"disposition"`
+			ItemState   present[string] `json:"item_state"`
+			Reason      present[string] `json:"reason"`
+			Subject     present[struct {
 				Namespace *string `json:"namespace"`
 				Value     *string `json:"value"`
-			} `json:"subject"`
+			}] `json:"subject"`
 		} `json:"links"`
 	}
 	if err := decodeStrict(request, &body); err != nil {
@@ -170,13 +199,13 @@ func (server *Server) reportControlCleanup(writer http.ResponseWriter, request *
 			return
 		}
 		converted := chat.CleanupLink{Resource: *link.Resource, ResourceID: *link.ResourceID, Action: *link.Action, Disposition: *link.Disposition,
-			ItemState: link.ItemState, Reason: link.Reason}
-		if link.Subject != nil {
-			if link.Subject.Namespace == nil || link.Subject.Value == nil {
+			ItemState: link.ItemState.pointer(), Reason: link.Reason.pointer()}
+		if link.Subject.set {
+			if link.Subject.value.Namespace == nil || link.Subject.value.Value == nil {
 				writeError(writer, invalidRequest(errors.New("subject requires namespace and value")))
 				return
 			}
-			converted.Subject = &chat.CleanupSubject{Namespace: *link.Subject.Namespace, Value: *link.Subject.Value}
+			converted.Subject = &chat.CleanupSubject{Namespace: *link.Subject.value.Namespace, Value: *link.Subject.value.Value}
 		}
 		report.Links = append(report.Links, converted)
 	}

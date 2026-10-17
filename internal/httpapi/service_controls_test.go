@@ -176,6 +176,13 @@ func TestCleanupHTTPStrictRequestsAndServiceAuthority(t *testing.T) {
 		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned"}`,
 		`{"report_key":"rk","revision":1,"kind":"nope","outcome":"cleaned","links":[]}`,
 		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":"retained","reason":"x"}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":null,"subject":{"namespace":"codex","value":"n"}}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":"retained","reason":null,"subject":{"namespace":"codex","value":"n"}}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":"retained","subject":null}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"controller","resource_id":"r","action":"stop","disposition":"satisfied","item_state":null}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"controller","resource_id":"r","action":"stop","disposition":"satisfied","reason":null}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"controller","resource_id":"r","action":"stop","disposition":"satisfied","subject":null}]}`,
+		`{"report_key":"rk","revision":1,"kind":"dismissal","outcome":"cleaned","links":[{"resource":"native_session","resource_id":"r","action":"retain","disposition":"satisfied","item_state":"retained","subject":{"namespace":"codex","value":"n","extra":1}}]}`,
 	} {
 		response := f.request(http.MethodPost, path, body, handle, nil)
 		if response.Code != 400 || errorCode(t, response) != "invalid_request" {
