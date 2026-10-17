@@ -293,10 +293,11 @@ test("Try again sends a new model-list request; dismissing sends nothing", async
 
 test("a dismissed local model-list error returns for the next identical failed attempt", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one project captures both required narrow widths");
-  let failedAttempts = 0;
+  let configureAttempts = 0, failedAttempts = 0;
   await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
     const body = route.request().postDataJSON() as {operation_id?: string} | null;
     if (body?.operation_id !== "worker.configure-options") return route.continue();
+    if (++configureAttempts === 1) return route.continue();
     failedAttempts++;
     return route.abort("failed");
   });
