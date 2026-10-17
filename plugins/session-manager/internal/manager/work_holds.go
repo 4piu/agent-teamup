@@ -268,6 +268,27 @@ func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
 			return err
 		}
 	}
+	// A recovery journal commits before its reservation hold is opened, and
+	// the core's authority registration names that hold. A crash between the
+	// two leaves a journal with no hold, so the hold is reopened here, before
+	// any registration or effect, unless the journal already proves it settled.
+	recoveries, err := manager.store.ListUnfinishedRecoveryJournals(ctx)
+	if err != nil {
+		return err
+	}
+	for _, commandID := range recoveries {
+		holdID := reservationHoldID(commandID)
+		settled, err := manager.holdSettled(ctx, holdID, acquisitionHolds{})
+		if err != nil {
+			return err
+		}
+		if settled {
+			continue
+		}
+		if err := manager.openHold(ctx, holdID); err != nil {
+			return err
+		}
+	}
 	probes, err := manager.store.ListUnsettledProbes(ctx)
 	if err != nil {
 		return err

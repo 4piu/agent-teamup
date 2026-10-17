@@ -91,6 +91,8 @@ type recordingReports struct {
 	mu      sync.Mutex
 	sent    []teamup.Report
 	failing int
+	// application is the receipt answered; "applied" when empty.
+	application string
 }
 
 func (reports *recordingReports) ReportResult(_ context.Context, _ string, report teamup.Report) (string, error) {
@@ -100,6 +102,9 @@ func (reports *recordingReports) ReportResult(_ context.Context, _ string, repor
 	if reports.failing > 0 {
 		reports.failing--
 		return "", errors.New("core unavailable")
+	}
+	if reports.application != "" {
+		return reports.application, nil
 	}
 	return "applied", nil
 }

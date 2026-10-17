@@ -323,3 +323,52 @@ func TestAutomaticRecoveryWithoutAuthorityLaunchesNothing(t *testing.T) {
 		t.Fatalf("a recovery that never registered reported: %+v err=%v", reports, err)
 	}
 }
+
+// Crash cut: a recovery journal commits before its reservation hold is
+// opened, and the core's authority registration names that hold. A restart
+// after the journal and before the PUT reopens the hold before any
+// registration or effect; a journal that already finished is not reopened.
+func TestRestartReopensTheReservationHoldOfAnUnfinishedRecovery(t *testing.T) {
+	restarted, state, _, _, _, _ := recoveryWithoutDispatchAuthority(t)
+	holds := newFakeHolds()
+	restarted.holds = &workHolds{client: holds}
+	current, err := restarted.refreshServiceContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := state.ListRecoveryCandidates(context.Background())
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("recovery candidates = %+v err=%v", candidates, err)
+	}
+	binding := candidates[0]
+	commandID, digest := recoveryIdentity(binding.ID, binding.DesiredSourceAcquisitionID)
+	// The journal is committed; the process dies before the hold PUT.
+	if _, _, _, err = restarted.reserveMutation(context.Background(), MutationRequest{
+		CommandID: commandID, InputDigest: digest, Operation: "controller.acquire",
+		Input:  operations.MutationInput{BindingID: binding.ID, ExpectedRevision: binding.Revision},
+		origin: store.JournalOriginManagerRecovery, source: binding.DesiredSourceAcquisitionID, service: &current,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if holds.isOpen(reservationHoldID(commandID)) {
+		t.Fatal("the hold was open before the crash cut")
+	}
+	if err := restarted.restoreWorkHolds(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !holds.isOpen(reservationHoldID(commandID)) {
+		t.Fatal("restart did not reopen the unfinished recovery's reservation hold")
+	}
+	// Once the journal is terminal the hold is settled, not reopened.
+	if _, err := state.Complete(context.Background(), commandID, "failed", store.Patch{FailureCode: "interrupted", FailureSummary: "the recovery was interrupted"}); err != nil {
+		t.Fatal(err)
+	}
+	later := newFakeHolds()
+	restarted.holds = &workHolds{client: later}
+	if err := restarted.restoreWorkHolds(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if later.isOpen(reservationHoldID(commandID)) {
+		t.Fatal("a finished recovery's hold was reopened")
+	}
+}

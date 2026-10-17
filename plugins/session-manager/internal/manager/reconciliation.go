@@ -141,43 +141,10 @@ func (manager *NativeManager) ReconcilePass(ctx context.Context) {
 	}
 }
 
-// commandInspector reads the core's current command state.
-type commandInspector interface {
-	InspectCommand(context.Context, string) (teamup.Command, error)
-}
-
-// reservationMaySend applies the pre-journal rule: an uncertain launch
-// outcome never refines a command the core has already finished; it is
-// sent only while the core still holds the command dispatched or
-// uncertain. The core's state is never taken as this tuple's receipt.
-func (manager *NativeManager) reservationMaySend(ctx context.Context, tuple store.OperationReport) (bool, error) {
-	if tuple.Kind != "ordinary" || tuple.Body.Terminal != "outcome_unknown" {
-		return true, nil
-	}
-	pending, err := manager.store.ReservationReportPending(ctx, tuple.CommandID)
-	if err != nil || !pending {
-		return err == nil, err
-	}
-	inspector, ok := manager.reportSender.(commandInspector)
-	if !ok {
-		return false, errors.New("pre-journal uncertainty requires exact command observation")
-	}
-	current, err := inspector.InspectCommand(ctx, tuple.CommandID)
-	if err != nil {
-		return false, err
-	}
-	if current.ID != tuple.CommandID {
-		return false, errors.New("pre-journal report observed a different command")
-	}
-	return current.State == "dispatched" || current.State == "outcome_unknown", nil
-}
-
 func (manager *NativeManager) sendReport(ctx context.Context, tuple store.OperationReport, initial, maximum time.Duration) {
-	if send, err := manager.reservationMaySend(ctx, tuple); err != nil || !send {
-		// Kept pending and visible; a finished core command is never refined.
-		_ = manager.store.DeferReport(ctx, tuple.Key, time.Now().Add(backoffDelay(tuple.Attempts, initial, maximum)))
-		return
-	}
+	// The tuple is sent as written. The core, not a read of its command,
+	// decides how it applies: a finished command's contradiction is recorded
+	// and never changes the command's outcome.
 	wire := teamup.Report{Key: tuple.Key, Kind: tuple.Kind, Outcome: tuple.Body.Terminal, Code: tuple.Body.Code,
 		Summary: tuple.Body.Summary, Evidence: tuple.Body.Evidence}
 	if tuple.Body.Result != nil {

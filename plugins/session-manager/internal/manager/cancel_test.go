@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -239,3 +240,39 @@ func TestLateProcessAfterFinalCleanupIsStopped(t *testing.T) {
 		t.Fatalf("unproved late handles = %+v %v", late, err)
 	}
 }
+
+// With the core's record-cancel finalizer the core completes the cancel
+// command itself, so an admitted or not-applicable decision is not also an
+// ordinary result; a refusal where no decision can be recorded still is.
+func TestCancelOutcomeIsCompletedByTheCoreOnlyWhenItRecordsTheDecision(t *testing.T) {
+	ctx := authorizedContext()
+	manager, state, _, _ := removalManager(t)
+	b, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_spawn_core_completes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.controlCore = &recordingCancelCore{fakeControlCore: manager.controlCore.(*fakeControlCore)}
+	admitted := manager.Cancel(ctx, CancelRequest{CommandID: cancelCommandID, Input: operations.CancelInput{BindingID: b.ID, CommandID: journal.CommandID}})
+	if admitted.Terminal != "succeeded" || !admitted.CoreCompletes {
+		t.Fatalf("admitted cancel = %+v", admitted)
+	}
+	refused := manager.Cancel(ctx, CancelRequest{CommandID: "cmd_0123456789abcdefghjkmnpqrs", Input: operations.CancelInput{BindingID: "bnd_missing", CommandID: "cmd_unknown_target"}})
+	if refused.Terminal != "failed" || refused.CoreCompletes {
+		t.Fatalf("a refusal must be reported: %+v", refused)
+	}
+	// Without a recorder the decision stays local and the result is reported.
+	plain, state2, _, _ := removalManager(t)
+	b2, journal2, _, err := state2.CreateSpawn(ctx, holdsSpawn("cmd_spawn_local_decision"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := plain.Cancel(ctx, CancelRequest{CommandID: cancelCommandID, Input: operations.CancelInput{BindingID: b2.ID, CommandID: journal2.CommandID}})
+	if local.Terminal != "succeeded" || local.CoreCompletes {
+		t.Fatalf("a cancel with no recorder = %+v", local)
+	}
+}
+
+// recordingCancelCore adds the record-cancel finalizer to the fake core.
+type recordingCancelCore struct{ *fakeControlCore }
+
+func (core *recordingCancelCore) RecordCancel(context.Context, teamup.CancelRecord) error { return nil }

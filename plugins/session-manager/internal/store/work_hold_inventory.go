@@ -163,3 +163,23 @@ func (s *Store) RecognizedAcquisitionIDs(ctx context.Context) (map[string]bool, 
 	}
 	return recognized, rows.Err()
 }
+
+// ListUnfinishedRecoveryJournals returns the command IDs of automatic
+// recoveries whose journal has no terminal. Each owes the reservation hold
+// the core's recovery authority names.
+func (s *Store) ListUnfinishedRecoveryJournals(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT command_id FROM journals WHERE origin=? AND terminal='' ORDER BY created_at,command_id`, JournalOriginManagerRecovery)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	commands := make([]string, 0)
+	for rows.Next() {
+		var command string
+		if err := rows.Scan(&command); err != nil {
+			return nil, err
+		}
+		commands = append(commands, command)
+	}
+	return commands, rows.Err()
+}

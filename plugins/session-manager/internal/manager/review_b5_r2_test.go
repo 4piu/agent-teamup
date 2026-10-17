@@ -11,7 +11,6 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"strings"
 )
 
@@ -167,15 +166,6 @@ func TestReviewB5R2ReportRecordedAfterTerminalNeedsWake(t *testing.T) {
 // Ported from the service repros: the reconciler now owns every tuple's
 // retry, including pre-journal reservation outcomes.
 
-type inspectingReports struct {
-	recordingReports
-	state string
-}
-
-func (reports *inspectingReports) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
-	return teamup.Command{ID: commandID, State: reports.state}, nil
-}
-
 func pendingReservationReport(t *testing.T, state *store.Store, command string, unresolved bool) {
 	t.Helper()
 	ctx := store.WithCoreAuthority(authorizedContext(), 3)
@@ -209,29 +199,31 @@ func pendingReservationReport(t *testing.T, state *store.Store, command string, 
 	}
 }
 
-// F6: the core's command state is never this tuple's receipt. A core still
-// holding the command uncertain gets the tuple sent, and only its matching
-// receipt settles the reservation; a finished core command is never refined.
-func TestReviewB5R2CommandUnknownIsNotTupleReceipt(t *testing.T) {
+// F6: a pre-journal outcome is sent as written, whatever state the core holds
+// the command in. Only the core's receipt for the tuple's own key settles the
+// reservation; a recorded contradiction on a finished command is a receipt
+// too and changes nothing locally.
+func TestReviewB5R2PreJournalReportIsSentAsWrittenAndSettledByItsReceipt(t *testing.T) {
 	ctx := authorizedContext()
 	manager, state, _, _, _ := reconcileManager(t)
-	sender := &inspectingReports{state: "outcome_unknown"}
+	sender := &recordingReports{}
 	manager.reportSender = sender
 	pendingReservationReport(t, state, "cmd_review_b5_r2_no_receipt", true)
 	manager.ReconcilePass(ctx)
 	tuple, _, _ := state.OrdinaryReport(ctx, "cmd_review_b5_r2_no_receipt")
 	reservation, _, _ := state.BindingReservation(ctx, "cmd_review_b5_r2_no_receipt")
-	if len(sender.sent) != 1 || tuple.State != "acknowledged" || tuple.Application != "applied" || reservation.ReportPending {
-		t.Fatalf("sent=%d tuple=%+v reservation pending=%v", len(sender.sent), tuple, reservation.ReportPending)
+	if len(sender.sent) != 1 || sender.sent[0].Kind != "ordinary" || sender.sent[0].Outcome != "outcome_unknown" ||
+		tuple.State != "acknowledged" || tuple.Application != "applied" || reservation.ReportPending {
+		t.Fatalf("sent=%+v tuple=%+v reservation pending=%v", sender.sent, tuple, reservation.ReportPending)
 	}
-	finished := &inspectingReports{state: "succeeded"}
-	manager.reportSender = finished
+	contradicted := &recordingReports{application: "conflict_recorded"}
+	manager.reportSender = contradicted
 	pendingReservationReport(t, state, "cmd_review_b5_r2_finished", true)
 	manager.ReconcilePass(ctx)
 	tuple, _, _ = state.OrdinaryReport(ctx, "cmd_review_b5_r2_finished")
 	reservation, _, _ = state.BindingReservation(ctx, "cmd_review_b5_r2_finished")
-	if len(finished.sent) != 0 || tuple.State != "pending" || !reservation.ReportPending {
-		t.Fatalf("refined a finished command: sent=%d tuple=%+v", len(finished.sent), tuple)
+	if len(contradicted.sent) != 1 || tuple.State != "acknowledged" || tuple.Application != "conflict_recorded" || reservation.State != "launch_unresolved" {
+		t.Fatalf("a recorded contradiction changed local state: sent=%d tuple=%+v reservation=%+v", len(contradicted.sent), tuple, reservation)
 	}
 }
 
@@ -242,8 +234,7 @@ func TestReviewB5R2NewReservationFailureArmsRetry(t *testing.T) {
 	ctx, cancel := context.WithCancel(authorizedContext())
 	defer cancel()
 	manager, state, _, _, _ := reconcileManager(t)
-	sender := &inspectingReports{state: "dispatched"}
-	sender.failing = 2
+	sender := &recordingReports{failing: 2}
 	manager.reportSender = sender
 	done := make(chan struct{})
 	go func() { defer close(done); manager.RunReconciler(ctx) }()

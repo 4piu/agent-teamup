@@ -230,6 +230,12 @@ func TestP3BCancelReachesCancelledAtTheCore(t *testing.T) {
 	if err := database.QueryRow(`SELECT kind,application FROM service_command_report_ledger WHERE command_id=? AND kind='cancellation'`, commandID).Scan(&kind, &application); err != nil || application != "applied" {
 		t.Fatalf("cancellation report kind=%q application=%q err=%v", kind, application, err)
 	}
+	// The core completed the cancel command itself when it recorded the
+	// decision; the manager sends no ordinary report that would contradict it.
+	var ordinary int
+	if err := database.QueryRow(`SELECT count(*) FROM service_command_report_ledger WHERE command_id=?`, cancelCommandID).Scan(&ordinary); err != nil || ordinary != 0 {
+		t.Fatalf("the cancel command has %d manager reports, want none: err=%v", ordinary, err)
+	}
 	room.waitCore(t, "the cancel's hold released", `SELECT released_at_us IS NOT NULL FROM service_work_holds WHERE service_id=? AND hold_id=?`, room.serviceID, "ctl:"+controlID)
 	room.waitCore(t, "no open work hold", `SELECT count(*)=0 FROM service_work_holds WHERE service_id=? AND released_at_us IS NULL`, room.serviceID)
 	if processes := fixtureProcesses(t, room.fakeCodex); len(processes) != 0 {

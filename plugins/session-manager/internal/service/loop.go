@@ -77,6 +77,11 @@ type Outcome struct {
 	Code     string
 	Summary  string
 	Fatal    error
+	// CoreCompletes marks a command the core finishes through its own
+	// finalizer, so no ordinary report is sent for it: an ordinary report would
+	// complete the command first and make the finalizer's own write a
+	// contradiction.
+	CoreCompletes bool
 }
 
 type Options struct {
@@ -176,6 +181,9 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 			}(*command)
 		case result := <-results:
 			if runCtx.Err() != nil {
+				continue
+			}
+			if result.outcome.CoreCompletes {
 				continue
 			}
 			if err := reportCompleted(runCtx, client, reports, result.command, result.outcome); err != nil {

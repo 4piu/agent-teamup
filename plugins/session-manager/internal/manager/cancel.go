@@ -39,7 +39,7 @@ func (manager *NativeManager) Cancel(ctx context.Context, request CancelRequest)
 		if err != nil {
 			return storeFailure(err)
 		}
-		return cancelOutcome(control, decision)
+		return manager.cancelOutcome(control, decision)
 	}
 	holdID := store.ControlHoldID(controlID)
 	if err := manager.openHold(ctx, holdID); err != nil {
@@ -63,11 +63,17 @@ func (manager *NativeManager) Cancel(ctx context.Context, request CancelRequest)
 	// The decision is durable here first; the core applies it. A failure is
 	// retried by every removal pass, and the hold stays until it succeeds.
 	_ = manager.reportCancelDecision(ctx, control)
-	return cancelOutcome(control, decision)
+	return manager.cancelOutcome(control, decision)
 }
 
-func cancelOutcome(control store.BindingControl, decision string) service.Outcome {
-	return service.Outcome{Terminal: "succeeded", Result: map[string]any{"control_id": control.ControlID, "decision": decision, "revision": control.Revision}}
+// cancelOutcome is the cancel's admission decision. With the core's
+// record-cancel finalizer configured, the core completes the cancel command
+// itself when it records the decision (retried until acknowledged), so the
+// command is not also reported as an ordinary result.
+func (manager *NativeManager) cancelOutcome(control store.BindingControl, decision string) service.Outcome {
+	_, completedByCore := manager.controlCore.(CancelRecorder)
+	return service.Outcome{Terminal: "succeeded", CoreCompletes: completedByCore,
+		Result: map[string]any{"control_id": control.ControlID, "decision": decision, "revision": control.Revision}}
 }
 
 // cancelCaptured cancels the contexts of the commands a control captured.

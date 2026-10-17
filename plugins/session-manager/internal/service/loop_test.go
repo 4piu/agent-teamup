@@ -21,8 +21,6 @@ type fakeClient struct {
 	reportErr        error
 	settleErr        error
 	failPublishAfter int
-	observedCommand  *teamup.Command
-	inspectErr       error
 	recorded         map[string]PendingReport
 }
 
@@ -38,16 +36,6 @@ func (client *fakeClient) RecordReport(_ context.Context, item PendingReport) (P
 	}
 	client.recorded[item.CommandID] = item
 	return item, nil
-}
-
-func (client *fakeClient) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
-	if client.inspectErr != nil {
-		return teamup.Command{}, client.inspectErr
-	}
-	if client.observedCommand != nil {
-		return *client.observedCommand, nil
-	}
-	return teamup.Command{ID: commandID, State: "dispatched"}, nil
 }
 
 func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
@@ -344,13 +332,48 @@ func (r reservationReports) MarkReservationReportSettled(ctx context.Context, _ 
 	return r.MarkReportSettled(ctx, key, application)
 }
 
-type changingCommandClient struct {
-	*fakeClient
-	states []string
-}
-
-func (client *changingCommandClient) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
-	state := client.states[0]
-	client.states = client.states[1:]
-	return teamup.Command{ID: commandID, State: state}, nil
+// A command the core completes through its own finalizer is never reported as
+// an ordinary result; the next command's report still goes out, so the loop
+// keeps serving.
+func TestCoreCompletedCommandIsNotReportedAsOrdinary(t *testing.T) {
+	client := &fakeClient{commands: []teamup.Command{{ID: "cmd_0123456789abcdefghjkmnpqrs"}, {ID: "cmd_1123456789abcdefghjkmnpqrs"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	handler := handlerFunc(func(_ context.Context, command teamup.Command) Outcome {
+		return Outcome{Terminal: "succeeded", Result: map[string]bool{"ok": true}, CoreCompletes: command.ID == "cmd_0123456789abcdefghjkmnpqrs"}
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, client, handler, client, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		client.mu.Lock()
+		reports := append([]string(nil), client.reports...)
+		client.mu.Unlock()
+		if len(reports) >= 1 {
+			if len(reports) != 1 || reports[0] != "succeeded:cmd_1123456789abcdefghjkmnpqrs" {
+				t.Fatalf("reports = %v", reports)
+			}
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run ended: %v (reports %v)", err, reports)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ordinary command was not reported: %v", reports)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	client.mu.Lock()
+	if len(client.reports) != 1 {
+		t.Fatalf("a core-completed command was reported: %v", client.reports)
+	}
+	client.mu.Unlock()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
