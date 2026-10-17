@@ -1,0 +1,141 @@
+/* Where today's tokens went (AT-62 C1; the accent is --primary, generated in accent-presets.css):
+   --bg → --background; --panel → --card (and --popover); --ink → --foreground; --muted → --muted-foreground;
+   --line → --border; --row-hover → --accent (shadcn's accent is the hover surface); --code-bg → --muted;
+   --accent → --primary; --accent-soft → --primary-soft; --accent-ink → --primary-ink; --warn → --warning;
+   --error → --destructive. The top bar is --primary-deep with --primary-deep-foreground and --primary-deep-muted,
+   its unread badge --primary-bright; the fixed focus blue is --ring. Semantic colours stay as they were. */
+/* The design tokens (AT-62 C1): shadcn/ui's neutral roles in oklch, the semantic colours, and the scales. This file and
+   accent-presets.css are the only places raw colour, radius, shadow, font-size and z-index values may appear
+   (tokens.test.ts enforces it). Light is the default; dark applies for the system's preference unless the theme is
+   forced light, and when the theme is forced dark: the two dark blocks are identical (the test compares them). */
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  /* Scales, named as Tailwind's so shadcn's styles translate one to one. */
+  --radius: 0.625rem;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem; --space-4: 1rem; --space-5: 1.25rem; --space-6: 1.5rem; --space-8: 2rem;
+  --text-xs: 0.75rem; --leading-xs: 1rem;
+  --text-sm: 0.875rem; --leading-sm: 1.25rem;
+  --text-base: 1rem; --leading-base: 1.5rem;
+  --text-lg: 1.125rem; --leading-lg: 1.75rem;
+  --text-xl: 1.25rem; --leading-xl: 1.75rem;
+  --text-2xl: 1.5rem; --leading-2xl: 2rem;
+  --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 5%);
+  --shadow-sm: 0 1px 3px 0 oklch(0 0 0 / 15%), 0 1px 2px -1px oklch(0 0 0 / 15%);
+  --shadow-md: 0 4px 12px -1px oklch(0 0 0 / 22%), 0 2px 4px -2px oklch(0 0 0 / 18%);
+  --shadow-lg: 0 10px 24px -3px oklch(0 0 0 / 26%), 0 4px 6px -4px oklch(0 0 0 / 20%);
+  --shadow-halo: 0 0 0 2px var(--card);
+  --shadow-error-ring: 0 0 0 1px var(--destructive);
+  --shadow-fade-start: -0.4rem 0 0.4rem var(--card);
+  --shadow-fade-end: 0.4rem 0 0.4rem var(--card);
+  --z-base: 0; --z-sticky: 10; --z-dropdown: 20; --z-overlay: 30; --z-modal: 40; --z-toast: 50; --z-tooltip: 60;
+  --duration-fast: 0.12s; --duration-normal: 0.18s; --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  /* Overlays and surfaces that are neither theme's card. */
+  --scrim: oklch(0.1 0.02 170 / 50%); --scrim-light: oklch(0 0 0 / 20%); --scrim-strong: oklch(0 0 0 / 80%);
+  --tooltip: oklch(0.22 0.01 170); --tooltip-foreground: oklch(0.97 0.005 170);
+  --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0);
+  --on-deep-hover: oklch(1 0 0 / 12%);
+  --ring-width: 3px; --ring-offset: 2px;
+
+  color-scheme: light;
+  /* shadcn/ui "new-york", neutral base (MIT): the colour roles. The accent is --primary (accent-presets.css). */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  /* Semantic colours stay ours: they carry meaning, not brand. */
+  --success: #1d6b45;
+  --warning: #8b4a10; --warning-soft: #ffead5;
+  --error-soft: #fff0f0; --error-border: #efb3b3; --error-ink: #741f1f; --error-solid: #b42318;
+  --notice-warning-bg: #fff8e8; --notice-warning-border: #d6a05d; --notice-warning-ink: #8b4a10;
+  --instruction-bg: #fff8db; --instruction-border: #e5d17d;
+  --connection-bg: #ffe8a3; --connection-ink: #4a2e00; --connection-border: #c78b21;
+  --badge-idle-bg: #e8ece6; --badge-idle-ink: #2f3a35;
+  --badge-busy-bg: #dceeff; --badge-busy-ink: #0d3f73;
+  --badge-wait-bg: #fff1cc; --badge-wait-ink: #6b4500;
+  --badge-error-bg: #ffe0e0; --badge-error-ink: #7a1f1f;
+  --presence-on: #16845d; --presence-off: #6f7773;
+  --status-connected: #69d7a3; --status-connecting: #d3a139; --status-disconnected: #ff8686;
+  --status-available: #218554; --status-busy: #cf3b3b; --status-away: #bd7900; --status-offline: #858d89;
+  --limit-l: 32%; --limit-saturation: 70%;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --destructive-foreground: oklch(0.145 0 0);
+    --border: oklch(1 0 0 / 14%);
+    --input: oklch(1 0 0 / 18%);
+    --success: #8fe0b0;
+    --warning: #ffbf82; --warning-soft: #4b3321;
+    --error-soft: #371e1e; --error-border: #713434; --error-ink: #ffc4c4; --error-solid: #b42318;
+    --notice-warning-bg: #3a2c14; --notice-warning-border: #7a5a24; --notice-warning-ink: #ffd59e;
+    --instruction-bg: #342f1b; --instruction-border: #655c2e;
+    --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d;
+    --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
+    --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;
+    --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3;
+    --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca;
+    --presence-on: #46c993; --presence-off: #9aa39e;
+    --limit-l: 58%;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.145 0 0);
+  --border: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 18%);
+  --success: #8fe0b0;
+  --warning: #ffbf82; --warning-soft: #4b3321;
+  --error-soft: #371e1e; --error-border: #713434; --error-ink: #ffc4c4; --error-solid: #b42318;
+  --notice-warning-bg: #3a2c14; --notice-warning-border: #7a5a24; --notice-warning-ink: #ffd59e;
+  --instruction-bg: #342f1b; --instruction-border: #655c2e;
+  --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d;
+  --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
+  --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;
+  --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3;
+  --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca;
+  --presence-on: #46c993; --presence-off: #9aa39e;
+  --limit-l: 58%;
+}

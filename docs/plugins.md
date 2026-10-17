@@ -216,8 +216,12 @@ has a download icon. Long file names stay on one line; hover for the full name.
 Replies, search and For you show attachment counts rather than file previews.
 
 The banner keeps the title, sound, notifications, Channels/Members on phones,
-and Settings. Theme and project rename live only in Settings → General,
-which shows the current project name. Save without changing it just closes
+and Settings. Theme, accent colour and project rename live only in Settings → General.
+The accent is one of six presets (Teal, the default, Blue, Violet, Rose, Amber and Slate),
+chosen under Appearance next to the theme and remembered by each browser; a stored
+value that is not a preset is Teal. The colours, radii, type sizes, shadows and layers of
+the whole page come from design tokens (`tokens.css`, `accent-presets.css`), and a test
+rejects a raw value anywhere else. The project name is shown there too. Save without changing it just closes
 the rename dialog. Settings tabs scroll sideways
 when needed. Search previews show up to three lines; open a result for its body.
 Settings and channel-details drawers close on Escape or a click outside.

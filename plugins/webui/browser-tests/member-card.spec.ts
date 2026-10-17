@@ -1,3 +1,4 @@
+import {channels} from "../frontend/src/color";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
@@ -130,7 +131,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       width: (element as HTMLElement).style.width})));
     expect(samples.map((sample) => sample.width)).toEqual(["8%", "55%", "96%"]);
     const panel = await card.evaluate((element) => getComputedStyle(element).backgroundColor);
-    const rgb = (value: string) => value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const rgb = (value: string) => channels(value);
     const colors = samples.map((sample) => rgb(sample.color));
     // Green at the low end, red at the high end: the red channel rises and the green falls with usage.
     expect(colors[0][1]).toBeGreaterThan(colors[0][0]);

@@ -32,11 +32,14 @@ import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications, bellView} from "./notifications";
 import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
+import {useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
 import {MessageReactions} from "./reactions";
 import {PanelResizer, usePanelWidths} from "./resizer";
+import "./tokens.css";
+import "./accent-presets.css";
 import "./styles.css";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -286,6 +289,7 @@ export function App({controller, browserAccess}: AppProps) {
   useQuestionCount(controller, snapshot, room.questionRevision);
   const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
+  const accent = useAccent();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
@@ -745,7 +749,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
+          webui={<WebUISettings roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   </div></AvatarContext.Provider>;
 }

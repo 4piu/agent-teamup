@@ -1,3 +1,4 @@
+import {channels} from "../frontend/src/color";
 import {expect, test, type Locator} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 const mock = "http://127.0.0.1:4179";
@@ -5,7 +6,8 @@ const style = (element: Locator) => element.evaluate(node => {
   const value = getComputedStyle(node);
   return {color:value.color,background:value.backgroundColor,border:value.borderColor,borderWidth:value.borderWidth,radius:value.borderRadius,padding:value.padding,font:value.font,opacity:value.opacity};
 });
-function rgb(value: string) {return value.match(/[\d.]+/g)!.slice(0,3).map(Number);}
+// Computed colours may come back as rgb(), color(srgb ...) or oklch(): one parser reads them all.
+function rgb(value: string) {return channels(value);}
 function contrast(a: number[], b: number[]) {
   const luminance = (rgb: number[]) => rgb.map(c => {c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((n,c,i)=>n+c*[.2126,.7152,.0722][i],0);
   const first=luminance(a),second=luminance(b);return (Math.max(first,second)+.05)/(Math.min(first,second)+.05);

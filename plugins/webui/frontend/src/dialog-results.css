@@ -1,18 +1,13 @@
 /* How an Add agent or Change model request ended: colour plus the words,
    never colour alone. Imported by those two dialogs, apart from styles.css.
    Each colour is at least 4.5:1 on the dialog panel in both themes. */
-:root { --success: #1d6b45; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --success: #8fe0b0; }
-}
-:root[data-theme="dark"] { --success: #8fe0b0; }
 
 .dialog-result { margin: 0; }
 div.dialog-result { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; }
 div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .result-success { color: var(--success); }
-.result-failure { color: var(--error); }
-.result-unknown { color: var(--warn); }
+.result-failure { color: var(--destructive); }
+.result-unknown { color: var(--warning); }
 
 /* Add agent's operation-defining controls share one disabled fieldset; it
    lays them out exactly as the form does. */
@@ -22,11 +17,11 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
    not-allowed cursor, while its values keep the normal ink, so they stay
    readable at 4.5:1 in both themes instead of the browser's grey. */
 .add-agent-entry:disabled input, .add-agent-entry:disabled select {
-  background: var(--row-hover); border-style: dashed; color: var(--ink); -webkit-text-fill-color: var(--ink); opacity: 1; cursor: not-allowed;
+  background: var(--accent); border-style: dashed; color: var(--foreground); -webkit-text-fill-color: var(--foreground); opacity: 1; cursor: not-allowed;
 }
 .segmented[data-locked="true"] { border-style: dashed; }
 .segmented[data-locked="true"] button { cursor: not-allowed; }
-.segmented[data-locked="true"] button:not([aria-pressed="true"]) { color: var(--ink); opacity: 1; }
+.segmented[data-locked="true"] button:not([aria-pressed="true"]) { color: var(--foreground); opacity: 1; }
 
 /* Try again and its dismiss move together when the row wraps (F2). */
 .dialog-result-actions { display: inline-flex; align-items: center; gap: .3rem; flex: none; }

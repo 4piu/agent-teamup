@@ -9,9 +9,9 @@
    keeps its two columns, with the avatar and the body placed explicitly. */
 .person.orderable > .member-avatar-button { grid-column: 1; grid-row: 1; align-self: center; }
 .person.orderable > .person-body { grid-column: 2; grid-row: 1; }
-.orderable > .drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: 2; min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: .3rem; background: none; color: var(--muted); cursor: grab; opacity: 0; }
+.orderable > .drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
 .orderable > .drag-handle:hover { background: none; }
-.orderable[data-dragging="true"] { z-index: 3; opacity: .9; }
+.orderable[data-dragging="true"] { z-index: calc(var(--z-base) + 3); opacity: .9; }
 .orderable[data-dragging="true"] > .drag-handle { cursor: grabbing; opacity: 1; }
 .orderable > .drag-handle .icon { width: 1rem; height: 1rem; fill: currentColor; stroke: none; }
 .drag-handle[aria-disabled="true"] { cursor: default; opacity: .4; }
@@ -25,11 +25,11 @@
 @media (hover: hover) { .channel-scroller { padding-left: 1.2rem; } }
 
 .order-menu { position: absolute; top: 50%; right: 2.1rem; transform: translateY(-50%); }
-.order-menu-button { opacity: 0; background: var(--panel); min-width: 1.75rem; min-height: 1.75rem; padding: .2rem; border-radius: .3rem; }
+.order-menu-button { opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: .2rem; border-radius: var(--radius-sm); }
 .order-menu-button .icon { width: .9rem; height: .9rem; }
 .channels li:hover .order-menu-button, .order-menu-button:focus-visible, .order-menu-button[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .order-menu-button { opacity: 1; } }
-.order-explain { position: absolute; z-index: 3; top: 100%; right: 0; width: max-content; max-width: 12rem; margin: .2rem 0 0; padding: .3rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; }
+.order-explain { position: absolute; z-index: calc(var(--z-base) + 3); top: 100%; right: 0; width: max-content; max-width: 12rem; margin: .2rem 0 0; padding: .3rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: var(--text-xs); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
 
-.order-notice { margin: .4rem 0; padding: .35rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: .8rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); }
+.order-notice { margin: .4rem 0; padding: .35rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }
