@@ -30,6 +30,9 @@ func (err usageError) Error() string { return string(err) }
 
 func run(args []string) error {
 	if len(args) == 0 {
+		if noArgTerminal(os.Stdin, os.Stdout) {
+			return runTUI()
+		}
 		_, _ = fmt.Fprint(os.Stdout, commandIndex)
 		return nil
 	}
