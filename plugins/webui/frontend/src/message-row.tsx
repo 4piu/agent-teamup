@@ -35,6 +35,8 @@ export interface MessageRowProps {
   onShowOriginal?: () => void;
   receipts: React.ReactNode;
   attachments?: React.ReactNode;
+  /** Reaction chips sit after attachments and before the receipt footer. */
+  reactions?: React.ReactNode;
   /** The batch of questions on this message, after its body and before files. */
   questions?: React.ReactNode;
   lowUnread?: boolean;
@@ -50,7 +52,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. One "Message actions"
  * button opens a small menu beside it with Reply, Reply all and Copy.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, questions, lowUnread, composeLocked, onReply}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, questions, lowUnread, composeLocked, onReply}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
@@ -111,6 +113,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       {expanded ? "Show less" : "Show more"}</button>}
     {questions}
     {attachments}
+    {reactions}
     {receipts && <footer>{receipts}</footer>}
     </div>
   </article>;

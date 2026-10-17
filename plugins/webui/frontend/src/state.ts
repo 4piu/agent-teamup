@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
@@ -61,6 +61,12 @@ function mergeMessages(current: Message[], older: Message[]): Message[] {
   const byID = new Map<string, Message>();
   for (const message of [...older, ...current]) byID.set(message.id, message);
   return [...byID.values()].sort((left, right) => left.accepted_sequence - right.accepted_sequence);
+}
+
+export function newerReactions(current: Message["reactions"], incoming: Message["reactions"]): Message["reactions"] {
+  if (!incoming) return current;
+  if (!current || incoming.sequence > current.sequence) return incoming;
+  return current;
 }
 
 function parseEvent<T>(event: MessageEvent<string>): T {
@@ -223,6 +229,30 @@ export class RoomController {
       if (error instanceof HTTPError && error.status === 404) return undefined;
       throw error;
     }
+  }
+
+  async react(messageID: string, emoji: string, add: boolean, idempotencyKey: string): Promise<ReactionReceipt> {
+    const receipt = await this.transport.fetchJSON<ReactionReceipt>(`/api/v1/messages/${encodeURIComponent(messageID)}/reactions`, {
+      method: add ? "POST" : "DELETE",
+      headers: {"Content-Type": "application/json", "Idempotency-Key": idempotencyKey},
+      body: JSON.stringify({emoji})
+    });
+    await this.refreshMessageReactions(messageID);
+    return receipt;
+  }
+
+  async reactions(messageID: string, emoji?: string, cursor?: string): Promise<ReactionSummaryListPage | ReactorPage> {
+    const query = new URLSearchParams();
+    if (emoji) query.set("emoji", emoji);
+    if (cursor) query.set("cursor", cursor);
+    return this.transport.fetchJSON(`/api/v1/messages/${encodeURIComponent(messageID)}/reactions${query.size ? `?${query}` : ""}`);
+  }
+
+  async refreshMessageReactions(messageID: string): Promise<void> {
+    const incoming = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
+    if (incoming.id !== messageID) throw new Error("The room returned the wrong message.");
+    this.patch({messages: this.state.messages.map((message) => message.id === messageID
+      ? {...message, reactions: newerReactions(message.reactions, incoming.reactions)} : message)});
   }
 
   /**
@@ -485,7 +515,7 @@ export class RoomController {
         const history = historyState(page);
         const messages = history.messages.map((message) => {
           const current = shown.get(message.id);
-          return current ? {...message, read_state: mergeReadState(current.read_state, message.read_state)} : message;
+          return current ? {...message, read_state: mergeReadState(current.read_state, message.read_state), reactions: newerReactions(current.reactions, message.reactions)} : message;
         });
         this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
       } else {
@@ -688,7 +718,9 @@ export class RoomController {
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.
-        if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
+        if (document.event_type === "message.reactions.updated" && document.resource_type === "message" &&
+          typeof document.resource_id === "string" && document.resource_id.length > 0) void this.refreshMessageReactions(document.resource_id).catch(() => undefined);
+        else if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
           typeof document.resource_id === "string" && document.resource_id.length > 0) this.scheduleReadStateRefetch(generation, document.resource_id);
         else this.scheduleAuthoritativeRefetch(generation);
       } catch { this.recoverStream(generation, "The room sent an invalid durable event."); }
@@ -777,7 +809,7 @@ export class RoomController {
     // Responses can arrive out of order and after a local acknowledgment, so
     // read state only moves forward: a final entry is never replaced by unread.
     this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
-      ? {...found, read_state: mergeReadState(item.read_state, found.read_state)} : item)
+      ? {...found, read_state: mergeReadState(item.read_state, found.read_state), reactions: newerReactions(item.reactions, found.reactions)} : item)
       : this.state.messages.filter((item) => item.id !== messageID)});
     const memberID = this.state.snapshot?.caller.member_id;
     if (!found || (memberID && found.recipient_member_ids.includes(memberID))) void this.refreshInbox();

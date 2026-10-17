@@ -253,10 +253,52 @@ export interface Message {
   created_at: string;
   read_state?: ReadState[] | null;
   attachments?: Attachment[];
+  reactions?: ReactionSummaryPage;
   /** Present only in search results. */
   search_excerpt?: SearchExcerpt;
   /** The message's structured questions for one answerer, or null. */
   question_batch?: QuestionBatch | null;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reacted_by_caller: boolean;
+  member_ids: string[];
+  more_members: number;
+}
+
+export interface ReactionSummaryPage {
+  sequence: number;
+  items: ReactionSummary[];
+  more_emoji: number;
+  next_cursor: string | null;
+}
+
+export interface ReactionSummaryListPage {
+  sequence: number;
+  items: ReactionSummary[];
+  next_cursor: string | null;
+}
+
+export interface Reactor {
+  member_id: string;
+  display_name: string;
+  membership: string;
+  created_at: string;
+}
+
+export interface ReactorPage {
+  sequence: number;
+  items: Reactor[];
+  next_cursor: string | null;
+}
+
+export interface ReactionReceipt {
+  message_id: string;
+  emoji: string;
+  changed: boolean;
+  reactions_sequence: number;
 }
 
 /** One choice; recommended only labels it and is never selected by itself. */
