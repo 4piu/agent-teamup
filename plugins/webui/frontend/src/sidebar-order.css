@@ -15,6 +15,11 @@
 .orderable:hover > .drag-handle, .orderable:focus-within > .drag-handle, .drag-handle:focus-visible { opacity: 1; }
 .orderable:hover > .drag-handle[aria-disabled="true"], .orderable:focus-within > .drag-handle[aria-disabled="true"] { opacity: .4; }
 @media (hover: none) { .drag-handle { display: none; } }
+/* The channel list scrolls (overflow clips at its padding box), so its handles
+   sit in a left gutter inside that box; a handle in the panel's outer margin
+   would be clipped and unreachable by the pointer. The members panel's gutter
+   is its own padding, which is already inside its scrolling box. */
+@media (hover: hover) { .channel-scroller { padding-left: 1.2rem; } }
 .orderable[data-drop="before"] { box-shadow: inset 0 2px 0 var(--accent); }
 .orderable[data-drop="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
 
