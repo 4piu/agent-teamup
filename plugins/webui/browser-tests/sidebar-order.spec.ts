@@ -77,12 +77,12 @@ test("dragging a row by its handle moves it", async ({page, request}) => {
   test.skip(phone(page), "drag is a pointer behaviour");
   await load(page);
   await channelRow(page, "# webui").hover();
-  await channelRow(page, "# webui").getByRole("button", {name: "Reorder # webui"}).dragTo(channelRow(page, "# ops"), {targetPosition: {x: 40, y: 2}});
+  await channelRow(page, "# webui").getByRole("button", {name: "Drag # webui to reorder"}).dragTo(channelRow(page, "# ops"), {targetPosition: {x: 40, y: 2}});
   await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
   const names = await memberNames(page).allTextContents();
   const last = memberRow(page, names.at(-1)!);
   await last.hover();
-  await last.getByRole("button", {name: `Reorder ${names.at(-1)}`}).dragTo(memberRow(page, names[0]), {targetPosition: {x: 60, y: 2}});
+  await last.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}).dragTo(memberRow(page, names[0]), {targetPosition: {x: 60, y: 2}});
   await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
   expect((await saved(request)).document.revision).toBe(2);
 });
@@ -157,14 +157,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     const row = channelRow(page, "# ops");
     if (!phone(page)) {
       await row.hover();
-      await expect(row.getByRole("button", {name: "Reorder # ops"}).first()).toBeVisible();
+      await expect(row.getByRole("button", {name: "Drag # ops to reorder"})).toBeVisible();
     }
     await page.screenshot({path: testInfo.outputPath(`channel-handle-${colorScheme}-${testInfo.project.name}.png`)});
-    await row.getByRole("button", {name: "Reorder # ops"}).last().click();
+    await row.getByRole("button", {name: "Reorder # ops"}).click();
     await page.screenshot({path: testInfo.outputPath(`channel-menu-${colorScheme}-${testInfo.project.name}.png`)});
     await page.keyboard.press("Escape");
     await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
-    await row.getByRole("button", {name: "Reorder # ops"}).last().click();
+    await row.getByRole("button", {name: "Reorder # ops"}).click();
     await page.getByRole("button", {name: "Move down", exact: true}).click();
     await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});

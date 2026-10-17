@@ -91,7 +91,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
 
 /** The handle that appears on hover or focus; the whole row also answers to Alt+↑ / Alt+↓. */
 export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean} & React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean}) {
-  return <IconButton className="drag-handle" icon="grip" label={`Reorder ${label}`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
+  return <IconButton className="drag-handle" icon="grip" label={`Drag ${label} to reorder`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
     data-tooltip="Drag to reorder, or press Alt+↑ / Alt+↓" {...rest} />;
 }
 

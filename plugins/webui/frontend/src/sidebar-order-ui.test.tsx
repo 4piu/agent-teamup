@@ -69,7 +69,7 @@ describe("dragging", () => {
   it("a handle is draggable, labelled, and held while a save is in flight", () => {
     const {reorder} = capture(["a", "b"]);
     const free = renderToStaticMarkup(<DragHandle label="# core" busy={false} {...reorder.handleProps("a")} />);
-    expect(free).toContain('aria-label="Reorder # core"');
+    expect(free).toContain('aria-label="Drag # core to reorder"');
     expect(free).toContain('draggable="true"');
     expect(free).toContain('aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"');
     const held = capture(["a", "b"], true);
