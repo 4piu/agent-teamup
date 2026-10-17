@@ -44,17 +44,43 @@ test("Channel details shows a non-administrator the channel and returns focus on
   await expect(page.getByRole("button", {name: "Channel details"})).toBeFocused();
 });
 
+test("Cancel in Channel details restores every saved value without a write", async ({page, request}) => {
+  await loadDemo(page);
+  await openChannel(page, "webui");
+  const dialog = await openDetails(page);
+  const settings = dialog.locator("form.channel-settings");
+  const name = settings.getByRole("textbox", {name: "Name"}), description = settings.getByRole("textbox", {name: "Description"}), instruction = settings.getByRole("textbox", {name: "Instruction", exact: true});
+  const [savedName, savedDescription, savedInstruction] = [await name.inputValue(), await description.inputValue(), await instruction.inputValue()];
+  const agents = settings.getByRole("group", {name: "Agents in this channel"}).getByRole("checkbox");
+  const checked = await agents.evaluateAll((boxes) => boxes.map((box) => (box as HTMLInputElement).checked));
+  await name.fill("renamed-channel"); await description.fill("Changed description"); await instruction.fill("Changed instruction");
+  if (await agents.count()) await agents.first().click();
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toBeVisible();
+  await settings.getByRole("button", {name: "Cancel", exact: true}).click();
+  await expect(name).toHaveValue(savedName); await expect(description).toHaveValue(savedDescription); await expect(instruction).toHaveValue(savedInstruction);
+  expect(await agents.evaluateAll((boxes) => boxes.map((box) => (box as HTMLInputElement).checked))).toEqual(checked);
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
+  await expect(settings.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
+  // Nothing was written: the snapshot still holds the saved channel.
+  const snapshot = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  expect(snapshot.channels.some((channel: {name: string}) => channel.name === "renamed-channel")).toBe(false);
+});
+
 test("an administrator edits the description and instruction from Channel details", async ({page}) => {
   await loadDemo(page);
   await openChannel(page, "webui");
   const dialog = await openDetails(page);
   const settings = dialog.locator("form.channel-settings");
+  // Save and Cancel appear only once a saved value differs.
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
+  await expect(settings.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
   await settings.getByRole("textbox", {name: "Description"}).fill("Web UI polish, phases 1–6");
+  await expect(settings.getByRole("button", {name: "Cancel", exact: true})).toBeVisible();
   await settings.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(settings.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await settings.getByRole("textbox", {name: "Instruction", exact: true}).fill("Post screenshots with every UI change.");
   await settings.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(settings.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await expect(settings.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await dialog.getByRole("button", {name: "Close"}).click();
   await expect(page.locator(".instruction-summary")).toHaveCount(0);
   const reopened = await openDetails(page);

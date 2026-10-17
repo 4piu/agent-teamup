@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
-import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
+import {adminBodies, channelDraftChanges, dismissalRequest, roomPermissions} from "./admin";
 import {AvatarImage, randomSeed, useAvatarChoice} from "./avatar";
 import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
@@ -11,7 +11,7 @@ import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 type Perform = (action: () => Promise<void>) => Promise<boolean>;
 
 /** One administration surface's busy flag, last error, and action runner. */
-function useAdministration(): {busy: boolean; error?: string; perform: Perform} {
+function useAdministration(): {busy: boolean; error?: string; perform: Perform; clearError: () => void} {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const perform = async (action: () => Promise<void>): Promise<boolean> => {
@@ -19,7 +19,7 @@ function useAdministration(): {busy: boolean; error?: string; perform: Perform} 
     try { await action(); return true; } catch (cause) { setError(cause instanceof Error ? cause.message : "Room administration failed."); return false; }
     finally { setBusy(false); }
   };
-  return {busy, error, perform};
+  return {busy, error, perform, clearError: () => setError(undefined)};
 }
 
 function ChannelCreation({room, controller, busy, perform}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform}) {
@@ -95,7 +95,7 @@ interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean
  * the channel in between.
  */
 function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
-  const {busy, error, perform} = useAdministration();
+  const {busy, error, perform, clearError} = useAdministration();
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
@@ -128,9 +128,8 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
       setCohortIDs(current.ids); cohortBase.current = current;
     }
   }, [channel.revision]);
-  const metadataChanged = (!channel.global && name !== metadataBase.current.name) || description !== metadataBase.current.description;
-  const instructionChanged = instructionText !== instructionBase.current.text;
-  const cohortChanged = !channel.global && !sameIDs(cohortIDs, cohortBase.current.ids);
+  const {metadata: metadataChanged, instruction: instructionChanged, cohort: cohortChanged} = channelDraftChanges(channel.global, {name: metadataBase.current.name, description: metadataBase.current.description,
+    instruction: instructionBase.current.text, ids: cohortBase.current.ids}, {name, description, instruction: instructionText, ids: cohortIDs});
   const metadataStale = metadataChanged && channel.revision !== metadataBase.current.revision;
   const instructionStale = instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision;
   const cohortStale = cohortChanged && channel.revision !== cohortBase.current.revision;
@@ -153,6 +152,15 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     if (cohortChanged && !await perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortRevision}, cohortIDs)))) return;
     setSaved(true);
   };
+  // Cancel drops the whole draft, back to what is saved now: name, description,
+  // instruction and agent selection together. Nothing is written.
+  const cancel = () => {
+    metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""};
+    instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""};
+    cohortBase.current = {revision: channel.revision, ids: cohort};
+    setName(channel.name); setDescription(channel.description ?? ""); setInstructionText(instruction?.text ?? ""); setCohortIDs(cohort);
+    setSaved(false); clearError(); redrawReview((value) => value + 1);
+  };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
   return <form className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label>Name<input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
@@ -171,7 +179,9 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     </fieldset>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     {saved && !changed && <p role="status" className="field-note">Saved.</p>}
-    <div className="dialog-actions"><button className="primary" type="submit" disabled={busy || !changed || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</button></div>
+    {/* Save and Cancel appear only once something differs from what is saved. */}
+    {changed && <div className="dialog-actions"><button type="button" disabled={busy} onClick={cancel}>Cancel</button>
+      <button className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</button></div>}
     {!channel.global && <div className="danger-zone">
       <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</button>
       {owner && <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</button>}

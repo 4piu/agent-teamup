@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
+import {adminBodies, channelDraftChanges, dismissalRequest, roomPermissions} from "./admin";
 import type {Channel, Member, RoomSnapshot} from "./types";
 
 const now = "2026-01-01T00:00:00Z";
@@ -38,5 +38,29 @@ describe("dismissal requests", () => {
     expect(retry).toEqual(first);
     // New dialogs always retain the conversation.
     expect(dismissalRequest(null, 4, "webui-dismiss-other")).toEqual({expected_revision: 4, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-other"});
+  });
+});
+
+describe("Channel details draft", () => {
+  const base = {name: "ops", description: "Operations", instruction: "Be brief.", ids: ["a", "b"]};
+  it("differs in nothing until a value is edited, so Save and Cancel stay hidden", () => {
+    expect(channelDraftChanges(false, base, {...base})).toEqual({metadata: false, instruction: false, cohort: false, any: false});
+    expect(channelDraftChanges(false, base, {...base, ids: ["b", "a"]}).any).toBe(false);
+  });
+  it("shows them for a changed name, description, instruction or agent selection", () => {
+    expect(channelDraftChanges(false, base, {...base, name: "ops2"})).toMatchObject({metadata: true, any: true});
+    expect(channelDraftChanges(false, base, {...base, description: ""})).toMatchObject({metadata: true, any: true});
+    expect(channelDraftChanges(false, base, {...base, instruction: "Be brief!"})).toMatchObject({instruction: true, any: true});
+    expect(channelDraftChanges(false, base, {...base, ids: ["a"]})).toMatchObject({cohort: true, any: true});
+    expect(channelDraftChanges(false, base, {...base, ids: ["a", "b", "c"]})).toMatchObject({cohort: true, any: true});
+  });
+  it("ignores the name and the agent list of the global channel, which cannot be edited", () => {
+    expect(channelDraftChanges(true, base, {...base, name: "global2", ids: []}).any).toBe(false);
+    expect(channelDraftChanges(true, base, {...base, description: "x"}).any).toBe(true);
+  });
+  it("is back to unchanged after Cancel restores every saved value", () => {
+    const edited = {name: "x", description: "y", instruction: "z", ids: ["q"]};
+    expect(channelDraftChanges(false, base, edited).any).toBe(true);
+    expect(channelDraftChanges(false, base, {...base}).any).toBe(false);
   });
 });

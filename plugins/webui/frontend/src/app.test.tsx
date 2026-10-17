@@ -18,8 +18,10 @@ describe("room shell", () => {
     // Channel settings live in Channel details; creation in New channel.
     const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />)
       + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
-    // One Save for the whole form; an emptied instruction is an ordinary save.
-    expect(markup).toMatch(/<button class="primary" type="submit" disabled="">Save<\/button>/);
+    // Channel details shows Save and Cancel only once a value differs from what is saved (AT-40);
+    // an emptied instruction is an ordinary save.
+    expect(markup).not.toMatch(/>Save<\/button>/);
+    expect(markup).not.toContain(">Cancel<");
     expect(markup.match(/<textarea[^>]*>/)?.[0]).not.toContain("required");
     // Creation sets the instruction too, under the panel's own title.
     expect(markup).not.toContain("<h3>Create channel</h3>");

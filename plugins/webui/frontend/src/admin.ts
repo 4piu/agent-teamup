@@ -57,3 +57,12 @@ export const adminBodies = {
 export function dismissalRequest(frozen: DismissBody | null, revision: number, key: string): DismissBody {
   return frozen ?? {expected_revision: revision, confirm: true, options: {delete_native_session: false}, idempotency_key: key};
 }
+
+/** What differs between a channel's saved values and the draft in Channel details. */
+export interface ChannelDraft { name: string; description: string; instruction: string; ids: string[] }
+export function channelDraftChanges(global: boolean, base: ChannelDraft, draft: ChannelDraft): {metadata: boolean; instruction: boolean; cohort: boolean; any: boolean} {
+  const metadata = (!global && draft.name !== base.name) || draft.description !== base.description;
+  const instruction = draft.instruction !== base.instruction;
+  const cohort = !global && !(base.ids.length === draft.ids.length && base.ids.every((id) => draft.ids.includes(id)));
+  return {metadata, instruction, cohort, any: metadata || instruction || cohort};
+}

@@ -116,7 +116,7 @@ test("Instruction shows who last updated it, and emptying it saves a clear", asy
   const writes = channelWrites(page);
   await dialog.getByRole("textbox", {name: "Instruction", exact: true}).fill("");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   expect(writes).toEqual([{method: "PUT", path: "/api/v1/channels/chn_global/instructions", body: {expected_revision: 1, text: ""}}]);
 });
 
