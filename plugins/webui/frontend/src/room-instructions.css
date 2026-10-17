@@ -28,3 +28,7 @@
 .room-policy-editor, .room-policy-review, .room-policy-review > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .room-policy-review .room-policy-attribution { display: block; }
 .room-policy-review .room-policy-author { display: block; max-width: 100%; }
+@media (max-width: 400px) and (max-height: 800px) {
+  .room-policy-editor textarea { min-height: 6rem; max-height: 20dvh; }
+  .room-policy-review .room-policy-text { max-height: 5rem; }
+}

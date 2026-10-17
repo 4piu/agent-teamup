@@ -765,7 +765,13 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .inactivity-row {margin-top:.7rem;flex-wrap:wrap;}
 .inactivity-row label {flex-wrap:wrap;}
 .inactivity-row select {min-width:0;max-width:100%;}
-@media(max-width:400px) {.trusted-browser-times {max-width:5.5rem;overflow:hidden;}.trusted-browser-row {gap:.2rem;}}
+@media(max-width:400px) {
+  .trusted-browser-times {max-width:5.5rem;overflow:hidden;}
+  .trusted-browser-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.2rem .4rem;}
+  .trusted-browser-name-form {grid-column:1 / -1;width:100%;}
+  .trusted-browser-current,.trusted-browser-times {grid-column:1;}
+  .trusted-browser-row > .icon-button {grid-column:2;grid-row:2 / span 2;}
+}
 
 .trusted-browser-current {flex:none;font-size:.7rem;color:var(--muted);white-space:nowrap;}
 
