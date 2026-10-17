@@ -26,6 +26,24 @@ type ResponseError struct {
 	Status  int
 	Code    string
 	Message string
+	// Report is the receipt a 409 resource_conflict carries when, and only
+	// when, the core recorded a conflict for the request's report key.
+	Report *ReportReceipt
+}
+
+// ReportReceipt names a report key and how the core applied it.
+type ReportReceipt struct {
+	ReportKey   string `json:"report_key"`
+	Application string `json:"application"`
+}
+
+// recordedConflict reports whether err is the core's 409 resource_conflict
+// carrying this key with application conflict_recorded. Every other 409
+// refusal has no receipt and acknowledges nothing.
+func recordedConflict(err error, key string) bool {
+	var refusal *ResponseError
+	return errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Code == "resource_conflict" &&
+		refusal.Report != nil && refusal.Report.ReportKey == key && refusal.Report.Application == "conflict_recorded"
 }
 
 func (failure *ResponseError) Error() string {
@@ -366,10 +384,10 @@ type Report struct {
 
 // ReportResult posts a report and returns the core's application of it
 // (applied, duplicate, late_evidence or conflict_recorded). A 200 receipt for
-// the same key acknowledges it. A refused ordinary report is sent once more
-// as a reconciliation under a derived key, and a 409 resource_conflict to a
-// reconciliation is the core's recorded contradiction. Every other answer is
-// an error and leaves the report pending.
+// the same key acknowledges it, and so does a 409 resource_conflict that
+// carries the same key with application conflict_recorded. A bare 409 to an
+// ordinary report is sent once more as a reconciliation under a derived key.
+// Every other answer is an error and leaves the report pending.
 func (client *Client) ReportResult(ctx context.Context, commandID string, report Report) (string, error) {
 	if commandID == "" || strings.Contains(commandID, "/") || report.Key == "" || (report.Kind != "ordinary" && report.Kind != "reconciliation" && report.Kind != "recovery" && report.Kind != "cancellation") {
 		return "", errors.New("invalid command report")
@@ -381,36 +399,32 @@ func (client *Client) ReportResult(ctx context.Context, commandID string, report
 		return client.reportRecoveryResult(ctx, commandID, report)
 	}
 	application, err := client.postCommandReport(ctx, commandID, report)
-	var refusal *ResponseError
-	if err == nil || !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Code != "resource_conflict" {
-		return application, err
+	if err == nil {
+		return application, nil
 	}
-	if report.Kind == "cancellation" {
-		return application, err
-	}
-	if report.Kind == "ordinary" {
-		// An ordinary report is accepted only from the session the command was
-		// dispatched to. After a session loss the same proof is a
-		// reconciliation, under its own stable key, and the core answers it
-		// for whatever state the command is in.
-		twin := report
-		twin.Key, twin.Kind = reconciliationTwinKey(commandID), "reconciliation"
-		return client.reconcileReport(ctx, commandID, twin)
-	}
-	// A reconciliation's only resource_conflict is the recorded contradiction.
-	return "conflict_recorded", nil
-}
-
-// reconcileReport sends a reconciliation. For that kind the core's only
-// resource_conflict answer is a contradiction it recorded durably against
-// the command's final outcome, which acknowledges the report.
-func (client *Client) reconcileReport(ctx context.Context, commandID string, report Report) (string, error) {
-	application, err := client.postCommandReport(ctx, commandID, report)
-	var refusal *ResponseError
-	if err != nil && errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Code == "resource_conflict" {
+	// Only a 409 that carries this report's key acknowledges it, as a recorded
+	// mismatch. Every other refusal leaves the report pending.
+	if recordedConflict(err, report.Key) {
 		return "conflict_recorded", nil
 	}
-	return application, err
+	var refusal *ResponseError
+	if report.Kind != "ordinary" || !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Code != "resource_conflict" || refusal.Report != nil {
+		return "", err
+	}
+	// A bare conflict to an ordinary report is the core refusing a report from
+	// a session that is no longer the command's dispatch session. The same
+	// proof is sent as a reconciliation under its own stable key, and that
+	// report is acknowledged only by its own matching receipt.
+	twin := report
+	twin.Key, twin.Kind = reconciliationTwinKey(commandID), "reconciliation"
+	application, twinErr := client.postCommandReport(ctx, commandID, twin)
+	if twinErr == nil {
+		return application, nil
+	}
+	if recordedConflict(twinErr, twin.Key) {
+		return "conflict_recorded", nil
+	}
+	return "", twinErr
 }
 
 // reconciliationTwinKey is the stable key under which an ordinary proof that
@@ -510,10 +524,12 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 				Code    string `json:"code"`
 				Message string `json:"message"`
 			} `json:"error"`
+			Report *ReportReceipt `json:"report"`
 		}
 		if json.Unmarshal(data, &envelope) == nil {
 			failure.Code = envelope.Error.Code
 			failure.Message = envelope.Error.Message
+			failure.Report = envelope.Report
 		}
 		return 0, failure
 	}

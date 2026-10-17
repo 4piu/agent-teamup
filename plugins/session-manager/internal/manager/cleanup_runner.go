@@ -324,10 +324,10 @@ func (manager *NativeManager) reportCancelDecision(ctx context.Context, control 
 		return pending("the cancelled spawn recorded no core effect authority to record the cancel against")
 	}
 	record := teamup.CancelRecord{TargetCommandID: control.TargetCommandID, CancelCommandID: "cmd_" + strings.TrimPrefix(control.ControlID, "ctl_"),
-		Decision: control.Decision, TargetEffectEpoch: epoch}
-	if control.Decision == "admitted" {
-		record.Obligation = &teamup.ObligationHandover{ID: control.ControlID, Revision: control.Revision, HoldID: control.HoldID}
-	}
+		Decision: control.Decision, TargetEffectEpoch: epoch,
+		// Both decisions name the obligation: a not-applicable cancel's is final
+		// at once and its cleanup report follows the record.
+		Obligation: &teamup.ObligationHandover{ID: control.ControlID, Revision: control.Revision, HoldID: control.HoldID}}
 	if err := recorder.RecordCancel(ctx, record); err != nil {
 		return pending("recording the cancel decision in the core: " + err.Error())
 	}
@@ -361,6 +361,38 @@ func (manager *NativeManager) reportCancellationProof(ctx context.Context, contr
 	})
 	if err != nil {
 		return pending("reporting the cancellation proof to the core: " + err.Error())
+	}
+	return nil
+}
+
+// cleanupReportKey is the stable key of one obligation revision's report,
+// generated before any request and scoped to the control and its revision.
+func cleanupReportKey(controlID string, revision int64) string {
+	return fmt.Sprintf("rpt_ctl_%s_r%d", controlID, revision)
+}
+
+// reportControlCleanup reports the control's final revision from its journaled
+// links. The body is a pure function of the journal, so a replay after a
+// restart or a lost answer sends the same request under the same key.
+func (manager *NativeManager) reportControlCleanup(ctx context.Context, control store.BindingControl) error {
+	if manager.controlCore == nil {
+		return pending("no core client to report the result")
+	}
+	built, err := manager.store.CleanupReportFor(ctx, control.ControlID, control.Revision)
+	if err != nil {
+		return pending("building the cleanup report: " + err.Error())
+	}
+	report := teamup.CleanupReport{Key: cleanupReportKey(control.ControlID, control.Revision), Revision: built.Revision, Kind: built.Kind, Outcome: built.Outcome}
+	for _, link := range built.Links {
+		wire := teamup.CleanupLink{Resource: link.Resource, ResourceID: link.ResourceID, Action: link.Action, Disposition: link.Disposition,
+			ItemState: link.ItemState, Reason: link.Reason}
+		if link.SubjectNamespace != "" {
+			wire.Subject = &teamup.CleanupSubject{Namespace: link.SubjectNamespace, Value: link.SubjectValue}
+		}
+		report.Links = append(report.Links, wire)
+	}
+	if _, err := manager.controlCore.ReportControlCleanup(ctx, control.ControlID, report); err != nil {
+		return fmt.Errorf("report cleanup result: %w", err)
 	}
 	return nil
 }

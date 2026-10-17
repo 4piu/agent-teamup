@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,7 +30,7 @@ type fakeControlCore struct {
 	consumed  map[string]int
 	handovers map[string]teamup.ObligationHandover
 	retired   map[string]int
-	results   map[string]RemovalResult
+	results   map[string]teamup.CleanupReport
 	reportErr error
 	// reports are the command reports the manager sent, in order.
 	reports    []teamup.Report
@@ -46,7 +47,7 @@ func (f *fakeControlCore) ReportResult(_ context.Context, commandID string, repo
 }
 
 func newFakeControlCore(controls ...ServiceControl) *fakeControlCore {
-	return &fakeControlCore{controls: controls, consumed: map[string]int{}, handovers: map[string]teamup.ObligationHandover{}, retired: map[string]int{}, results: map[string]RemovalResult{}}
+	return &fakeControlCore{controls: controls, consumed: map[string]int{}, handovers: map[string]teamup.ObligationHandover{}, retired: map[string]int{}, results: map[string]teamup.CleanupReport{}}
 }
 
 func (f *fakeControlCore) ListServiceControls(context.Context, string) ([]ServiceControl, string, error) {
@@ -80,24 +81,44 @@ func (f *fakeControlCore) RetireServiceBinding(_ context.Context, bindingID stri
 	return BindingRetirement{}, nil
 }
 
-func (f *fakeControlCore) ReportServiceControlResult(_ context.Context, controlID string, result RemovalResult) error {
+// ReportControlCleanup stores the revision's one result by its key. The same
+// key and body replays as the stored application; a different body under a
+// different key is the recorded conflict.
+func (f *fakeControlCore) ReportControlCleanup(_ context.Context, controlID string, report teamup.CleanupReport) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.reportErr != nil {
-		return f.reportErr
+		return "", f.reportErr
 	}
-	if previous, found := f.results[controlID]; found && previous != result {
-		return errors.New("control_result_conflict")
+	if previous, found := f.results[controlID]; found && previous.Revision == report.Revision {
+		if reflect.DeepEqual(previous.Links, report.Links) && previous.Outcome == report.Outcome && previous.Kind == report.Kind {
+			if previous.Key == report.Key {
+				return "applied", nil
+			}
+			return "duplicate", nil
+		}
+		return "", errors.New("control_result_conflict")
 	}
-	f.results[controlID] = result
-	return nil
+	f.results[controlID] = report
+	return "applied", nil
 }
 
-func (f *fakeControlCore) result(controlID string) (RemovalResult, bool) {
+// result is the control's stored cleanup report.
+func (f *fakeControlCore) result(controlID string) (teamup.CleanupReport, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	result, found := f.results[controlID]
 	return result, found
+}
+
+// nativeLink returns the report's native conversation link, if it has one.
+func nativeLink(report teamup.CleanupReport) (teamup.CleanupLink, bool) {
+	for _, link := range report.Links {
+		if link.Resource == "native_session" {
+			return link, true
+		}
+	}
+	return teamup.CleanupLink{}, false
 }
 
 func removalManager(t *testing.T, controls ...ServiceControl) (*NativeManager, *store.Store, *fakeHolds, *fakeControlCore) {
@@ -112,7 +133,11 @@ func removalManager(t *testing.T, controls ...ServiceControl) (*NativeManager, *
 func managedRemovalBinding(t *testing.T, state *store.Store, command string) store.Binding {
 	t.Helper()
 	ctx := authorizedContext()
-	b, _, _, err := state.CreateSpawn(ctx, holdsSpawn(command))
+	// A scoped snapshot names the native store, so the conversation is an
+	// exact cleanup resource a report can name.
+	request := holdsSpawn(command)
+	request.ProfileSnapshot = json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access","native_store":"/fixture/codex-home"}`)
+	b, _, _, err := state.CreateSpawn(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +171,10 @@ func TestDismissalControlEndToEnd(t *testing.T) {
 		t.Fatalf("consumed=%v retired=%v", core.consumed, core.retired)
 	}
 	result, reported := core.result("ctl_dismissed")
-	if !reported || result.ControllerProcess != "proved" || result.Deletion != "not_requested" ||
-		result.NativeSession.State != "retained" || result.NativeSession.SubjectValue == nil || *result.NativeSession.SubjectValue != "thread-cmd_dismissed_worker" {
+	native, hasNative := nativeLink(result)
+	if !reported || result.Kind != "dismissal" || result.Outcome != "cleaned" || result.Revision != 1 || !hasNative ||
+		native.Action != "retain" || native.Disposition != "satisfied" || native.ItemState != "retained" ||
+		native.Subject == nil || native.Subject.Namespace != "codex" || native.Subject.Value != "thread-cmd_dismissed_worker" {
 		t.Fatalf("result = %+v reported=%v", result, reported)
 	}
 	removed, err := state.Get(ctx, b.ID)
@@ -210,8 +237,10 @@ func TestRemovalWaitsForAnInFlightOperation(t *testing.T) {
 	if err := manager.RunRemovalPass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if result, reported := core.result("ctl_inflight"); !reported || result.NativeSession.State != "no_effect" {
+	if result, reported := core.result("ctl_inflight"); !reported || result.Outcome != "cleaned" {
 		t.Fatalf("result after the operation = %+v reported=%v", result, reported)
+	} else if _, hasNative := nativeLink(result); hasNative {
+		t.Fatalf("a no-effect removal reported a conversation: %+v", result)
 	}
 }
 
@@ -226,7 +255,8 @@ func TestRemovalWithDeletionRequestedIsFinalPartial(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, reported := core.result("ctl_delete")
-	if !reported || result.Deletion != "unsupported" || result.NativeSession.State != "retained" {
+	native, hasNative := nativeLink(result)
+	if !reported || result.Outcome != "partial" || !hasNative || native.Action != "retain" || native.ItemState != "unsupported" || native.Reason != "native_delete_unsupported" || native.Subject != nil {
 		t.Fatalf("result = %+v reported=%v", result, reported)
 	}
 }
@@ -239,7 +269,7 @@ func TestRemovalOfAnUnknownBindingIsNoEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, reported := core.result("ctl_unknown")
-	if !reported || result.NativeSession.State != "no_effect" || result.Creators.Count != 0 {
+	if _, hasNative := nativeLink(result); !reported || hasNative || result.Outcome != "cleaned" || len(result.Links) != 0 {
 		t.Fatalf("result = %+v reported=%v", result, reported)
 	}
 }

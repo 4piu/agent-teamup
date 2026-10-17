@@ -113,18 +113,22 @@ func TestClientServiceContextUsesServiceSessionAndValidatesAuthority(t *testing.
 	}
 }
 
-// A 409 resource_conflict to an ordinary report is the core refusing a report
-// from a session that is no longer the command's dispatch session (or a
-// contradiction it recorded). The same proof is sent once more as a
-// reconciliation under its own key; a conflict to that is the recorded
-// contradiction and acknowledges the report. Other errors stay errors.
-func TestReportConflictIsRetriedAsAReconciliationAndOtherErrorsStay(t *testing.T) {
+// Only a 409 that carries this report's key with conflict_recorded
+// acknowledges a report. A bare 409 to an ordinary report is the core
+// refusing a report from a session that is no longer the command's dispatch
+// session: the same proof is sent once more as a reconciliation under its own
+// key, which is acknowledged only by its own matching receipt. Every other
+// answer leaves the report pending.
+func TestReportIsAcknowledgedOnlyByAMatchingReceipt(t *testing.T) {
 	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
 	if err != nil {
 		t.Fatal(err)
 	}
-	conflict := func() *http.Response {
+	bare := func() *http.Response {
 		return response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"conflict","details":{}}}`)
+	}
+	recorded := func(key string) *http.Response {
+		return response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"conflict"},"report":{"report_key":"`+key+`","application":"conflict_recorded"}}`)
 	}
 	receipt := func(key string) *http.Response {
 		return response(http.StatusOK, `{"command":{},"report":{"report_key":"`+key+`","application":"applied","replayed":false}}`)
@@ -137,9 +141,13 @@ func TestReportConflictIsRetriedAsAReconciliationAndOtherErrorsStay(t *testing.T
 		wantKinds   []string
 		wantErr     string
 	}{
-		{name: "ordinary refused then reconciled", kind: "ordinary", answers: []*http.Response{conflict(), receipt("rpt_rcn_cmd_target")}, application: "applied", wantKinds: []string{"ordinary", "reconciliation"}},
-		{name: "ordinary contradiction recorded", kind: "ordinary", answers: []*http.Response{conflict(), conflict()}, application: "conflict_recorded", wantKinds: []string{"ordinary", "reconciliation"}},
-		{name: "reconciliation contradiction recorded", kind: "reconciliation", answers: []*http.Response{conflict()}, application: "conflict_recorded", wantKinds: []string{"reconciliation"}},
+		{name: "ordinary refused then reconciled", kind: "ordinary", answers: []*http.Response{bare(), receipt("rpt_rcn_cmd_target")}, application: "applied", wantKinds: []string{"ordinary", "reconciliation"}},
+		{name: "ordinary conflict recorded for its key", kind: "ordinary", answers: []*http.Response{recorded("rpt_ord_cmd_target")}, application: "conflict_recorded", wantKinds: []string{"ordinary"}},
+		{name: "twin conflict recorded for the twin's key", kind: "ordinary", answers: []*http.Response{bare(), recorded("rpt_rcn_cmd_target")}, application: "conflict_recorded", wantKinds: []string{"ordinary", "reconciliation"}},
+		{name: "twin bare conflict stays pending", kind: "ordinary", answers: []*http.Response{bare(), bare()}, wantKinds: []string{"ordinary", "reconciliation"}, wantErr: "resource_conflict"},
+		{name: "a recorded conflict for another key stays pending", kind: "ordinary", answers: []*http.Response{recorded("another")}, wantKinds: []string{"ordinary"}, wantErr: "resource_conflict"},
+		{name: "reconciliation conflict recorded for its key", kind: "reconciliation", answers: []*http.Response{recorded("rpt_ord_cmd_target")}, application: "conflict_recorded", wantKinds: []string{"reconciliation"}},
+		{name: "reconciliation bare conflict stays pending", kind: "reconciliation", answers: []*http.Response{bare()}, wantKinds: []string{"reconciliation"}, wantErr: "resource_conflict"},
 		{name: "other conflict stays an error", kind: "ordinary", answers: []*http.Response{response(http.StatusConflict, `{"error":{"code":"revision_conflict","message":"other conflict","details":{}}}`)}, wantKinds: []string{"ordinary"}, wantErr: "revision_conflict"},
 		{name: "offline stays an error", kind: "ordinary", answers: []*http.Response{response(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable","message":"offline","details":{}}}`)}, wantKinds: []string{"ordinary"}, wantErr: "service_unavailable"},
 	} {
@@ -147,13 +155,12 @@ func TestReportConflictIsRetriedAsAReconciliationAndOtherErrorsStay(t *testing.T
 			var kinds, keys []string
 			answers := test.answers
 			client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-				var body struct{ Kind, ReportKey string }
 				data, _ := io.ReadAll(request.Body)
 				var fields map[string]any
 				_ = json.Unmarshal(data, &fields)
-				body.Kind, _ = fields["kind"].(string)
-				body.ReportKey, _ = fields["report_key"].(string)
-				kinds, keys = append(kinds, body.Kind), append(keys, body.ReportKey)
+				kind, _ := fields["kind"].(string)
+				key, _ := fields["report_key"].(string)
+				kinds, keys = append(kinds, kind), append(keys, key)
 				result := answers[0]
 				answers = answers[1:]
 				return result, nil
@@ -161,8 +168,8 @@ func TestReportConflictIsRetriedAsAReconciliationAndOtherErrorsStay(t *testing.T
 			application, err := client.ReportResult(context.Background(), "cmd_target", Report{Key: "rpt_ord_cmd_target", Kind: test.kind, Outcome: "succeeded", Result: map[string]bool{"ok": true}})
 			if test.wantErr != "" {
 				var responseError *ResponseError
-				if err == nil || !errors.As(err, &responseError) || responseError.Code != test.wantErr {
-					t.Fatalf("error = %v", err)
+				if err == nil || !errors.As(err, &responseError) || responseError.Code != test.wantErr || application != "" {
+					t.Fatalf("error = %v application=%q", err, application)
 				}
 			} else if err != nil || application != test.application {
 				t.Fatalf("application = %q, %v", application, err)

@@ -2,7 +2,7 @@ package teamup
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -57,14 +57,27 @@ func TestServiceControlWire(t *testing.T) {
 			}
 			return response(http.StatusOK, `{"binding":{"binding_id":"bnd_a","member_id":"mem_a","member_epoch":1,"retired_at":"2026-10-11T15:00:02Z","retirement_reason":"remove"},"control_owner":{"control_mode":"managed","service_id":"svc_example","enablement_revision":1,"binding_id":"bnd_a","acquisition_id":"cmd_a/2","revision":3},"replayed":false}`)
 		case 5:
-			if request.URL.Path != "/v1/service-controls/ctl_a:report-result" ||
-				!strings.Contains(body, `"controller_process":"proved"`) || !strings.Contains(body, `"deletion":"not_requested"`) ||
-				!strings.Contains(body, `"state":"retained"`) || !strings.Contains(body, `"count":1`) {
-				t.Fatalf("report: %s %s", request.URL.Path, body)
+			if request.URL.Path != "/v1/service-controls/ctl_a:report-result" {
+				t.Fatalf("report path: %s", request.URL.Path)
 			}
-			return response(http.StatusOK, `{"control_id":"ctl_a","result":{},"replayed":false}`)
+			var sent map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(body), &sent); err != nil || len(sent) != 5 {
+				t.Fatalf("report body has the wrong fields: %s", body)
+			}
+			for _, name := range []string{"report_key", "revision", "kind", "outcome", "links"} {
+				if _, ok := sent[name]; !ok {
+					t.Fatalf("report lacks %s: %s", name, body)
+				}
+			}
+			if !strings.Contains(body, `"item_state":"retained"`) || !strings.Contains(body, `"subject":{"namespace":"codex","value":"thread-a"}`) ||
+				strings.Contains(body, `"reason"`) || strings.Contains(body, "controller_process") {
+				t.Fatalf("report: %s", body)
+			}
+			return response(http.StatusOK, `{"control_id":"ctl_a","revision":1,"result":{},"report":{"report_key":"rpt_ctl_ctl_a_r1","application":"applied","replayed":false}}`)
 		case 6:
-			return response(http.StatusConflict, `{"error":{"code":"control_result_conflict","message":"a different result is recorded"}}`)
+			return response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"a different result is recorded"},"report":{"report_key":"rpt_ctl_ctl_a_r2","application":"conflict_recorded"}}`)
+		case 7:
+			return response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"wrong state"}}`)
 		}
 		t.Fatalf("unexpected step %d", step)
 		return nil
@@ -83,16 +96,22 @@ func TestServiceControlWire(t *testing.T) {
 	if err != nil || retirement.ControlOwner == nil || retirement.ControlOwner.AcquisitionID != "cmd_a/2" {
 		t.Fatalf("retirement = %+v %v", retirement, err)
 	}
-	namespace, locator := "codex", "thread-a"
-	result := RemovalResult{ControllerProcess: "proved", Deletion: "not_requested",
-		NativeSession: RemovalNativeSession{State: "retained", SubjectNamespace: &namespace, SubjectValue: &locator},
-		Creators:      RemovalCreators{State: "resolved", Count: 1}}
-	if err := client.ReportServiceControlResult(ctx, "ctl_a", result); err != nil {
-		t.Fatal(err)
+	report := CleanupReport{Key: "rpt_ctl_ctl_a_r1", Revision: 1, Kind: "dismissal", Outcome: "cleaned", Links: []CleanupLink{
+		{Resource: "native_session", ResourceID: "res_a", Action: "retain", Disposition: "satisfied", ItemState: "retained", Subject: &CleanupSubject{Namespace: "codex", Value: "thread-a"}},
+		{Resource: "creator", ResourceID: "res_b", Action: "settle", Disposition: "satisfied"},
+	}}
+	if application, err := client.ReportControlCleanup(ctx, "ctl_a", report); err != nil || application != "applied" {
+		t.Fatalf("report = %q %v", application, err)
 	}
-	var failure *ResponseError
-	if err := client.ReportServiceControlResult(ctx, "ctl_a", result); !errors.As(err, &failure) || failure.Code != "control_result_conflict" {
-		t.Fatalf("conflict = %v", err)
+	// A 409 carrying this report's key with conflict_recorded acknowledges it;
+	// a bare 409 does not.
+	second := report
+	second.Key, second.Revision = "rpt_ctl_ctl_a_r2", 2
+	if application, err := client.ReportControlCleanup(ctx, "ctl_a", second); err != nil || application != "conflict_recorded" {
+		t.Fatalf("recorded conflict = %q %v", application, err)
+	}
+	if application, err := client.ReportControlCleanup(ctx, "ctl_a", second); err == nil || application != "" {
+		t.Fatalf("a bare conflict acknowledged the report: %q %v", application, err)
 	}
 }
 
@@ -145,14 +164,14 @@ func TestServiceControlListsOperationAbandons(t *testing.T) {
 	}
 }
 
-// record-cancel carries the target's effect epoch and, only for an admitted
-// decision, the cleanup obligation; not_applicable sends an explicit null.
+// record-cancel carries the target's effect epoch and the cleanup obligation
+// for both decisions: a not-applicable cancel's obligation is final at once.
 func TestRecordCancelWire(t *testing.T) {
 	ctx := context.Background()
 	client := controlTestClient(t, func(step int, request *http.Request, body string) *http.Response {
 		want := map[int]string{
 			1: `{"cancel_command_id":"cmd_c","decision":"admitted","target_effect_epoch":3,"obligation":{"id":"ctl_c","revision":1,"hold_id":"ctl:ctl_c"}}`,
-			2: `{"cancel_command_id":"cmd_c","decision":"not_applicable","target_effect_epoch":3,"obligation":null}`,
+			2: `{"cancel_command_id":"cmd_c","decision":"not_applicable","target_effect_epoch":3,"obligation":{"id":"ctl_c","revision":1,"hold_id":"ctl:ctl_c"}}`,
 		}[step]
 		if request.Method != http.MethodPost || request.URL.Path != "/v1/service-commands/cmd_spawn:record-cancel" || body != want {
 			t.Fatalf("step %d: %s %s %s", step, request.Method, request.URL.Path, body)
@@ -164,16 +183,79 @@ func TestRecordCancelWire(t *testing.T) {
 	if err := client.RecordCancel(ctx, admitted); err != nil {
 		t.Fatal(err)
 	}
-	notApplicable := CancelRecord{TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable", TargetEffectEpoch: 3}
+	notApplicable := CancelRecord{TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable", TargetEffectEpoch: 3,
+		Obligation: &ObligationHandover{ID: "ctl_c", Revision: 1, HoldID: "ctl:ctl_c"}}
 	if err := client.RecordCancel(ctx, notApplicable); err != nil {
 		t.Fatal(err)
 	}
 	for name, record := range map[string]CancelRecord{
 		"admitted without obligation": {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "admitted", TargetEffectEpoch: 3},
-		"no epoch":                    {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable"},
+		"not_applicable without one":  {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable", TargetEffectEpoch: 3},
+		"no epoch":                    {TargetCommandID: "cmd_spawn", CancelCommandID: "cmd_c", Decision: "not_applicable", Obligation: admitted.Obligation},
 	} {
 		if err := client.RecordCancel(ctx, record); err == nil {
 			t.Errorf("%s: sent", name)
 		}
+	}
+}
+
+// The client never sends a body the wire is bound to refuse: every field rule
+// is checked first, and inapplicable fields are absent.
+func TestCleanupReportRefusesInvalidBodiesBeforeSending(t *testing.T) {
+	client := controlTestClient(t, func(int, *http.Request, string) *http.Response {
+		t.Fatal("an invalid report reached the core")
+		return nil
+	})
+	native := CleanupLink{Resource: "native_session", ResourceID: "res_n", Action: "retain", Disposition: "satisfied", ItemState: "retained", Subject: &CleanupSubject{Namespace: "codex", Value: "t"}}
+	creator := CleanupLink{Resource: "creator", ResourceID: "res_c", Action: "settle", Disposition: "satisfied"}
+	valid := func(links ...CleanupLink) CleanupReport {
+		return CleanupReport{Key: "k", Revision: 1, Kind: "abandon", Outcome: "cleaned", Links: links}
+	}
+	withItem := func(link CleanupLink, change func(*CleanupLink)) CleanupLink { change(&link); return link }
+	for name, report := range map[string]CleanupReport{
+		"no key":                      {Revision: 1, Kind: "abandon", Outcome: "cleaned"},
+		"revision zero":               {Key: "k", Kind: "abandon", Outcome: "cleaned"},
+		"unknown kind":                {Key: "k", Revision: 1, Kind: "operator", Outcome: "cleaned"},
+		"unknown outcome":             {Key: "k", Revision: 1, Kind: "abandon", Outcome: "done"},
+		"not_applicable abandon":      {Key: "k", Revision: 1, Kind: "abandon", Outcome: "not_applicable"},
+		"not_applicable with links":   {Key: "k", Revision: 1, Kind: "cancel", Outcome: "not_applicable", Links: []CleanupLink{creator}},
+		"unknown resource":            valid(withItem(creator, func(l *CleanupLink) { l.Resource = "inspection" })),
+		"pending disposition":         valid(withItem(creator, func(l *CleanupLink) { l.Disposition = "pending" })),
+		"duplicate link":              valid(creator, creator),
+		"item state on a creator":     valid(withItem(creator, func(l *CleanupLink) { l.ItemState = "retained" })),
+		"reason on a creator":         valid(withItem(creator, func(l *CleanupLink) { l.Reason = "why" })),
+		"subject on a creator":        valid(withItem(creator, func(l *CleanupLink) { l.Subject = &CleanupSubject{Namespace: "a", Value: "b"} })),
+		"native link without a state": valid(withItem(native, func(l *CleanupLink) { l.ItemState = ""; l.Subject = nil })),
+		"retained without a subject":  valid(withItem(native, func(l *CleanupLink) { l.Subject = nil })),
+		"deleted with a subject":      valid(withItem(native, func(l *CleanupLink) { l.ItemState = "deleted" })),
+		"refused without a reason":    valid(withItem(native, func(l *CleanupLink) { l.ItemState = "refused"; l.Subject = nil })),
+		"retained with a reason":      valid(withItem(native, func(l *CleanupLink) { l.Reason = "why" })),
+		"unknown item state":          valid(withItem(native, func(l *CleanupLink) { l.ItemState = "kept"; l.Subject = nil })),
+	} {
+		if _, err := client.ReportControlCleanup(context.Background(), "ctl_a", report); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestCleanupReportRejectsAnAnswerForAnotherControlRevisionOrKey(t *testing.T) {
+	for name, body := range map[string]string{
+		"other control":   `{"control_id":"ctl_b","revision":1,"result":{},"report":{"report_key":"k","application":"applied","replayed":false}}`,
+		"other revision":  `{"control_id":"ctl_a","revision":2,"result":{},"report":{"report_key":"k","application":"applied","replayed":false}}`,
+		"other key":       `{"control_id":"ctl_a","revision":1,"result":{},"report":{"report_key":"other","application":"applied","replayed":false}}`,
+		"unknown receipt": `{"control_id":"ctl_a","revision":1,"result":{},"report":{"report_key":"k","application":"late_evidence","replayed":false}}`,
+		"missing receipt": `{"control_id":"ctl_a","revision":1,"result":{}}`,
+	} {
+		client := controlTestClient(t, func(int, *http.Request, string) *http.Response { return response(http.StatusOK, body) })
+		report := CleanupReport{Key: "k", Revision: 1, Kind: "abandon", Outcome: "cleaned"}
+		if _, err := client.ReportControlCleanup(context.Background(), "ctl_a", report); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	client := controlTestClient(t, func(int, *http.Request, string) *http.Response {
+		return response(http.StatusOK, `{"control_id":"ctl_a","revision":1,"result":{},"report":{"report_key":"k","application":"duplicate","replayed":true}}`)
+	})
+	if application, err := client.ReportControlCleanup(context.Background(), "ctl_a", CleanupReport{Key: "k", Revision: 1, Kind: "abandon", Outcome: "cleaned"}); err != nil || application != "duplicate" {
+		t.Fatalf("duplicate = %q %v", application, err)
 	}
 }

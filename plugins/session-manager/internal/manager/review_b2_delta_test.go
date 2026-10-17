@@ -72,7 +72,11 @@ func TestReviewB2DeltaD9CannotInventNativeNoEffect(t *testing.T) {
 	if !reported {
 		t.Fatal("no report")
 	}
-	if result.NativeSession.State == "no_effect" || result.Creators.State == "resolved" {
+	closed := false
+	for _, link := range result.Links {
+		closed = closed || link.Disposition == "unresolved_by_operator"
+	}
+	if result.Outcome != "partial" || !closed {
 		t.Fatalf("D9 fabricated proof after a potentially committing native start: %+v", result)
 	}
 }

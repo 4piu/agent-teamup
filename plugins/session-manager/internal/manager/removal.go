@@ -28,7 +28,7 @@ type ControlCoreClient interface {
 	ListServiceControls(ctx context.Context, after string) ([]ServiceControl, string, error)
 	ConsumeServiceControl(ctx context.Context, controlID string, handover teamup.ObligationHandover) error
 	RetireServiceBinding(ctx context.Context, bindingID string) (BindingRetirement, error)
-	ReportServiceControlResult(ctx context.Context, controlID string, result RemovalResult) error
+	ReportControlCleanup(ctx context.Context, controlID string, report teamup.CleanupReport) (string, error)
 }
 
 const (
@@ -251,23 +251,23 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		}
 	}
 	if control.State == "final" {
+		// The core learns a cancel's obligation from its record-cancel; the
+		// cleanup report follows that, never precedes it.
+		if control.Source == "cancel" && decisionErr != nil {
+			return decisionErr
+		}
+		// An operator's worker.remove is a manager-local obligation: the core has
+		// no control for it, so it is not reported there.
+		if control.Source != "operator" {
+			if err := manager.reportControlCleanup(ctx, control); err != nil {
+				return err
+			}
+		}
 		if control.Source == "cancel" && control.Decision == "admitted" && control.Outcome == "cleaned" {
 			// Only a proved cancellation makes the spawn cancelled; a partial
 			// cleanup leaves its request outcome unproved.
 			if err := manager.reportCancellationProof(ctx, control); err != nil {
 				return err
-			}
-		}
-		if control.Source == "dismissal" || control.Source == "abandon" {
-			if manager.controlCore == nil {
-				return pending("no core client to report the result")
-			}
-			var result RemovalResult
-			if err := json.Unmarshal(control.Result, &result); err != nil {
-				return err
-			}
-			if err := manager.controlCore.ReportServiceControlResult(ctx, control.ControlID, result); err != nil {
-				return fmt.Errorf("report removal result: %w", err)
 			}
 		}
 		if err := manager.store.MarkControlReported(ctx, control.ControlID); err != nil {

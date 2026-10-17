@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // ServiceControl is one unconsumed control the core lists for this service:
@@ -53,8 +54,8 @@ type ObligationHandover struct {
 }
 
 // CancelRecord is a worker.cancel's durable local decision, applied to the
-// target spawn by the core's record-cancel finalizer. Obligation is nil for
-// not_applicable.
+// target spawn by the core's record-cancel finalizer. Obligation is required for
+// both decisions.
 type CancelRecord struct {
 	TargetCommandID   string
 	CancelCommandID   string
@@ -179,31 +180,135 @@ func (client *Client) RetireServiceBinding(ctx context.Context, bindingID string
 	return retirement, nil
 }
 
-// ReportServiceControlResult reports a control's final summary once. An
-// identical replay succeeds; a different result is a recorded conflict.
-func (client *Client) ReportServiceControlResult(ctx context.Context, controlID string, removal RemovalResult) error {
-	body, err := json.Marshal(removal)
-	if err != nil {
-		return err
+// CleanupSubject is the exact native identity of a retained or archived
+// conversation.
+type CleanupSubject struct {
+	Namespace string `json:"namespace"`
+	Value     string `json:"value"`
+}
+
+// CleanupLink is one resource of an obligation revision, as the manager
+// journaled it. ItemState, Reason and Subject belong to a native conversation
+// link and are present only where the wire requires them.
+type CleanupLink struct {
+	Resource    string          `json:"resource"`
+	ResourceID  string          `json:"resource_id"`
+	Action      string          `json:"action"`
+	Disposition string          `json:"disposition"`
+	ItemState   string          `json:"item_state,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
+	Subject     *CleanupSubject `json:"subject,omitempty"`
+}
+
+// CleanupReport is the one result of an obligation revision. Its key is
+// generated before the request and scoped to the control and revision.
+type CleanupReport struct {
+	Key      string
+	Revision int64
+	Kind     string
+	Outcome  string
+	Links    []CleanupLink
+}
+
+var cleanupReportKinds = map[string]bool{"cancel": true, "remove": true, "dismissal": true, "abandon": true}
+var cleanupResources = map[string]bool{"controller": true, "process": true, "launch_attempt": true, "reservation": true, "native_session": true, "creator": true}
+var cleanupActions = map[string]bool{"stop": true, "settle": true, "retain": true, "archive": true, "delete": true}
+var cleanupDispositions = map[string]bool{"satisfied": true, "transferred": true, "not_performed": true, "unresolved_by_operator": true}
+var cleanupItemStates = map[string]bool{"retained": true, "archived": true, "deleted": true, "not_performed": true, "unsupported": true, "refused": true, "unresolved_by_operator": true}
+
+// validate applies the wire's field rules before a request is sent, so the
+// manager never reports a body the core is bound to refuse.
+func (report CleanupReport) validate() error {
+	if report.Key == "" || len(report.Key) > 128 || report.Revision < 1 || !cleanupReportKinds[report.Kind] {
+		return errors.New("invalid cleanup report identity")
 	}
-	var result struct {
-		ControlID string `json:"control_id"`
+	switch report.Outcome {
+	case "cleaned", "partial":
+	case "not_applicable":
+		if report.Kind != "cancel" || len(report.Links) != 0 {
+			return errors.New("only a cancel obligation with no links is not applicable")
+		}
+	default:
+		return errors.New("invalid cleanup outcome")
 	}
-	if err := client.request(ctx, http.MethodPost, "/v1/service-controls/"+url.PathEscape(controlID)+":report-result", body, http.StatusOK, &result); err != nil {
-		return err
-	}
-	if result.ControlID != controlID {
-		return errors.New("Teamup recorded a different service control result")
+	seen := map[string]bool{}
+	for _, link := range report.Links {
+		if !cleanupResources[link.Resource] || link.ResourceID == "" || !cleanupActions[link.Action] || !cleanupDispositions[link.Disposition] {
+			return errors.New("invalid cleanup link")
+		}
+		identity := link.Resource + "\x00" + link.ResourceID + "\x00" + link.Action
+		if seen[identity] {
+			return errors.New("duplicate cleanup link")
+		}
+		seen[identity] = true
+		native := link.Resource == "native_session" && (link.Action == "retain" || link.Action == "archive" || link.Action == "delete")
+		needsReason := link.ItemState == "not_performed" || link.ItemState == "unsupported" || link.ItemState == "refused"
+		needsSubject := link.ItemState == "retained" || link.ItemState == "archived"
+		switch {
+		case native != (link.ItemState != "") || (link.ItemState != "" && !cleanupItemStates[link.ItemState]):
+			return errors.New("cleanup link item state does not match its resource")
+		case needsReason != (link.Reason != "") || len(link.Reason) > 512:
+			return errors.New("cleanup link reason does not match its item state")
+		case needsSubject != (link.Subject != nil) || (link.Subject != nil && (link.Subject.Namespace == "" || link.Subject.Value == "")):
+			return errors.New("cleanup link subject does not match its item state")
+		}
 	}
 	return nil
+}
+
+// ReportControlCleanup reports one obligation revision's final cleanup. A 200
+// whose control, revision and report key match acknowledges it, and so does a
+// 409 resource_conflict carrying the same key with application
+// conflict_recorded. Every other answer leaves the report pending.
+func (client *Client) ReportControlCleanup(ctx context.Context, controlID string, report CleanupReport) (string, error) {
+	if controlID == "" || strings.Contains(controlID, "/") {
+		return "", errors.New("invalid control ID")
+	}
+	if err := report.validate(); err != nil {
+		return "", err
+	}
+	links := report.Links
+	if links == nil {
+		links = []CleanupLink{}
+	}
+	body, err := json.Marshal(struct {
+		ReportKey string        `json:"report_key"`
+		Revision  int64         `json:"revision"`
+		Kind      string        `json:"kind"`
+		Outcome   string        `json:"outcome"`
+		Links     []CleanupLink `json:"links"`
+	}{report.Key, report.Revision, report.Kind, report.Outcome, links})
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		ControlID string          `json:"control_id"`
+		Revision  int64           `json:"revision"`
+		Result    json.RawMessage `json:"result"`
+		Report    ReportReceipt   `json:"report"`
+	}
+	err = client.request(ctx, http.MethodPost, "/v1/service-controls/"+url.PathEscape(controlID)+":report-result", body, http.StatusOK, &result)
+	if err != nil {
+		if recordedConflict(err, report.Key) {
+			return "conflict_recorded", nil
+		}
+		return "", err
+	}
+	if result.ControlID != controlID || result.Revision != report.Revision || result.Report.ReportKey != report.Key ||
+		(result.Report.Application != "applied" && result.Report.Application != "duplicate") {
+		return "", errors.New("Teamup recorded a different control cleanup result")
+	}
+	return result.Report.Application, nil
 }
 
 // RecordCancel applies a cancel's local decision to its target spawn through
 // the core's passive record-cancel finalizer. Replay is stable; a different
 // decision for the same cancel command conflicts.
 func (client *Client) RecordCancel(ctx context.Context, record CancelRecord) error {
-	if record.TargetCommandID == "" || record.CancelCommandID == "" || record.TargetEffectEpoch < 1 ||
-		(record.Decision == "admitted") != (record.Obligation != nil) || (record.Decision != "admitted" && record.Decision != "not_applicable") {
+	// Both decisions name the cancel's obligation: a not-applicable cancel's
+	// obligation is final at once, and its cleanup report follows.
+	if record.TargetCommandID == "" || record.CancelCommandID == "" || record.TargetEffectEpoch < 1 || record.Obligation == nil ||
+		(record.Decision != "admitted" && record.Decision != "not_applicable") {
 		return errors.New("invalid cancel record")
 	}
 	body, err := json.Marshal(struct {

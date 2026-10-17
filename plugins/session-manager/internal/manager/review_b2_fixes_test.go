@@ -37,8 +37,10 @@ func TestAbandonOfAnUnseenCommandFinishesWithoutRetirement(t *testing.T) {
 	if err != nil || control.State != "released" || control.Outcome != "cleaned" {
 		t.Fatalf("abandon = %+v %v", control, err)
 	}
-	if result, reported := core.result(controlID); !reported || result.NativeSession.State != "no_effect" {
+	if result, reported := core.result(controlID); !reported || result.Kind != "abandon" || result.Outcome != "cleaned" {
 		t.Fatalf("abandon report = %+v %v", result, reported)
+	} else if _, hasNative := nativeLink(result); hasNative {
+		t.Fatalf("an abandon of an unseen command reported a conversation: %+v", result)
 	}
 	if len(core.retired) != 0 || holds.isOpen(store.ControlHoldID(controlID)) {
 		t.Fatalf("retired=%v holdOpen=%v", core.retired, holds.isOpen(store.ControlHoldID(controlID)))
@@ -98,8 +100,15 @@ func TestAbandonStopsOnlyItsOwnCommandsProcess(t *testing.T) {
 	if err != nil || control.State != "released" || control.Outcome != "cleaned" || signals != 1 {
 		t.Fatalf("abandon = %+v %v, signals=%d", control, err, signals)
 	}
-	if result, _ := core.result("ctl_abandon_own"); result.NativeSession.State != "retained" {
-		t.Fatalf("the abandon's conversation = %+v, want retained", result.NativeSession)
+	// The abandon stops exactly its own command's process and reports that
+	// link satisfied; the binding it keeps is not part of the obligation.
+	result, _ := core.result("ctl_abandon_own")
+	stopped := false
+	for _, link := range result.Links {
+		stopped = stopped || (link.Resource == "process" && link.Action == "stop" && link.Disposition == "satisfied")
+	}
+	if result.Outcome != "cleaned" || !stopped {
+		t.Fatalf("the abandon's report = %+v", result)
 	}
 	binding, err := state.Get(ctx, b.ID)
 	if err != nil || binding.BindingState == "removing" || binding.BindingState == "removed" || core.retired[b.ID] != 0 {
@@ -176,9 +185,13 @@ func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
 	controlID, _ := operatorControlID(cancelCommandID)
 	_ = manager.RunRemovalPass(ctx)
 	control, _, _ := state.BindingControl(ctx, controlID)
-	if control.DecisionReported || control.State != "reported" || !holds.isOpen(store.ControlHoldID(controlID)) ||
+	if control.DecisionReported || control.State != "final" || !holds.isOpen(store.ControlHoldID(controlID)) ||
 		!strings.Contains(control.PendingReason, "recording the cancel decision") {
 		t.Fatalf("after a failed handshake: %+v holdOpen=%v", control, holds.isOpen(store.ControlHoldID(controlID)))
+	}
+	// The cleanup report follows the recorded decision; it never precedes it.
+	if _, reported := core.result(controlID); reported {
+		t.Fatal("the cleanup was reported before the core recorded the cancel decision")
 	}
 	// The general sweep keeps the hold while the decision is unacknowledged.
 	if err := manager.sweepWorkHolds(ctx); err != nil || !holds.isOpen(store.ControlHoldID(controlID)) {
@@ -190,6 +203,9 @@ func TestCancelDecisionHandshakeRetriesThenReleases(t *testing.T) {
 	control, _, _ = state.BindingControl(ctx, controlID)
 	if !control.DecisionReported || control.State != "released" || holds.isOpen(store.ControlHoldID(controlID)) || recorder.calls != 3 {
 		t.Fatalf("after the handshake: %+v calls=%d", control, recorder.calls)
+	}
+	if report, reported := core.result(controlID); !reported || report.Kind != "cancel" || report.Revision != 1 {
+		t.Fatalf("cancel cleanup report = %+v %v", report, reported)
 	}
 }
 
@@ -229,7 +245,11 @@ func TestAbandonClosedByOperatorReportsUnresolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, reported := core.result("ctl_abandon_closed")
-	if !reported || result.NativeSession.State != "unknown" || result.Creators.State != "unresolved_by_operator" || result.ControllerProcess != "unresolved_by_operator" {
+	closed := false
+	for _, link := range result.Links {
+		closed = closed || link.Disposition == "unresolved_by_operator"
+	}
+	if !reported || result.Kind != "abandon" || result.Outcome != "partial" || !closed {
 		t.Fatalf("closed abandon report = %+v %v", result, reported)
 	}
 	if control, _, _ := state.BindingControl(ctx, "ctl_abandon_closed"); control.Outcome != "partial" {
