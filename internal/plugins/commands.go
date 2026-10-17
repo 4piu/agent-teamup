@@ -1123,6 +1123,10 @@ func (host *Host) CancelServiceCommand(ctx context.Context, actor session.Sessio
 	return host.repository.CancelServiceCommand(ctx, actor, commandID)
 }
 
+func (host *Host) AbandonServiceCommand(ctx context.Context, actor session.Session, commandID string, request AbandonServiceCommandRequest) (AbandonServiceCommandResult, error) {
+	return host.repository.AbandonServiceCommand(ctx, actor, commandID, request)
+}
+
 func (host *Host) ReportServiceCommandResult(
 	ctx context.Context,
 	credential session.Credential,

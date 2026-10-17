@@ -108,6 +108,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}":               {"get"},
 		"/v1/service-commands:claim":                      {"post"},
 		"/v1/service-commands/{command_id}:cancel":        {"post"},
+		"/v1/service-commands/{command_id}:abandon":       {"post"},
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
@@ -159,7 +160,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
-		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
+		"ServiceCommandAdmissionResponse", "ServiceCommandPage", "ServiceCommandAbandonRequest", "ServiceCommandAbandonResponse",
 		"ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult",
 		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed",
 		"CleanupNativeSession", "CleanupCreators", "ServiceControlSummary", "ServiceControlReported", "BindingRetirement", "BindingRetirementResult",
@@ -223,7 +224,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled"} {
+	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled", "service.command.forced"} {
 		if !events[event] {
 			t.Errorf("public durable event enum is missing %s", event)
 		}

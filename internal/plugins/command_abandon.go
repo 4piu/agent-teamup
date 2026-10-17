@@ -31,6 +31,41 @@ type AbandonServiceCommandResult struct {
 	Replayed bool                  `json:"replayed"`
 }
 
+type abandonTarget struct {
+	bindingID          sql.NullString
+	memberID           sql.NullString
+	memberEpoch        sql.NullInt64
+	ownerAcquisitionID sql.NullString
+}
+
+func resolveAbandonTarget(ctx context.Context, tx *sql.Tx, command ServiceCommand) (abandonTarget, error) {
+	var rows *sql.Rows
+	var err error
+	switch command.OperationID {
+	case "worker.spawn", "worker.enroll":
+		rows, err = tx.QueryContext(ctx, `SELECT binding_id,member_id,member_epoch,NULL FROM worker_bindings WHERE service_id=? AND command_id=? ORDER BY binding_id LIMIT 2`, command.ServiceID, command.ID)
+	case "controller.acquire":
+		rows, err = tx.QueryContext(ctx, `SELECT o.owner_binding_id,o.member_id,b.member_epoch,o.owner_acquisition_id FROM agent_control_owners o JOIN worker_bindings b ON b.binding_id=o.owner_binding_id WHERE o.owner_service_id=? AND o.authority_command_id=? ORDER BY o.member_id LIMIT 2`, command.ServiceID, command.ID)
+	default:
+		return abandonTarget{}, nil
+	}
+	if err != nil {
+		return abandonTarget{}, err
+	}
+	defer rows.Close()
+	var target abandonTarget
+	if !rows.Next() {
+		return target, rows.Err()
+	}
+	if err := rows.Scan(&target.bindingID, &target.memberID, &target.memberEpoch, &target.ownerAcquisitionID); err != nil {
+		return target, err
+	}
+	if rows.Next() {
+		return abandonTarget{}, ErrServiceCommandStateConflict
+	}
+	return target, rows.Err()
+}
+
 func prepareAbandonRequest(req AbandonServiceCommandRequest) ([32]byte, error) {
 	if req.ExpectedRevision < 1 || !req.Confirm {
 		return [32]byte{}, fmt.Errorf("%w: expected_revision and confirm:true are required", ErrServiceCommandInvalid)
@@ -113,6 +148,11 @@ func (repository *ProjectRepository) AbandonServiceCommand(ctx context.Context, 
 		out.Abandon.Outcome = "already_forced"
 		out.Abandon.Cleanup = "pending"
 	case ServiceCommandAccepted, ServiceCommandDispatched, ServiceCommandCancelling, ServiceCommandOutcomeUnknown:
+		targetEffectEpoch := command.EffectEpoch
+		target, err := resolveAbandonTarget(ctx, tx, command)
+		if err != nil {
+			return out, err
+		}
 		controlID, err := identity.GenerateFrom("ctl", repository.entropy)
 		if err != nil {
 			return out, err
@@ -122,13 +162,7 @@ func (repository *ProjectRepository) AbandonServiceCommand(ctx context.Context, 
 		if err != nil {
 			return out, fmt.Errorf("force service command: %w", err)
 		}
-		var bindingID, capturedMember sql.NullString
-		var capturedEpoch sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT binding_id,member_id,member_epoch FROM worker_bindings WHERE service_id=? AND command_id=? ORDER BY binding_id LIMIT 1`, command.ServiceID, commandID).Scan(&bindingID, &capturedMember, &capturedEpoch)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return out, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO service_command_abandon_controls(control_id,command_id,service_id,binding_id,member_id,member_epoch,hold_id,created_at_us) VALUES(?,?,?,?,?,?,'ctl:'||?,?)`, controlID, commandID, command.ServiceID, nullableString(bindingID), nullableString(capturedMember), nullableInt64(capturedEpoch), controlID, now.UnixMicro())
+		_, err = tx.ExecContext(ctx, `INSERT INTO service_command_abandon_controls(control_id,command_id,service_id,binding_id,member_id,member_epoch,owner_acquisition_id,target_effect_epoch,hold_id,created_at_us) VALUES(?,?,?,?,?,?,?,?,'ctl:'||?,?)`, controlID, commandID, command.ServiceID, nullableString(target.bindingID), nullableString(target.memberID), nullableInt64(target.memberEpoch), nullableString(target.ownerAcquisitionID), targetEffectEpoch, controlID, now.UnixMicro())
 		if err != nil {
 			return out, fmt.Errorf("insert abandon control: %w", err)
 		}

@@ -7,9 +7,14 @@ CREATE TABLE service_command_abandon_controls (
  binding_id TEXT,
  member_id TEXT,
  member_epoch INTEGER,
+ owner_acquisition_id TEXT,
+ target_effect_epoch INTEGER NOT NULL CHECK(target_effect_epoch > 0),
  hold_id TEXT NOT NULL UNIQUE,
  created_at_us INTEGER NOT NULL CHECK(created_at_us>=0)
 ) STRICT;
+
+CREATE INDEX worker_bindings_command ON worker_bindings(command_id) WHERE command_id IS NOT NULL;
+CREATE INDEX agent_control_owners_authority_command ON agent_control_owners(authority_command_id) WHERE authority_command_id IS NOT NULL;
 
 CREATE TABLE service_command_abandon_admissions (
  actor_scope TEXT NOT NULL,
