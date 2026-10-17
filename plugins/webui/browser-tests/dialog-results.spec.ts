@@ -299,7 +299,7 @@ test("a dismissed local model-list error returns for the next identical failed a
     if (body?.operation_id !== "worker.configure-options") return route.continue();
     if (++configureAttempts === 1) return route.continue();
     failedAttempts++;
-    return route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {message: "catalog unavailable"}})});
+    return route.fulfill({status: 503, contentType: "application/json", headers: {"X-Teamup-Proxy-Admission": "not-sent"}, body: JSON.stringify({error: {message: "catalog unavailable"}})});
   });
   await load(page);
   const dialog = await changeModel(page);
