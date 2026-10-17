@@ -44,34 +44,39 @@ type ServiceCommandState string
 const (
 	ServiceCommandAccepted       ServiceCommandState = "accepted"
 	ServiceCommandDispatched     ServiceCommandState = "dispatched"
+	ServiceCommandCancelling     ServiceCommandState = "cancelling"
 	ServiceCommandSucceeded      ServiceCommandState = "succeeded"
 	ServiceCommandFailed         ServiceCommandState = "failed"
 	ServiceCommandOutcomeUnknown ServiceCommandState = "outcome_unknown"
 	ServiceCommandCancelled      ServiceCommandState = "cancelled"
+	ServiceCommandForced         ServiceCommandState = "forced"
 )
 
 type ServiceCommand struct {
-	CreationSequence  int64               `json:"creation_sequence"`
-	ID                string              `json:"command_id"`
-	ServiceID         string              `json:"service_id"`
-	ServiceSessionID  string              `json:"-"`
-	OperationID       string              `json:"operation_id"`
-	OperationVersion  int                 `json:"operation_version"`
-	Destructive       bool                `json:"destructive"`
-	Arguments         json.RawMessage     `json:"arguments"`
-	RequesterRole     CallerRole          `json:"requester_role"`
-	RequesterMemberID string              `json:"requester_member_id,omitempty"`
-	IdempotencyKey    string              `json:"idempotency_key"`
-	CorrelationID     string              `json:"correlation_id,omitempty"`
-	State             ServiceCommandState `json:"state"`
-	Revision          int64               `json:"revision"`
-	CreatedAt         time.Time           `json:"created_at"`
-	UpdatedAt         time.Time           `json:"updated_at"`
-	DispatchedAt      *time.Time          `json:"dispatched_at,omitempty"`
-	TerminalAt        *time.Time          `json:"terminal_at,omitempty"`
-	TerminalCode      string              `json:"terminal_code,omitempty"`
-	TerminalSummary   string              `json:"terminal_summary,omitempty"`
-	Result            json.RawMessage     `json:"result,omitempty"`
+	CreationSequence   int64                `json:"creation_sequence"`
+	ID                 string               `json:"command_id"`
+	ServiceID          string               `json:"service_id"`
+	ServiceSessionID   string               `json:"-"`
+	OperationID        string               `json:"operation_id"`
+	OperationVersion   int                  `json:"operation_version"`
+	Destructive        bool                 `json:"destructive"`
+	Arguments          json.RawMessage      `json:"arguments"`
+	RequesterRole      CallerRole           `json:"requester_role"`
+	RequesterMemberID  string               `json:"requester_member_id,omitempty"`
+	IdempotencyKey     string               `json:"idempotency_key"`
+	CorrelationID      string               `json:"correlation_id,omitempty"`
+	State              ServiceCommandState  `json:"state"`
+	RequestOutcome     *ServiceCommandState `json:"request_outcome"`
+	EffectEpoch        int64                `json:"-"`
+	EffectCutoffReason string               `json:"-"`
+	Revision           int64                `json:"revision"`
+	CreatedAt          time.Time            `json:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at"`
+	DispatchedAt       *time.Time           `json:"dispatched_at,omitempty"`
+	TerminalAt         *time.Time           `json:"terminal_at,omitempty"`
+	TerminalCode       string               `json:"terminal_code,omitempty"`
+	TerminalSummary    string               `json:"terminal_summary,omitempty"`
+	Result             json.RawMessage      `json:"result,omitempty"`
 }
 
 type SubmitServiceCommandRequest struct {
@@ -358,7 +363,7 @@ WHERE service_id = ? AND state = 'accepted'`, DefaultAcceptedCommandsPerService,
 		return SubmitServiceCommandResult{}, err
 	}
 	if err := enforceServiceCommandLimit(ctx, tx, `SELECT count(*) FROM plugin_service_commands
-WHERE state IN ('accepted', 'dispatched')`, DefaultOutstandingCommandsPerProject, "outstanding commands for project"); err != nil {
+WHERE state IN ('accepted', 'dispatched', 'cancelling')`, DefaultOutstandingCommandsPerProject, "outstanding commands for project"); err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
 	commandID, err := identity.GenerateFrom("cmd", repository.entropy)
@@ -752,6 +757,9 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	if terminalReportMatches(command, request, preparedResult) {
 		return command, nil
 	}
+	if command.EffectCutoffReason != "" {
+		return ServiceCommand{}, ErrServiceCommandStateConflict
+	}
 	if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
 		return ServiceCommand{}, ErrServiceCommandStateConflict
 	}
@@ -820,7 +828,7 @@ func (repository *ProjectRepository) resolveCommandsForLostServiceSessionTx(
 	now time.Time,
 ) error {
 	rows, err := tx.QueryContext(ctx, serviceCommandSelect+`
-WHERE service_session_id = ? AND state IN ('accepted', 'dispatched')
+WHERE service_session_id = ? AND state IN ('accepted', 'dispatched', 'cancelling')
 ORDER BY creation_sequence`, serviceSessionID)
 	if err != nil {
 		return fmt.Errorf("list commands for lost service session: %w", err)
@@ -845,7 +853,7 @@ ORDER BY creation_sequence`, serviceSessionID)
 		state := ServiceCommandCancelled
 		code := "service_session_lost"
 		summary := "service session ended before dispatch"
-		if item.state == ServiceCommandDispatched {
+		if item.state == ServiceCommandDispatched || item.state == ServiceCommandCancelling {
 			state = ServiceCommandOutcomeUnknown
 			summary = "service session ended after dispatch"
 		}
@@ -1025,7 +1033,7 @@ service_session_id, operation_id, operation_version, operation_destructive,
 arguments_json, result_schema_json, requester_role, requester_member_id,
 idempotency_key, request_digest_sha256, correlation_id, state, revision,
 created_at_us, updated_at_us, dispatched_at_us, terminal_at_us,
-terminal_code, terminal_summary, result_json
+terminal_code, terminal_summary, result_json, request_outcome, effect_epoch, effect_cutoff_reason
 FROM plugin_service_commands `
 
 type commandScanner interface{ Scan(...any) error }
@@ -1056,6 +1064,7 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 	var destructive int
 	var arguments, resultSchema string
 	var requesterMemberID, correlationID, terminalCode, terminalSummary, resultJSON sql.NullString
+	var requestOutcome, cutoffReason sql.NullString
 	var digest []byte
 	var createdAtUS, updatedAtUS int64
 	var dispatchedAtUS, terminalAtUS sql.NullInt64
@@ -1064,11 +1073,16 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 		&arguments, &resultSchema, &command.RequesterRole, &requesterMemberID,
 		&command.IdempotencyKey, &digest, &correlationID, &command.State, &command.Revision,
 		&createdAtUS, &updatedAtUS, &dispatchedAtUS, &terminalAtUS,
-		&terminalCode, &terminalSummary, &resultJSON)
+		&terminalCode, &terminalSummary, &resultJSON, &requestOutcome, &command.EffectEpoch, &cutoffReason)
 	if err != nil {
 		return ServiceCommand{}, nil, err
 	}
 	command.Destructive = destructive == 1
+	if requestOutcome.Valid {
+		value := ServiceCommandState(requestOutcome.String)
+		command.RequestOutcome = &value
+	}
+	command.EffectCutoffReason = cutoffReason.String
 	command.Arguments = json.RawMessage(arguments)
 	command.CreatedAt = time.UnixMicro(createdAtUS).UTC()
 	command.UpdatedAt = time.UnixMicro(updatedAtUS).UTC()

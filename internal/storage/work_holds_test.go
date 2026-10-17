@@ -45,6 +45,24 @@ VALUES('svc', 'acq:0000000000000000000000000000000000000000000000000000000000000
 	if err != nil || counts != want {
 		t.Fatalf("counts=%+v err=%v, want %+v", counts, err, want)
 	}
+	if _, err := conn.ExecContext(ctx, `UPDATE plugin_service_commands SET state='cancelling',
+effect_epoch=2,effect_cutoff_reason='cancel' WHERE state='dispatched'`); err != nil {
+		t.Fatal(err)
+	}
+	counts, err = ReadWorkHolds(ctx, store)
+	if err != nil || counts != want {
+		t.Fatalf("cancelling lost its live-work hold: %+v err=%v", counts, err)
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE plugin_service_commands SET state='forced',
+effect_epoch=3,effect_cutoff_reason='abandon',updated_at_us=2,terminal_at_us=2,
+terminal_code='forced',terminal_summary='request abandoned' WHERE state='cancelling'`); err != nil {
+		t.Fatal(err)
+	}
+	counts, err = ReadWorkHolds(ctx, store)
+	want.CommandDispatch = 0
+	if err != nil || counts != want {
+		t.Fatalf("forced request changed independent cleanup holds: %+v err=%v, want %+v", counts, err, want)
+	}
 }
 
 func TestServiceWorkHoldsSchemaRejectsBadRows(t *testing.T) {

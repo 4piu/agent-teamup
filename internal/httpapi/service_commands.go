@@ -29,25 +29,26 @@ type ServiceCommands interface {
 const maxServiceCommandBodyBytes = plugins.MaxServiceCommandJSONBytes + 8<<10
 
 type serviceCommandDocument struct {
-	CreationSequence  int64                       `json:"creation_sequence"`
-	ID                string                      `json:"command_id"`
-	ServiceID         string                      `json:"service_id"`
-	OperationID       string                      `json:"operation_id"`
-	OperationVersion  int                         `json:"operation_version"`
-	Destructive       bool                        `json:"destructive"`
-	Arguments         json.RawMessage             `json:"arguments"`
-	RequesterRole     plugins.CallerRole          `json:"requester_role"`
-	RequesterMemberID string                      `json:"requester_member_id,omitempty"`
-	CorrelationID     string                      `json:"correlation_id,omitempty"`
-	State             plugins.ServiceCommandState `json:"state"`
-	Revision          int64                       `json:"revision"`
-	CreatedAt         string                      `json:"created_at"`
-	UpdatedAt         string                      `json:"updated_at"`
-	DispatchedAt      string                      `json:"dispatched_at,omitempty"`
-	TerminalAt        string                      `json:"terminal_at,omitempty"`
-	TerminalCode      string                      `json:"terminal_code,omitempty"`
-	TerminalSummary   string                      `json:"terminal_summary,omitempty"`
-	Result            json.RawMessage             `json:"result,omitempty"`
+	CreationSequence  int64                        `json:"creation_sequence"`
+	ID                string                       `json:"command_id"`
+	ServiceID         string                       `json:"service_id"`
+	OperationID       string                       `json:"operation_id"`
+	OperationVersion  int                          `json:"operation_version"`
+	Destructive       bool                         `json:"destructive"`
+	Arguments         json.RawMessage              `json:"arguments"`
+	RequesterRole     plugins.CallerRole           `json:"requester_role"`
+	RequesterMemberID string                       `json:"requester_member_id,omitempty"`
+	CorrelationID     string                       `json:"correlation_id,omitempty"`
+	State             plugins.ServiceCommandState  `json:"state"`
+	RequestOutcome    *plugins.ServiceCommandState `json:"request_outcome"`
+	Revision          int64                        `json:"revision"`
+	CreatedAt         string                       `json:"created_at"`
+	UpdatedAt         string                       `json:"updated_at"`
+	DispatchedAt      string                       `json:"dispatched_at,omitempty"`
+	TerminalAt        string                       `json:"terminal_at,omitempty"`
+	TerminalCode      string                       `json:"terminal_code,omitempty"`
+	TerminalSummary   string                       `json:"terminal_summary,omitempty"`
+	Result            json.RawMessage              `json:"result,omitempty"`
 }
 
 func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocument {
@@ -56,7 +57,7 @@ func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocume
 		OperationID: value.OperationID, OperationVersion: value.OperationVersion,
 		Destructive: value.Destructive, Arguments: value.Arguments,
 		RequesterRole: value.RequesterRole, RequesterMemberID: value.RequesterMemberID,
-		CorrelationID: value.CorrelationID, State: value.State, Revision: value.Revision,
+		CorrelationID: value.CorrelationID, State: value.State, RequestOutcome: value.RequestOutcome, Revision: value.Revision,
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		TerminalCode: value.TerminalCode, TerminalSummary: value.TerminalSummary, Result: value.Result,
 	}
