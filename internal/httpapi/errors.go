@@ -217,6 +217,16 @@ func writeError(writer http.ResponseWriter, value apiError) {
 	}})
 }
 
+func writeReportError(writer http.ResponseWriter, value apiError, report any) {
+	if value.Details == nil {
+		value.Details = map[string]any{}
+	}
+	writeJSON(writer, value.Status, map[string]any{
+		"error":  map[string]any{"code": value.Code, "message": value.Message, "details": value.Details},
+		"report": report,
+	})
+}
+
 func writeJSON(writer http.ResponseWriter, status int, value any) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)

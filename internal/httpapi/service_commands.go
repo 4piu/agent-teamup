@@ -372,7 +372,12 @@ func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, req
 		request.Context(), credential, request.PathValue("command_id"), body,
 	)
 	if err != nil {
-		writeError(writer, mapPluginError(err))
+		mapped := mapPluginError(err)
+		if result.Report.Application == "conflict_recorded" {
+			writeReportError(writer, mapped, result.Report)
+		} else {
+			writeError(writer, mapped)
+		}
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(result.Command), "report": result.Report})

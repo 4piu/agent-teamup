@@ -22,6 +22,8 @@ type fixtureServiceCommands struct {
 	claimEmpty  bool
 	report      plugins.ReportServiceCommandRequest
 	cancelledID string
+	reportErr   error
+	application string
 }
 
 func newFixtureServiceCommands(handle string) *fixtureServiceCommands {
@@ -86,7 +88,34 @@ func (fixture *fixtureServiceCommands) ReportServiceCommandResult(
 
 func (fixture *fixtureServiceCommands) ReportServiceCommandEvidence(ctx context.Context, credential session.Credential, commandID string, request plugins.ReportServiceCommandRequest) (plugins.ServiceCommandReportResult, error) {
 	command, err := fixture.ReportServiceCommandResult(ctx, credential, commandID, request)
-	return plugins.ServiceCommandReportResult{Command: command, Report: plugins.ServiceCommandReportReceipt{ReportKey: request.ReportKey, Application: "applied"}}, err
+	if err == nil {
+		err = fixture.reportErr
+	}
+	application := fixture.application
+	if application == "" {
+		application = "applied"
+	}
+	return plugins.ServiceCommandReportResult{Command: command, Report: plugins.ServiceCommandReportReceipt{ReportKey: request.ReportKey, Application: application}}, err
+}
+
+func TestServiceCommandRecordedConflictCarriesReceipt(t *testing.T) {
+	api := newAPIFixture(t, nil)
+	serviceHandle := strings.Repeat("A", 43)
+	commands := newFixtureServiceCommands(serviceHandle)
+	commands.reportErr = plugins.ErrServiceCommandStateConflict
+	commands.application = "conflict_recorded"
+	api.server.serviceCommands = commands
+	response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
+		`{"report_key":"report-conflict","kind":"ordinary","outcome":"succeeded","result":{}}`, serviceHandle, nil)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"report_key":"report-conflict"`) || !strings.Contains(response.Body.String(), `"application":"conflict_recorded"`) {
+		t.Fatalf("recorded conflict status=%d body=%s", response.Code, response.Body.String())
+	}
+	commands.application = ""
+	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
+		`{"report_key":"report-bare","kind":"ordinary","outcome":"succeeded","result":{}}`, serviceHandle, nil)
+	if response.Code != http.StatusConflict || strings.Contains(response.Body.String(), `"report"`) {
+		t.Fatalf("bare conflict status=%d body=%s", response.Code, response.Body.String())
+	}
 }
 
 func (fixture *fixtureServiceCommands) GetServiceCommand(
