@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {DragHandle, OrderMenu, OrderNotice, useReorder, type Reorder} from "./sidebar-order-ui";
+import {DragHandle, DragSession, OrderMenu, OrderNotice, useReorder, type Reorder} from "./sidebar-order-ui";
 import {dropIndex, moveTo, SidebarOrderStore} from "./sidebar-order";
 
 function capture(shown: string[], busy = false, saved: string[] = []) {
@@ -56,6 +56,26 @@ describe("keyboard and menu moves", () => {
 });
 
 describe("dragging", () => {
+  it("swaps across row midpoints in both directions without a save operation", () => {
+    const drag = new DragSession("a", ["a", "b", "c", "d"]);
+    const rows = ["a", "b", "c", "d"].map((id, index) => ({id, top: index * 40, bottom: index * 40 + 40}));
+    expect(drag.move(101, rows)).toEqual(["b", "c", "a", "d"]);
+    expect(drag.move(10, rows)).toEqual(["a", "b", "c", "d"]);
+  });
+  it("commits the final live order only for a changed valid drop", () => {
+    const drag = new DragSession("a", ["a", "b", "c"]);
+    drag.move(70, ["a", "b", "c"].map((id, index) => ({id, top: index * 40, bottom: index * 40 + 40})));
+    expect(drag.finish(true)).toEqual(["b", "a", "c"]);
+    expect(drag.finish(false)).toBeUndefined();
+    expect(new DragSession("a", ["a", "b"]).finish(true)).toBeUndefined();
+  });
+  it.each(["Escape", "outside drop", "pointercancel", "lost pointer capture"])("%s restores the original order and yields no save", () => {
+    const drag = new DragSession("c", ["a", "b", "c"]);
+    drag.move(0, ["a", "b", "c"].map((id, index) => ({id, top: index * 40, bottom: index * 40 + 40})));
+    expect(drag.order).toEqual(["c", "a", "b"]);
+    expect(drag.finish(false)).toBeUndefined();
+    expect(drag.original).toEqual(["a", "b", "c"]);
+  });
   it("drops before the target, or after it on its lower half, whichever way the row travels", () => {
     const list = ["a", "b", "c", "d"];
     // From above to below the target: after the lift the target sits one place earlier.
@@ -79,7 +99,7 @@ describe("dragging", () => {
   });
   it("marks the row a drop would land beside, and no other", () => {
     const {reorder} = capture(["a", "b"]);
-    expect(reorder.rowProps("a")).toMatchObject({"data-order-id": "a", "data-drop": undefined});
+    expect(reorder.rowProps("a")).toMatchObject({"data-order-id": "a", "data-dragging": undefined});
   });
 });
 

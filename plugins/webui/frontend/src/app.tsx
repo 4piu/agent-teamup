@@ -490,7 +490,7 @@ export function App({controller, browserAccess}: AppProps) {
         {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button>}
       <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
-        {channels.map((channel) => <li key={channel.id} className="orderable" {...channelOrder.rowProps(channel.id)}>
+        {channelOrder.sorted(channels).map((channel) => <li key={channel.id} className="orderable" {...channelOrder.rowProps(channel.id)}>
           <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
           <button className="channel-button" data-current={view === "channel" && channel.id === selected?.id} aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
@@ -716,7 +716,7 @@ export function App({controller, browserAccess}: AppProps) {
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
-      <ul>{rosterMembers.filter((member) => member.id !== self?.id).map((member) => {
+      <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) => {
         const live = liveByMember.get(member.id);
         const condition = live ?? member;
         return <li key={member.id} className="person orderable" {...memberOrder.rowProps(member.id)}>

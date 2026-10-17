@@ -3,7 +3,7 @@ import {useDismissOnOutside} from "./dismiss";
 import {IconButton} from "./icons";
 import {useFloatingRow, type MenuOrder} from "./member-menu";
 import "./sidebar-order.css";
-import {dropIndex, effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
+import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
 
 /** The owner's saved order and its notices, read on load, after this browser's own save and when the window gains focus. */
 export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: string} {
@@ -24,9 +24,35 @@ export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: b
 export interface Reorder {
   /** Rows in the order shown. */
   sorted: <T extends {id: string}>(items: T[]) => T[];
-  rowProps: (id: string) => React.HTMLAttributes<HTMLLIElement> & {"data-order-id": string; "data-drop"?: "before" | "after"};
+  rowProps: (id: string) => React.HTMLAttributes<HTMLLIElement> & {"data-order-id": string; "data-dragging"?: boolean};
   handleProps: (id: string) => React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean};
   menuOrder: (id: string) => MenuOrder;
+}
+
+export type DragRow = {id: string; top: number; bottom: number};
+
+/** Presentation-only order for one drag. Saving is deliberately owned by the hook's valid-drop path. */
+export class DragSession {
+  readonly original: string[];
+  order: string[];
+  constructor(readonly id: string, shown: string[]) { this.original = [...shown]; this.order = [...shown]; }
+  move(pointerY: number, rows: DragRow[]): string[] {
+    let at = this.order.indexOf(this.id);
+    if (at < 0) return this.order;
+    const byID = new Map(rows.map((row) => [row.id, row]));
+    while (at > 0) {
+      const previous = byID.get(this.order[at - 1]);
+      if (!previous || pointerY >= (previous.top + previous.bottom) / 2) break;
+      [this.order[at - 1], this.order[at]] = [this.order[at], this.order[at - 1]]; at--;
+    }
+    while (at < this.order.length - 1) {
+      const next = byID.get(this.order[at + 1]);
+      if (!next || pointerY <= (next.top + next.bottom) / 2) break;
+      [this.order[at], this.order[at + 1]] = [this.order[at + 1], this.order[at]]; at++;
+    }
+    return [...this.order];
+  }
+  finish(valid: boolean): string[] | undefined { return valid && this.order.some((id, index) => id !== this.original[index]) ? [...this.order] : undefined; }
 }
 
 /**
@@ -36,7 +62,10 @@ export interface Reorder {
  */
 export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined, saved: string[], shown: string[], busy: boolean, label: (id: string) => string): Reorder {
   const [dragging, setDragging] = useState<string>();
-  const [over, setOver] = useState<{id: string; after: boolean}>();
+  const [presentation, setPresentation] = useState<string[]>();
+  const [pointerOffset, setPointerOffset] = useState(0);
+  const drag = useRef<DragSession | undefined>(undefined);
+  const pointer = useRef<{id: number; startY: number; originTop: number} | undefined>(undefined);
   const focus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const element = focus.current;
@@ -52,33 +81,72 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     void store.save(kind, next, moveAnnouncement(next, id, label));
   }, [store, busy, shown, kind, label]);
   const step = (id: string, delta: number) => place(id, shown.indexOf(id) + delta);
+  const rows = (element: HTMLElement): DragRow[] => Array.from(element.parentElement?.querySelectorAll<HTMLElement>("[data-order-id]") ?? []).map((row) => {
+    const box = row.getBoundingClientRect(); return {id: row.dataset.orderId!, top: box.top, bottom: box.bottom};
+  });
+  const present = (next: string[], before: DragRow[]) => {
+    setPresentation(next);
+    if (typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    requestAnimationFrame(() => {
+      for (const prior of before) {
+        if (prior.id === drag.current?.id) continue;
+        const element = document.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(prior.id)}"]`); const now = element?.getBoundingClientRect();
+        if (element && now && Math.abs(prior.top - now.top) > .5) element.animate([{transform: `translateY(${prior.top - now.top}px)`}, {transform: "translateY(0)"}], {duration: 120, easing: "ease-out"});
+      }
+    });
+  };
+  const start = (id: string) => { drag.current = new DragSession(id, shown); setPresentation([...shown]); setDragging(id); };
+  const cancel = useCallback(() => { drag.current = undefined; pointer.current = undefined; setDragging(undefined); setPresentation(undefined); setPointerOffset(0); }, []);
+  const commit = useCallback((valid: boolean) => {
+    const session = drag.current; const next = session?.finish(valid); cancel();
+    if (!next || !store || busy || !session) return;
+    void store.save(kind, next, moveAnnouncement(next, session.id, label));
+  }, [store, busy, kind, label, cancel]);
+  useEffect(() => {
+    if (!dragging) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } };
+    window.addEventListener("keydown", escape, true); return () => window.removeEventListener("keydown", escape, true);
+  }, [dragging, cancel]);
   return {
-    sorted: (items) => effectiveOrder(items, saved),
+    sorted: (items) => effectiveOrder(items, presentation ?? saved),
     rowProps: (id) => ({
       "data-order-id": id,
-      "data-drop": over?.id === id && dragging !== id ? (over.after ? "after" : "before") : undefined,
+      "data-dragging": dragging === id || undefined,
+      style: dragging === id && pointer.current ? {transform: `translateY(${pointerOffset}px)`} : undefined,
       onKeyDown: (event) => {
         if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); step(id, event.key === "ArrowUp" ? -1 : 1); }
       },
       onDragOver: (event) => {
-        if (!dragging) return;
-        event.preventDefault();
-        const box = event.currentTarget.getBoundingClientRect();
-        setOver({id, after: event.clientY > box.top + box.height / 2});
+        if (!drag.current) return; event.preventDefault(); const before = rows(event.currentTarget); present(drag.current.move(event.clientY, before), before);
       },
       onDrop: (event) => {
-        if (!dragging) return;
-        event.preventDefault();
-        const target = shown.indexOf(id), from = shown.indexOf(dragging);
-        // The position in the list once the dragged row is lifted out: before or after the target.
-        if (target >= 0 && from >= 0) place(dragging, dropIndex(from, target, Boolean(over?.after)));
-        setDragging(undefined); setOver(undefined);
+        if (!drag.current) return; event.preventDefault(); commit(true);
       }
     }),
     handleProps: (id) => ({
       draggable: !busy,
-      onDragStart: (event) => { setDragging(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id)); },
-      onDragEnd: () => { setDragging(undefined); setOver(undefined); }
+      onDragStart: (event) => { start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id)); },
+      onDragEnd: () => { if (drag.current) cancel(); },
+      onPointerDown: (event) => {
+        if (busy || event.pointerType !== "touch") return;
+        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); if (!row) return;
+        start(id); pointer.current = {id: event.pointerId, startY: event.clientY, originTop: row.getBoundingClientRect().top}; event.currentTarget.setPointerCapture(event.pointerId);
+      },
+      onPointerMove: (event) => {
+        if (!pointer.current || pointer.current.id !== event.pointerId || !drag.current) return;
+        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); if (!row) return;
+        const current = row.getBoundingClientRect(); const baseTop = current.top - pointerOffset;
+        setPointerOffset(event.clientY - pointer.current.startY + pointer.current.originTop - baseTop);
+        const before = rows(row); present(drag.current.move(event.clientY, before), before);
+      },
+      onPointerUp: (event) => {
+        if (!pointer.current || pointer.current.id !== event.pointerId) return;
+        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); const list = row?.parentElement?.getBoundingClientRect();
+        const valid = Boolean(list && event.clientX >= list.left && event.clientX <= list.right && event.clientY >= list.top && event.clientY <= list.bottom);
+        pointer.current = undefined; commit(valid); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+      },
+      onPointerCancel: () => cancel(),
+      onLostPointerCapture: () => { if (pointer.current) cancel(); }
     }),
     menuOrder: (id) => {
       const at = shown.indexOf(id);

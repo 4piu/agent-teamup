@@ -2,7 +2,7 @@
    the usage-limit bars (AT-46). Imported by member-card.tsx; colours come from
    the theme variables, so both themes follow. */
 
-.member-avatar-button { position: relative; display: block; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; align-self: start; }
+.member-avatar-button { position: relative; display: block; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; align-self: center; }
 .member-avatar-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .member-avatar-button .member-avatar { display: block; }
 

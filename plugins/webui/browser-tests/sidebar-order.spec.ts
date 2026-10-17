@@ -29,6 +29,13 @@ const memberNames = (page: Page) => memberRows(page).locator(".person-title > st
 const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
 const memberRow = (page: Page, name: string) => memberRows(page).filter({hasText: name});
 const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
+async function nativeDrag(page: Page, handle: ReturnType<Page["locator"]>, target: ReturnType<Page["locator"]>, lowerHalf = true) {
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await handle.dispatchEvent("dragstart", {dataTransfer: transfer});
+  const box = (await target.boundingBox())!;
+  await target.dispatchEvent("dragover", {dataTransfer: transfer, clientX: box.x + box.width / 2, clientY: box.y + box.height * (lowerHalf ? .75 : .25)});
+  return transfer;
+}
 // One save is in flight at a time and further moves wait for it, so a step that follows a move waits for it to be
 // saved on the server and for each page to have processed the response, which re-enables its handles.
 const savedRevision = async (request: APIRequestContext, revision: number, ...pages: Page[]) => {
@@ -107,6 +114,35 @@ test("dragging a row by its handle moves it", async ({page, request}) => {
   await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
   await savedRevision(request, 2, page);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`live drag swap and member alignment evidence in ${colorScheme}`, async ({page, request}, testInfo) => {
+    await page.emulateMedia({colorScheme}); await load(page);
+    const widths = phone(page) ? [390, 320] : [1280];
+    for (const width of widths) {
+      await page.setViewportSize({width, height: width === 1280 ? 900 : 800}); await showChannels(page);
+      const source = channelRow(page, "# webui"), target = channelRow(page, "# ops"), handle = source.getByRole("button", {name: "Drag # webui to reorder"});
+      if (!phone(page)) await source.hover();
+      await expect(handle).toBeVisible();
+      expect(await handle.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+      await nativeDrag(page, handle, target, false);
+      await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
+      expect((await saved(request)).puts).toHaveLength(0);
+      await page.screenshot({path: testInfo.outputPath(`drag-mid-swap-${colorScheme}-${width}.png`)});
+      await handle.dispatchEvent("dragend");
+      await expect(channelNames(page)).toHaveText(demoChannels);
+      expect((await saved(request)).puts).toHaveLength(0);
+      if (phone(page)) await page.keyboard.press("Escape"); await showMembers(page);
+      const member = memberRows(page).first(), avatar = member.locator(".member-avatar-button"), body = member.locator(".person-body"), dot = avatar.locator(".presence-dot");
+      const [avatarBox, bodyBox, dotBox] = await Promise.all([avatar.boundingBox(), body.boundingBox(), dot.boundingBox()]);
+      expect(Math.abs((avatarBox!.y + avatarBox!.height / 2) - (bodyBox!.y + bodyBox!.height / 2))).toBeLessThanOrEqual(1);
+      expect(dotBox!.x + dotBox!.width / 2).toBeGreaterThan(avatarBox!.x + avatarBox!.width * .75);
+      expect(dotBox!.y + dotBox!.height / 2).toBeGreaterThan(avatarBox!.y + avatarBox!.height * .75);
+      await page.screenshot({path: testInfo.outputPath(`member-alignment-${colorScheme}-${width}.png`)});
+      if (phone(page)) await page.keyboard.press("Escape");
+    }
+  });
+}
 
 test("a saved order is shown after a reload, with new channels last and deleted ones skipped", async ({page, request}) => {
   await request.post(`${mock}/test/sidebar-order`, {data: {revision: 5, channels: ["chn_deleted", "chn_webui", "chn_global"], members: []}});
