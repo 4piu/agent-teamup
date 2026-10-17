@@ -233,6 +233,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/service-controls/{control_action}", server.serviceControlAction)
 	mux.HandleFunc("POST /v1/service-bindings/{binding_action}", server.retireServiceBinding)
 	mux.HandleFunc("POST /v1/managed/bindings:register", server.registerWorkerBinding)
+	mux.HandleFunc("POST /v1/managed/recovery-authorities:register", server.registerRecoveryAuthority)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
@@ -622,9 +623,10 @@ type PinnedMember struct {
 }
 
 type ManagedBootstrapOwner struct {
-	BindingID     string `json:"binding_id"`
-	AcquisitionID string `json:"acquisition_id"`
-	Revision      int64  `json:"revision"`
+	BindingID       string               `json:"binding_id"`
+	AcquisitionID   string               `json:"acquisition_id"`
+	Revision        int64                `json:"revision"`
+	EffectAuthority chat.EffectAuthority `json:"effect_authority"`
 }
 
 type sessionDocument struct {
@@ -738,6 +740,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			return
 		}
 		actor.BindingID, actor.AcquisitionID, actor.OwnershipRevision = body.ManagedOwner.BindingID, body.ManagedOwner.AcquisitionID, body.ManagedOwner.Revision
+		actor.EffectAuthority = body.ManagedOwner.EffectAuthority
 		managedOwner = &actor
 	}
 	issueAttempted := false

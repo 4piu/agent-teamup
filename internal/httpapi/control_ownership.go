@@ -38,13 +38,14 @@ func (server *Server) claimManagedControl(writer http.ResponseWriter, request *h
 		return
 	}
 	var body struct {
-		Namespace        string `json:"subject_namespace"`
-		Value            string `json:"subject_value"`
-		DisplayName      string `json:"display_name"`
-		Description      string `json:"description"`
-		BindingID        string `json:"binding_id"`
-		AcquisitionID    string `json:"acquisition_id"`
-		ExpectedRevision *int64 `json:"expected_revision"`
+		Namespace        string               `json:"subject_namespace"`
+		Value            string               `json:"subject_value"`
+		DisplayName      string               `json:"display_name"`
+		Description      string               `json:"description"`
+		BindingID        string               `json:"binding_id"`
+		AcquisitionID    string               `json:"acquisition_id"`
+		ExpectedRevision *int64               `json:"expected_revision"`
+		EffectAuthority  chat.EffectAuthority `json:"effect_authority"`
 	}
 	if err := decodeStrict(request, &body); err != nil {
 		writeError(writer, invalidRequest(err))
@@ -54,7 +55,7 @@ func (server *Server) claimManagedControl(writer http.ResponseWriter, request *h
 		writeError(writer, invalidRequest(errors.New("expected_revision and valid display metadata are required")))
 		return
 	}
-	result, err := server.repository.ClaimManagedControl(request.Context(), actor, chat.ManagedControlClaimRequest{Subject: chat.AgentSubject{Namespace: body.Namespace, Value: body.Value}, DisplayName: body.DisplayName, Description: body.Description, BindingID: body.BindingID, AcquisitionID: body.AcquisitionID, ExpectedRevision: *body.ExpectedRevision})
+	result, err := server.repository.ClaimManagedControl(request.Context(), actor, chat.ManagedControlClaimRequest{Subject: chat.AgentSubject{Namespace: body.Namespace, Value: body.Value}, DisplayName: body.DisplayName, Description: body.Description, BindingID: body.BindingID, AcquisitionID: body.AcquisitionID, ExpectedRevision: *body.ExpectedRevision, EffectAuthority: body.EffectAuthority})
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -115,13 +116,14 @@ func (server *Server) registerWorkerBinding(writer http.ResponseWriter, request 
 			Namespace string `json:"namespace"`
 			Value     string `json:"value"`
 		} `json:"subject"`
-		MemberID json.RawMessage `json:"member_id"`
+		MemberID        json.RawMessage      `json:"member_id"`
+		EffectAuthority chat.EffectAuthority `json:"effect_authority"`
 	}
 	if err := decodeStrict(request, &body); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	registration := chat.BindingRegistrationRequest{Mode: body.Mode, BindingID: body.BindingID, Origin: body.Origin, CommandID: body.CommandID}
+	registration := chat.BindingRegistrationRequest{Mode: body.Mode, BindingID: body.BindingID, Origin: body.Origin, CommandID: body.CommandID, EffectAuthority: body.EffectAuthority}
 	if body.Subject != nil {
 		registration.Subject = &chat.AgentSubject{Namespace: body.Subject.Namespace, Value: body.Subject.Value}
 	}
@@ -152,4 +154,27 @@ func (server *Server) registerWorkerBinding(writer http.ResponseWriter, request 
 		document.MemberID, document.MemberEpoch = &result.MemberID, &result.MemberEpoch
 	}
 	writeJSON(writer, http.StatusOK, document)
+}
+
+func (server *Server) registerRecoveryAuthority(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	actor, _, ok := server.managedFenceActor(writer, request)
+	if !ok {
+		return
+	}
+	var body chat.RecoveryAuthorityRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.repository.RegisterRecoveryAuthority(request.Context(), actor, body)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	status := http.StatusCreated
+	if result.Replayed {
+		status = http.StatusOK
+	}
+	writeJSON(writer, status, result)
 }

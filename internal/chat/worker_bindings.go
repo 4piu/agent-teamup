@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 var (
@@ -33,7 +36,8 @@ type BindingRegistrationRequest struct {
 	// Subject is required for an enroll and forbidden for a spawn.
 	Subject *AgentSubject
 	// MemberID is the recorded member for confirm; empty means unlinked.
-	MemberID string
+	MemberID        string
+	EffectAuthority EffectAuthority
 }
 
 // BindingRegistrationResult is the registration's link snapshot. A replayed
@@ -55,6 +59,8 @@ type workerBinding struct {
 	MemberID             string
 	MemberEpoch          int64
 	LinkedAtRegistration bool
+	AuthorityKind        string
+	Authority            EffectAuthority
 }
 
 // registrationSnapshot is the original new-mode response: the link as it was
@@ -77,9 +83,11 @@ func loadWorkerBindingTx(ctx context.Context, tx *sql.Tx, bindingID string) (wor
 	var binding workerBinding
 	var namespace, value, memberID sql.NullString
 	var epoch sql.NullInt64
+	var authorityKind, authorityCommand sql.NullString
+	var authorityEpoch sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT service_id, origin, command_id, subject_namespace, subject_value, member_id, member_epoch,
-linked_at_registration FROM worker_bindings WHERE binding_id = ?`, bindingID).Scan(
-		&binding.ServiceID, &binding.Origin, &binding.CommandID, &namespace, &value, &memberID, &epoch, &binding.LinkedAtRegistration)
+linked_at_registration, authority_kind, authority_command_id, authority_epoch FROM worker_bindings WHERE binding_id = ?`, bindingID).Scan(
+		&binding.ServiceID, &binding.Origin, &binding.CommandID, &namespace, &value, &memberID, &epoch, &binding.LinkedAtRegistration, &authorityKind, &authorityCommand, &authorityEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerBinding{}, ErrBindingNotRegistered
 	}
@@ -90,6 +98,7 @@ linked_at_registration FROM worker_bindings WHERE binding_id = ?`, bindingID).Sc
 		binding.Subject = &AgentSubject{Namespace: namespace.String, Value: value.String}
 	}
 	binding.MemberID, binding.MemberEpoch = memberID.String, epoch.Int64
+	binding.AuthorityKind, binding.Authority = authorityKind.String, EffectAuthority{CommandID: authorityCommand.String, Epoch: authorityEpoch.Int64}
 	return binding, nil
 }
 
@@ -135,13 +144,28 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 			return err
 		}
 		registered := err == nil
+		kind := ""
+		legacy := !validEffectAuthority(request.EffectAuthority) && ((registered && !validEffectAuthority(existing.Authority)) || (!registered && request.Mode == BindingRegisterConfirm) || (!registered && request.Mode == BindingRegisterNew && identity.Validate(request.CommandID, "cmd") != nil))
+		if !legacy {
+			if request.Mode == BindingRegisterNew && request.CommandID != request.EffectAuthority.CommandID {
+				return ErrIdempotencyConflict
+			}
+			operations := []string{"worker.spawn", "worker.enroll", "controller.acquire"}
+			if request.Mode == BindingRegisterNew {
+				operations = []string{"worker." + request.Origin}
+			}
+			kind, err = r.authorizeEffectTx(ctx, tx, actor, request.EffectAuthority, operations...)
+			if err != nil {
+				return err
+			}
+		}
 		if registered && existing.ServiceID.String != actor.ServiceID {
 			// A legacy row without a recorded service cannot prove ownership.
 			return ErrBindingConflict
 		}
 		if request.Mode == BindingRegisterNew {
 			if registered {
-				if existing.Origin != request.Origin || existing.CommandID.String != request.CommandID || !sameSubject(existing.Subject, request.Subject) {
+				if existing.Origin != request.Origin || existing.CommandID.String != request.CommandID || !sameSubject(existing.Subject, request.Subject) || (!legacy && (existing.Authority != request.EffectAuthority || existing.AuthorityKind != kind)) {
 					return ErrIdempotencyConflict
 				}
 				result = existing.registrationSnapshot(request.BindingID)
@@ -210,6 +234,16 @@ subject_namespace, subject_value, registered_at_us, member_id, member_epoch, lin
 		request.BindingID, actor.ServiceID, actor.PluginID, actor.EnablementRevision, request.Origin, request.CommandID,
 		namespace, value, now, memberID, epoch, linkedAt, linkedAtRegistration); err != nil {
 		return BindingRegistrationResult{}, fmt.Errorf("register worker binding: %w", err)
+	}
+	if !validEffectAuthority(request.EffectAuthority) {
+		return result, nil
+	}
+	kind := "core_command"
+	if strings.HasPrefix(request.EffectAuthority.CommandID, "cmd_manager_recovery_") {
+		kind = "manager_recovery"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_bindings SET authority_kind=?, authority_command_id=?, authority_epoch=? WHERE binding_id=?`, kind, request.EffectAuthority.CommandID, request.EffectAuthority.Epoch, request.BindingID); err != nil {
+		return BindingRegistrationResult{}, err
 	}
 	return result, nil
 }

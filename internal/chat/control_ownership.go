@@ -10,12 +10,13 @@ import (
 )
 
 type ManagedControlOwner struct {
-	ControlMode        string `json:"control_mode"`
-	ServiceID          string `json:"service_id"`
-	EnablementRevision int64  `json:"enablement_revision"`
-	BindingID          string `json:"binding_id"`
-	AcquisitionID      string `json:"acquisition_id"`
-	Revision           int64  `json:"revision"`
+	ControlMode        string          `json:"control_mode"`
+	ServiceID          string          `json:"service_id"`
+	EnablementRevision int64           `json:"enablement_revision"`
+	BindingID          string          `json:"binding_id"`
+	AcquisitionID      string          `json:"acquisition_id"`
+	Revision           int64           `json:"revision"`
+	EffectAuthority    EffectAuthority `json:"-"`
 }
 
 // ManagedControlResult names the member and, with it, the member's current
@@ -44,6 +45,7 @@ type ManagedControlClaimRequest struct {
 	Subject                                            AgentSubject
 	DisplayName, Description, BindingID, AcquisitionID string
 	ExpectedRevision                                   int64
+	EffectAuthority                                    EffectAuthority
 }
 type ManagedControlReleaseRequest struct {
 	MemberID string
@@ -55,7 +57,10 @@ func validControlCorrelation(value string) bool {
 }
 func loadManagedControlTx(ctx context.Context, tx *sql.Tx, memberID string) (*ManagedControlOwner, error) {
 	var owner ManagedControlOwner
-	err := tx.QueryRowContext(ctx, "SELECT control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision FROM agent_control_owners WHERE member_id=?", memberID).Scan(&owner.ControlMode, &owner.ServiceID, &owner.EnablementRevision, &owner.BindingID, &owner.AcquisitionID, &owner.Revision)
+	var command sql.NullString
+	var epoch sql.NullInt64
+	err := tx.QueryRowContext(ctx, "SELECT control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision,authority_command_id,authority_epoch FROM agent_control_owners WHERE member_id=?", memberID).Scan(&owner.ControlMode, &owner.ServiceID, &owner.EnablementRevision, &owner.BindingID, &owner.AcquisitionID, &owner.Revision, &command, &epoch)
+	owner.EffectAuthority = EffectAuthority{CommandID: command.String, Epoch: epoch.Int64}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -120,6 +125,14 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if binding.ServiceID.String != actor.ServiceID {
 			return ErrBindingConflict
 		}
+		kind := ""
+		legacy := !validEffectAuthority(request.EffectAuthority) && !validEffectAuthority(binding.Authority)
+		if !legacy {
+			kind, err = r.authorizeEffectTx(ctx, tx, actor, request.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire")
+			if err != nil {
+				return err
+			}
+		}
 		if binding.Subject != nil && *binding.Subject != request.Subject {
 			return ErrBindingConflict
 		}
@@ -146,11 +159,21 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if err != nil {
 			return err
 		}
+		if kind == "manager_recovery" {
+			var source ManagedControlOwner
+			err := tx.QueryRowContext(ctx, `SELECT 'byoc',source_service_id,source_enablement_revision,source_binding_id,source_acquisition_id,source_revision FROM managed_recovery_authorities WHERE command_id=? AND binding_id=? AND member_id=?`, request.EffectAuthority.CommandID, request.BindingID, member.ID).Scan(&source.ControlMode, &source.ServiceID, &source.EnablementRevision, &source.BindingID, &source.AcquisitionID, &source.Revision)
+			if err != nil || current == nil || current.ControlMode != "byoc" || !sameManagedOwner(*current, source) {
+				return ErrConflict
+			}
+		}
 		var revision int64
 		if current != nil {
 			revision = current.Revision
 			if current.ServiceID == actor.ServiceID && current.EnablementRevision == actor.EnablementRevision && current.BindingID == request.BindingID && current.AcquisitionID == request.AcquisitionID {
 				if current.ControlMode == "managed" && request.ExpectedRevision == revision-1 {
+					if current.EffectAuthority != request.EffectAuthority {
+						return ErrIdempotencyConflict
+					}
 					if member.Membership == MemberDismissed {
 						return ErrMemberDismissed
 					}
@@ -186,8 +209,12 @@ WHERE binding_id = ? AND member_id IS NULL`, member.ID, member.AuthorityEpoch, r
 			}
 		}
 		result.MemberID = member.ID
-		owner := ManagedControlOwner{ControlMode: "managed", ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision) VALUES(?,'managed',?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET control_mode='managed',owner_service_id=excluded.owner_service_id,owner_enablement_revision=excluded.owner_enablement_revision,owner_binding_id=excluded.owner_binding_id,owner_acquisition_id=excluded.owner_acquisition_id,ownership_revision=excluded.ownership_revision`, member.ID, owner.ServiceID, owner.EnablementRevision, owner.BindingID, owner.AcquisitionID, owner.Revision)
+		owner := ManagedControlOwner{ControlMode: "managed", ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1, EffectAuthority: request.EffectAuthority}
+		var ak, ac, ae any
+		if !legacy {
+			ak, ac, ae = kind, request.EffectAuthority.CommandID, request.EffectAuthority.Epoch
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision,authority_kind,authority_command_id,authority_epoch) VALUES(?,'managed',?,?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET control_mode='managed',owner_service_id=excluded.owner_service_id,owner_enablement_revision=excluded.owner_enablement_revision,owner_binding_id=excluded.owner_binding_id,owner_acquisition_id=excluded.owner_acquisition_id,ownership_revision=excluded.ownership_revision,authority_kind=excluded.authority_kind,authority_command_id=excluded.authority_command_id,authority_epoch=excluded.authority_epoch`, member.ID, owner.ServiceID, owner.EnablementRevision, owner.BindingID, owner.AcquisitionID, owner.Revision, ak, ac, ae)
 		result.Owner = &owner
 		if err != nil {
 			return err
@@ -263,6 +290,31 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	}
 	if current == nil || current.ControlMode != "managed" || current.ServiceID != owner.ServiceID || current.EnablementRevision != owner.EnablementRevision || current.BindingID != owner.BindingID || current.AcquisitionID != owner.AcquisitionID || current.Revision != owner.OwnershipRevision {
 		return ErrSessionFence
+	}
+	if current.EffectAuthority != owner.EffectAuthority {
+		return ErrSessionFence
+	}
+	if !validEffectAuthority(current.EffectAuthority) { // retained pre-authority owner
+		binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)
+		if err != nil {
+			return err
+		}
+		if binding.MemberID != memberID {
+			return ErrBindingConflict
+		}
+		return requireCurrentIncarnationTx(ctx, tx, memberID, binding.MemberEpoch)
+	}
+	// Continuation is tied to the exact persisted authority. A dispatched
+	// command or active recovery may attach; a proved successful command may
+	// continue only this already-owned acquisition.
+	if _, err := r.authorizeEffectTx(ctx, tx, *owner, current.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire"); err != nil {
+		var service, operation, state string
+		var epoch int64
+		var cutoff sql.NullString
+		qerr := tx.QueryRowContext(ctx, `SELECT service_id,operation_id,state,effect_epoch,effect_cutoff_reason FROM plugin_service_commands WHERE command_id=?`, current.EffectAuthority.CommandID).Scan(&service, &operation, &state, &epoch, &cutoff)
+		if qerr != nil || service != owner.ServiceID || state != "succeeded" || cutoff.Valid || epoch != current.EffectAuthority.Epoch || (operation != "worker.spawn" && operation != "worker.enroll" && operation != "controller.acquire") {
+			return ErrSessionFence
+		}
 	}
 	// The owning binding's captured incarnation must still be current.
 	binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)

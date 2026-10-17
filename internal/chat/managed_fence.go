@@ -32,6 +32,7 @@ type ManagedServiceActor struct {
 	BindingID          string
 	AcquisitionID      string
 	OwnershipRevision  int64
+	EffectAuthority    EffectAuthority
 }
 
 type ManagedDeliveryFence struct {

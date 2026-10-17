@@ -663,6 +663,9 @@ WHERE session_id = ? AND status = 'active'`, now.UnixMicro(), code, sessionID); 
 	if err := repository.resolveCommandsForLostServiceSessionTx(ctx, tx, sessionID, time.UnixMicro(closedAtUS).UTC()); err != nil {
 		return "", err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE managed_recovery_authorities SET state='outcome_unknown' WHERE issuing_session_id=? AND state='active'`, sessionID); err != nil {
+		return "", fmt.Errorf("fence recovery authorities: %w", err)
+	}
 	return sessionID, nil
 }
 

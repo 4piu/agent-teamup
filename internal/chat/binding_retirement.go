@@ -92,6 +92,9 @@ VALUES(?, ?, ?, 'remove')`, bindingID, actor.ServiceID, retired)
 			if _, err := tx.ExecContext(ctx, `UPDATE worker_bindings SET retired_at_us = ?, retirement_reason = 'remove' WHERE binding_id = ?`, retired.Int64, bindingID); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE managed_recovery_authorities SET state='cut_off',epoch=epoch+1 WHERE binding_id=? AND state IN ('active','outcome_unknown')`, bindingID); err != nil {
+				return err
+			}
 		}
 		result.Binding.RetiredAt = fromUnixMicro(retired.Int64)
 		if binding.MemberID != "" {
