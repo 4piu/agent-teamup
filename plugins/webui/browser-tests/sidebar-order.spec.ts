@@ -20,6 +20,8 @@ const memberNames = (page: Page) => memberRows(page).locator(".person-title > st
 const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
 const memberRow = (page: Page, name: string) => memberRows(page).filter({hasText: name});
 const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
+// One save is in flight at a time and further moves wait for it, so a step that follows a move waits for it to be saved.
+const savedRevision = (request: APIRequestContext, revision: number) => expect.poll(async () => (await saved(request)).document.revision).toBe(revision);
 
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
@@ -42,9 +44,12 @@ test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce 
   await expect(page.getByRole("status").filter({hasText: "Moved # ops above # reviews"})).toBeAttached();
   // The row keeps keyboard focus after it moved.
   await expect(channelRow(page, "# ops").locator(".channel-button")).toBeFocused();
+  await savedRevision(request, 1);
   await page.keyboard.press("Alt+ArrowUp");
+  await savedRevision(request, 2);
   await page.keyboard.press("Alt+ArrowUp");
   await expect(channelNames(page)).toHaveText(["# ops", "# global", "# p3b-manager", "# reviews", "# webui"]);
+  await savedRevision(request, 3);
   const {document, puts} = await saved(request);
   expect(document.revision).toBe(3);
   expect(document.channels).toEqual(expect.arrayContaining(["chn_global"]));
@@ -59,6 +64,7 @@ test("Move up and Move down in a channel's menu and a member's menu", async ({pa
   await row.getByRole("button", {name: "Reorder # webui"}).click();
   await page.getByRole("button", {name: "Move up", exact: true}).click();
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  await savedRevision(request, 1);
   // The first row cannot move up, and says so.
   await channelRow(page, "# global").getByRole("button", {name: "Reorder # global"}).click();
   await page.getByRole("button", {name: "Move up", exact: true}).click();
@@ -70,6 +76,7 @@ test("Move up and Move down in a channel's menu and a member's menu", async ({pa
   await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
   await page.getByRole("button", {name: "Move down", exact: true}).click();
   await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);
+  await savedRevision(request, 2);
   expect((await saved(request)).document.members).toHaveLength(before.length);
 });
 
@@ -79,12 +86,13 @@ test("dragging a row by its handle moves it", async ({page, request}) => {
   await channelRow(page, "# webui").hover();
   await channelRow(page, "# webui").getByRole("button", {name: "Drag # webui to reorder"}).dragTo(channelRow(page, "# ops"), {targetPosition: {x: 40, y: 2}});
   await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
+  await savedRevision(request, 1);
   const names = await memberNames(page).allTextContents();
   const last = memberRow(page, names.at(-1)!);
   await last.hover();
   await last.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}).dragTo(memberRow(page, names[0]), {targetPosition: {x: 60, y: 2}});
   await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
-  expect((await saved(request)).document.revision).toBe(2);
+  await savedRevision(request, 2);
 });
 
 test("a saved order is shown after a reload, with new channels last and deleted ones skipped", async ({page, request}) => {
@@ -112,6 +120,7 @@ test("two browsers see the same order, and a stale move gets the current order a
   await channelRow(page, "# webui").getByRole("button", {name: "Reorder # webui"}).click();
   await page.getByRole("button", {name: "Move up", exact: true}).click();
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  await savedRevision(request, 1);
   // The second still shows the old order until it refreshes; its move is stale.
   await expect(channelNames(other)).toHaveText(demoChannels);
   await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
@@ -123,7 +132,7 @@ test("two browsers see the same order, and a stale move gets the current order a
   await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
   await other.getByRole("button", {name: "Move down", exact: true}).click();
   await expect(channelNames(other)).toHaveText(["# global", "# p3b-manager", "# ops", "# webui", "# reviews"]);
-  expect((await saved(request)).document.revision).toBe(2);
+  await savedRevision(request, 2);
   await second.close();
 });
 
