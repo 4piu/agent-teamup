@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -10,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -39,6 +43,35 @@ func TestNoArgumentNonTTYOutputIsUnchanged(t *testing.T) {
 	_ = r.Close()
 	if err != nil || string(buf[:n]) != commandIndex {
 		t.Fatalf("err=%v output=%q", err, string(buf[:n]))
+	}
+}
+
+func TestNoArgumentPTYLaunchesTUI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("script PTY fixture")
+	}
+	script, err := exec.LookPath("script")
+	if err != nil {
+		t.Skip("script command unavailable")
+	}
+	binary := filepath.Join(t.TempDir(), "teamup")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, script, "-qec", binary, "/dev/null")
+	command.Stdin = strings.NewReader("q")
+	output, err := command.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatal("TUI did not exit from PTY input")
+	}
+	if err != nil {
+		t.Fatalf("PTY launch: %v\n%s", err, output)
+	}
+	if !bytes.Contains(output, []byte("Setup guide")) {
+		t.Fatalf("no TUI setup screen: %q", output)
 	}
 }
 
@@ -142,6 +175,31 @@ func TestCancellationReportActionTableCoversFrozenRows(t *testing.T) {
 	}
 }
 
+func TestActionMappingsResolveThroughRealCLIHelpParser(t *testing.T) {
+	core := map[string]bool{"connector": true, "worker": true, "service": true, "server": true, "plugin": true, "diagnostics": true, "webui": true}
+	manager := map[string]bool{"init": true, "install": true, "configure": true, "version": true, "help": true, "destroy": true}
+	for id, argv := range actionCommandSamples {
+		if len(argv) == 0 {
+			t.Fatalf("%s has no argv", id)
+		}
+		var stdout, stderr bytes.Buffer
+		switch {
+		case core[argv[0]]:
+			if code := cli.Run([]string{"help", argv[0]}, func(string) string { return "" }, &stdout, &stderr); code != cli.ExitOK {
+				t.Fatalf("%s does not resolve through core CLI: %s", id, stderr.String())
+			}
+		case manager[argv[0]]:
+			if argv[0] != "help" {
+				if err := runHelp([]string{argv[0]}); err != nil {
+					t.Fatalf("%s does not resolve through manager CLI: %v", id, err)
+				}
+			}
+		default:
+			t.Fatalf("%s maps to unknown command %q", id, argv[0])
+		}
+	}
+}
+
 func TestInspectWorkerBuildsRevisionBoundCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture")
@@ -194,5 +252,77 @@ func TestChildCancellationInterruptsAndWaits(t *testing.T) {
 		case <-timer.C:
 			t.Fatal("cancel did not wait for child exit")
 		}
+	}
+}
+
+func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
+	m := newTUIModel("/bin/true")
+	m.screen, m.setupIndex = screenSetup, 2
+	m.harnesses = []harnessChoice{{id: "claude", available: true, selected: true}, {id: "codex", available: true, selected: true}}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.screen != screenConfirm || len(m.followups) != 1 {
+		t.Fatalf("first confirm screen=%v followups=%d", m.screen, len(m.followups))
+	}
+	first := append([]string(nil), m.action.Argv...)
+	m.Update(childEvent{done: true})
+	if m.screen != screenConfirm || reflect.DeepEqual(first, m.action.Argv) {
+		t.Fatalf("second command was not separately confirmed: %q", m.action.Argv)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if len(m.followups) != 0 || len(m.pending) != 0 {
+		t.Fatal("leaked connector queue")
+	}
+}
+
+func TestConfigureRetryReusesCapturedArgv(t *testing.T) {
+	m := newTUIModel("/bin/false")
+	m.status.Initialized = true
+	m.action = tuiAction{ID: "configure-worker", Argv: []string{"service", "invoke", "teamup.session-manager", "worker.configure", "--idempotency-key", "same"}}
+	m.result = "Failed: uncertain"
+	m.screen = screenResult
+	before := append([]string(nil), m.action.Argv...)
+	m.Update(tea.KeyMsg{Runes: []rune{'r'}, Type: tea.KeyRunes})
+	if m.screen != screenConfirm || !reflect.DeepEqual(before, m.action.Argv) {
+		t.Fatalf("retry changed argv: %q", m.action.Argv)
+	}
+}
+
+func TestSetupBackDoesNotSkipStepAndCoreSourceIsSelected(t *testing.T) {
+	m := newTUIModel("/bin/true")
+	m.screen, m.setupIndex = screenSetup, 1
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.setupIndex != 0 || m.setup[1].state != setupPending {
+		t.Fatalf("back skipped step: %+v", m.setup)
+	}
+	m.setupIndex = 1
+	m.screen = screenSetup
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.screen != screenSelect || m.selectPurpose != "core-source" {
+		t.Fatalf("core source was not selected: %v %q", m.screen, m.selectPurpose)
+	}
+}
+
+func TestHomeUsesStateBackedSelectsAndMouseClickActivates(t *testing.T) {
+	m := newTUIModel("/bin/true")
+	m.status.Initialized = true
+	m.openHome()
+	m.chooseHome(tuiAction{ID: "connect"})
+	if m.screen != screenSelect {
+		t.Fatal("connect opened a text field")
+	}
+	m.menu.Select(0)
+	m.Update(tea.MouseMsg{X: 2, Y: 8, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if m.screen != screenConfirm && m.screen != screenResult {
+		t.Fatalf("mouse click did not activate item: %v", m.screen)
+	}
+}
+
+func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
+	m := newTUIModel("/bin/true")
+	m.selectPurpose = "plugin-action"
+	m.formBinding = "teamup.session-manager"
+	m.chooseSelected(tuiAction{ID: "plugin-disable", Argv: []string{"plugin", "disable", "teamup.session-manager", "--yes"}})
+	if m.screen != screenTypedConfirm || m.action.Argv[len(m.action.Argv)-1] != "--yes" {
+		t.Fatalf("unsafe disable: screen=%v argv=%q", m.screen, m.action.Argv)
 	}
 }

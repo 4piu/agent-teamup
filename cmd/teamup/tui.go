@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -34,7 +36,10 @@ func runTUI() error {
 		return fmt.Errorf("resolve Teamup manager executable: %w", err)
 	}
 	model := newTUIModel(executable)
-	_, err = tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	final, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	if finished, ok := final.(*tuiModel); ok && finished.destroyed {
+		_, _ = fmt.Fprintln(os.Stdout, "Teamup project destroyed.")
+	}
 	return err
 }
 
@@ -43,7 +48,7 @@ type tuiStatus struct {
 	Initialized                                          bool
 }
 
-func inspectTUIStatus(cwd string) tuiStatus {
+func inspectTUIStatus(cwd string, executable ...string) tuiStatus {
 	s := tuiStatus{ProjectPath: cwd, Core: "not installed", Server: "unknown", WebUI: "unknown", Harnesses: "unknown", Workers: "unknown"}
 	selected, err := project.Discover(context.Background(), cwd)
 	if err != nil {
@@ -57,8 +62,45 @@ func inspectTUIStatus(cwd string) tuiStatus {
 		} else if errors.Is(err, runtimecore.ErrNotRunning) {
 			s.Server = "stopped"
 		}
+		if len(executable) > 0 {
+			if output, err := queryJSON(executable[0], selected.Root, "worker", "list", "--json"); err == nil {
+				var page struct {
+					Bindings []json.RawMessage `json:"bindings"`
+				}
+				if json.Unmarshal(output, &page) == nil {
+					s.Workers = strconv.Itoa(len(page.Bindings))
+				}
+			}
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(selected.Root, ".teamup", "plugin-config", "teamup.webui", "active", "listen.json")); err == nil {
+		var listen struct {
+			Port int `json:"port"`
+		}
+		if json.Unmarshal(data, &listen) == nil && listen.Port > 0 {
+			s.WebUI = fmt.Sprintf("http://127.0.0.1:%d/", listen.Port)
+		}
+	}
+	connected := []string{}
+	for _, probe := range []struct{ id, path, needle string }{{"claude", filepath.Join(selected.Root, ".mcp.json"), "teamup"}, {"opencode", filepath.Join(selected.Root, ".opencode", "plugins", "teamup.js"), ""}, {"codex", filepath.Join(selected.Root, ".codex", "config.toml"), "teamup"}, {"copilot", filepath.Join(selected.Root, ".github", "extensions", "teamup", "extension.mjs"), "teamup"}} {
+		if data, err := os.ReadFile(probe.path); err == nil && (probe.needle == "" || bytes.Contains(data, []byte(probe.needle))) {
+			connected = append(connected, probe.id)
+		}
+	}
+	if len(connected) > 0 {
+		s.Harnesses = strings.Join(connected, ", ")
+	} else {
+		s.Harnesses = "none"
 	}
 	return s
+}
+
+func queryJSON(executable, dir string, argv ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, argv...)
+	cmd.Dir = dir
+	return cmd.Output()
 }
 
 type tuiAction struct {
@@ -180,41 +222,25 @@ type childRun struct {
 	events chan childEvent
 	once   sync.Once
 }
+type childEventWriter struct{ events chan<- childEvent }
+
+func (w childEventWriter) Write(p []byte) (int, error) {
+	w.events <- childEvent{text: string(append([]byte(nil), p...))}
+	return len(p), nil
+}
 
 func startChild(executable string, argv []string) (*childRun, error) {
 	cmd := exec.Command(executable, argv...)
-	stdout, e := cmd.StdoutPipe()
-	if e != nil {
-		return nil, e
-	}
-	stderr, e := cmd.StderrPipe()
-	if e != nil {
-		return nil, e
-	}
+	cmd.WaitDelay = 2 * time.Second
 	r := &childRun{cmd: cmd, events: make(chan childEvent, 64)}
-	if e = cmd.Start(); e != nil {
+	cmd.Stdout, cmd.Stderr = childEventWriter{r.events}, childEventWriter{r.events}
+	if e := cmd.Start(); e != nil {
 		return nil, e
 	}
-	var readers sync.WaitGroup
-	readers.Add(2)
-	copyStream := func(rd io.Reader) {
-		defer readers.Done()
-		buf := make([]byte, 4096)
-		for {
-			n, er := rd.Read(buf)
-			if n > 0 {
-				r.events <- childEvent{text: string(bytes.Clone(buf[:n]))}
-			}
-			if er != nil {
-				return
-			}
-		}
-	}
-	go copyStream(stdout)
-	go copyStream(stderr)
 	go func() {
+		// exec.Cmd owns the copy goroutines for non-file writers. Wait drains them
+		// before it returns, while WaitDelay bounds descendants retaining pipes.
 		err := cmd.Wait()
-		readers.Wait()
 		r.events <- childEvent{done: true, err: err}
 		close(r.events)
 	}()
@@ -252,6 +278,7 @@ const (
 	screenForm
 	screenHelp
 	screenSummary
+	screenSelect
 )
 
 type setupState string
@@ -284,9 +311,12 @@ type tuiModel struct {
 	action                       tuiAction
 	input                        textinput.Model
 	formKind                     string
+	formBinding                  string
+	selectPurpose                string
 	output                       viewport.Model
 	runner                       *childRun
 	pending                      [][]string
+	followups                    []tuiAction
 	result                       string
 	width, height                int
 	showHelp, noColor, destroyed bool
@@ -296,9 +326,130 @@ type tuiModel struct {
 	harnessIndex                 int
 }
 
+func (m *tuiModel) openSelect(purpose, title string, actions []tuiAction) {
+	items := make([]list.Item, len(actions))
+	for i := range actions {
+		items[i] = actions[i]
+	}
+	m.menu = list.New(items, list.NewDefaultDelegate(), max(30, m.width-4), max(8, m.height-10))
+	m.menu.Title = title
+	m.menu.SetShowHelp(false)
+	m.selectPurpose = purpose
+	m.screen = screenSelect
+}
+
+func (m *tuiModel) harnessActions(command string) []tuiAction {
+	out := []tuiAction{}
+	for _, h := range m.harnesses {
+		reason := ""
+		if !h.available {
+			reason = "not found on this machine"
+		}
+		argv := []string{"connector", h.id, "install"}
+		if command == "spawn" {
+			argv = []string{"worker", "spawn", "--harness", h.id, "--yes"}
+		}
+		out = append(out, tuiAction{ID: command + ":" + h.id, Label: h.id, Detail: "Coding tool", Argv: argv, DisabledReason: reason})
+	}
+	return out
+}
+
+func (m *tuiModel) workerActions() []tuiAction {
+	output, err := queryJSON(m.executable, m.cwd, "worker", "list", "--json")
+	if err != nil {
+		return []tuiAction{{Label: "Workers unavailable", DisabledReason: err.Error()}}
+	}
+	var page struct {
+		Bindings []struct {
+			BindingID  string `json:"binding_id"`
+			PauseState string `json:"pause_state"`
+		} `json:"bindings"`
+	}
+	if json.Unmarshal(output, &page) != nil {
+		return []tuiAction{{Label: "Workers unavailable", DisabledReason: "invalid worker list"}}
+	}
+	out := []tuiAction{}
+	for _, b := range page.Bindings {
+		out = append(out, tuiAction{ID: "worker-binding:" + b.BindingID, Label: b.BindingID, Detail: "pause: " + b.PauseState})
+	}
+	if len(out) == 0 {
+		out = append(out, tuiAction{Label: "No managed workers", DisabledReason: "add a worker first"})
+	}
+	return out
+}
+
+func (m *tuiModel) pluginActions() []tuiAction {
+	output, err := queryJSON(m.executable, m.cwd, "plugin", "list", "--json")
+	if err != nil {
+		return []tuiAction{{Label: "Plugins unavailable", DisabledReason: err.Error()}}
+	}
+	var page struct {
+		Plugins []struct {
+			PluginID string `json:"plugin_id"`
+		} `json:"plugins"`
+	}
+	if json.Unmarshal(output, &page) != nil {
+		return []tuiAction{{Label: "Plugins unavailable", DisabledReason: "invalid plugin catalog"}}
+	}
+	out := []tuiAction{}
+	for _, p := range page.Plugins {
+		out = append(out, tuiAction{ID: "plugin-id:" + p.PluginID, Label: p.PluginID, Detail: "Installed plugin"})
+	}
+	if len(out) == 0 {
+		out = append(out, tuiAction{Label: "No installed plugins", DisabledReason: "install a plugin first"})
+	}
+	return out
+}
+
+func (m *tuiModel) chooseSelected(a tuiAction) {
+	if a.DisabledReason != "" {
+		m.result = a.DisabledReason
+		m.screen = screenResult
+		return
+	}
+	switch m.selectPurpose {
+	case "worker":
+		binding := strings.TrimPrefix(a.ID, "worker-binding:")
+		m.formBinding = binding
+		m.openSelect("worker-action", "Manage "+binding, []tuiAction{{ID: "pause", Label: "Pause", Argv: []string{"worker", "pause", binding, "--yes"}}, {ID: "resume", Label: "Resume", Argv: []string{"worker", "resume", binding, "--yes"}}, {ID: "stop-task", Label: "Stop task", Argv: []string{"worker", "stop-task", binding, "--yes"}}, {ID: "model", Label: "Change model", Detail: "Enter a model and optional reasoning effort"}})
+	case "worker-action":
+		if a.ID == "model" {
+			m.startForm("worker-model", "model [reasoning-effort]", "")
+		} else {
+			m.setAction(a)
+		}
+	case "plugin":
+		id := strings.TrimPrefix(a.ID, "plugin-id:")
+		m.openSelect("plugin-action", "Manage "+id, []tuiAction{{ID: "plugin-enable", Label: "Turn on", Argv: []string{"plugin", "enable", id}}, {ID: "plugin-disable", Label: "Turn off", Argv: append([]string{"plugin", "disable", id}, func() []string {
+			if id == "teamup.session-manager" {
+				return []string{"--yes"}
+			}
+			return nil
+		}()...)}, {ID: "configure", Label: "Configure", Argv: []string{"configure", id}}})
+		m.formBinding = id
+	case "plugin-action":
+		if a.ID == "plugin-disable" && m.formBinding == "teamup.session-manager" {
+			a.Destructive = true
+		}
+		m.setAction(a)
+	case "configure":
+		id := strings.TrimPrefix(a.ID, "plugin-id:")
+		m.setAction(tuiAction{ID: "configure", Label: "Configure " + id, Argv: []string{"configure", id}})
+	case "core-source":
+		if a.ID == "custom-source" {
+			m.startForm("install-source", "Local path, HTTPS URL, or release selector", "")
+		} else {
+			m.inSetupAction = true
+			m.setAction(a)
+		}
+	default:
+		m.setAction(a)
+	}
+}
+
 func newTUIModel(executable string) *tuiModel {
 	cwd, _ := os.Getwd()
-	s := inspectTUIStatus(cwd)
+	s := inspectTUIStatus(cwd, executable)
 	m := &tuiModel{executable: executable, cwd: cwd, status: s, noColor: os.Getenv("NO_COLOR") != "", width: 100, height: 30}
 	m.setup = []setupStep{{"Initialise this folder", setupPending}, {"Install the core", setupPending}, {"Connect coding tools", setupPending}, {"Start the server", setupPending}, {"Open the Web UI", setupPending}}
 	for _, h := range []harnessChoice{{id: "claude", binary: "claude"}, {id: "codex", binary: "codex"}, {id: "opencode", binary: "opencode"}, {id: "copilot", binary: "copilot"}} {
@@ -319,7 +470,7 @@ func newTUIModel(executable string) *tuiModel {
 }
 func (m *tuiModel) Init() tea.Cmd { return nil }
 func (m *tuiModel) openHome() {
-	m.status = inspectTUIStatus(m.cwd)
+	m.status = inspectTUIStatus(m.cwd, m.executable)
 	items := make([]list.Item, 0)
 	for _, a := range fixedHomeActions(m.status) {
 		items = append(items, a)
@@ -330,6 +481,8 @@ func (m *tuiModel) openHome() {
 	m.screen = screenHome
 }
 func (m *tuiModel) setAction(a tuiAction) {
+	m.pending = nil
+	m.followups = nil
 	if a.DisabledReason != "" {
 		m.result = a.DisabledReason
 		m.screen = screenResult
@@ -406,7 +559,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.action.WebUI && m.cancelRequested {
 			m.cancelRequested = false
 			m.runner = nil
-			m.status = inspectTUIStatus(m.cwd)
+			m.status = inspectTUIStatus(m.cwd, m.executable)
 			if m.inSetupAction {
 				m.advanceSetup(setupCompleted)
 				m.inSetupAction = false
@@ -415,9 +568,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if ok && len(m.pending) > 0 {
-			m.action.Argv, m.pending = m.pending[0], m.pending[1:]
-			return m, m.beginRun()
+		if m.cancelRequested {
+			m.followups, m.pending = nil, nil
+		}
+		if ok && len(m.followups) > 0 {
+			m.action, m.followups = m.followups[0], m.followups[1:]
+			m.runner = nil
+			m.screen = screenConfirm
+			return m, nil
+		}
+		if !ok {
+			m.followups, m.pending = nil, nil
 		}
 		m.result = "Completed successfully."
 		if v.err != nil {
@@ -435,7 +596,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.runner = nil
 		m.cancelRequested = false
-		m.status = inspectTUIStatus(m.cwd)
+		m.status = inspectTUIStatus(m.cwd, m.executable)
 		if m.screen == screenOutput {
 			m.screen = screenResult
 		}
@@ -469,7 +630,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				value := strings.TrimSpace(m.input.Value())
 				if m.screen == screenTypedConfirm {
 					if value != "yes" {
-						m.result = "Removal cancelled: type yes exactly."
+						m.result = "Action cancelled: type yes exactly."
 						m.screen = screenResult
 						return m, nil
 					}
@@ -487,6 +648,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.screen == screenConfirm {
 			if key == "esc" || key == "backspace" {
+				m.followups, m.pending = nil, nil
 				if m.status.Initialized {
 					m.openHome()
 				} else {
@@ -500,6 +662,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.screen == screenResult {
+			if key == "r" && m.action.ID == "configure-worker" && strings.HasPrefix(m.result, "Failed:") {
+				m.screen = screenConfirm
+				return m, nil
+			}
 			if key == "enter" || key == "esc" || key == "backspace" {
 				if m.status.Initialized {
 					m.openHome()
@@ -513,7 +679,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.screen == screenSummary {
 			if key == "enter" {
-				m.status = inspectTUIStatus(m.cwd)
+				m.status = inspectTUIStatus(m.cwd, m.executable)
 				if m.status.Initialized {
 					m.openHome()
 				} else {
@@ -550,11 +716,20 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if key == "esc" || key == "backspace" {
-				m.advanceSetup(setupSkipped)
+				m.followups, m.pending = nil, nil
+				if m.setupIndex == 0 {
+					return m, tea.Quit
+				}
+				m.setupIndex--
 				return m, nil
 			}
 			if key == "enter" {
 				a := m.setupAction()
+				if m.setupIndex == 1 {
+					m.openSelect("core-source", "Choose core source", []tuiAction{{ID: "install", Label: "Latest stable core (default)", Argv: []string{"install", "core@latest"}}, {ID: "custom-source", Label: "Another source", Detail: "Local path, HTTPS URL, or release selector"}})
+					return m, nil
+				}
+				var followups []tuiAction
 				if a.ID == "connect" {
 					selected := []string{}
 					for _, h := range m.harnesses {
@@ -569,11 +744,12 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					a = tuiAction{ID: "connector", Label: "Connect coding tools", Argv: []string{"connector", selected[0], "install"}}
 					// Further selected connectors are run as explicit child argv after the first.
 					for _, id := range selected[1:] {
-						m.pending = append(m.pending, []string{"connector", id, "install"})
+						followups = append(followups, tuiAction{ID: "connector", Label: "Connect " + id, Argv: []string{"connector", id, "install"}})
 					}
 				}
 				m.inSetupAction = true
 				m.setAction(a)
+				m.followups = followups
 			}
 			return m, nil
 		}
@@ -587,8 +763,52 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, c
 		}
+		if m.screen == screenSelect {
+			if key == "esc" || key == "backspace" {
+				if m.status.Initialized {
+					m.openHome()
+				} else {
+					m.screen = screenSetup
+				}
+				return m, nil
+			}
+			var c tea.Cmd
+			m.menu, c = m.menu.Update(msg)
+			if key == "enter" {
+				if a, ok := m.menu.SelectedItem().(tuiAction); ok {
+					m.chooseSelected(a)
+				}
+			}
+			return m, c
+		}
 	case tea.MouseMsg:
-		if m.screen == screenHome {
+		if m.screen == screenSetup && m.setupIndex == 2 {
+			event := tea.MouseEvent(v)
+			if event.Button == tea.MouseButtonLeft && event.Action == tea.MouseActionPress {
+				index := event.Y - 9
+				if index >= 0 && index < len(m.harnesses) && m.harnesses[index].available {
+					m.harnessIndex = index
+					m.harnesses[index].selected = !m.harnesses[index].selected
+				}
+				return m, nil
+			}
+		}
+		if m.screen == screenHome || m.screen == screenSelect {
+			event := tea.MouseEvent(v)
+			if event.Button == tea.MouseButtonLeft && event.Action == tea.MouseActionPress {
+				index := (event.Y - 8) / 2
+				if index >= 0 && index < len(m.menu.Items()) {
+					m.menu.Select(index)
+				}
+				if a, ok := m.menu.SelectedItem().(tuiAction); ok {
+					if m.screen == screenHome {
+						m.chooseHome(a)
+					} else {
+						m.chooseSelected(a)
+					}
+				}
+				return m, nil
+			}
 			var c tea.Cmd
 			m.menu, c = m.menu.Update(msg)
 			return m, c
@@ -611,68 +831,42 @@ func (m *tuiModel) finishForm(value string) tea.Cmd {
 		return nil
 	}
 	switch m.formKind {
-	case "connector":
-		m.setAction(tuiAction{ID: "connector", Label: "Connect " + value, Argv: []string{"connector", value, "install"}})
-	case "spawn":
-		m.setAction(tuiAction{ID: "spawn", Label: "Add worker", Argv: []string{"worker", "spawn", "--harness", value, "--yes"}})
-	case "binding":
+	case "install-source":
+		m.inSetupAction = true
+		m.setAction(tuiAction{ID: "install", Label: "Install core", Argv: []string{"install", value}})
+	case "worker-model":
 		p := strings.Fields(value)
-		if len(p) >= 3 && p[0] == "model" {
-			effort := ""
-			if len(p) == 4 {
-				effort = p[3]
-			}
-			if len(p) > 4 {
-				m.result = "Enter: model binding-id model [reasoning-effort]"
-				m.screen = screenResult
-				return nil
-			}
-			argv, err := inspectAndConfigureWorkerArgv(m.executable, p[1], p[2], effort)
-			if err != nil {
-				m.result = err.Error()
-				m.screen = screenResult
-				return nil
-			}
-			m.setAction(tuiAction{ID: "configure-worker", Label: "Change worker model", Argv: argv})
-			break
-		}
-		if len(p) != 2 {
-			m.result = "Enter an action and binding, for example: pause binding-id or model binding-id model"
+		if len(p) < 1 || len(p) > 2 {
+			m.result = "Enter a model and optional reasoning effort."
 			m.screen = screenResult
 			return nil
 		}
-		verb := p[0]
-		if verb != "pause" && verb != "resume" && verb != "stop-task" {
-			m.result = "Action must be pause, resume, or stop-task."
+		effort := ""
+		if len(p) == 2 {
+			effort = p[1]
+		}
+		argv, err := inspectAndConfigureWorkerArgv(m.executable, m.formBinding, p[0], effort)
+		if err != nil {
+			m.result = err.Error()
 			m.screen = screenResult
 			return nil
 		}
-		m.setAction(tuiAction{ID: verb, Label: "Worker " + verb, Argv: []string{"worker", verb, p[1], "--yes"}})
-	case "plugin":
-		p := strings.Fields(value)
-		if len(p) != 2 || (p[0] != "enable" && p[0] != "disable") {
-			m.result = "Enter enable or disable followed by a plugin ID."
-			m.screen = screenResult
-			return nil
-		}
-		m.setAction(tuiAction{ID: "plugin-" + p[0], Label: "Plugin " + p[0], Argv: []string{"plugin", p[0], p[1]}})
-	case "configure":
-		m.setAction(tuiAction{ID: "configure", Label: "Configure plugin", Argv: []string{"configure", value}})
+		m.setAction(tuiAction{ID: "configure-worker", Label: "Change worker model", Argv: argv})
 	}
 	return nil
 }
 func (m *tuiModel) chooseHome(a tuiAction) {
 	switch a.ID {
 	case "connect":
-		m.startForm("connector", "Coding tool", "claude")
+		m.openSelect("connect", "Connect a coding tool", m.harnessActions("connector"))
 	case "spawn":
-		m.startForm("spawn", "Harness", "claude")
+		m.openSelect("spawn", "Choose a coding tool", m.harnessActions("spawn"))
 	case "workers":
-		m.startForm("binding", "action binding-id", "")
+		m.openSelect("worker", "Choose a worker", m.workerActions())
 	case "plugins":
-		m.startForm("plugin", "enable|disable plugin-id", "")
+		m.openSelect("plugin", "Choose a plugin", m.pluginActions())
 	case "configure":
-		m.startForm("configure", "plugin-id", "")
+		m.openSelect("configure", "Choose a plugin", m.pluginActions())
 	default:
 		m.setAction(a)
 	}
@@ -706,12 +900,16 @@ func (m *tuiModel) View() string {
 				fmt.Fprintf(&b, "%s %s %s%s\n", cursor, mark, h.id, reason)
 			}
 		}
-	case screenHome:
+	case screenHome, screenSelect:
 		b.WriteString(m.menu.View())
 	case screenConfirm:
 		b.WriteString("Confirm command\n\n" + quoteArgv(m.executable, m.action.Argv) + "\n\nEnter or y: run · Esc: back\n")
 	case screenTypedConfirm:
-		b.WriteString("This removes Teamup from this project. Type yes to continue.\n\n" + m.input.View())
+		if m.action.ID == "plugin-disable" {
+			b.WriteString("Turning off the session manager stops its owned controllers. Type yes to continue.\n\n" + m.input.View())
+		} else {
+			b.WriteString("This removes Teamup from this project. Type yes to continue.\n\n" + m.input.View())
+		}
 	case screenForm:
 		b.WriteString(m.input.Placeholder + "\n\n" + m.input.View())
 	case screenOutput:
@@ -722,6 +920,9 @@ func (m *tuiModel) View() string {
 		b.WriteString("\n\n" + m.output.View())
 	case screenResult:
 		b.WriteString(m.result + "\n\nEnter: return\n")
+		if m.action.ID == "configure-worker" && strings.HasPrefix(m.result, "Failed:") {
+			b.WriteString("r: retry the exact same command and idempotency key\n")
+		}
 	case screenSummary:
 		b.WriteString("Setup summary\n")
 		for _, s := range m.setup {
