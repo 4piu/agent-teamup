@@ -22,3 +22,9 @@
 .room-policy-editor .dialog-actions { flex-wrap: wrap; margin-top: .4rem; }
 .room-policy-editor .validation-error { display: flex; align-items: center; gap: .35rem; }
 .room-policy-editor .validation-error span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Containment for the in-place editor and its conflict review: every level may shrink, and long
+   authors and policy text wrap or scroll inside their own box instead of widening the form. */
+.room-policy-editor, .room-policy-review, .room-policy-review > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.room-policy-review .room-policy-attribution { display: block; }
+.room-policy-review .room-policy-author { display: block; max-width: 100%; }

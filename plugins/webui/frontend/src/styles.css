@@ -575,8 +575,10 @@ button.danger:disabled { opacity: .6; }
 .settings-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); margin: .25rem 0 1rem; }
 .settings-tabs [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: .45rem .75rem; color: var(--muted); font-weight: 600; }
 .settings-tabs [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.webui-settings { display: grid; gap: 1.1rem; }
-.webui-settings fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .45rem; }
+/* One bounded column at each level: a grid's automatic track is as wide as its widest
+   unbreakable item (a long author name, a long conflict), which would push the panel wide. */
+.webui-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; }
+.webui-settings fieldset { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; min-width: 0; }
 .webui-settings legend { font-weight: 650; padding: 0; margin-bottom: .35rem; }
 .webui-settings label { display: flex; align-items: center; gap: .5rem; }
 

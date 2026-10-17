@@ -21,6 +21,9 @@ async function fit(page:Page){
  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  const box=await dialog.boundingBox();expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(page.viewportSize()!.width+1);
  const save=dialog.getByRole("button",{name:"Save",exact:true});await expect(save).toBeInViewport();
+ // The form, the room-instructions fieldset and the whole Settings panel stay inside the viewport, however long the author or the text.
+ const width=page.viewportSize()!.width;
+ for(const part of [dialog,page.locator("fieldset.room-policy"),page.getByRole("dialog",{name:"Settings",exact:true})]){const at=await part.boundingBox();expect(at!.x).toBeGreaterThanOrEqual(0);expect(at!.x+at!.width).toBeLessThanOrEqual(width+1);expect(await part.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);}
 }
 for(const theme of ["light","dark"]){
  test.describe(theme,()=>{
