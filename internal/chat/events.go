@@ -46,6 +46,7 @@ var publicEventResources = map[string]struct {
 	"service.command.failed":          {"service_command", "cmd"},
 	"service.command.outcome_unknown": {"service_command", "cmd"},
 	"service.command.cancelled":       {"service_command", "cmd"},
+	"service.command.cancelling":      {"service_command", "cmd"},
 }
 
 // ListPublicEvents scans at most limit durable rows. Filtering advances

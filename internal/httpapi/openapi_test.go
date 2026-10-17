@@ -227,7 +227,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled", "service.command.forced"} {
+	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelling", "service.command.cancelled", "service.command.forced"} {
 		if !events[event] {
 			t.Errorf("public durable event enum is missing %s", event)
 		}

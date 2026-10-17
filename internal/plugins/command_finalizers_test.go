@@ -153,9 +153,63 @@ func TestCancellationProofAppliesOnlyForExactAdmittedObligation(t *testing.T) {
 	if err != nil || !replay.Report.Replayed || replay.Report.Application != "applied" {
 		t.Fatalf("replay=%+v err=%v", replay, err)
 	}
+	duplicate := proof
+	duplicate.ReportKey = "cancel-proof-duplicate"
+	dupResult, err := fixture.repository.ReportServiceCommandEvidence(context.Background(), bootstrap.Issued.Handle, target.ID, duplicate)
+	if err != nil || dupResult.Report.Application != "duplicate" || dupResult.Command.State != ServiceCommandCancelled {
+		t.Fatalf("cross-key duplicate=%+v err=%v", dupResult, err)
+	}
 	ordinary := ReportServiceCommandRequest{ReportKey: "late-success", Kind: "ordinary", EffectAuthority: proof.EffectAuthority, Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{"echoed":"late"}`)}
 	late, err := fixture.repository.ReportServiceCommandEvidence(context.Background(), bootstrap.Issued.Handle, target.ID, ordinary)
 	if err != nil || late.Report.Application != "late_evidence" || late.Command.State != ServiceCommandCancelled {
 		t.Fatalf("late=%+v err=%v", late, err)
+	}
+}
+
+func TestCancellationReportWithoutAuthorityIsRefused(t *testing.T) {
+	fixture, _, bootstrap, command := newAbandonCommand(t, true)
+	req := ReportServiceCommandRequest{ReportKey: "cancel-no-authority", Kind: "cancellation", Outcome: ServiceCommandCancelled, Obligation: &CancelObligation{ID: "obligation", Revision: 1, HoldID: "hold"}}
+	if _, err := fixture.repository.ReportServiceCommandEvidence(context.Background(), bootstrap.Issued.Handle, command.ID, req); !errors.Is(err, ErrServiceCommandInvalid) {
+		t.Fatalf("missing authority = %v", err)
+	}
+}
+
+func TestCancellationProofAfterForceIsLateEvidence(t *testing.T) {
+	fixture, host, bootstrap, target := newAbandonCommand(t, true)
+	if _, err := fixture.store.DB().Exec(`UPDATE plugin_service_commands SET operation_id='worker.spawn' WHERE command_id=?`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	target.OperationID = "worker.spawn"
+	seedAbandonBinding(t, fixture, target, "spawn", "forced-proof-binding", nil, nil)
+	created, err := host.SubmitServiceCommand(context.Background(), fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"cancel"}`), IdempotencyKey: "forced-proof-cancel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel, err := fixture.repository.ClaimServiceCommand(context.Background(), bootstrap.Issued.Handle)
+	if err != nil || cancel.ID != created.Command.ID {
+		t.Fatalf("cancel=%+v err=%v", cancel, err)
+	}
+	if _, err := fixture.store.DB().Exec(`UPDATE plugin_service_commands SET operation_id='worker.cancel',arguments_json=? WHERE command_id=?`, `{"binding_id":"forced-proof-binding","command_id":"`+target.ID+`"}`, cancel.ID); err != nil {
+		t.Fatal(err)
+	}
+	holdID := "forced-proof-hold"
+	if _, err := fixture.store.DB().Exec(`INSERT INTO service_work_holds(service_id,hold_id,created_at_us) VALUES(?,?,1)`, target.ServiceID, holdID); err != nil {
+		t.Fatal(err)
+	}
+	obligation := &CancelObligation{ID: "forced-proof-obligation", Revision: 1, HoldID: holdID}
+	if _, err := fixture.repository.RecordServiceCommandCancel(context.Background(), target.ServiceID, bootstrap.Issued.Session.ID, target.ID, RecordServiceCommandCancelRequest{CancelCommandID: cancel.ID, Decision: "admitted", TargetEffectEpoch: target.EffectEpoch, Obligation: obligation}); err != nil {
+		t.Fatal(err)
+	}
+	current, _, err := readServiceCommandByID(context.Background(), fixture.store.DB(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.AbandonServiceCommand(context.Background(), fixture.actor, target.ID, AbandonServiceCommandRequest{ExpectedRevision: current.Revision, Confirm: true, IdempotencyKey: "force-before-proof"}); err != nil {
+		t.Fatal(err)
+	}
+	proof := ReportServiceCommandRequest{ReportKey: "forced-cancel-proof", Kind: "cancellation", EffectAuthority: &chat.EffectAuthority{CommandID: target.ID, Epoch: target.EffectEpoch}, Outcome: ServiceCommandCancelled, Obligation: obligation}
+	result, err := fixture.repository.ReportServiceCommandEvidence(context.Background(), bootstrap.Issued.Handle, target.ID, proof)
+	if err != nil || result.Report.Application != "late_evidence" || result.Command.State != ServiceCommandForced {
+		t.Fatalf("forced proof=%+v err=%v", result, err)
 	}
 }

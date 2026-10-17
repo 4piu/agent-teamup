@@ -16,7 +16,7 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 		return ServiceCommandReportResult{}, ErrServiceCommandInvalid
 	}
 	if request.Kind == "cancellation" {
-		if request.Outcome != ServiceCommandCancelled || request.Obligation == nil || request.Obligation.ID == "" || request.Obligation.Revision < 1 || request.Obligation.HoldID == "" {
+		if request.EffectAuthority == nil || request.Outcome != ServiceCommandCancelled || request.Obligation == nil || request.Obligation.ID == "" || request.Obligation.Revision < 1 || request.Obligation.HoldID == "" {
 			return ServiceCommandReportResult{}, ErrServiceCommandInvalid
 		}
 	} else if request.Obligation != nil || request.Outcome == ServiceCommandCancelled {
@@ -86,31 +86,38 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	}
 	application = "applied"
 	conflict := false
-	cancellationApplies := false
+	apply := false
 	if request.Kind == "cancellation" {
 		var matched bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM service_command_cancel_records WHERE target_command_id=? AND service_id=? AND decision='admitted' AND target_effect_epoch=? AND obligation_id=? AND obligation_revision=? AND hold_id=?)`, commandID, authenticated.ServiceID, request.EffectAuthority.Epoch, request.Obligation.ID, request.Obligation.Revision, request.Obligation.HoldID).Scan(&matched)
 		if err != nil {
 			return out, err
 		}
-		cancellationApplies = matched && (command.State == ServiceCommandCancelling || (command.State == ServiceCommandOutcomeUnknown && command.EffectCutoffReason == "cancel"))
-		if !cancellationApplies {
+		if !matched {
 			return out, ErrServiceCommandStateConflict
 		}
-	}
-	apply := cancellationApplies
-	if !cancellationApplies && (command.State == ServiceCommandForced || command.State == ServiceCommandCancelled || command.EffectCutoffReason != "") {
+		switch {
+		case command.State == ServiceCommandCancelling || (command.State == ServiceCommandOutcomeUnknown && command.EffectCutoffReason == "cancel"):
+			apply = true
+		case command.State == ServiceCommandForced:
+			application = "late_evidence"
+		case command.State == ServiceCommandCancelled:
+			application = "duplicate"
+		default:
+			return out, ErrServiceCommandStateConflict
+		}
+	} else if command.State == ServiceCommandForced || command.State == ServiceCommandCancelled || command.EffectCutoffReason != "" {
 		application = "late_evidence"
-	} else if !cancellationApplies && (command.State == ServiceCommandSucceeded || command.State == ServiceCommandFailed) {
+	} else if command.State == ServiceCommandSucceeded || command.State == ServiceCommandFailed {
 		if terminalReportMatches(command, request, prepared) {
 			application = "duplicate"
 		} else {
 			application = "conflict_recorded"
 			conflict = true
 		}
-	} else if !cancellationApplies && command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
+	} else if command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
 		application = "duplicate"
-	} else if !cancellationApplies {
+	} else {
 		if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
 			return out, ErrServiceCommandStateConflict
 		}
