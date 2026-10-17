@@ -39,7 +39,7 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 13 {
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 15 {
 		t.Fatalf("session-manager manifest = %#v", manifest)
 	}
 	foundEnroll, foundCandidates, foundSpawnOptions, foundPause, foundStop := false, false, false, false, false
