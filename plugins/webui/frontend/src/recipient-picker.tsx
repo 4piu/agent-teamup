@@ -1,4 +1,5 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
+import {Avatar} from "./avatar";
 import type {Member} from "./types";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
@@ -107,7 +108,7 @@ export function RecipientPicker(props: Props) {
   if (!ids.length) return;
   returnFocus.current = true;current.onSelect(ids);close("selection");
  };
- const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <button type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}>{member.display_name}</button>)}</div>;
+ const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <button type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><span className="recipient-name">{member.display_name}</span></button>)}</div>;
  return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!props.open}
   onFocusCapture={event => {
    const target = event.target as HTMLElement;focusedChoice.current = target.dataset.recipientId ?? null;

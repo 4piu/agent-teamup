@@ -24,9 +24,9 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  await expect(settings.locator(".settings-project")).toHaveText("Teamup");
+  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("");
+  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveAttribute("placeholder", "Teamup");
   await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
-  await expect(settings.getByRole("button", {name: "Rename project", exact: true})).toHaveCount(1);
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
   await expect(settings.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveCount(0);
@@ -39,18 +39,18 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });
 
-test("unchanged rename closes without a request; the dialog has no redundant label or helper", async ({page, request}, info) => {
+test("an unchanged project name shows no Save or Cancel and writes nothing; the box has no redundant label or helper", async ({page, request}, info) => {
   let writes = 0; page.on("request", (req) => { if (req.url().endsWith("/project") && req.method() === "PUT") writes++; });
   for (const alias of [null, "Current name"]) {
     if (alias) { await request.put(`${mock}/test/room/project`, {data: {expected_alias: null, alias}}); await page.reload(); }
     const dialog = await openProjectRename(page);
     await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue(alias ?? "");
-    await expect(dialog.locator("label, .field-note")).toHaveCount(0);
+    await expect(dialog.locator(".project-name-form label, .project-name-form .field-note")).toHaveCount(0);
+    await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
+    await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
     await page.screenshot({path: info.outputPath(`rename-${alias ? "named" : "default"}.png`)});
-    await dialog.getByRole("button", {name: "Save", exact: true}).click();
-    await expect(dialog).toHaveCount(0); expect(writes).toBe(0);
-    await expect(page.locator(".settings-project")).toHaveText(alias ?? "Teamup");
-    await expect(page.getByRole("button", {name: "Rename project", exact: true})).toBeFocused();
+    expect(writes).toBe(0);
+    await expect(page.getByRole("heading", {level: 1})).toHaveText(alias ?? "Teamup");
   }
 });
 

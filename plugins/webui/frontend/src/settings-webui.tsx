@@ -8,16 +8,14 @@ interface Props {
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
-  trustedClients?: React.ReactNode;
   roomInstructions?: React.ReactNode;
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, recipients, receipts, sendKey, historyScroll, projectAction, trustedClients, roomInstructions}: Props) {
+export function WebUISettings({theme, recipients, receipts, sendKey, historyScroll, projectAction, roomInstructions}: Props) {
   return <div className="webui-settings">
     {projectAction}
     {roomInstructions}
-    {trustedClients}
     <fieldset><legend>Theme</legend>
       {(["system", "light", "dark"] as const).map((value) => <label key={value}>
         <input type="radio" name="theme" checked={theme.theme === value} onChange={() => theme.set(value)} />

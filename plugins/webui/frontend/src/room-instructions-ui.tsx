@@ -1,5 +1,4 @@
 import {useEffect, useState, useSyncExternalStore} from "react";
-import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import {instructionError, type RoomInstructionsStore} from "./room-instructions";
@@ -11,62 +10,71 @@ function PolicyText({value}: {value: RoomInstructions}) {
 }
 function Attribution({value, snapshot}: {value: RoomInstructions; snapshot?: RoomSnapshot}) {
   const author = (value.author_member_id ? snapshot?.members.find(m => m.id === value.author_member_id)?.display_name : undefined) ?? (value.author_role === "operator" ? "Room operator" : "System");
-  return <small className="room-policy-attribution">Revision {value.revision}{value.updated_at && <> · <span className="room-policy-author" title={author}>{author}</span> · <time dateTime={value.updated_at} title={value.updated_at}>{new Date(value.updated_at).toLocaleString()}</time></>}</small>;
+  // Who and when only; the revision stays internal, for conflict detection.
+  return value.updated_at ? <small className="room-policy-attribution"><span className="room-policy-author" title={author}>{author}</span> · <time dateTime={value.updated_at} title={value.updated_at}>{new Date(value.updated_at).toLocaleString()}</time></small> : null;
 }
 export function RoomInstructionsSettings({store, snapshot}: {store: RoomInstructionsStore; snapshot?: RoomSnapshot}) {
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
   const {value, error} = view;
-  const [editing, setEditing] = useState(false);
   const [hiddenError, setHiddenError] = useState<typeof view>();
   useEffect(() => { void store.load(); }, [store]);
   return <fieldset className="room-policy"><legend>Room instructions</legend>
-    <div className="room-policy-heading">{value && <Attribution value={value} snapshot={snapshot} />}
-      {value && snapshot?.caller.role === "operator" && <IconButton icon="edit" label="Edit room instructions" onClick={() => setEditing(true)} />}</div>
-    {value && <PolicyText value={value} />}
+    {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
+    {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
     {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><button type="button" onClick={() => void store.load()}>Try again</button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}
-    {editing && value && <PolicyEditor store={store} initial={value} snapshot={snapshot} close={() => setEditing(false)} />}
   </fieldset>;
 }
-function PolicyEditor({store, initial, snapshot, close}: {store: RoomInstructionsStore; initial: RoomInstructions; snapshot?: RoomSnapshot; close: () => void}) {
-  const {value: current, error: readError} = useSyncExternalStore(store.subscribe, store.current, store.current);
-  const [base, setBase] = useState(initial);
-  const [text, setText] = useState(initial.text);
+/**
+ * The room instructions in a text box, edited in place. Save and Cancel appear
+ * once the box differs from the saved text. A save is checked against the
+ * revision the draft started from: a change elsewhere is reviewed before it is
+ * kept or replaced, and a lost response asks to check the saved text first.
+ */
+function InstructionsEditor({store, current, snapshot}: {store: RoomInstructionsStore; current: RoomInstructions; snapshot?: RoomSnapshot}) {
+  const {error: readError} = useSyncExternalStore(store.subscribe, store.current, store.current);
+  const [base, setBase] = useState(current);
+  const [text, setText] = useState(current.text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [checked, setChecked] = useState(false);
-  const stale = conflict || (current && current.revision !== base.revision);
+  const dirty = text !== base.text;
+  // With nothing typed, the box follows the saved text; an unsaved draft is never replaced.
+  useEffect(() => { if (!dirty && current.revision !== base.revision) { setBase(current); setText(current.text); } }, [dirty, current, base.revision]);
+  const stale = conflict || (dirty && current.revision !== base.revision);
   const review = (useCurrent: boolean) => {
-    if (!current || readError || (uncertain && !checked)) return;
+    if (readError || (uncertain && !checked)) return;
     setBase(current); if (useCurrent) setText(current.text);
     setConflict(false); setUncertain(false); setError(undefined);
   };
+  const cancel = () => { setText(base.text); setConflict(false); setUncertain(false); setError(undefined); };
   const save = async () => {
-    if (busy || stale || uncertain) return;
+    if (busy || stale || uncertain || !dirty) return;
     const invalid = instructionError(text); if (invalid) { setError(invalid); return; }
-    if (text === base.text) { close(); return; }
     setBusy(true); setError(undefined);
-    try { await store.save(base.revision, text); close(); }
+    try { await store.save(base.revision, text); const saved = store.current().value; if (saved) setBase(saved); }
     catch (cause) {
       if (cause instanceof HTTPError && cause.status === 409) { setConflict(true); }
       else if (cause instanceof TransportResponseLostError) { setUncertain(true); setChecked(false); setError("Save outcome is unknown. Check current instructions before saving again."); }
       else setError(cause instanceof HTTPError ? "Room instructions were not saved. " + cause.message : cause instanceof Error ? cause.message : "Room instructions were not saved.");
     } finally { setBusy(false); }
   };
-  return <ActionDialog title="Room instructions" bare onClose={close} className="room-policy-dialog">
-    <form onSubmit={event => { event.preventDefault(); void save(); }}>
-      <textarea autoFocus aria-label="Room instructions" value={text} disabled={busy} onChange={event => setText(event.target.value)} />
-      {(stale || uncertain) && <section className="room-policy-review" aria-label="Review current room instructions">
-        <p role="status">{uncertain ? "Check the saved version" : "Changed elsewhere"}</p>
-        {current && <><Attribution value={current} snapshot={snapshot} /><PolicyText value={current} /></>}
-        {readError && <p role="alert">{readError}</p>}
-        <div className="dialog-actions"><button type="button" disabled={busy} onClick={() => void store.load().then(() => setChecked(!store.current().error))}>Refresh</button>
-          <button type="button" disabled={busy || !current || Boolean(readError) || (uncertain && !checked)} onClick={() => review(true)}>Use current</button>
-          <button type="button" disabled={busy || !current || Boolean(readError) || (uncertain && !checked)} onClick={() => review(false)}>Keep my draft</button></div>
-      </section>}
-      {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
-      <div className="dialog-actions"><button type="button" disabled={busy} onClick={close}>Cancel</button><button type="button" disabled={busy || !text} onClick={() => setText("")}>Clear</button><button className="primary" type="submit" disabled={busy || Boolean(stale) || uncertain}>Save</button></div>
-    </form>
-  </ActionDialog>;
+  return <form className="room-policy-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <textarea aria-label="Room instructions" placeholder={current.revision === 0 ? "Not yet set" : "Cleared"} value={text} disabled={busy} onChange={event => setText(event.target.value)} />
+    {(stale || uncertain) && <section className="room-policy-review" aria-label="Review current room instructions">
+      <p role="status">{uncertain ? "Check the saved version" : "Changed elsewhere"}</p>
+      <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
+      {readError && <p role="alert">{readError}</p>}
+      <div className="dialog-actions"><button type="button" disabled={busy} onClick={() => void store.load().then(() => setChecked(!store.current().error))}>Refresh</button>
+        <button type="button" disabled={busy || Boolean(readError) || (uncertain && !checked)} onClick={() => review(true)}>Use current</button>
+        <button type="button" disabled={busy || Boolean(readError) || (uncertain && !checked)} onClick={() => review(false)}>Keep my draft</button></div>
+    </section>}
+    {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
+    {(dirty || text) && <div className="dialog-actions">
+      {dirty && <button type="button" disabled={busy} onClick={cancel}>Cancel</button>}
+      {text && <button type="button" disabled={busy} onClick={() => setText("")}>Clear</button>}
+      {dirty && <button className="primary" type="submit" disabled={busy || stale || uncertain}>{busy ? "Saving…" : "Save"}</button>}
+    </div>}
+  </form>;
 }

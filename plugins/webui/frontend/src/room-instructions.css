@@ -16,3 +16,9 @@
 .room-policy-dialog .validation-error span { min-width: 0; overflow-wrap: anywhere; }
 .room-policy-review { margin-top: .5rem; border-top: 1px solid var(--line); }
 .room-policy-review p { margin: .35rem 0; }
+
+/* Edited in place in Settings → General: a visible text box, with its actions only once it differs. */
+.room-policy-editor textarea { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; max-height: 35dvh; resize: vertical; border: 1px solid var(--line); border-radius: .45rem; background: var(--panel); color: var(--ink); font: inherit; padding: .5rem; }
+.room-policy-editor .dialog-actions { flex-wrap: wrap; margin-top: .4rem; }
+.room-policy-editor .validation-error { display: flex; align-items: center; gap: .35rem; }
+.room-policy-editor .validation-error span { min-width: 0; overflow-wrap: anywhere; }

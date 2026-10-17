@@ -193,11 +193,12 @@ test("project rename is trimmed, shared across pages, retained on reload and cle
   await load(page);
   await expect(page.getByRole("heading", {level: 1})).toHaveText("Teamup");
   const dialog = await rename(page);
-  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toBeFocused();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
+  // The name is a text box in General; Save and Cancel appear only once it differs.
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  协作 🚀  ");
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await expect(page.getByRole("heading", {level: 1})).toHaveText("协作 🚀");
   await expect(page).toHaveTitle("协作 🚀 · Teamup");
   expect(writes).toEqual([{expected_alias: null, alias: "协作 🚀"}]);
@@ -231,7 +232,7 @@ test("a conflicting alias save preserves the draft and requires explicit rebasin
   await dialog.getByRole("button", {name: "Keep my name over the current one", exact: true}).click();
   await expect(input).toHaveValue("My draft");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 3, alias: "My draft"});
 });
 
@@ -243,9 +244,10 @@ test("a project-name draft is not overwritten by a focus refresh and Cancel writ
   await focusReload(page);
   await expect(dialog).toContainText("Your draft is kept");
   await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("Unsaved");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Rename project", exact: true})).toBeFocused();
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  // Cancelling drops the draft; the box then shows the name saved elsewhere, and nothing was written.
+  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("New shared name");
+  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 1, alias: "New shared name"});
 });
 

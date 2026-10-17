@@ -14,19 +14,24 @@ import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperat
  * action gate and uncertainty statement is unchanged; binding internals sit in
  * a Diagnostics disclosure on each card.
  */
-type SettingsTab = "webui" | "attachments" | "plugins" | "diagnostics";
-const tabNames: Record<SettingsTab, string> = {webui: "General", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
+type SettingsTab = "webui" | "access" | "attachments" | "plugins" | "diagnostics";
+const tabNames: Record<SettingsTab, string> = {webui: "General", access: "Access", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
+
+/** The tabs shown, in the frozen order General → Access → Attachments → Plugins → Diagnostics; Access follows its own surface, not plugin administration. */
+export function settingsTabs(pluginAdministration: boolean, accessAvailable: boolean): SettingsTab[] {
+  return ["webui", ...(accessAvailable ? ["access" as const] : []), ...(pluginAdministration ? ["attachments" as const, "plugins" as const, "diagnostics" as const] : [])];
+}
 
 /**
  * Settings, in tabs so this browser's choices, plugins and diagnostics do
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui, attachments}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; attachments: ReactNode}) {
+export function SettingsPanel({controller, close, panelRef, webui, access, attachments}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
-  const tabs: SettingsTab[] = allowed ? ["webui", "attachments", "plugins", "diagnostics"] : ["webui"];
+  const tabs = settingsTabs(allowed, Boolean(access));
   const [tab, setTab] = useState<SettingsTab>("webui");
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
@@ -64,7 +69,7 @@ export function SettingsPanel({controller, close, panelRef, webui, attachments}:
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</button>)}
     </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
-      {shown === "webui" ? webui : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
+      {shown === "webui" ? webui : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
   </aside>;
 }

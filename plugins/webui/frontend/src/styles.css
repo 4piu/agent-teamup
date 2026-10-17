@@ -656,8 +656,6 @@ button.danger:disabled { opacity: .6; }
 .settings-tab-cue { position: absolute; top: 0; bottom: 1rem; width: 1.25rem; display: grid; place-items: center; background: var(--panel); color: var(--muted); font-size: 1.4rem; pointer-events: none; }
 .settings-tab-cue[data-side="right"] { right: 0; box-shadow: -.4rem 0 .4rem var(--panel); }
 .settings-tab-cue[data-side="left"] { left: 0; box-shadow: .4rem 0 .4rem var(--panel); }
-.settings-project { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 650; }
-.settings-project > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; }
 .attachment-chips li[data-error="true"] { border-color: var(--error); }
 @media (max-width: 900px) {
   .topbar { display: flex; flex-wrap: wrap; }
@@ -747,29 +745,30 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .trusted-settings {min-width:0;}
 .pairing-code-row,.trusted-browser-row,.trusted-browser-row form,.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap:.4rem;min-width:0;}
 .pairing-code-row {flex-wrap:wrap;}
-.pairing-code-row output {font-family:monospace;font-size:1.15em;white-space:nowrap;}
-.pairing-code-row time,.trusted-browser-times {font-size:.75rem;color:var(--muted);}
+.pairing-code-block {display:grid;gap:.15rem;margin-bottom:.2rem;}
+.pairing-code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.5em;letter-spacing:.14em;font-weight:650;white-space:nowrap;user-select:all;-webkit-user-select:all;color:var(--ink);}
+.pairing-copy-status {font-size:.8rem;color:var(--muted);min-height:1.1em;}
+.pairing-code-expiry {font-size:.75rem;color:var(--muted);}
+.trusted-browser-times {font-size:.75rem;color:var(--muted);}
 .trusted-settings h3 {font-size:1rem;margin:.8rem 0 .3rem;}
 .trusted-browser-list {list-style:none;padding:0;margin:0;}
 .trusted-browser-list > li {padding:.3rem 0;border-bottom:1px solid var(--line);}
-.trusted-browser-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .trusted-browser-times {display:flex;flex-direction:column;white-space:nowrap;}
 .trusted-browser-row .icon-button {flex:none;}
-.trusted-browser-row form {width:100%;}
+.trusted-browser-name-form {flex:1;min-width:0;}
 .trusted-browser-row input {flex:1;min-width:0;}
 .trusted-revoke-confirm {flex-wrap:wrap;}
 .trusted-revoke-confirm span {min-width:0;overflow-wrap:anywhere;}
 .trusted-settings p[role=alert] {font-size:.85rem;color:var(--error);margin:.3rem 0;overflow-wrap:anywhere;}
 .inactivity-row {margin-top:.7rem;flex-wrap:wrap;}
 .inactivity-row label {flex-wrap:wrap;}
-.inactivity-row input {width:10rem;min-width:0;max-width:100%;}
+.inactivity-row select {min-width:0;max-width:100%;}
 @media(max-width:400px) {.trusted-browser-times {max-width:5.5rem;overflow:hidden;}.trusted-browser-row {gap:.2rem;}}
 
 .trusted-browser-current {flex:none;font-size:.7rem;color:var(--muted);white-space:nowrap;}
 
 /* The existing metadata already makes each browser row two lines. Put the
    current marker there too: preserves name width without increasing height. */
-.trusted-browser-identity {display:flex;flex:1;min-width:0;flex-direction:column;}
 .trusted-browser-current {line-height:1.25;}
 .pairing-form input,.pairing-form button,.trusted-settings input,.trusted-settings select,.trusted-settings button:not(.icon-button) {font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;padding:.35rem .5rem;}
 .pairing-form input {min-height:2.3rem;}
@@ -777,7 +776,7 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
 .pairing-form :focus-visible,.trusted-settings :focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 
-.trusted-browser-name {font-size:.875rem;}
+.trusted-browser-name-form input {font-size:.875rem;}
 
 /* Decision: recipient-local top layer and bounded choice scrolling. Serves:
    compact searchable addressing without moving the composer. Evidence: native
@@ -787,8 +786,10 @@ button.attachment-name { border: 0; background: none; color: var(--accent); font
 .recipient-picker[hidden] {display:none;}
 .recipient-picker input {flex:none;width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.3rem;padding:.4rem;}
 .recipient-choices {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
-.recipient-choices button {display:block;width:100%;min-width:0;min-height:1.8rem;padding:.3rem .4rem;text-align:left;font:inherit;color:var(--ink);background:transparent;border:0;border-radius:.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.recipient-choices button {display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;min-height:1.8rem;padding:.3rem .4rem;text-align:left;font:inherit;color:var(--ink);background:transparent;border:0;border-radius:.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .recipient-choices button:hover {background:var(--row-hover);}
+.recipient-choices .member-avatar {flex:none;}
+.recipient-choices .recipient-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .recipient-choices p {font-size:.8rem;color:var(--muted);margin:.3rem .4rem;}
 .recipient-picker :focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 

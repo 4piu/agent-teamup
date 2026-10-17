@@ -6,11 +6,12 @@ export async function togglePreference(page: Page, kind: "notifications" | "soun
   await quick.click();
 }
 
+/** Opens Settings → General, where the project name is a text box edited in place; returns the Settings dialog that holds it. */
 export async function openProjectRename(page: Page) {
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   if (!await panel.isVisible()) await page.getByRole("button", {name: "Settings", exact: true}).click();
-  await panel.getByRole("button", {name: "Rename project", exact: true}).click();
-  return page.getByRole("dialog", {name: "Rename project", exact: true});
+  await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toBeVisible();
+  return panel;
 }
 
 export async function cycleTheme(page: Page) {
