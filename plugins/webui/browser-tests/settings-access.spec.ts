@@ -96,7 +96,9 @@ test("inactivity presets save on select, keep a non-preset value, and show a fai
   // A refused save shows its notice and leaves the stored value selected.
   await page.route("**/trusted-clients/policy", (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
   await again.getByRole("combobox", {name: "Inactivity expiry", exact: true}).selectOption("30");
-  await expect(again.getByRole("alert").filter({hasText: "Could not save the policy."})).toBeVisible();
+  // A 5xx answer to a mutation is not proof that nothing was saved, so the existing transport reports it as an uncertain mutation, not as the response body.
+  await expect(again.getByRole("alert").filter({hasText: "The request may have reached Teamup, but its response was lost."})).toBeVisible();
+  await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
   await expect(again.getByRole("combobox", {name: "Inactivity expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
 

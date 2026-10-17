@@ -63,9 +63,11 @@ test("one Save sends only the changed channel parts", async ({page}) => {
   const dialog = await settings(page);
   const writes = channelWrites(page);
   const save = dialog.getByRole("button", {name: "Save", exact: true});
-  await expect(save).toHaveCount(1);
-  await expect(save).toBeDisabled();
+  // Unchanged Channel details has no Save and no Cancel; they appear once a saved value differs.
+  await expect(save).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
   await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("Updated description");
+  await expect(save).toBeEnabled();
   await save.click();
   await expect(dialog.getByRole("status")).toHaveText("Saved.");
   expect(writes.splice(0)).toEqual([{method: "PATCH", path: "/api/v1/channels/chn_webui", body: {
@@ -73,13 +75,13 @@ test("one Save sends only the changed channel parts", async ({page}) => {
   }}]);
   await dialog.getByRole("textbox", {name: "Instruction", exact: true}).fill("Review the browser tests.");
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(save).toHaveCount(0);
   expect(writes.splice(0)).toEqual([{method: "PUT", path: "/api/v1/channels/chn_webui/instructions", body: {
     expected_revision: 0, text: "Review the browser tests."
   }}]);
   await dialog.getByRole("checkbox", {name: "Codex 01a0b89d"}).check();
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(save).toHaveCount(0);
   expect(writes).toEqual([{method: "PUT", path: "/api/v1/channels/chn_webui/cohort", body: {
     expected_revision: 2, member_ids: ["mem_codex"]
   }}]);
