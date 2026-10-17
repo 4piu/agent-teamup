@@ -321,6 +321,17 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	// command or active recovery may attach; a proved successful command may
 	// continue only this already-owned acquisition.
 	if _, err := r.authorizeEffectTx(ctx, tx, *owner, current.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire"); err != nil {
+		if strings.HasPrefix(current.EffectAuthority.CommandID, "cmd_manager_recovery_") {
+			var valid bool
+			qerr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_recovery_authorities WHERE service_id=? AND command_id=? AND binding_id=? AND member_id=? AND epoch=? AND state='succeeded')`, owner.ServiceID, current.EffectAuthority.CommandID, owner.BindingID, memberID, current.EffectAuthority.Epoch).Scan(&valid)
+			if qerr != nil {
+				return qerr
+			}
+			if !valid {
+				return ErrSessionFence
+			}
+			goto authorityAccepted
+		}
 		var service, operation, state string
 		var epoch int64
 		var cutoff sql.NullString
@@ -329,6 +340,7 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 			return ErrSessionFence
 		}
 	}
+authorityAccepted:
 	// The owning binding's captured incarnation must still be current.
 	binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)
 	if err != nil {

@@ -102,6 +102,7 @@ type ReportServiceCommandRequest struct {
 	FailureCode     string                `json:"failure_code,omitempty"`
 	FailureSummary  string                `json:"failure_summary,omitempty"`
 	Evidence        json.RawMessage       `json:"evidence,omitempty"`
+	Obligation      *CancelObligation     `json:"obligation,omitempty"`
 }
 
 type ServiceCommandReportReceipt struct {
@@ -927,8 +928,13 @@ func prepareServiceCommandResult(request ReportServiceCommandRequest) (preparedC
 			return preparedCommandResult{}, fmt.Errorf("%w: failure_summary: %v", ErrServiceCommandInvalid, err)
 		}
 		return preparedCommandResult{}, nil
+	case ServiceCommandCancelled:
+		if len(request.Result) != 0 || request.FailureCode != "" || request.FailureSummary != "" {
+			return preparedCommandResult{}, fmt.Errorf("%w: cancellation proof cannot carry result or failure fields", ErrServiceCommandInvalid)
+		}
+		return preparedCommandResult{}, nil
 	default:
-		return preparedCommandResult{}, fmt.Errorf("%w: outcome must be succeeded, failed, or outcome_unknown", ErrServiceCommandInvalid)
+		return preparedCommandResult{}, fmt.Errorf("%w: invalid outcome", ErrServiceCommandInvalid)
 	}
 }
 

@@ -15,6 +15,13 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	if validateIdempotencyKey(request.ReportKey) != nil || (request.Kind != "ordinary" && request.Kind != "reconciliation" && request.Kind != "cancellation") {
 		return ServiceCommandReportResult{}, ErrServiceCommandInvalid
 	}
+	if request.Kind == "cancellation" {
+		if request.Outcome != ServiceCommandCancelled || request.Obligation == nil || request.Obligation.ID == "" || request.Obligation.Revision < 1 || request.Obligation.HoldID == "" {
+			return ServiceCommandReportResult{}, ErrServiceCommandInvalid
+		}
+	} else if request.Obligation != nil || request.Outcome == ServiceCommandCancelled {
+		return ServiceCommandReportResult{}, ErrServiceCommandInvalid
+	}
 	prepared, err := prepareServiceCommandResult(request)
 	if err != nil {
 		return ServiceCommandReportResult{}, err
@@ -71,7 +78,7 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	if effectful && request.EffectAuthority == nil {
 		return out, ErrServiceCommandInvalid
 	}
-	if command.State == ServiceCommandOutcomeUnknown && request.Kind != "reconciliation" {
+	if command.State == ServiceCommandOutcomeUnknown && request.Kind != "reconciliation" && request.Kind != "cancellation" {
 		return out, ErrServiceCommandStateConflict
 	}
 	if request.EffectAuthority != nil && (request.EffectAuthority.CommandID != commandID || request.EffectAuthority.Epoch < 1 || request.EffectAuthority.Epoch > command.EffectEpoch) {
@@ -79,18 +86,31 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	}
 	application = "applied"
 	conflict := false
-	if command.State == ServiceCommandForced || command.State == ServiceCommandCancelled || command.EffectCutoffReason != "" {
+	cancellationApplies := false
+	if request.Kind == "cancellation" {
+		var matched bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM service_command_cancel_records WHERE target_command_id=? AND service_id=? AND decision='admitted' AND target_effect_epoch=? AND obligation_id=? AND obligation_revision=? AND hold_id=?)`, commandID, authenticated.ServiceID, request.EffectAuthority.Epoch, request.Obligation.ID, request.Obligation.Revision, request.Obligation.HoldID).Scan(&matched)
+		if err != nil {
+			return out, err
+		}
+		cancellationApplies = matched && (command.State == ServiceCommandCancelling || (command.State == ServiceCommandOutcomeUnknown && command.EffectCutoffReason == "cancel"))
+		if !cancellationApplies {
+			return out, ErrServiceCommandStateConflict
+		}
+	}
+	apply := cancellationApplies
+	if !cancellationApplies && (command.State == ServiceCommandForced || command.State == ServiceCommandCancelled || command.EffectCutoffReason != "") {
 		application = "late_evidence"
-	} else if command.State == ServiceCommandSucceeded || command.State == ServiceCommandFailed {
+	} else if !cancellationApplies && (command.State == ServiceCommandSucceeded || command.State == ServiceCommandFailed) {
 		if terminalReportMatches(command, request, prepared) {
 			application = "duplicate"
 		} else {
 			application = "conflict_recorded"
 			conflict = true
 		}
-	} else if command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
+	} else if !cancellationApplies && command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
 		application = "duplicate"
-	} else {
+	} else if !cancellationApplies {
 		if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
 			return out, ErrServiceCommandStateConflict
 		}
@@ -106,10 +126,15 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 				return out, fmt.Errorf("%w: result does not match captured schema: %v", ErrServiceCommandInvalid, e)
 			}
 		}
+		apply = true
+	}
+	if apply {
 		code, summary := "succeeded", "service reported success"
 		var resultJSON any = string(prepared.canonical)
 		var reporting any = authenticated.Session.ID
-		if request.Outcome != ServiceCommandSucceeded {
+		if request.Outcome == ServiceCommandCancelled {
+			code, summary, resultJSON = "cancelled", "native cancellation proved", nil
+		} else if request.Outcome != ServiceCommandSucceeded {
 			code, summary, resultJSON = request.FailureCode, request.FailureSummary, nil
 		}
 		if request.Outcome == ServiceCommandOutcomeUnknown {

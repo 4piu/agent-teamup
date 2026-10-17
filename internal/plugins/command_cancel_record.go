@@ -104,10 +104,24 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 			return out, err
 		}
 		out.TargetFinal = "cancelling"
+		target, _, err = readServiceCommandByID(ctx, tx, targetID)
+		if err != nil {
+			return out, err
+		}
+		if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), target, "service.command.cancelling", target.UpdatedAt); err != nil {
+			return out, err
+		}
 	}
 	cancelResult, _ := json.Marshal(map[string]any{"decision": req.Decision, "target_command_id": targetID, "target_final": out.TargetFinal})
 	_, err = tx.ExecContext(ctx, `UPDATE plugin_service_commands SET state='succeeded',revision=revision+1,updated_at_us=max(updated_at_us,?),terminal_at_us=max(updated_at_us,?),terminal_code='succeeded',terminal_summary='cancel decision recorded',result_json=?,reporting_session_id=? WHERE command_id=?`, now, now, string(cancelResult), serviceSessionID, req.CancelCommandID)
 	if err != nil {
+		return out, err
+	}
+	cancel, _, err = readServiceCommandByID(ctx, tx, req.CancelCommandID)
+	if err != nil {
+		return out, err
+	}
+	if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), cancel, "service.command.succeeded", cancel.UpdatedAt); err != nil {
 		return out, err
 	}
 	encoded, _ := json.Marshal(out)

@@ -186,8 +186,8 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	}
 	reportSchema := schemas["ServiceCommandReportRequest"].(map[string]any)
 	reportBranches, ok := reportSchema["oneOf"].([]any)
-	if !ok || len(reportBranches) != 2 {
-		t.Fatalf("service report schema is not a two-branch union: %#v", reportSchema)
+	if !ok || len(reportBranches) != 3 {
+		t.Fatalf("service report schema is not a three-branch union: %#v", reportSchema)
 	}
 	for index, value := range reportBranches {
 		branch, ok := value.(map[string]any)
