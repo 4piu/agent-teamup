@@ -189,13 +189,48 @@ func TestQueuedBindingsAndTheUncertainLookup(t *testing.T) {
 		t.Fatal("nothing is uncertain yet")
 	}
 	attempting(t, s, a, "y")
-	if inFlight, _ := s.DirectAttemptInFlight(ctx, a.ID); !inFlight {
-		t.Fatal("an attempting message is in flight")
-	}
 	if _, err := s.Reconcile(ctx, turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": &fakeFinder{finding: turnlog.Finding{Session: turnlog.SessionPresent}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if uncertain, _ := s.HasUncertainDirect(ctx); !uncertain {
 		t.Fatal("the reconciled message is uncertain")
+	}
+}
+
+// A direct message whose answer cannot be told, or whose turn ends with no
+// admission, is uncertain at once: it is not left attempting, which no
+// in-session path would ever settle. An admitted one keeps nothing.
+func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	for name, settle := range map[string]func(turnID string) error{
+		"uncertain answer": func(id string) error { return s.Uncertain(ctx, id, "connection reset") },
+		"end unadmitted": func(id string) error {
+			return s.End(ctx, id, turnlog.Terminal{Disposition: turnlog.ConnectionLost, At: time.Now()})
+		},
+	} {
+		b := managed(t, s, "cmd_u_"+strings.ReplaceAll(name, " ", "_"))
+		message := attempting(t, s, b, name)
+		if err := settle(message.Turn.TurnID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, err := s.GetDirect(ctx, message.Turn.TurnID)
+		if err != nil || got.AttemptState != turnlog.AttemptUncertain || got.Text != name {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+		if uncertain, _ := s.HasUncertainDirect(ctx); !uncertain {
+			t.Fatalf("%s: nothing is reported uncertain", name)
+		}
+	}
+	b := managed(t, s, "cmd_u_admitted")
+	message := attempting(t, s, b, "admitted")
+	if err := s.Admit(ctx, message.Turn.TurnID, "native", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.End(ctx, message.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.Completed, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetDirect(ctx, message.Turn.TurnID); got.Text != "" || got.AttemptState != "" {
+		t.Fatalf("an admitted message kept %+v", got)
 	}
 }

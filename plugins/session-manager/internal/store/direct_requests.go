@@ -140,14 +140,6 @@ WHERE d.attempt_state='queued' AND t.state='pending' ORDER BY d.binding_id`)
 	return ids, rows.Err()
 }
 
-// DirectAttemptInFlight reports whether a worker has a message committed to
-// `attempting` and not yet resolved.
-func (s *Store) DirectAttemptInFlight(ctx context.Context, bindingID string) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM manager_direct_messages WHERE binding_id=? AND attempt_state='attempting'`, bindingID).Scan(&n)
-	return n > 0, err
-}
-
 // HasUncertainDirect reports whether any direct message has a kept payload in
 // the uncertain state.
 func (s *Store) HasUncertainDirect(ctx context.Context) (bool, error) {

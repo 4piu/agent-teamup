@@ -230,6 +230,13 @@ const (
 	directReconcileEvery = 15
 )
 
+// openCodePromptRetries is how many more times an uncertain prompt is sent
+// under the same message ID, spaced by openCodeRetryDelay, before it is left
+// uncertain.
+const openCodePromptRetries = 2
+
+var openCodeRetryDelay = 250 * time.Millisecond
+
 // directPassInterval is how often the background pass retries waiting messages.
 var directPassInterval = time.Second
 
@@ -348,7 +355,17 @@ func (manager *NativeManager) codexSubmitter(binding store.Binding) (directSubmi
 		return directSubmitter{}, false
 	}
 	return directSubmitter{
-		ready:     func() bool { return true },
+		// A thread that reads busy keeps the message queued, so it is not marked
+		// attempting and back every pass. Any other answer goes on to the start,
+		// which makes its own check.
+		ready: func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), directDispatchTimeout)
+			defer cancel()
+			status := plane.Deliver(ctx, codexdriver.Request{
+				Version: codexdriver.ProtocolVersion, MethodID: codexdriver.StatusMethodID, BindingID: binding.ID, NativeThreadID: binding.NativeLocator,
+			})
+			return status.Status != "busy"
+		},
 		nativeKey: func(_, inputID, _ string) (string, error) { return inputID, nil },
 		submit: func(ctx context.Context, message store.DirectMessage, session, text string) bool {
 			// The thread must be idle: a start while a turn runs would be folded
@@ -437,18 +454,29 @@ func (manager *NativeManager) openCodeSubmitter(binding store.Binding) (directSu
 			}
 			// The server queues the message behind a running turn and returns the
 			// item under the ID chosen here.
-			err = prompter.Prompt(ctx, session, id, text)
-			var failure *managedopencode.PromptError
-			switch {
-			case err == nil:
-				manager.admitted(ctx, message, "", false)
-				return true
-			case errors.As(err, &failure) && failure.DefiniteNoEffect:
-				manager.refused(ctx, message, "native_not_executed")
-			default:
-				manager.uncertain(ctx, message, err.Error())
+			// A duplicate ID is idempotent here, so an answer that cannot be told is
+			// tried again under the same ID a few times before it is left
+			// uncertain.
+			for attempt := 0; ; attempt++ {
+				err = prompter.Prompt(ctx, session, id, text)
+				var failure *managedopencode.PromptError
+				switch {
+				case err == nil:
+					manager.admitted(ctx, message, "", false)
+					return true
+				case errors.As(err, &failure) && failure.DefiniteNoEffect:
+					manager.refused(ctx, message, "native_not_executed")
+					return false
+				case attempt < openCodePromptRetries && ctx.Err() == nil:
+					select {
+					case <-time.After(openCodeRetryDelay):
+					case <-ctx.Done():
+					}
+				default:
+					manager.uncertain(ctx, message, err.Error())
+					return false
+				}
 			}
-			return false
 		},
 	}, true
 }
@@ -471,16 +499,16 @@ func (manager *NativeManager) copilotSubmitter(binding store.Binding) (directSub
 	}
 	bridge, ok := control.bridge.(interface {
 		SubmitDirect(inputID, text string) error
+		PromptOpen() bool
 	})
 	if !ok {
 		return directSubmitter{}, false
 	}
 	return directSubmitter{
-		// ACP runs one prompt at a time: nothing goes out while one is open.
-		ready: func() bool {
-			inFlight, err := manager.store.DirectAttemptInFlight(context.Background(), binding.ID)
-			return err == nil && !inFlight && control.controller.Idle()
-		},
+		// ACP runs one prompt at a time: nothing goes out while one is open or
+		// the controller is busy. A message whose delivery is uncertain does not
+		// hold the ones behind it.
+		ready: func() bool { return !bridge.PromptOpen() && control.controller.Idle() },
 		// No ID passes through ACP; the header's chat ID is the marker.
 		nativeKey: func(_, _, chatID string) (string, error) { return chatID, nil },
 		submit: func(ctx context.Context, message store.DirectMessage, session, text string) bool {

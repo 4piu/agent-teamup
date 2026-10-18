@@ -20,8 +20,10 @@ const openCodeFixtureSession = "ses_0123456789abcdefghijklmnop"
 type fakeOpenCodeController struct {
 	fakeProcess
 	// prompts are the direct messages queued on this server.
-	prompts           []fakePrompt
-	promptErr         error
+	prompts   []fakePrompt
+	promptErr error
+	// promptErrs are answered first, one per call, before promptErr.
+	promptErrs        []error
 	done              chan struct{}
 	closeOnce         sync.Once
 	memberID          string
@@ -603,5 +605,10 @@ type fakePrompt struct{ session, id, text string }
 
 func (controller *fakeOpenCodeController) Prompt(_ context.Context, session, id, text string) error {
 	controller.prompts = append(controller.prompts, fakePrompt{session, id, text})
+	if len(controller.promptErrs) > 0 {
+		err := controller.promptErrs[0]
+		controller.promptErrs = controller.promptErrs[1:]
+		return err
+	}
 	return controller.promptErr
 }

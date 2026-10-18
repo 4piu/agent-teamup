@@ -101,8 +101,10 @@ func (controller *fakeCopilotController) Close(context.Context) error {
 
 type fakeCopilotBridge struct {
 	// direct are the direct messages submitted; refuse makes SubmitDirect fail.
-	direct    []fakeDirect
-	refuse    error
+	direct []fakeDirect
+	refuse error
+	// open is true from a submission until the test says its prompt ended.
+	open      bool
 	managed   *teamup.ManagedContext
 	sessionID string
 	memberID  string
@@ -421,5 +423,8 @@ func (bridge *fakeCopilotBridge) SubmitDirect(input, text string) error {
 		return bridge.refuse
 	}
 	bridge.direct = append(bridge.direct, fakeDirect{input, text})
+	bridge.open = true
 	return nil
 }
+
+func (bridge *fakeCopilotBridge) PromptOpen() bool { return bridge.open }

@@ -248,8 +248,8 @@ func turnByOnboardingTx(ctx context.Context, tx *sql.Tx, bindingID, correlation 
 
 // Admit records the native turn ID, and when the turn started (the zero time
 // when that is not known yet), once the harness definitely took the
-// submission. For a direct message it also
-// deletes the kept payload: admission is definite.
+// submission. It clears the fault an uncertain answer recorded: admission is
+// definite. For a direct message it also deletes the kept payload.
 func (s *Store) Admit(ctx context.Context, turnID, nativeTurnID string, at time.Time) error {
 	if nativeTurnID != "" && !validText(nativeTurnID, 256) {
 		return errors.New("invalid native turn ID")
@@ -259,7 +259,7 @@ func (s *Store) Admit(ctx context.Context, turnID, nativeTurnID string, at time.
 			return ErrPhase
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET native_turn_id=COALESCE(native_turn_id,?),
-started_at=COALESCE(started_at,?),error=CASE WHEN error=? THEN NULL ELSE error END WHERE turn_id=?`,
+started_at=COALESCE(started_at,?),error=CASE WHEN error=? OR state='submitted' THEN NULL ELSE error END WHERE turn_id=?`,
 			nullText(nativeTurnID), nullStamp(at), turnlog.DeliveryUncertain, turnID); err != nil {
 			return err
 		}
@@ -337,9 +337,19 @@ func (s *Store) Uncertain(ctx context.Context, turnID, message string) error {
 		if t.State != turnlog.StateSubmitted {
 			return nil
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE manager_turns SET error=? WHERE turn_id=?`, message, turnID)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET error=? WHERE turn_id=?`, message, turnID); err != nil {
+			return err
+		}
+		return keepDirectUncertainTx(ctx, tx, turnID)
 	})
+}
+
+// keepDirectUncertainTx moves a direct message's kept payload from attempting
+// to uncertain: the native effect cannot be told, so the author may send it
+// again or discard it, and the late arrival of its key is still looked for.
+func keepDirectUncertainTx(ctx context.Context, tx *sql.Tx, turnID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='uncertain' WHERE turn_id=? AND attempt_state='attempting'`, turnID)
+	return err
 }
 
 func truncateText(value string, limit int) string {
@@ -376,6 +386,11 @@ func (s *Store) End(ctx context.Context, turnID string, terminal turnlog.Termina
 		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET state='ended',disposition=?,native_terminal=?,error=COALESCE(?,CASE WHEN error=? THEN NULL ELSE error END),
 ended_at=? WHERE turn_id=?`,
 			string(terminal.Disposition), nullText(native), nullText(truncateText(terminal.Error, 1024)), turnlog.DeliveryUncertain, stamp(at), turnID); err != nil {
+			return err
+		}
+		// A turn that ends with its message still unadmitted never showed that
+		// the harness took it.
+		if err := keepDirectUncertainTx(ctx, tx, turnID); err != nil {
 			return err
 		}
 		return s.pruneTx(ctx, tx, t.BindingID)
@@ -994,7 +1009,7 @@ func (s *Store) markDeliveryUncertain(ctx context.Context, t turnlog.Turn, repor
 		if current.State != turnlog.StateSubmitted {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='uncertain' WHERE turn_id=? AND attempt_state='attempting'`, t.TurnID); err != nil {
+		if err := keepDirectUncertainTx(ctx, tx, t.TurnID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE manager_turns SET error=? WHERE turn_id=?`, turnlog.DeliveryUncertain, t.TurnID)

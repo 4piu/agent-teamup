@@ -481,6 +481,14 @@ type DirectRefusal struct{ Code, Summary string }
 
 func (r *DirectRefusal) Error() string { return r.Code + ": " + r.Summary }
 
+// PromptOpen reports whether a delivery's prompt is open now: one has been
+// registered and has not finished.
+func (bridge *Bridge) PromptOpen() bool {
+	bridge.deliveryMu.Lock()
+	defer bridge.deliveryMu.Unlock()
+	return bridge.admitted > 0
+}
+
 // SubmitDirect starts one prompt for the manager (a direct message) under its
 // own input ID, through the same single-prompt path and drain accounting as a
 // room delivery. It returns once the prompt is registered; the prompt runs to

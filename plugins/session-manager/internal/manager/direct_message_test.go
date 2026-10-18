@@ -49,10 +49,17 @@ func (p *codexPlane) Deliver(_ context.Context, request codexdriver.Request) cod
 	return answer(request)
 }
 
+// sent are the start requests; status reads are counted apart.
 func (p *codexPlane) sent() []codexdriver.Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]codexdriver.Request(nil), p.requests...)
+	var starts []codexdriver.Request
+	for _, request := range p.requests {
+		if request.MethodID != codexdriver.StatusMethodID {
+			starts = append(starts, request)
+		}
+	}
+	return starts
 }
 
 func busy(request codexdriver.Request) codexdriver.Response {
@@ -200,7 +207,7 @@ func TestCodexRefusalEndsTheMessageAndAnUnknownAnswerKeepsIt(t *testing.T) {
 	if turn.State != turnlog.StateSubmitted || !strings.Contains(turn.Error, "receipt lost") {
 		t.Fatalf("%+v", turn)
 	}
-	if text, state := payloadKept(t, manager, unsure.Turn.TurnID); text != "unsure" || state != "attempting" {
+	if text, state := payloadKept(t, manager, unsure.Turn.TurnID); text != "unsure" || state != turnlog.AttemptUncertain {
 		t.Fatalf("an uncertain submit lost its payload: %q %q", text, state)
 	}
 	if unsure.Turn.NativeInputID == "" || mustTurn(t, manager, unsure.Turn.TurnID).NativeKey != unsure.Turn.NativeInputID {
@@ -240,11 +247,13 @@ func TestSendIsIdempotentAndCancelResendAndDiscardFollowTheirRules(t *testing.T)
 	if _, err := manager.store.GetDirect(authorizedContext(), unsure.Turn.TurnID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.ResendMessage(authorizedContext(), alice(), operations.MessageResendInput{TurnID: unsure.Turn.TurnID, IdempotencyKey: "again-1"}); !errors.Is(err, store.ErrPhase) {
-		t.Fatalf("send again before it is marked uncertain = %v", err)
+	// The answer that could not be told made it uncertain at once; a restart's
+	// reconciliation with a reader that does not find the key leaves it so.
+	if _, state := payloadKept(t, manager, unsure.Turn.TurnID); state != turnlog.AttemptUncertain {
+		t.Fatalf("not uncertain: %q", state)
 	}
-	if err := manager.reconcileTurnLog(authorizedContext()); err != nil { // no reader: the row stays attempting
-		t.Fatal(err)
+	if _, err := manager.ResendMessage(authorizedContext(), Requester{Role: "coordinator", MemberID: "mem_stranger"}, operations.MessageResendInput{TurnID: unsure.Turn.TurnID, IdempotencyKey: "stranger"}); !errors.Is(err, store.ErrNotAuthorized) {
+		t.Fatalf("a stranger's send again = %v", err)
 	}
 	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": absentFinder{}}})
 	if err := manager.reconcileTurnLog(authorizedContext()); err != nil {
@@ -432,6 +441,9 @@ func (p *claudeDeliverPlane) Deliver(_ context.Context, r claudedriver.Request) 
 // text and the same ID is sent again by the reconciler, which asks the server
 // for nothing new.
 func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
+	previous := openCodeRetryDelay
+	openCodeRetryDelay = time.Millisecond
+	defer func() { openCodeRetryDelay = previous }()
 	manager, _, runtime := openCodeManagerFixture(t)
 	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-direct"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
@@ -461,13 +473,42 @@ func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
 		t.Fatalf("%+v", turn)
 	}
 	controller.promptErr = &managedopencode.PromptError{Message: "unknown"}
+	sentBefore := len(controller.prompts)
 	unsure := send(t, manager, spawned.BindingID, "unsure", "k3")
-	if text, state := payloadKept(t, manager, unsure.Turn.TurnID); text != "unsure" || state != "attempting" {
+	// The same ID is tried again, a bounded number of times, before it is left
+	// uncertain with its text kept.
+	if tries := controller.prompts[sentBefore:]; len(tries) != 1+openCodePromptRetries || tries[0].id != tries[len(tries)-1].id {
+		t.Fatalf("tries = %+v", tries)
+	}
+	if text, state := payloadKept(t, manager, unsure.Turn.TurnID); text != "unsure" || state != turnlog.AttemptUncertain {
 		t.Fatalf("%q %q", text, state)
 	}
-	// Reconciliation: absent from the history, OpenCode sends the SAME text
-	// under the SAME ID; the text is not rebuilt.
+	// An answer that cannot be told once is sent again under the same ID and taken.
 	controller.promptErr = nil
+	controller.promptErrs = []error{&managedopencode.PromptError{Message: "reset"}}
+	sentBefore = len(controller.prompts)
+	retried := send(t, manager, spawned.BindingID, "retried", "k5")
+	if tries := controller.prompts[sentBefore:]; len(tries) != 2 || tries[0].id != tries[1].id || tries[0].text != tries[1].text {
+		t.Fatalf("tries = %+v", tries)
+	}
+	if turn := mustTurn(t, manager, retried.Turn.TurnID); turn.State != turnlog.StateSubmitted || turn.Error != "" {
+		t.Fatalf("%+v", turn)
+	}
+	if text, state := payloadKept(t, manager, retried.Turn.TurnID); text != "" || state != "" {
+		t.Fatal("a retried message kept its payload")
+	}
+	// A restart in the middle of an attempt leaves it attempting. Reconciliation:
+	// absent from the history, OpenCode sends the SAME text under the SAME ID;
+	// the text is not rebuilt.
+	queued, _, err := manager.store.SendDirect(authorizedContext(), store.DirectRequest{BindingID: spawned.BindingID, AuthorMemberID: author, Text: "crashed"}, "k4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashed := queued.Turn
+	crashedID := "msg_" + strings.TrimPrefix(crashed.NativeInputID, "inp_")
+	if _, err := manager.store.BeginDirectSubmission(authorizedContext(), crashed.TurnID, openCodeFixtureSession, crashedID, directHeader(crashed.DirectMessageID, "Alice")+"crashed"); err != nil {
+		t.Fatal(err)
+	}
 	before := len(controller.prompts)
 	manager.SetTurnReaders(turnlog.Reconciliation{
 		Finders:   map[string]turnlog.Finder{"opencode-service": absentFinder{}},
@@ -480,10 +521,10 @@ func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
 		t.Fatalf("prompts %d -> %d", before, len(controller.prompts))
 	}
 	again := controller.prompts[len(controller.prompts)-1]
-	if again.id != "msg_"+strings.TrimPrefix(unsure.Turn.NativeInputID, "inp_") || !strings.HasSuffix(again.text, "\n\nunsure") || !strings.Contains(again.text, unsure.Turn.DirectMessageID) {
+	if again.id != crashedID || !strings.HasSuffix(again.text, "\n\ncrashed") || !strings.Contains(again.text, crashed.DirectMessageID) {
 		t.Fatalf("resent = %+v", again)
 	}
-	if text, state := payloadKept(t, manager, unsure.Turn.TurnID); text != "" || state != "" {
+	if text, state := payloadKept(t, manager, crashed.TurnID); text != "" || state != "" {
 		t.Fatal("a resent message kept its payload")
 	}
 }
@@ -525,12 +566,110 @@ func TestCopilotDirectMessageWaitsForNoOpenPromptAndGoesOneAtATime(t *testing.T)
 	manager.mu.Lock()
 	manager.copilotControls[managed.BindingID].controller.(*fakeCopilotController).active = false
 	manager.mu.Unlock()
+	bridge.open = false
 	if err := manager.store.Admit(authorizedContext(), waiting.Turn.TurnID, "", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	bridge.refuse = &copilotbridge.DirectRefusal{Code: "delivery_conflict", Summary: "x"}
 	manager.dispatchDirectNow(authorizedContext(), managed.BindingID)
 	if turn := mustTurn(t, manager, second.Turn.TurnID); turn.State != turnlog.StateRejected || turn.RejectReason != "delivery_conflict" {
+		t.Fatalf("%+v", turn)
+	}
+}
+
+func copilotWorker(t *testing.T, name string) (*NativeManager, string, *fakeCopilotBridge, *fakeCopilotController) {
+	t.Helper()
+	manager, _, runtime := copilotManagerFixture(t)
+	managed := successfulProjection(t, manager.Enroll(authorizedContext(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest(name),
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: copilotFixtureSession},
+	}))
+	manager.SetMemberDirectory(directory{author: "Alice"})
+	return manager, managed.BindingID, runtime.bridges[0], runtime.controllers[0]
+}
+
+// A Copilot message whose delivery turns out uncertain does not hold the ones
+// behind it: only an open prompt does. The uncertain one can still be sent
+// again or discarded.
+func TestCopilotUncertainMessageDoesNotBlockTheNextOne(t *testing.T) {
+	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-uncertain")
+	first := send(t, manager, bindingID, "first", "k1")
+	if len(bridge.direct) != 1 {
+		t.Fatalf("direct = %d", len(bridge.direct))
+	}
+	// The prompt ends in a fault that cannot be told: the bridge records it.
+	if err := manager.store.Uncertain(authorizedContext(), first.Turn.TurnID, "connection reset"); err != nil {
+		t.Fatal(err)
+	}
+	bridge.open = false
+	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "first" || state != turnlog.AttemptUncertain {
+		t.Fatalf("%q %q", text, state)
+	}
+	second := send(t, manager, bindingID, "second", "k2")
+	if len(bridge.direct) != 2 || second.Turn.State != "submitted" {
+		t.Fatalf("the next message did not go out: direct=%d %+v", len(bridge.direct), second.Turn)
+	}
+	// While that prompt is open a third waits.
+	third := send(t, manager, bindingID, "third", "k3")
+	if len(bridge.direct) != 2 || third.Turn.State != "pending" {
+		t.Fatalf("a third went out over an open prompt: direct=%d %+v", len(bridge.direct), third.Turn)
+	}
+	// The uncertain one is offered to its author again.
+	resent, err := manager.ResendMessage(authorizedContext(), alice(), operations.MessageResendInput{TurnID: first.Turn.TurnID, IdempotencyKey: "again"})
+	if err != nil || resent.Turn.TurnID == first.Turn.TurnID {
+		t.Fatalf("%+v %v", resent, err)
+	}
+}
+
+// A prompt that ends with no admission leaves its message uncertain, not
+// attempting.
+func TestCopilotPromptEndedWithoutAdmissionLeavesTheMessageUncertain(t *testing.T) {
+	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended")
+	first := send(t, manager, bindingID, "first", "k1")
+	if err := manager.store.End(authorizedContext(), first.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	bridge.open = false
+	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "first" || state != turnlog.AttemptUncertain {
+		t.Fatalf("%q %q", text, state)
+	}
+	if _, err := manager.DiscardMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: first.Turn.TurnID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An uncertain message is still settled in the same session when its old key
+// turns up in the native history: the periodic pass looks for it.
+func TestUncertainCopilotMessageSettlesInSessionOnTheLateKey(t *testing.T) {
+	previous := directPassInterval
+	directPassInterval = 5 * time.Millisecond
+	defer func() { directPassInterval = previous }()
+	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-late")
+	first := send(t, manager, bindingID, "first", "k1")
+	if err := manager.store.Uncertain(authorizedContext(), first.Turn.TurnID, "connection reset"); err != nil {
+		t.Fatal(err)
+	}
+	bridge.open = false
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"copilot-acp": foundFinder{}}})
+	ctx, cancel := context.WithCancel(authorizedContext())
+	done := make(chan struct{})
+	go func() { manager.RunDirectDispatcher(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, state := payloadKept(t, manager, first.Turn.TurnID)
+		if state == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatal("the late key never settled the message")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if turn := mustTurn(t, manager, first.Turn.TurnID); turn.NativeTurnID != "native-late" || turn.Error != "" {
 		t.Fatalf("%+v", turn)
 	}
 }
@@ -621,6 +760,33 @@ func TestPausedWorkerKeepsMessagesWaiting(t *testing.T) {
 	}
 	if text, state := payloadKept(t, manager, waiting.Turn.TurnID); text != "while paused" || state != "queued" {
 		t.Fatalf("%q %q", text, state)
+	}
+}
+
+// A thread that reads busy is not even attempted: the message stays queued and
+// is never committed as attempting, so a crash cannot make it look sent.
+func TestCodexBusyThreadIsNotAttemptedAtAll(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Outcome: "succeeded", Status: "busy"}
+		}
+		return started(request)
+	}
+	waiting := send(t, manager, bindingID, "later", "k1")
+	manager.dispatchDirectNow(authorizedContext(), bindingID)
+	if len(plane.sent()) != 0 {
+		t.Fatalf("a start went to a busy thread: %+v", plane.sent())
+	}
+	if _, state := payloadKept(t, manager, waiting.Turn.TurnID); state != "queued" {
+		t.Fatalf("attempt state = %q", state)
+	}
+	plane.mu.Lock()
+	plane.answer = started
+	plane.mu.Unlock()
+	manager.dispatchDirectNow(authorizedContext(), bindingID)
+	if turn := mustTurn(t, manager, waiting.Turn.TurnID); turn.State != turnlog.StateSubmitted || len(plane.sent()) != 1 {
+		t.Fatalf("%+v sent=%d", turn, len(plane.sent()))
 	}
 }
 
