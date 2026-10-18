@@ -7,7 +7,7 @@
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: .35rem .8rem;
+  padding: var(--space-1_5) var(--space-3);
 }
 .action-dialog:not(.image-viewer) :is(.dialog-actions, .validation-error, .dialog-result-actions) > button:not(:is(.primary, .danger, .icon-button, [aria-pressed])):enabled {cursor: pointer;}
 .action-dialog:not(.image-viewer) :is(.dialog-actions, .validation-error, .dialog-result-actions) > button:not(:is(.primary, .danger, .icon-button, [aria-pressed])):disabled {opacity: .6;}

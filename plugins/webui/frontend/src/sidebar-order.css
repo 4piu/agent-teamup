@@ -22,14 +22,14 @@
    sit in a left gutter inside that box; a handle in the panel's outer margin
    would be clipped and unreachable by the pointer. The members panel's gutter
    is its own padding, which is already inside its scrolling box. */
-@media (hover: hover) { .channel-scroller { padding-left: 1.2rem; } }
+@media (hover: hover) { .channel-scroller { padding-left: var(--space-5); } }
 
 .order-menu { position: absolute; top: 50%; right: 2.1rem; transform: translateY(-50%); }
-.order-menu-button { opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: .2rem; border-radius: var(--radius-sm); }
+.order-menu-button { opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
 .order-menu-button .icon { width: .9rem; height: .9rem; }
 .channels li:hover .order-menu-button, .order-menu-button:focus-visible, .order-menu-button[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .order-menu-button { opacity: 1; } }
-.order-explain { position: absolute; z-index: calc(var(--z-base) + 3); top: 100%; right: 0; width: max-content; max-width: 12rem; margin: .2rem 0 0; padding: .3rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: var(--text-xs); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.order-explain { position: absolute; z-index: calc(var(--z-base) + 3); top: 100%; right: 0; width: max-content; max-width: 12rem; margin: var(--space-1) 0 0; padding: var(--space-1) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
 
-.order-notice { margin: .4rem 0; padding: .35rem .5rem; display: flex; align-items: center; gap: .3rem; font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }

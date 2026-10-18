@@ -3,7 +3,7 @@
    Each colour is at least 4.5:1 on the dialog panel in both themes. */
 
 .dialog-result { margin: 0; }
-div.dialog-result { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; }
+div.dialog-result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .result-success { color: var(--success); }
 .result-failure { color: var(--destructive); }
@@ -11,7 +11,7 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 
 /* Add agent's operation-defining controls share one disabled fieldset; it
    lays them out exactly as the form does. */
-.add-agent-entry { display: grid; gap: .7rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.add-agent-entry { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
 
 /* A frozen entry looks frozen (contract D4): a tinted, dashed field and a
    not-allowed cursor, while its values keep the normal ink, so they stay
@@ -24,4 +24,4 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .segmented[data-locked="true"] button:not([aria-pressed="true"]) { color: var(--foreground); opacity: 1; }
 
 /* Try again and its dismiss move together when the row wraps (F2). */
-.dialog-result-actions { display: inline-flex; align-items: center; gap: .3rem; flex: none; }
+.dialog-result-actions { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }

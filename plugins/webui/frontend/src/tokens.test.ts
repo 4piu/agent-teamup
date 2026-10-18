@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {channels, contrast, parseColor, type RGB} from "./color";
-import {declarations, tokenFiles, violations} from "./token-rules";
+import {declarations, namedColours, tokenFiles, violations} from "./token-rules";
 import {stylesheets as named, tokenBlock} from "./tokens-fixtures";
 
 const tokens = named["tokens.css"];
@@ -20,9 +20,35 @@ describe("the static token check", () => {
     expect(flagged.join("\n")).toMatch(/named colour[^\n]*\.d/);
     for (const kind of ["radius", "shadow", "font-size", "z-index"]) expect(flagged.join("\n")).toContain(`raw ${kind}`);
   });
-  it("flags nested rules and ignores custom property definitions and keyframes", () => {
+  it("flags nested rules, and ignores keyframes and custom properties that hold tokens", () => {
     expect(violations("@media (max-width: 40rem) { .a { border-radius: 12px; } }")).toHaveLength(1);
-    expect(violations(":root { --x: #fff; } @keyframes spin { to { transform: rotate(1turn); } }")).toEqual([]);
+    expect(violations(".a { --x: var(--primary); --y: 12px; --z: calc(var(--space-2) * 2); } @keyframes spin { to { transform: rotate(1turn); } }")).toEqual([]);
+  });
+  it("flags a raw colour hidden in a custom property", () => {
+    expect(violations(".a { --x: #fff; }")).toEqual([expect.stringMatching(/raw hex colour.*--x/)]);
+    expect(violations(".a { --x: rgb(1 2 3); }")).toEqual([expect.stringMatching(/raw colour function.*--x/)]);
+    expect(violations(".a { --y: rebeccapurple; }")).toEqual([expect.stringMatching(/named colour.*--y/)]);
+    expect(violations(".a { --z: 1px solid 0 0 tomato; }")).toHaveLength(1);
+  });
+  it("detects every CSS named colour, in colour properties and gradients", () => {
+    expect(namedColours).toHaveLength(148);
+    for (const colour of ["rebeccapurple", "darkslategray", "lightgoldenrodyellow", "mediumvioletred", "yellowgreen"]) {
+      expect(violations(`.a { color: ${colour}; }`), colour).toHaveLength(1);
+      expect(violations(`.a { background: linear-gradient(to right, ${colour}, var(--card)); }`), colour).toHaveLength(1);
+      expect(violations(`.a { filter: drop-shadow(0 0 2px ${colour}); }`), colour).toHaveLength(1);
+    }
+    expect(violations(".a { color: currentColor; background: transparent; font-family: monospace; }")).toEqual([]);
+  });
+  it("flags raw padding, margin and gap, and accepts tokens and relative values", () => {
+    expect(violations(".a { padding: 0.5rem 12px; margin-top: -8px; gap: 4px; scroll-padding-top: 1rem; row-gap: 2px; }")).toHaveLength(5);
+    expect(violations(".a { padding: 0 var(--space-2); margin: auto -1px; gap: calc(var(--space-2) * 2); padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); margin-left: 10%; width: 12px; }")).toEqual([]);
+  });
+  it("flags raw transition and animation durations and easings", () => {
+    expect(violations(".a { transition: opacity 0.2s; }")).toHaveLength(1);
+    expect(violations(".a { transition: opacity var(--duration-fast) ease-out; }")).toHaveLength(1);
+    expect(violations(".a { animation: spin 800ms linear infinite; }")).toHaveLength(1);
+    expect(violations(".a { transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); animation-duration: .4s; }")).toHaveLength(2);
+    expect(violations(".a { transition: transform var(--duration-normal) var(--ease), visibility 0s linear var(--duration-normal); animation: spin var(--duration-spin) linear infinite; }")).toEqual([]);
   });
   it("finds no raw value in any stylesheet outside the token files", () => {
     const scanned = Object.entries(named).filter(([name]) => !tokenFiles.includes(name));
