@@ -203,7 +203,11 @@ func TestLifecycleSettingsCLIWriteBetweenGetAndPUTIsChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setting := LifecycleSettings{ConfigPath: filepath.Join(selected.Root, ".teamup", "config.json"), LockPath: filepath.Join(selected.Root, ".teamup", "lifecycle.lock")}
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting := LifecycleSettings{ConfigPath: filepath.Join(paths.ConfigDir, "config.json"), LockPath: paths.LifecycleLock}
 	before, err := setting.Get(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -223,9 +227,13 @@ func TestLifecycleSettingsPUTFeedsCaptureShutdownChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(selected.Root, ".teamup", "config.json")
-	setting := LifecycleSettings{ConfigPath: configPath, LockPath: filepath.Join(selected.Root, ".teamup", "lifecycle.lock")}
-	if _, err := setting.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "off"); err != nil {
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(paths.ConfigDir, "config.json")
+	setting := LifecycleSettings{ConfigPath: configPath, LockPath: paths.LifecycleLock}
+	if _, err := setting.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "on"); err != nil {
 		t.Fatal(err)
 	}
 	document := toolchain.Document{
@@ -252,11 +260,16 @@ func TestLifecycleSettingsPUTFeedsCaptureShutdownChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := plugins.NewProjectRepository(store, registry, "instance-capture-setting", plugins.ProjectRepositoryConfig{AgentsAfterServerRestart: agentsAfterServerRestartReader(configPath)})
+	repository, err := plugins.NewProjectRepository(store, registry, "instance-capture-setting", plugins.ProjectRepositoryConfig{
+		AgentsAfterServerRestart: agentsAfterServerRestartReader(configPath),
+		OnSettingFailure: func(err error) {
+			t.Fatalf("read shutdown setting: %v", err)
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := repository.CaptureShutdownChoice(); got != plugins.AgentsOff {
+	if got := repository.CaptureShutdownChoice(); got != plugins.AgentsOn {
 		t.Fatalf("shutdown choice=%q", got)
 	}
 }
