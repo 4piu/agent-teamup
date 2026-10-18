@@ -5,6 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"encoding/json"
+
+	"github.com/google/uuid"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -49,18 +56,41 @@ func TestStopTaskAppendsAControlEventToTheOpenTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest, size := turnlog.Digest("wake")
-	open, err := state.Submit(authorizedContext(), turnlog.Submission{BindingID: pausing.BindingID, NativeSessionID: nativeThread, Trigger: turnlog.TriggerWake,
-		NativeInputID: "inp_00000000000000000000000000", NativeKey: "inp_00000000000000000000000000", TextSHA256: digest, TextBytes: size})
+	submit := func(input string, started bool) string {
+		id, err := state.Submit(authorizedContext(), turnlog.Submission{BindingID: pausing.BindingID, NativeSessionID: nativeThread, Trigger: turnlog.TriggerWake,
+			NativeInputID: input, NativeKey: input, TextSHA256: digest, TextBytes: size})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Time{}
+		if started {
+			at = time.Now()
+		}
+		if err := state.Admit(authorizedContext(), id, nativeTurn, at); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// A stale submission from before, and the turn the stop acts on.
+	stale, err := state.Submit(authorizedContext(), turnlog.Submission{BindingID: pausing.BindingID, NativeSessionID: nativeThread, Trigger: turnlog.TriggerWake,
+		NativeInputID: "inp_00000000000000000000000004", NativeKey: "inp_00000000000000000000000004", TextSHA256: digest, TextBytes: size})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := state.Uncertain(authorizedContext(), stale, "native_outcome_unknown"); err != nil {
+		t.Fatal(err)
+	}
+	open := submit("inp_00000000000000000000000000", true)
 	successfulProjection(t, manager.Mutate(authorizedContext(), stopRequest(pausing)))
 	turn, err := state.GetTurn(authorizedContext(), open)
 	if err != nil || len(turn.ControlEvents) != 1 || turn.ControlEvents[0].Kind != turnlog.ControlStopTask {
 		t.Fatalf("open turn = %+v %v", turn, err)
 	}
+	if staleTurn, err := state.GetTurn(authorizedContext(), stale); err != nil || len(staleTurn.ControlEvents) != 0 {
+		t.Fatalf("a stale record got the stop: %+v %v", staleTurn, err)
+	}
 	after, err := state.ListTurns(authorizedContext(), pausing.BindingID, 0, 20)
-	if err != nil || len(after) != len(before)+1 {
+	if err != nil || len(after) != len(before)+2 {
 		t.Fatalf("the stop created a record: %d -> %d", len(before), len(after))
 	}
 }
@@ -169,7 +199,7 @@ func TestOpenCodeServerExitLosesOpenTurns(t *testing.T) {
 	}
 }
 
-func TestRestartReconcilesTheTurnLogWithTheConfiguredReaders(t *testing.T) {
+func TestRestartWithoutReadersLeavesAnAttemptingMessageUnchanged(t *testing.T) {
 	manager, bindingID := spawnedCodex(t)
 	message, err := manager.store.EnqueueDirect(authorizedContext(), store.DirectRequest{BindingID: bindingID, AuthorMemberID: "mem_author", Text: "hello worker"})
 	if err != nil {
@@ -182,7 +212,144 @@ func TestRestartReconcilesTheTurnLogWithTheConfiguredReaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := manager.store.GetDirect(authorizedContext(), message.Turn.TurnID)
-	if err != nil || after.AttemptState != turnlog.AttemptUncertain || after.Turn.Error != turnlog.DeliveryUncertain || after.Text == "" {
-		t.Fatalf("after reconcile without a reader: %+v %v", after, err)
+	if err != nil || after.AttemptState != turnlog.AttemptAttempting || after.Turn.Error != "" || after.Text != "hello worker" {
+		t.Fatalf("with no reader the row must stay attempting: %+v %v", after, err)
+	}
+}
+
+// blockedCodex starts onboarding but never reports an end or an attachment.
+type blockedCodex struct{ *fakeNativeController }
+
+func (controller *blockedCodex) WaitTurnTerminal(ctx context.Context, _, _ string) (codex.Turn, error) {
+	<-ctx.Done()
+	return codex.Turn{}, &codex.ControllerError{Kind: codex.ErrorTimeout, Method: "turn/completed", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
+}
+
+type silentAttach struct{ *fakeEvidence }
+
+func (silentAttach) AwaitAttach(ctx context.Context) (codexproxy.AttachEvidence, error) {
+	<-ctx.Done()
+	return codexproxy.AttachEvidence{}, ctx.Err()
+}
+
+func onboardingTurnOf(t *testing.T, manager *NativeManager, bindingID string) turnlog.Turn {
+	t.Helper()
+	turns, err := manager.store.ListTurns(authorizedContext(), bindingID, 0, 10)
+	if err != nil || len(turns) != 1 || turns[0].Trigger != turnlog.TriggerOnboarding {
+		t.Fatalf("turns = %+v %v", turns, err)
+	}
+	return turns[0]
+}
+
+// The manager's own evidence deadline ends a Codex onboarding turn as
+// timed_out; the first terminal wins, so a later native end changes nothing.
+func TestCodexOnboardingDeadlineEndsTheTurnTimedOut(t *testing.T) {
+	manager, state, _ := nativeManagerFixture(t)
+	profile, _ := json.Marshal(manager.config.Profiles["default"])
+	binding, _, _, err := state.CreateSpawn(authorizedContext(), store.SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("deadline-codex"), ProfileID: "default",
+		AdapterID: codex.AdapterID, AdapterVersion: "fixture", SubjectNamespace: "codex", ProfileSnapshot: profile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Advance(authorizedContext(), testCommand, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.SetNativeIdentity(authorizedContext(), testCommand, "codex", nativeThread); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(authorizedContext(), 150*time.Millisecond)
+	defer cancel()
+	_, _, onboardErr := manager.onboard(ctx, &blockedCodex{&fakeNativeController{}}, silentAttach{&fakeEvidence{}}, testCommand, "native_identity_recorded", nativeThread, false)
+	if onboardErr == nil {
+		t.Fatal("onboarding succeeded without evidence")
+	}
+	turn := onboardingTurnOf(t, manager, binding.ID)
+	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != nativeTurn {
+		t.Fatalf("after the deadline = %+v", turn)
+	}
+	// First terminal wins.
+	if err := state.End(authorizedContext(), turn.TurnID, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if again := onboardingTurnOf(t, manager, binding.ID); again.Disposition != turnlog.TimedOut {
+		t.Fatalf("a later end replaced the first: %+v", again)
+	}
+}
+
+func claudeOnboardingSetup(t *testing.T, controller *fakeManagedClaudeController) (*NativeManager, string, *fakeClaudeEvidence) {
+	t.Helper()
+	manager, state, _ := claudeManagerFixture(t)
+	profile, _ := json.Marshal(manager.config.Profiles["claude"])
+	const session = "123e4567-e89b-12d3-a456-426614174000"
+	binding, _, _, err := state.CreateSpawn(authorizedContext(), store.SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("onboarding-claude"), ProfileID: "claude",
+		AdapterID: claude.AdapterID, AdapterVersion: "fixture", SubjectNamespace: claude.SubjectNamespace, ProfileSnapshot: profile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Advance(authorizedContext(), testCommand, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.SetNativeIdentity(authorizedContext(), testCommand, claude.SubjectNamespace, session); err != nil {
+		t.Fatal(err)
+	}
+	controller.sessionID = session
+	return manager, binding.ID, &fakeClaudeEvidence{binding: binding.ID, member: "mem_00000000000000000000000000", armed: make(chan string, 1)}
+}
+
+func TestClaudeOnboardingDeadlineEndsTheTurnTimedOut(t *testing.T) {
+	controller := &fakeManagedClaudeController{blockResult: true}
+	manager, bindingID, evidence := claudeOnboardingSetup(t, controller)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := manager.onboardClaude(ctx, controller, evidence, testCommand, "native_identity_recorded", controller.sessionID, false); err == nil {
+		t.Fatal("onboarding succeeded without a result")
+	}
+	turn := onboardingTurnOf(t, manager, bindingID)
+	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut {
+		t.Fatalf("after the deadline = %+v", turn)
+	}
+	if err := manager.store.End(authorizedContext(), turn.TurnID, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	if again := onboardingTurnOf(t, manager, bindingID); again.Disposition != turnlog.TimedOut {
+		t.Fatalf("a later end replaced the first: %+v", again)
+	}
+}
+
+// A queued receipt that does not name this command, session and state is not
+// an admission: the turn stays submitted, with the fault recorded.
+func TestClaudeOnboardingMismatchedReceiptStaysUncertain(t *testing.T) {
+	command := uuid.NewSHA1(claudeOnboardingNamespace, []byte(testCommand)).String()
+	const otherID = "00000000-0000-4000-8000-000000000009"
+	for name, build := range map[string]func(session string) claude.Receipt{
+		"other command": func(session string) claude.Receipt {
+			return claude.Receipt{MessageID: otherID, SessionID: session, State: "queued"}
+		},
+		"other session": func(string) claude.Receipt {
+			return claude.Receipt{MessageID: command, SessionID: otherID, State: "queued"}
+		},
+		"not queued": func(session string) claude.Receipt {
+			return claude.Receipt{MessageID: command, SessionID: session, State: "started"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			controller := &fakeManagedClaudeController{}
+			manager, bindingID, evidence := claudeOnboardingSetup(t, controller)
+			receipt := build(controller.sessionID)
+			controller.receiptOverride = &receipt
+			ctx, cancel := context.WithTimeout(authorizedContext(), time.Second)
+			defer cancel()
+			if _, err := manager.onboardClaude(ctx, controller, evidence, testCommand, "native_identity_recorded", controller.sessionID, false); err == nil {
+				t.Fatal("onboarding accepted a mismatched receipt")
+			}
+			turn := onboardingTurnOf(t, manager, bindingID)
+			if turn.State != turnlog.StateSubmitted || turn.Error == "" {
+				t.Fatalf("mismatched receipt = %+v", turn)
+			}
+		})
 	}
 }

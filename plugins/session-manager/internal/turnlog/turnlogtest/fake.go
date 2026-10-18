@@ -146,3 +146,10 @@ func (f *FakeRecorder) Snapshot() []string {
 	defer f.mu.Unlock()
 	return append([]string(nil), f.Calls...)
 }
+
+func (f *FakeRecorder) ControlTurn(_ context.Context, _, kind, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.note("controlturn:" + kind)
+	return nil
+}

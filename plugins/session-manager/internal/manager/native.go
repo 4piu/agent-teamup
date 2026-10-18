@@ -745,6 +745,8 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 			record.endedCodex(context.Background(), value)
 		} else if native, isNative := codex.AsControllerError(waitErr); isNative && native.Kind == codex.ErrorTransport {
 			record.ended(context.Background(), turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message})
+		} else if isNative && native.Kind == codex.ErrorTimeout {
+			record.deadline(evidenceCtx)
 		}
 		terminalChannel <- terminalResult{value: value, err: waitErr}
 	}()
@@ -780,6 +782,7 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 			}
 			attachmentObserved = true
 		case <-ctx.Done():
+			record.deadline(ctx)
 			return "", terminal, &onboardingError{err: ctx.Err(), code: "state_unknown", summary: "the onboarding evidence deadline elapsed", outcomeUnknown: true}
 		}
 	}

@@ -161,8 +161,13 @@ type Recorder interface {
 	Uncertain(ctx context.Context, turnID, message string) error
 	// End records the native terminal value.
 	End(ctx context.Context, turnID string, terminal Terminal) error
-	// Control appends a control event to every open turn of a worker.
+	// Control appends a control event to the worker's active turn: the one
+	// running now, and any submission that joined it. A queued, stale or
+	// uncertain record is not the active turn and gets nothing.
 	Control(ctx context.Context, bindingID, kind, result string) error
+	// ControlTurn appends a control event to one named turn the caller knows
+	// to be the one it acted on.
+	ControlTurn(ctx context.Context, turnID, kind, result string) error
 }
 
 // Safe lets a caller treat a nil Recorder as one that records nothing.
@@ -175,12 +180,13 @@ func Safe(recorder Recorder) Recorder {
 
 type nopRecorder struct{}
 
-func (nopRecorder) Submit(context.Context, Submission) (string, error)     { return "", nil }
-func (nopRecorder) Admit(context.Context, string, string, time.Time) error { return nil }
-func (nopRecorder) Reject(context.Context, string, string) error           { return nil }
-func (nopRecorder) Uncertain(context.Context, string, string) error        { return nil }
-func (nopRecorder) End(context.Context, string, Terminal) error            { return nil }
-func (nopRecorder) Control(context.Context, string, string, string) error  { return nil }
+func (nopRecorder) Submit(context.Context, Submission) (string, error)        { return "", nil }
+func (nopRecorder) Admit(context.Context, string, string, time.Time) error    { return nil }
+func (nopRecorder) Reject(context.Context, string, string) error              { return nil }
+func (nopRecorder) Uncertain(context.Context, string, string) error           { return nil }
+func (nopRecorder) End(context.Context, string, Terminal) error               { return nil }
+func (nopRecorder) Control(context.Context, string, string, string) error     { return nil }
+func (nopRecorder) ControlTurn(context.Context, string, string, string) error { return nil }
 
 const idAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
 

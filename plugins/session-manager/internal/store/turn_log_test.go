@@ -174,9 +174,10 @@ func TestOnboardingIsKeyedByItsCorrelationAndHasNoInputID(t *testing.T) {
 	}
 }
 
-// A control creates no turn; on a worker with an open turn it appends an event
-// to that turn only.
-func TestControlsAppendEventsAndNeverCreateTurns(t *testing.T) {
+// A control creates no turn. It acts on the worker's active turn only: the one
+// running now and any submission that joined it. A queued record, a stale one
+// whose delivery is uncertain and an ended one are not the active turn.
+func TestControlsActOnTheActiveTurnOnly(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_turn_control")
@@ -186,19 +187,59 @@ func TestControlsAppendEventsAndNeverCreateTurns(t *testing.T) {
 	if n := countRows(t, s, `SELECT count(*) FROM manager_turns`); n != 0 {
 		t.Fatalf("a control with no open turn created %d records", n)
 	}
-	open, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
-	done, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
-	if err := s.End(ctx, done, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "completed"}); err != nil {
+	submit := func() string {
+		id, err := s.Submit(ctx, wakeSubmission(b, newInput(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ended := submit()
+	if err := s.End(ctx, ended, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	stale := submit() // submitted long ago, the fault left it uncertain
+	if err := s.Uncertain(ctx, stale, "native_outcome_unknown"); err != nil {
+		t.Fatal(err)
+	}
+	queued := submit() // accepted, not started: waits behind the running turn
+	if err := s.Admit(ctx, queued, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	active := submit()
+	if err := s.Admit(ctx, active, "native-active", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	steered := submit() // joined the running native turn
+	if err := s.Admit(ctx, steered, "native-active", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	other := managed(t, s, "cmd_turn_control_other")
+	otherActive, _ := s.Submit(ctx, wakeSubmission(other, newInput(t)))
+	if err := s.Admit(ctx, otherActive, "native-other", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Control(ctx, b.ID, turnlog.ControlStopTask, "requested"); err != nil {
 		t.Fatal(err)
 	}
-	if events := turnOf(t, s, open).ControlEvents; len(events) != 1 || events[0].Kind != "stop_task" || events[0].Result != "requested" || events[0].At.IsZero() {
-		t.Fatalf("open turn events = %+v", events)
+	for id, want := range map[string]int{active: 1, steered: 1, queued: 0, stale: 0, ended: 0, otherActive: 0} {
+		events := turnOf(t, s, id).ControlEvents
+		if len(events) != want {
+			t.Fatalf("%s has %d events, want %d: %+v", id, len(events), want, events)
+		}
+		if want == 1 && (events[0].Kind != "stop_task" || events[0].Result != "requested" || events[0].At.IsZero()) {
+			t.Fatalf("event = %+v", events[0])
+		}
 	}
-	if events := turnOf(t, s, done).ControlEvents; len(events) != 0 {
-		t.Fatalf("an ended turn got events: %+v", events)
+	// A named turn is exactly the one the caller acted on, if it is open.
+	if err := s.ControlTurn(ctx, queued, turnlog.ControlCancel, "requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ControlTurn(ctx, ended, turnlog.ControlCancel, "requested"); err != nil {
+		t.Fatal(err)
+	}
+	if len(turnOf(t, s, queued).ControlEvents) != 1 || len(turnOf(t, s, ended).ControlEvents) != 0 {
+		t.Fatal("ControlTurn did not act on exactly the named open turn")
 	}
 }
 
@@ -210,7 +251,7 @@ func TestEndAfterTheManagersOwnCancelIsCancelledOrTimedOut(t *testing.T) {
 	b := managed(t, s, "cmd_turn_cancel")
 	for kind, want := range map[string]turnlog.Disposition{turnlog.ControlCancel: turnlog.Cancelled, turnlog.ControlDeadlineCancel: turnlog.TimedOut} {
 		id, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
-		if err := s.Control(ctx, b.ID, kind, "requested"); err != nil {
+		if err := s.ControlTurn(ctx, id, kind, "requested"); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.End(ctx, id, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "end_turn"}); err != nil {
@@ -550,7 +591,8 @@ func TestDiscardDeletesTheKeptTextOfAnUncertainMessage(t *testing.T) {
 	if err := s.DiscardDirect(ctx, message.Turn.TurnID, "mem_author", false); !errors.Is(err, ErrPhase) {
 		t.Fatalf("discard before it is uncertain = %v", err)
 	}
-	if _, err := s.Reconcile(ctx, turnlog.Reconciliation{}); err != nil {
+	notThere := &fakeFinder{finding: turnlog.Finding{Session: turnlog.SessionPresent}}
+	if _, err := s.Reconcile(ctx, turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": notThere}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DiscardDirect(ctx, message.Turn.TurnID, "mem_stranger", false); !errors.Is(err, ErrNotAuthorized) {
@@ -811,5 +853,53 @@ func TestTurnIDsAreCanonical(t *testing.T) {
 	}
 	if turnlog.ValidID("inp", "inp_00000000000000000000000001") {
 		t.Fatal("a non-canonical padding was accepted")
+	}
+}
+
+// Cannot tell is not "not there": with no reader for the adapter, or a reader
+// that fails, an attempting message stays attempting with its payload, and
+// nothing is sent. Only a reader that looked and did not find the key lets the
+// message become uncertain (or, for OpenCode, be sent again).
+func TestMissingOrFailingReaderLeavesAnAttemptingMessageUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name, adapter string
+		readers       func(adapter string, resender *fakeResender) turnlog.Reconciliation
+	}{
+		{"no reader", "codex-app-server", func(string, *fakeResender) turnlog.Reconciliation { return turnlog.Reconciliation{} }},
+		{"no reader for opencode with a resender", "opencode-service", func(a string, r *fakeResender) turnlog.Reconciliation {
+			return turnlog.Reconciliation{Resenders: map[string]turnlog.Resender{a: r}}
+		}},
+		{"reader error", "codex-app-server", func(a string, _ *fakeResender) turnlog.Reconciliation {
+			return turnlog.Reconciliation{Finders: map[string]turnlog.Finder{a: &fakeFinder{err: errors.New("history unavailable")}}}
+		}},
+		{"reader error for opencode with a resender", "opencode-service", func(a string, r *fakeResender) turnlog.Reconciliation {
+			return turnlog.Reconciliation{Finders: map[string]turnlog.Finder{a: &fakeFinder{err: errors.New("history unavailable")}}, Resenders: map[string]turnlog.Resender{a: r}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t, testProjectID)
+			b := managed(t, s, "cmd_unchanged_"+strings.ReplaceAll(tc.name, " ", "_"))
+			setAdapter(t, s, b.ID, tc.adapter)
+			message := attempting(t, s, b, "keep me")
+			resender := &fakeResender{outcome: turnlog.ResendAdmitted}
+			report, err := s.Reconcile(ctx, tc.readers(tc.adapter, resender))
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := s.GetDirect(ctx, message.Turn.TurnID)
+			if err != nil || after.AttemptState != turnlog.AttemptAttempting || after.Text != "keep me" || after.Turn.Error != "" || after.Turn.State != turnlog.StateSubmitted ||
+				len(resender.sent) != 0 || report.Uncertain != 0 || report.Resent != 0 {
+				t.Fatalf("after = %+v report=%+v sent=%v err=%v", after, report, resender.sent, err)
+			}
+			// A later pass with a reader that looked and found nothing decides.
+			later := &fakeFinder{finding: turnlog.Finding{Session: turnlog.SessionPresent}}
+			if _, err := s.Reconcile(ctx, turnlog.Reconciliation{Finders: map[string]turnlog.Finder{tc.adapter: later}}); err != nil {
+				t.Fatal(err)
+			}
+			if again, _ := s.GetDirect(ctx, message.Turn.TurnID); again.AttemptState != turnlog.AttemptUncertain {
+				t.Fatalf("the later definite answer did not apply: %+v", again)
+			}
+		})
 	}
 }

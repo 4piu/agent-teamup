@@ -365,8 +365,32 @@ ended_at=? WHERE turn_id=?`,
 	})
 }
 
-// Control appends a control event to every open turn of a worker. A control
-// that finds no open turn leaves no record: controls are not turns.
+// activeTurnIDs returns the turns a control acts on for a worker: those that
+// started and have not ended, with no recorded delivery fault, and any other
+// submission that joined the same native turn. A queued submission, a stale
+// record and an uncertain one are not the active turn.
+func activeTurnIDsTx(ctx context.Context, tx *sql.Tx, bindingID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT turn_id FROM manager_turns WHERE binding_id=?1 AND state='submitted' AND error IS NULL
+AND (started_at IS NOT NULL OR (native_turn_id IS NOT NULL AND native_turn_id IN
+  (SELECT native_turn_id FROM manager_turns WHERE binding_id=?1 AND state='submitted' AND error IS NULL AND started_at IS NOT NULL)))
+ORDER BY seq`, bindingID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, errors.Join(rows.Err(), rows.Close())
+}
+
+// Control appends a control event to the worker's active turn. A control with
+// no active turn leaves no record: controls are not turns.
 func (s *Store) Control(ctx context.Context, bindingID, kind, result string) error {
 	if !validText(kind, 64) || !validText(result, 256) {
 		return errors.New("a control event needs its kind and result")
@@ -376,39 +400,47 @@ func (s *Store) Control(ctx context.Context, bindingID, kind, result string) err
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT turn_id,control_events FROM manager_turns WHERE binding_id=? AND state='submitted'`, bindingID)
+	ids, err := activeTurnIDsTx(ctx, tx, bindingID)
 	if err != nil {
 		return err
 	}
-	type open struct{ id, events string }
-	var turns []open
-	for rows.Next() {
-		var o open
-		if err := rows.Scan(&o.id, &o.events); err != nil {
-			rows.Close()
-			return err
-		}
-		turns = append(turns, o)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	for _, turn := range turns {
-		var events []turnlog.ControlEvent
-		if err := json.Unmarshal([]byte(turn.events), &events); err != nil {
-			return err
-		}
-		events = append(events, turnlog.ControlEvent{Kind: kind, At: now, Result: result})
-		encoded, err := json.Marshal(events)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET control_events=? WHERE turn_id=?`, string(encoded), turn.id); err != nil {
+	for _, id := range ids {
+		if err := appendControlEventTx(ctx, tx, id, kind, result); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// ControlTurn appends a control event to one turn that is still open.
+func (s *Store) ControlTurn(ctx context.Context, turnID, kind, result string) error {
+	if !validText(kind, 64) || !validText(result, 256) {
+		return errors.New("a control event needs its kind and result")
+	}
+	return s.inTurnTx(ctx, turnID, func(tx *sql.Tx, t turnlog.Turn) error {
+		if t.State != turnlog.StateSubmitted {
+			return nil
+		}
+		return appendControlEventTx(ctx, tx, turnID, kind, result)
+	})
+}
+
+func appendControlEventTx(ctx context.Context, tx *sql.Tx, turnID, kind, result string) error {
+	var encoded string
+	if err := tx.QueryRowContext(ctx, `SELECT control_events FROM manager_turns WHERE turn_id=?`, turnID).Scan(&encoded); err != nil {
+		return err
+	}
+	var events []turnlog.ControlEvent
+	if err := json.Unmarshal([]byte(encoded), &events); err != nil {
+		return err
+	}
+	events = append(events, turnlog.ControlEvent{Kind: kind, At: time.Now().UTC(), Result: result})
+	updated, err := json.Marshal(events)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE manager_turns SET control_events=? WHERE turn_id=?`, string(updated), turnID)
+	return err
 }
 
 // pruneTx keeps the newest finished records of a worker. Open records, and a
@@ -863,20 +895,25 @@ func (s *Store) settleFound(ctx context.Context, t turnlog.Turn, found turnlog.F
 func (s *Store) reconcileAttempt(ctx context.Context, message DirectMessage, readers turnlog.Reconciliation, report *turnlog.ReconcileReport) error {
 	t := message.Turn
 	finder := readers.Finders[t.AdapterID]
-	var finding turnlog.Finding
-	var findErr error
-	if finder != nil {
-		finding, findErr = finder.Find(ctx, t)
+	if finder == nil {
+		// No reader: it cannot be told whether the harness took the message.
+		// The row stays `attempting` and is reconciled when a reader exists.
+		return nil
 	}
-	if finder != nil && findErr == nil && finding.Found {
+	finding, err := finder.Find(ctx, t)
+	if err != nil {
+		return nil
+	}
+	if finding.Found {
 		if err := s.settleFound(ctx, t, finding); err != nil {
 			return err
 		}
 		report.Settled++
 		return nil
 	}
-	// Only a harness whose duplicate ID is proven idempotent may be sent the
-	// same message again automatically; the others keep the payload.
+	// The reader looked and the key is not there: now, and only now, the
+	// message may be sent again (a harness whose duplicate ID is proven
+	// idempotent) or offered to the author as uncertain.
 	if resender := readers.Resenders[t.AdapterID]; resender != nil && t.AdapterID == idempotentResendAdapter {
 		outcome, nativeTurnID, detail, err := resender.Resend(ctx, t, message.Text)
 		switch {
@@ -887,10 +924,7 @@ func (s *Store) reconcileAttempt(ctx context.Context, message DirectMessage, rea
 			report.Resent++
 			return nil
 		case err == nil && outcome == turnlog.ResendRejected:
-			if err := s.Reject(ctx, t.TurnID, truncateText(detail, 256)); err != nil {
-				return err
-			}
-			return nil
+			return s.Reject(ctx, t.TurnID, truncateText(detail, 256))
 		}
 	}
 	return s.markDeliveryUncertain(ctx, t, report)

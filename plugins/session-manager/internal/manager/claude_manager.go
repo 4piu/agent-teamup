@@ -155,10 +155,11 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		record.fault(ctx, isNative && native.DefiniteNoEffect, "native_not_executed", err.Error())
 		return "", classifyClaudeOnboardingError(err)
 	}
-	record.admitted(ctx, "", false)
 	if receipt.MessageID != correlation || receipt.SessionID != sessionID || receipt.State != "queued" {
+		record.uncertain(ctx, "Claude returned a queued receipt that does not match the onboarding command")
 		return "", &onboardingError{code: "state_unknown", summary: "Claude returned mismatched onboarding acceptance", outcomeUnknown: true}
 	}
+	record.admitted(ctx, "", false)
 	type terminalResult struct {
 		value claude.Result
 		err   error
@@ -171,6 +172,8 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 			record.ended(context.Background(), turnlog.Terminal{Disposition: disposition, NativeTerminal: native})
 		} else if native, isNative := claude.AsControllerError(waitErr); isNative && native.Kind == claude.ErrorTransport {
 			record.ended(context.Background(), turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message})
+		} else if isNative && native.Kind == claude.ErrorTimeout {
+			record.deadline(ctx)
 		}
 		terminalChannel <- terminalResult{value: value, err: waitErr}
 	}()
@@ -214,6 +217,7 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 			}
 			terminal = true
 		case <-ctx.Done():
+			record.deadline(ctx)
 			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: fmt.Sprintf("the Claude onboarding evidence deadline elapsed (fenced=%t attached=%t turn_finished=%t)", armed, attached, terminal), outcomeUnknown: true}
 		}
 	}

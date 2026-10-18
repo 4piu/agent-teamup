@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"time"
 
@@ -80,6 +81,15 @@ func (record onboardingRecord) ended(ctx context.Context, terminal turnlog.Termi
 	persist, cancel := persistenceContext(ctx)
 	defer cancel()
 	_ = record.manager.store.End(persist, record.id, terminal)
+}
+
+// deadline records that the manager's own evidence deadline ended the wait for
+// the native end. A wait that was only cancelled (the onboarding stopped for
+// another reason) records nothing, and the first terminal always wins.
+func (record onboardingRecord) deadline(ctx context.Context) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		record.ended(context.Background(), turnlog.Terminal{Disposition: turnlog.TimedOut, Error: "the manager's evidence deadline elapsed before the native end", At: time.Now()})
+	}
 }
 
 // endedCodex records a Codex turn's native end.
@@ -204,6 +214,16 @@ func (manager *NativeManager) watchOpenCodeTurns(bindingID string, controller an
 	go observer.watch(watcher)
 }
 
+// control appends a control event to this onboarding turn only.
+func (record onboardingRecord) control(ctx context.Context, kind string) {
+	if !record.active() {
+		return
+	}
+	persist, cancel := persistenceContext(ctx)
+	defer cancel()
+	_ = record.manager.store.ControlTurn(persist, record.id, kind, "requested")
+}
+
 // finishCopilot records the in-line end of a Copilot onboarding prompt.
 func (record onboardingRecord) finishCopilot(result acp.PromptResult, err error) {
 	if !record.active() {
@@ -230,6 +250,12 @@ func (record onboardingRecord) finishCopilot(result acp.PromptResult, err error)
 	}
 	if result.StopReason == "" {
 		return
+	}
+	switch result.CancelRequested {
+	case "deadline":
+		record.control(ctx, turnlog.ControlDeadlineCancel)
+	case "explicit":
+		record.control(ctx, turnlog.ControlCancel)
 	}
 	disposition, native := turnlog.FromACP(result.StopReason, result.CancelRequested == "explicit", result.CancelRequested == "deadline")
 	record.ended(ctx, turnlog.Terminal{Disposition: disposition, NativeTerminal: native})

@@ -31,6 +31,10 @@ type fakeManagedClaudeController struct {
 	resultErr   error
 	waitIdleErr error
 	closeErr    error
+	// receiptOverride replaces the queued receipt; blockResult makes the
+	// terminal result arrive only when the caller's context ends.
+	receiptOverride *claude.Receipt
+	blockResult     bool
 }
 
 func (controller *fakeManagedClaudeController) Submit(_ context.Context, commandID, text string) (claude.Receipt, error) {
@@ -39,9 +43,16 @@ func (controller *fakeManagedClaudeController) Submit(_ context.Context, command
 	if controller.submitErr != nil {
 		return claude.Receipt{}, controller.submitErr
 	}
+	if controller.receiptOverride != nil {
+		return *controller.receiptOverride, nil
+	}
 	return claude.Receipt{MessageID: commandID, SessionID: controller.sessionID, State: "queued"}, nil
 }
-func (controller *fakeManagedClaudeController) WaitResult(_ context.Context, commandID string) (claude.Result, error) {
+func (controller *fakeManagedClaudeController) WaitResult(ctx context.Context, commandID string) (claude.Result, error) {
+	if controller.blockResult {
+		<-ctx.Done()
+		return claude.Result{}, &claude.ControllerError{Kind: claude.ErrorTimeout, Operation: "wait-result", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
+	}
 	if controller.resultErr != nil {
 		return claude.Result{}, controller.resultErr
 	}

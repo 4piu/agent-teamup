@@ -709,7 +709,7 @@ func (bridge *Bridge) recordSubmission(ctx context.Context, request streamFrame)
 // returns the terminal result in-line, so a result ends the turn at once.
 func (bridge *Bridge) recordOutcome(ctx context.Context, turnID string, response streamFrame, result acp.PromptResult, promptErr error) {
 	bridge.mu.RLock()
-	recorder, binding := bridge.recorder, bridge.recordBinding
+	recorder := bridge.recorder
 	bridge.mu.RUnlock()
 	if recorder == nil || turnID == "" {
 		return
@@ -745,9 +745,9 @@ func (bridge *Bridge) recordOutcome(ctx context.Context, turnID string, response
 	teamupCancel, deadline := result.CancelRequested == "explicit", result.CancelRequested == "deadline"
 	switch {
 	case deadline:
-		_ = recorder.Control(persist, binding, turnlog.ControlDeadlineCancel, "requested")
+		_ = recorder.ControlTurn(persist, turnID, turnlog.ControlDeadlineCancel, "requested")
 	case teamupCancel:
-		_ = recorder.Control(persist, binding, turnlog.ControlCancel, "requested")
+		_ = recorder.ControlTurn(persist, turnID, turnlog.ControlCancel, "requested")
 	}
 	disposition, native := turnlog.FromACP(result.StopReason, teamupCancel, deadline)
 	_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: disposition, NativeTerminal: native, At: now})
