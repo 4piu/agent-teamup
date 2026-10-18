@@ -223,3 +223,24 @@ func TestMemberDetailsAreCheckedBeforeLaunch(t *testing.T) {
 		t.Fatalf("limits are inclusive: %+v err=%v", input, err)
 	}
 }
+
+// A message's text may be as long as the project's limit, and the arguments
+// bound follows from it: at the limit and even with every byte escaped it is
+// read, and one byte over is refused.
+func TestDecodeMessageTakesTheConfiguredLimitAndNotOneByteMore(t *testing.T) {
+	const bindingID = "bnd_00000000000000000000000000"
+	for _, limit := range []int64{1024, 16384, 1 << 20} {
+		for name, unit := range map[string]string{"plain": "x", "escaped": `\u0001`} {
+			build := func(count int64) json.RawMessage {
+				return json.RawMessage(`{"binding_id":"` + bindingID + `","text":"` + strings.Repeat(unit, int(count)) + `","idempotency_key":"k"}`)
+			}
+			input, _, err := DecodeMessage(build(limit), limit)
+			if err != nil || int64(len(input.Text)) != limit {
+				t.Fatalf("%d %s at the limit: %v", limit, name, err)
+			}
+			if _, _, err := DecodeMessage(build(limit+1), limit); err == nil {
+				t.Fatalf("%d %s one byte over was accepted", limit, name)
+			}
+		}
+	}
+}

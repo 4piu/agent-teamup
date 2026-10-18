@@ -352,7 +352,7 @@ func (handler Handler) message(ctx context.Context, command teamup.Command) serv
 	var err error
 	switch command.OperationID {
 	case "worker.message":
-		input, _, decodeErr := operations.DecodeMessage(command.Arguments)
+		input, _, decodeErr := operations.DecodeMessage(command.Arguments, handler.Messages.MessageLimit())
 		if decodeErr != nil {
 			return invalidArguments()
 		}

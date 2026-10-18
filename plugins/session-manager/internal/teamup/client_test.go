@@ -353,3 +353,27 @@ func response(status int, body string) *http.Response {
 		Body: io.NopCloser(strings.NewReader(body)),
 	}
 }
+
+// A claimed command may carry a message of the project's size limit with every
+// byte written as six; a response that big is read only when the limit says so.
+func TestClientReadsAWorstCaseMessageCommandOnlyWithinTheConfiguredLimit(t *testing.T) {
+	claim := func(limit int64, textBytes int) error {
+		document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+		if err != nil {
+			t.Fatal(err)
+		}
+		document.MaxMessageBytes = limit
+		text := strings.Repeat(`\u0001`, textBytes)
+		client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return response(http.StatusOK, `{"command":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","service_id":"`+document.ServiceID+`","operation_id":"worker.message","operation_version":1,"arguments":{"binding_id":"bnd_00000000000000000000000000","text":"`+text+`","idempotency_key":"k"},"requester_role":"operator","state":"dispatched","revision":2}}`), nil
+		})}}
+		_, err = client.Claim(context.Background())
+		return err
+	}
+	if err := claim(1<<20, 1<<20); err != nil {
+		t.Fatalf("a message at the ceiling: %v", err)
+	}
+	if err := claim(16384, 1<<20); err == nil {
+		t.Fatal("a response beyond the configured limit was read")
+	}
+}

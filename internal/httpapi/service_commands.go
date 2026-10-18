@@ -29,7 +29,10 @@ type ServiceCommands interface {
 	RecordServiceCommandCancel(context.Context, string, string, string, plugins.RecordServiceCommandCancelRequest) (plugins.RecordServiceCommandCancelResult, error)
 }
 
-const maxServiceCommandBodyBytes = plugins.MaxServiceCommandJSONBytes + 8<<10
+const (
+	maxServiceCommandBodyBytes       = plugins.MaxServiceCommandJSONBytes + 8<<10
+	maxServiceCommandSubmitBodyBytes = plugins.MaxServiceCommandRequestBytes + 8<<10
+)
 
 type serviceCommandDocument struct {
 	CreationSequence  int64                        `json:"creation_sequence"`
@@ -100,7 +103,7 @@ func (server *Server) submitServiceCommand(
 		return
 	}
 	var body submitServiceCommandBody
-	if err := decodeStrictLimit(request, &body, maxServiceCommandBodyBytes); err != nil {
+	if err := decodeStrictLimit(request, &body, maxServiceCommandSubmitBodyBytes); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}

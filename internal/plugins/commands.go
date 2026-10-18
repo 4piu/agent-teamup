@@ -17,10 +17,17 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
-	MaxServiceCommandJSONBytes           = 256 << 10
+	MaxServiceCommandJSONBytes = 256 << 10
+	// MaxServiceCommandRequestBytes bounds the arguments a command is submitted
+	// with: a text of at most max_message_bytes (never above its ceiling) that
+	// JSON escapes to six bytes per byte, plus the fixed fields around it. Each
+	// operation's own schema and decoder apply a tighter bound to what it
+	// accepts; results keep MaxServiceCommandJSONBytes.
+	MaxServiceCommandRequestBytes        = 6*settings.MaxMessageBytesCeiling + 64<<10
 	MaxServiceCommandCorrelationBytes    = 256
 	MaxServiceCommandTerminalCodeBytes   = 64
 	MaxServiceCommandTerminalSummary     = 1024
@@ -232,7 +239,7 @@ func prepareServiceCommandRequest(serviceID string, request SubmitServiceCommand
 	if err := validateOptionalText(request.CorrelationID, MaxServiceCommandCorrelationBytes); err != nil {
 		return preparedCommandRequest{}, fmt.Errorf("%w: correlation_id: %v", ErrServiceCommandInvalid, err)
 	}
-	canonical, value, err := canonicalCommandObject(request.Arguments, MaxServiceCommandJSONBytes)
+	canonical, value, err := canonicalCommandObject(request.Arguments, MaxServiceCommandRequestBytes)
 	if err != nil {
 		return preparedCommandRequest{}, fmt.Errorf("%w: arguments: %v", ErrServiceCommandInvalid, err)
 	}

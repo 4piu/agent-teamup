@@ -33,6 +33,9 @@ type DirectMessenger interface {
 	CancelMessage(context.Context, Requester, operations.MessageTurnInput) (MessageResult, error)
 	DiscardMessage(context.Context, Requester, operations.MessageTurnInput) (MessageResult, error)
 	ResendMessage(context.Context, Requester, operations.MessageResendInput) (MessageResult, error)
+	// MessageLimit is the most text one message may carry, from the project's
+	// max_message_bytes; zero until it is known.
+	MessageLimit() int64
 }
 
 // MessageResult is a direct message's turn record. Replayed is true when an
@@ -53,6 +56,20 @@ var (
 // MemberDirectory names a room member for a direct message's header.
 type MemberDirectory interface {
 	MemberDisplayName(ctx context.Context, memberID string) (string, error)
+}
+
+// SetMessageLimit sets the most text one direct message may carry.
+func (manager *NativeManager) SetMessageLimit(bytes int64) {
+	manager.mu.Lock()
+	manager.messageBytes = bytes
+	manager.mu.Unlock()
+}
+
+// MessageLimit is the most text one direct message may carry; zero until set.
+func (manager *NativeManager) MessageLimit() int64 {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	return manager.messageBytes
 }
 
 // SetMemberDirectory sets where the author's display name is read at submit time.
@@ -132,7 +149,7 @@ func (manager *NativeManager) SendMessage(ctx context.Context, who Requester, in
 		return MessageResult{}, err
 	}
 	message, replayed, err := manager.store.SendDirect(ctx, store.DirectRequest{
-		BindingID: binding.ID, AuthorMemberID: authorOf(who), Text: input.Text, MaxBytes: operations.MaximumDirectMessageBytes,
+		BindingID: binding.ID, AuthorMemberID: authorOf(who), Text: input.Text, MaxBytes: int(manager.MessageLimit()),
 	}, input.IdempotencyKey)
 	if err != nil {
 		return MessageResult{}, err

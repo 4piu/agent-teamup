@@ -63,7 +63,7 @@ func bootstrapTestCommand(t *testing.T, run string, mode string) *exec.Cmd {
 	document := fmt.Sprintf(`{"protocol_version":%d,"project_id":"prj_0123456789abcdefghjkmnpqrs",
 "socket_path":"@teamup-v1-u%d-prj_0123456789abcdefghjkmnpqrs","plugin_id":"teamup.session-manager",
 "service_id":"svc_0123456789abcdefghjkmnpqrs","config_path":"/tmp/manager.json","session_handle":"opaque-secret",
-"expires_at":"2030-01-02T03:04:05Z","heartbeat_interval_ms":1000}`, teamup.ProtocolVersion, os.Geteuid())
+"expires_at":"2030-01-02T03:04:05Z","heartbeat_interval_ms":1000,"max_message_bytes":16384}`, teamup.ProtocolVersion, os.Geteuid())
 	if _, err = writer.WriteString(document); err != nil {
 		t.Fatal(err)
 	}

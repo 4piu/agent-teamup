@@ -64,10 +64,14 @@ func started(request codexdriver.Request) codexdriver.Response {
 		ActiveTurnID: nativeTurn, Outcome: "succeeded", ReceiptState: "turn_started"}
 }
 
+// testMessageLimit is the project's max_message_bytes in these tests.
+const testMessageLimit = 1024
+
 func codexMessaging(t *testing.T) (*NativeManager, string, *codexPlane) {
 	t.Helper()
 	manager, bindingID := spawnedCodex(t)
 	manager.SetMemberDirectory(directory{author: "Alice"})
+	manager.SetMessageLimit(testMessageLimit)
 	manager.mu.Lock()
 	control := manager.controls[bindingID]
 	plane := &codexPlane{CodexControlPlane: control.plane, answer: started}
@@ -555,7 +559,7 @@ func TestDirectMessageOperationsThroughTheHandler(t *testing.T) {
 		"extra field": `{"binding_id":"` + bindingID + `","text":"x","idempotency_key":"k","extra":1}`,
 		"empty text":  `{"binding_id":"` + bindingID + `","text":"","idempotency_key":"k"}`,
 		"nul":         `{"binding_id":"` + bindingID + `","text":"a\u0000b","idempotency_key":"k"}`,
-		"too long":    `{"binding_id":"` + bindingID + `","text":"` + strings.Repeat("x", operations.MaximumDirectMessageBytes+1) + `","idempotency_key":"k"}`,
+		"too long":    `{"binding_id":"` + bindingID + `","text":"` + strings.Repeat("x", testMessageLimit+1) + `","idempotency_key":"k"}`,
 		"bad key":     `{"binding_id":"` + bindingID + `","text":"x","idempotency_key":"a b"}`,
 		"no key":      `{"binding_id":"` + bindingID + `","text":"x"}`,
 		"bad binding": `{"binding_id":"nope","text":"x","idempotency_key":"k"}`,
@@ -563,6 +567,15 @@ func TestDirectMessageOperationsThroughTheHandler(t *testing.T) {
 		if out := call("operator", "worker.message", args); out.Code != "invalid_arguments" {
 			t.Errorf("%s = %+v", name, out)
 		}
+	}
+	// The configured limit is the only text limit: a text of exactly that many
+	// bytes is taken, even when JSON writes every byte as six, and one more is not.
+	atLimit := strings.Repeat(`\u0001`, testMessageLimit)
+	if out := call("operator", "worker.message", `{"binding_id":"`+bindingID+`","text":"`+atLimit+`","idempotency_key":"k-limit"}`); out.Terminal != "succeeded" {
+		t.Fatalf("a text at the limit = %+v", out)
+	}
+	if out := call("operator", "worker.message", `{"binding_id":"`+bindingID+`","text":"`+atLimit+`\u0001","idempotency_key":"k-over"}`); out.Code != "invalid_arguments" {
+		t.Fatalf("a text one byte over = %+v", out)
 	}
 	if out := call("operator", "worker.message", `{"binding_id":"`+bindingID+`","text":"other","idempotency_key":"k-operator"}`); out.Code != "idempotency_conflict" {
 		t.Fatalf("conflict = %+v", out)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/localapi"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 )
 
 const (
@@ -326,6 +327,13 @@ func NewClient(document Bootstrap) (*Client, error) {
 	return &Client{document: document, http: localapi.NewHTTPClient(document.SocketPath)}, nil
 }
 
+// responseLimit is the largest response the client reads: the general bound,
+// or the largest command a message of the configured size can make, whichever
+// is greater.
+func (client *Client) responseLimit() int64 {
+	return max(int64(maximumResponseBytes), operations.MessageArgumentsBytes(client.document.MaxMessageBytes))
+}
+
 func (client *Client) Close() {
 	if client != nil && client.http != nil {
 		client.http.CloseIdleConnections()
@@ -504,11 +512,12 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 		return 0, err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, maximumResponseBytes+1))
+	limit := client.responseLimit()
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return 0, err
 	}
-	if len(data) > maximumResponseBytes {
+	if int64(len(data)) > limit {
 		return 0, errors.New("Teamup API response exceeds size limit")
 	}
 	if response.StatusCode == http.StatusNoContent {

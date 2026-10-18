@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestServiceCommandAdmissionClaimAndResult(t *testing.T) {
@@ -608,4 +609,61 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 		t.Fatal(err)
 	}
 	return fixture, host, bootstrap
+}
+
+// A command takes a message of the largest configurable size even when JSON
+// writes every byte of its text as six, and nothing beyond the bound.
+func TestCommandArgumentsBoundFitsTheLargestMessage(t *testing.T) {
+	envelope := `{"binding_id":"bnd_00000000000000000000000000","idempotency_key":"k","text":""}`
+	worst := strings.Repeat(`\u0001`, settings.MaxMessageBytesCeiling)
+	request := func(text string) SubmitServiceCommandRequest {
+		return SubmitServiceCommandRequest{OperationID: "worker.message", OperationVersion: 1, IdempotencyKey: "k",
+			Arguments: json.RawMessage(strings.Replace(envelope, `"text":""`, `"text":"`+text+`"`, 1))}
+	}
+	prepared, err := prepareServiceCommandRequest("svc_00000000000000000000000000", request(worst))
+	if err != nil {
+		t.Fatalf("a worst-case message at the ceiling: %v", err)
+	}
+	if len(prepared.request.Arguments) > MaxServiceCommandRequestBytes {
+		t.Fatalf("canonical arguments take %d bytes, over the %d bound", len(prepared.request.Arguments), MaxServiceCommandRequestBytes)
+	}
+	over := MaxServiceCommandRequestBytes - len(envelope) + 1
+	if _, err := prepareServiceCommandRequest("svc_00000000000000000000000000", request(strings.Repeat("x", over))); !errors.Is(err, ErrServiceCommandInvalid) {
+		t.Fatalf("arguments one byte over the bound = %v", err)
+	}
+	if _, err := prepareServiceCommandRequest("svc_00000000000000000000000000", request(strings.Repeat("x", over-1))); err != nil {
+		t.Fatalf("arguments exactly at the bound = %v", err)
+	}
+}
+
+// Only the session manager's launch carries the message limit; the other
+// plugins decode their bootstrap strictly and do not know the field.
+func TestBootstrapMessageLimitIsForTheSessionManagerOnly(t *testing.T) {
+	limits := settings.Settings{MaxMessageBytes: 5000}
+	if got := bootstrapMessageLimit("teamup.session-manager", limits); got != 5000 {
+		t.Fatalf("session manager limit = %d", got)
+	}
+	for _, id := range []string{"teamup.discord-bridge", "teamup.webui", "other.plugin"} {
+		if got := bootstrapMessageLimit(id, limits); got != 0 {
+			t.Fatalf("%s limit = %d", id, got)
+		}
+	}
+	data, _ := json.Marshal(bootstrapDocument{})
+	if strings.Contains(string(data), "max_message_bytes") {
+		t.Fatalf("an empty limit is written: %s", data)
+	}
+}
+
+// Widening the request bound for messages leaves results at their own bound.
+func TestCommandResultsKeepTheirTighterBound(t *testing.T) {
+	result := func(size int) ReportServiceCommandRequest {
+		return ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded,
+			Result: json.RawMessage(`{"v":"` + strings.Repeat("x", size-len(`{"v":""}`)) + `"}`)}
+	}
+	if _, err := prepareServiceCommandResult(result(MaxServiceCommandJSONBytes)); err != nil {
+		t.Fatalf("a result at the bound = %v", err)
+	}
+	if _, err := prepareServiceCommandResult(result(MaxServiceCommandJSONBytes + 1)); !errors.Is(err, ErrServiceCommandInvalid) {
+		t.Fatalf("a result one byte over = %v", err)
+	}
 }

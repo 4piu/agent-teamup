@@ -376,8 +376,12 @@ func DecodeCursor(value string) (string, error) {
 }
 
 func decode(raw []byte, target any) (string, error) {
-	if len(raw) == 0 || len(raw) > MaximumArgumentsBytes {
-		return "", fmt.Errorf("arguments must contain 1 to %d bytes", MaximumArgumentsBytes)
+	return decodeWithin(raw, target, MaximumArgumentsBytes)
+}
+
+func decodeWithin(raw []byte, target any, limit int64) (string, error) {
+	if len(raw) == 0 || int64(len(raw)) > limit {
+		return "", fmt.Errorf("arguments must contain 1 to %d bytes", limit)
 	}
 	if err := rejectDuplicateNames(raw); err != nil {
 		return "", fmt.Errorf("decode arguments: %w", err)
@@ -688,9 +692,16 @@ func PageLimit(limit *int) int {
 	return *limit
 }
 
-// MaximumDirectMessageBytes bounds a direct message's text: the arguments limit
-// less the room for its other fields.
-const MaximumDirectMessageBytes = 48 << 10
+// messageEnvelopeBytes is the room a direct message's other fields take in its
+// arguments: two names and a binding ID, an idempotency key and the object.
+const messageEnvelopeBytes = 1 << 10
+
+// MessageArgumentsBytes is the most a direct message's canonical arguments can
+// take when its text is at most maxText bytes: JSON writes a byte of text as
+// at most six, plus the fixed fields.
+func MessageArgumentsBytes(maxText int64) int64 {
+	return 6*maxText + messageEnvelopeBytes
+}
 
 var (
 	turnIDPattern        = regexp.MustCompile(`^trn_[0-9a-hjkmnp-tv-z]{26}$`)
@@ -716,17 +727,18 @@ type MessageResendInput struct {
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
-func DecodeMessage(raw json.RawMessage) (MessageInput, string, error) {
+// DecodeMessage reads a direct message whose text may be up to maxText bytes.
+func DecodeMessage(raw json.RawMessage, maxText int64) (MessageInput, string, error) {
 	var input MessageInput
-	digest, err := decode(raw, &input)
+	digest, err := decodeWithin(raw, &input, MessageArgumentsBytes(maxText))
 	if err != nil {
 		return input, "", err
 	}
 	if !bindingIDPattern.MatchString(input.BindingID) {
 		return input, "", errors.New("binding_id is invalid")
 	}
-	if input.Text == "" || len(input.Text) > MaximumDirectMessageBytes || !utf8.ValidString(input.Text) || strings.ContainsRune(input.Text, 0) {
-		return input, "", fmt.Errorf("text must be 1 to %d bytes of text without NUL", MaximumDirectMessageBytes)
+	if input.Text == "" || int64(len(input.Text)) > maxText || !utf8.ValidString(input.Text) || strings.ContainsRune(input.Text, 0) {
+		return input, "", fmt.Errorf("text must be 1 to %d bytes of text without NUL", maxText)
 	}
 	if !idempotencyKeyRegexp.MatchString(input.IdempotencyKey) {
 		return input, "", errors.New("idempotency_key must be 1 to 128 URL-safe characters")

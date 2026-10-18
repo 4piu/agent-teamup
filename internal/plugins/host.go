@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
@@ -158,6 +159,19 @@ type bootstrapDocument struct {
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 	ControlSocketPath   string `json:"control_socket_path,omitempty"`
+	// MaxMessageBytes is the project's max_message_bytes, which the session
+	// manager applies to a direct message's text. It is fixed for the life of
+	// the server, so the launch carries it.
+	MaxMessageBytes int64 `json:"max_message_bytes,omitempty"`
+}
+
+// bootstrapMessageLimit is the message size limit a launch carries: only the
+// session manager reads it, and other plugins decode their bootstrap strictly.
+func bootstrapMessageLimit(pluginID string, limits settings.Settings) int64 {
+	if pluginID != "teamup.session-manager" {
+		return 0
+	}
+	return limits.MaxMessageBytes
 }
 
 func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
@@ -416,6 +430,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		ExpiresAt:           bootstrap.Issued.Session.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
 	}
+	document.MaxMessageBytes = bootstrapMessageLimit(bootstrap.PluginID, host.repository.Settings())
 	if bootstrap.PluginID == "teamup.discord-bridge" && runtime.GOOS == "linux" {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {

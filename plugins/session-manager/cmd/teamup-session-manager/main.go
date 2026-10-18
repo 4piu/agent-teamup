@@ -304,6 +304,7 @@ func runService(ctx context.Context) error {
 	native.SetControlOwnerClient(client)
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
+	native.SetMessageLimit(bootstrap.MaxMessageBytes)
 	native.SetMemberDirectory(client)
 	// Archive/delete routes run only where an owner-approved probe verified
 	// their proof on the installed harness version (P3b B4). The versions are

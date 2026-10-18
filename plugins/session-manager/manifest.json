@@ -771,7 +771,7 @@
         "required": ["binding_id", "text", "idempotency_key"],
         "properties": {
           "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
-          "text": {"type": "string", "minLength": 1, "maxLength": 49152},
+          "text": {"type": "string", "minLength": 1, "maxLength": 1048576},
           "idempotency_key": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"}
         }
       },

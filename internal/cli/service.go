@@ -132,7 +132,7 @@ func parseService(args []string) (serviceOptions, error) {
 }
 
 func validateServiceInput(input json.RawMessage) error {
-	if len(input) == 0 || len(input) > plugins.MaxServiceCommandJSONBytes {
+	if len(input) == 0 || len(input) > plugins.MaxServiceCommandRequestBytes {
 		return errors.New("--input must be a bounded JSON object")
 	}
 	var object map[string]any

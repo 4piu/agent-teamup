@@ -18,7 +18,8 @@ var validBootstrap = fmt.Sprintf(`{
   "config_path":"/tmp/manager.json",
   "session_handle":"opaque-secret",
   "expires_at":"2030-01-02T03:04:05Z",
-  "heartbeat_interval_ms":1000
+  "heartbeat_interval_ms":1000,
+  "max_message_bytes":16384
 }`, os.Geteuid())
 
 func TestDecodeBootstrap(t *testing.T) {
@@ -41,6 +42,26 @@ func TestDecodeBootstrapRejectsUnknownFields(t *testing.T) {
 				t.Fatal("DecodeBootstrap accepted invalid document")
 			}
 		})
+	}
+}
+
+// The message limit is the project setting: 1024 bytes to 1 MiB.
+func TestDecodeBootstrapChecksTheMessageLimitRange(t *testing.T) {
+	with := func(value string) string {
+		return strings.Replace(validBootstrap, `"max_message_bytes":16384`, value, 1)
+	}
+	for name, document := range map[string]string{
+		"missing": with(`"unused":0`), "zero": with(`"max_message_bytes":0`),
+		"below the floor": with(`"max_message_bytes":1023`), "above the ceiling": with(`"max_message_bytes":1048577`),
+	} {
+		if _, err := DecodeBootstrap(strings.NewReader(document)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	for _, value := range []string{"1024", "1048576"} {
+		if _, err := DecodeBootstrap(strings.NewReader(with(`"max_message_bytes":` + value))); err != nil {
+			t.Errorf("%s: %v", value, err)
+		}
 	}
 }
 

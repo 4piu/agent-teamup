@@ -25,6 +25,12 @@ var (
 	serviceIDPattern = regexp.MustCompile(`^svc_[0-9a-hjkmnp-tv-z]{26}$`)
 )
 
+// The project setting max_message_bytes is configured within this range.
+const (
+	minimumMessageBytes = 1024
+	maximumMessageBytes = 1 << 20
+)
+
 // Bootstrap is the inherited, non-listable service launch context.
 type Bootstrap struct {
 	ProtocolVersion     int    `json:"protocol_version"`
@@ -36,6 +42,9 @@ type Bootstrap struct {
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
+	// MaxMessageBytes is the project's max_message_bytes: the most text one
+	// direct message may carry.
+	MaxMessageBytes int64 `json:"max_message_bytes"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor selected
@@ -110,6 +119,9 @@ func (document Bootstrap) Validate() error {
 	}
 	if document.HeartbeatIntervalMS < 100 || document.HeartbeatIntervalMS > int64((5*time.Minute)/time.Millisecond) {
 		return errors.New("bootstrap heartbeat interval is outside the supported bound")
+	}
+	if document.MaxMessageBytes < minimumMessageBytes || document.MaxMessageBytes > maximumMessageBytes {
+		return fmt.Errorf("bootstrap message size limit must be %d to %d bytes", minimumMessageBytes, maximumMessageBytes)
 	}
 	expires, err := time.Parse(time.RFC3339Nano, document.ExpiresAt)
 	if err != nil || expires.IsZero() {
