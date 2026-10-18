@@ -370,8 +370,14 @@ for (const size of sizes) {
     await page.setViewportSize(size);
     await loadDemo(page);
     await page.keyboard.press("Tab");
-    // The first stop is the skip link to the conversation.
-    await expect(page.getByRole("link", {name: /Skip to messages/i})).toBeFocused();
+    // Chromium can pass focus through the document before entering the page.
+    // The skip link must still be the first actual control in the Tab order.
+    const skipMessages = page.getByRole("link", {name: /Skip to messages/i});
+    if (!await skipMessages.evaluate((element) => element === document.activeElement)) {
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await page.keyboard.press("Tab");
+    }
+    await expect(skipMessages).toBeFocused();
     await page.keyboard.press("Enter");
     const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
     await tabTo(page, message.getByRole("button", {name: "Reply", exact: true}));
