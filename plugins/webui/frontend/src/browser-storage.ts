@@ -91,9 +91,11 @@ export class BrowserPreferenceStore {
     if(parts[0]!==this.entry.projectID||parts[1]!==this.entry.publicPrefix)return false;
     if(typeof parts[2]!=="string"||!Object.prototype.hasOwnProperty.call(defaults,parts[2])){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     const name = parts[2] as PreferenceName;
-    const exact=name==="last-human-activity"?parts.length===4&&typeof parts[3]==="string":parts.length===3;
-    if(!exact){const id=name==="last-human-activity"?(typeof parts[3]==="string"?preferenceKey(this.entry,name,parts[3]):event.key):preferenceKey(this.entry,name);this.problem({id,name,kind:"invalid"});return false;}
-    if (name === "last-human-activity" && !this.activityMembers.has(parts[3] as string)) return false;
+    if(name==="last-human-activity"){
+      const member=parts[3];if(typeof member!=="string"){this.problem({id:"malformed-event",kind:"invalid"});return false;}
+      if(!this.activityMembers.has(member))return false;
+      if(parts.length!==4){this.problem({id:preferenceKey(this.entry,name,member),name,kind:"invalid"});return false;}
+    }else if(parts.length!==3){this.problem({id:preferenceKey(this.entry,name),name,kind:"invalid"});return false;}
     if (event.newValue !== null) try { if (!valid(name, JSON.parse(event.newValue))) { this.problem({id:event.key,name,kind:"invalid"}); return true; } } catch { this.problem({id:event.key,name,kind:"invalid"}); return true; }
     this.loaded.add(event.key);if(event.newValue===null)this.memory.delete(event.key);else this.memory.set(event.key,event.newValue);this.problems.delete(event.key); this.emit(); return true;
   }
