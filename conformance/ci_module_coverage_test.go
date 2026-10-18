@@ -87,9 +87,24 @@ func TestCIPinsBunForPiExtensionTests(t *testing.T) {
 	}
 }
 
+func TestCIWorkflowStepMatchesTheEntireName(t *testing.T) {
+	workflow := `steps:
+      - name: Test Go JSON release oracle
+        run: echo prefix
+      - name: Test
+        run: echo exact
+      - name: Test later
+        run: echo suffix
+`
+	step := ciWorkflowStep(t, workflow, "Test")
+	if strings.Contains(step, "echo prefix") || !strings.Contains(step, "echo exact") || strings.Contains(step, "echo suffix") {
+		t.Fatalf("exact Test step = %q", step)
+	}
+}
+
 func ciWorkflowStep(t *testing.T, workflow, name string) string {
 	t.Helper()
-	marker := "      - name: " + name
+	marker := "      - name: " + name + "\n"
 	start := strings.Index(workflow, marker)
 	if start < 0 {
 		t.Fatalf("CI workflow does not contain step %q", name)
