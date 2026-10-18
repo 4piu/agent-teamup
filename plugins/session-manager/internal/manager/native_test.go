@@ -1241,11 +1241,14 @@ func TestReleaseDrainHonorsDeadlineAndRetainsController(t *testing.T) {
 	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
 	runtime.lifecycles[0].drainWaitForContext = true
 	release := MutationRequest{CommandID: "cmd_drain_timeout_123456789abcdef", InputDigest: testDigest("drain-timeout"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
-	ctx, cancel := context.WithTimeout(authorizedContext(), 20*time.Millisecond)
+	// Leave enough budget for the race-instrumented SQLite reservation and
+	// drain-boundary write. The timeout is meant to expire inside Drain, not
+	// before the operation reaches that boundary.
+	ctx, cancel := context.WithTimeout(authorizedContext(), 250*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	outcome := manager.Mutate(ctx, release)
-	if time.Since(started) > time.Second || outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.controllers[0].closed != 0 {
+	if time.Since(started) > time.Second || outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.controllers[0].closed != 0 || runtime.lifecycles[0].drains != 1 {
 		t.Fatalf("duration=%s outcome=%+v closed=%d", time.Since(started), outcome, runtime.controllers[0].closed)
 	}
 	stored, err := state.Get(authorizedContext(), managed.BindingID)
