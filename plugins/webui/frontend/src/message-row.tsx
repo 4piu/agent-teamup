@@ -3,7 +3,9 @@ import {useDismissOnOutside} from "./dismiss";
 import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
-import type {Message} from "./types";
+import type {Channel, Member, Message} from "./types";
+import type {RoomController} from "./state";
+import {MentionText} from "./mentions";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -42,6 +44,7 @@ export interface MessageRowProps {
   lowUnread?: boolean;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
+  mentionContext?: {members:Map<string,Member>;channels:Channel[];selfID?:string;controller:RoomController;onChannel:(id:string)=>void};
 }
 
 /**
@@ -52,7 +55,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. One "Message actions"
  * button opens a small menu beside it with Reply, Reply all and Copy.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, questions, lowUnread, composeLocked, onReply}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, questions, lowUnread, composeLocked, onReply, mentionContext}: MessageRowProps) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
@@ -97,7 +100,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       </div>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} />}
-    <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} />
+    <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
     {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
@@ -137,6 +140,7 @@ interface MessageBodyProps {
   expanded: boolean;
   onFoldable: (foldable: boolean) => void;
   onExpand: () => void;
+  mentionContext?: MessageRowProps["mentionContext"];
 }
 
 /**
@@ -146,7 +150,7 @@ interface MessageBodyProps {
  * below the fold) expands it and brings the focused element into view, and a
  * pointer can expand it from the faded edge.
  */
-function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyProps) {
+function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContext}: MessageBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<HTMLElement | null>(null);
   const [foldable, setFoldable] = useState(false);
@@ -190,7 +194,9 @@ function MessageBody({message, id, expanded, onFoldable, onExpand}: MessageBodyP
     onExpand();
   };
   return <div className="message-body">
-    {html !== undefined
+    {(message.mentions?.length??0)>0&&mentionContext
+      ? <div ref={bodyRef} id={id} className={`message-content ${html!==undefined?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}><MentionText message={message} {...mentionContext}/></div>
+      : html !== undefined
       ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
       : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}
     {folded && <div className="fold-edge" aria-hidden="true" onClick={onExpand} />}

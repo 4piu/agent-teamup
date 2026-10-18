@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {ConversationController, LastTurnStore, RuntimePort, resultOf, type Clock} from "./conversation";
 import type {WorkerProcessPage} from "./types";
@@ -62,9 +62,9 @@ function validActivity(value: LiveMember["activity"]): boolean {
     typeof value.historical === "boolean");
 }
 
-function mergeMessages(current: Message[], older: Message[]): Message[] {
+export function mergeMessages(current: Message[], older: Message[]): Message[] {
   const byID = new Map<string, Message>();
-  for (const message of [...older, ...current]) byID.set(message.id, message);
+  for (const message of [...current, ...older]) {const previous=byID.get(message.id);byID.set(message.id,previous?.mentions?.length&&!message.mentions?.length?{...message,mentions:previous.mentions}:message);}
   return [...byID.values()].sort((left, right) => left.accepted_sequence - right.accepted_sequence);
 }
 
@@ -591,6 +591,14 @@ export class RoomController {
     const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
     return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
+
+  async mentionedMessages(memberID: string, before = this.state.snapshot?.through_sequence ?? 0): Promise<MessagePage> {
+    const query = new URLSearchParams({mentions_member_id: memberID, at_or_before_sequence: String(before), limit: "20"});
+    const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+    return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
+  }
+
+  async member(memberID:string):Promise<Member>{return this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);}
 
   async attachmentLimits(): Promise<AttachmentLimits> {
     const limits = await this.transport.fetchJSON<AttachmentLimits>("/api/v1/project/limits");

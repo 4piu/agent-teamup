@@ -265,7 +265,9 @@ export interface Message {
   search_excerpt?: SearchExcerpt;
   /** The message's structured questions for one answerer, or null. */
   question_batch?: QuestionBatch | null;
+  mentions?: Mention[];
 }
+export interface Mention {start:number;length:number;kind:"member"|"channel";id:string;name:string|null;state:string;source:string}
 
 export interface ReactionSummary {
   emoji: string;
@@ -389,6 +391,7 @@ export interface MessageCreateRequest {
   content: {format: "text/plain" | "text/markdown"; text: string};
   reply_to_message_id: string | null;
   selector_provenance: Record<string, unknown> | null;
+  mentions?: Array<{start:number;length:number;kind:"member"|"channel";id:string}>;
 }
 
 export type MessagePriority = "urgent" | "normal" | "low";

@@ -26,6 +26,8 @@ import {WebUISettings} from "./settings-webui";
 import {ProjectName, ProjectRenameAction} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
+import {MentionsView} from "./mentions-view";
+import {filterMentions, insertMention, mentionTrigger, reconcileMentions, sortedMentions, type DraftMention} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -72,7 +74,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   // Which destination the conversation pane shows: a channel, For you, or Questions.
-  const [view, setView] = useState<"channel" | "for-you" | "questions">("channel");
+  const [view, setView] = useState<"channel" | "for-you" | "questions" | "mentions">("channel");
   const forYou = view === "for-you";
   // Either cross-channel view hides the conversation, its composer and its history.
   const crossView = view !== "channel";
@@ -104,6 +106,10 @@ export function App({controller, browserAccess}: AppProps) {
   const [recipientsAggregate, setRecipientsAggregate] = useState(false);
   const [priority, setPriority] = useState<ComposerPriority>("normal");
   const [content, setContent] = useState("");
+  const [draftMentions,setDraftMentions]=useState<DraftMention[]>([]);
+  const [mentionOpen,setMentionOpen]=useState(false),[mentionIndex,setMentionIndex]=useState(0);
+  const [mentionToken,setMentionToken]=useState<ReturnType<typeof mentionTrigger>>();
+  const mentionListID=useId();
   const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
   const [replyTo, setReplyTo] = useState<string>();
@@ -384,6 +390,9 @@ export function App({controller, browserAccess}: AppProps) {
     else restoreFocus(opener);
   };
   const activeRecipientMembers = rosterMembers;
+  const mentionCandidates = mentionToken?.kind === "member"
+    ? filterMentions([...(self ? [self] : []), ...memberOrder.sorted(rosterMembers)].map(member => ({id:member.id,name:member.display_name,kind:member.kind})), mentionToken.query)
+    : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), mentionToken?.query??"");
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
   // Everyone in the channel: every active member in # global; elsewhere the
   // channel's agents plus the people in the room.
@@ -424,6 +433,7 @@ export function App({controller, browserAccess}: AppProps) {
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
+  const chooseMention = (item:{id:string;name:string}) => {if(!mentionToken)return;const next=insertMention(content,mentionToken,item);markDraft();setContent(next.text);setDraftMentions(current=>[...current,next.mention]);composerSelection.current=next.caret;setMentionOpen(false);setMentionToken(undefined);};
   const markAddressing = () => { draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
   const changeFiles = (next: File[]) => {
     if (composeLocked) return;
@@ -452,7 +462,7 @@ export function App({controller, browserAccess}: AppProps) {
       requestAnimationFrame(() => recipientPickerRef.current?.focus());
       return;
     }
-    const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo});
+    const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo, mentions:sortedMentions(content,draftMentions)});
     const submittedVersion = draftVersion.current;
     // The composer is disabled while sending, which drops focus from the
     // text box or Send button to the page; a keyboard user gets it back in
@@ -465,7 +475,7 @@ export function App({controller, browserAccess}: AppProps) {
       rememberRecipients(request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
       setPriority((current) => priorityAfterSend(current, true, unchanged));
-      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
+      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
@@ -520,6 +530,8 @@ export function App({controller, browserAccess}: AppProps) {
 	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
       {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
         onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
+      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</button>}
       {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
         onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
         {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button>}
@@ -568,12 +580,13 @@ export function App({controller, browserAccess}: AppProps) {
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{view === "for-you" ? "For you" : view === "questions" ? "Questions" : selected ? `# ${selected.name}` : "Messages"}</h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}>{view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? `# ${selected.name}` : "Messages"}</h2>
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
       {crossView && disconnectedNotice(room) && <p className="notice warning" role="status">{disconnectedNotice(room)}</p>}
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} />
+        : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionRevision} controller={controller} store={questionStore} memberByID={memberByID}
           open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : <>
       <div className="message-pane">
@@ -629,7 +642,7 @@ export function App({controller, browserAccess}: AppProps) {
                     channelArchived={channelArchived(message.channel_id)} names={(id) => memberName(memberByID, id)} controller={controller} store={questionStore} variant="inline"
                     openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : undefined}
                   lowUnread={message.priority === "low" && unreadFor(message, snapshot?.caller.member_id ?? "")}
-                  composeLocked={composeLocked} onReply={prepareReply} />
+                  composeLocked={composeLocked} onReply={prepareReply} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
               </li>;
             })}</ol>}
       </section>
@@ -701,7 +714,11 @@ export function App({controller, browserAccess}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); if (!event.target.value.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
+        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.slice(0,8).map((item,index)=><button key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"?"@":"#"}{item.name}<small>{item.kind}</small></button>)}</div>}
+        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content}
+          aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
+          onSelect={event=>{const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
+          onBlur={()=>setMentionOpen(false)} onChange={(event) => { const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
           onPaste={(event) => {
             const pasted = Array.from(event.clipboardData.files);
             if (pasted.length === 0) return;
@@ -711,6 +728,7 @@ export function App({controller, browserAccess}: AppProps) {
               ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
           }}
           onKeyDown={(event) => {
+            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+Math.min(8,mentionCandidates.length))%Math.min(8,mentionCandidates.length));return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
             const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
               isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
             if (action === "send") {
@@ -720,7 +738,7 @@ export function App({controller, browserAccess}: AppProps) {
               event.preventDefault();
               const {selectionStart, selectionEnd} = event.currentTarget;
               composerSelection.current = selectionStart + 1;
-              markDraft(); setContent(content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd));
+              const next=content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd);markDraft();setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);
             }
           }}
           aria-describedby="composer-keys" required={files.length === 0} />
@@ -731,7 +749,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent(""); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
+            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
             <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}

@@ -459,6 +459,12 @@ createServer(async (request, response) => {
     return response.end(item.bytes);
   }
   if (request.method === "GET" && path === "/api/v1/messages") {
+    if (url.searchParams.has("mentions_member_id")) {
+      const member = url.searchParams.get("mentions_member_id"), before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity), limit = Number(url.searchParams.get("limit") ?? 20);
+      const eligible = history.filter(message => message.accepted_sequence <= before && (message.mentions ?? []).some(mention => mention.kind === "member" && mention.id === member)).sort((a,b)=>a.accepted_sequence-b.accepted_sequence);
+      const messages=eligible.slice(-limit),hasMore=eligible.length>messages.length;
+      return json(response,{messages,has_more:hasMore,next_at_or_before_sequence:hasMore?messages[0].accepted_sequence-1:null});
+    }
     if (url.searchParams.has("involving_member_id")) {
       const member = url.searchParams.get("involving_member_id");
       const originals = new Map(history.map((message) => [message.id, message]));
@@ -544,6 +550,13 @@ createServer(async (request, response) => {
     if (held?.length === 0) await new Promise((resolve) => held.push(resolve));
     const {all_reactions, reactor_pages, ...wire} = copy;
     return json(response, wire);
+  }
+  if (request.method === "GET" && path.startsWith("/api/v1/members/")) {
+    const id=decodeURIComponent(path.slice("/api/v1/members/".length));
+    const member=members.find(item=>item.id===id);
+    if(member)return json(response,member);
+    if(id==="human_former")return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});
+    return json(response,{error:{code:"not_found"}},404);
   }
   // Q&A batches (AT-25): the answerer's queue, submit and withdraw with
   // idempotent replay by key, and scripted outcomes. The mock keeps no rules

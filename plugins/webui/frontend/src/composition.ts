@@ -4,9 +4,9 @@ import type {ClosedReason, Member, MemberActivity, Message, MessageCreateRequest
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
 export interface ArgumentValidation { value?: Record<string, unknown>; errors: string[] }
 /** The composer writes Markdown, rendered like agents' Markdown (owner, 2026-10-13). */
-export function createMessageRequest(input: {channelID: string; recipients: string[]; priority: MessageCreateRequest["priority"]; content: string; replyTo?: string}): MessageCreateRequest {
+export function createMessageRequest(input: {channelID: string; recipients: string[]; priority: MessageCreateRequest["priority"]; content: string; replyTo?: string; mentions?:MessageCreateRequest["mentions"]}): MessageCreateRequest {
   return {channel_id: input.channelID, recipient_member_ids: [...input.recipients], priority: input.priority,
-    content: {format: "text/markdown", text: input.content}, reply_to_message_id: input.replyTo ?? null, selector_provenance: null};
+    content: {format: "text/markdown", text: input.content}, reply_to_message_id: input.replyTo ?? null, selector_provenance: null, mentions:[...(input.mentions??[])].sort((a,b)=>a.start-b.start)};
 }
 /** The priorities a person can send with, and what each does for human senders (AT-39). */
 export type ComposerPriority = "low" | "normal" | "urgent";
