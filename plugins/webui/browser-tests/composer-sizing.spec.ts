@@ -7,8 +7,31 @@ const height = (page: Page) => input(page).evaluate(element => element.getBoundi
 const atBottom = (page: Page) => scroller(page).evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 48);
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
-test.beforeEach(async ({page, request}) => {
-  await page.addInitScript(() => {
+test.beforeEach(async ({page, request}, testInfo) => {
+  const isolateConversationResize = testInfo.title.includes("composer growth");
+  await page.addInitScript((suppressConversationRepair) => {
+    // Model the affected engine ordering inside the textarea height write:
+    // layout moves the scroller before a later ResizeObserver repair. The
+    // production bridge must restore the reader synchronously, so this stays
+    // deterministic without a timer or a production-only test hook.
+    if (suppressConversationRepair) {
+      let owner: object | null = HTMLElement.prototype;
+      while (owner && !Object.getOwnPropertyDescriptor(owner, "scrollHeight")) owner = Object.getPrototypeOf(owner);
+      const nativeScrollHeight = Object.getOwnPropertyDescriptor(owner!, "scrollHeight")!;
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        enumerable: nativeScrollHeight.enumerable,
+        get(this: HTMLElement) {
+          const value = nativeScrollHeight.get!.call(this) as number;
+          const messages = document.querySelector<HTMLElement>("#message-scroller");
+          if (this.id === "composer-text" && this.style.height === "auto" && (this as HTMLTextAreaElement).value.includes("Growing draft line") && messages) {
+            const bottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 48;
+            messages.scrollTop = bottom ? 0 : messages.scrollTop + 71;
+          }
+          return value;
+        }
+      });
+    }
     const events: unknown[] = [];
     (window as unknown as {sizingEvents: unknown[]}).sizingEvents = events;
     const record = (event: string) => {
@@ -25,11 +48,23 @@ test.beforeEach(async ({page, request}) => {
     window.addEventListener("resize", () => record("viewport"));
     const native = window.ResizeObserver;
     window.ResizeObserver = class extends native {
+      private readonly observed: Set<Element>;
       constructor(callback: ResizeObserverCallback) {
-        super((entries, observer) => { record("observer-before"); callback(entries, observer); record("observer-after"); });
+        const observed = new Set<Element>();
+        super((entries, observer) => {
+          record("observer-before");
+          const scroller = document.querySelector("#message-scroller");
+          const conversationRepair = suppressConversationRepair && scroller && observed.has(scroller) && observed.size > 1;
+          if (!conversationRepair) callback(entries, observer);
+          record(conversationRepair ? "observer-suppressed" : "observer-after");
+        });
+        this.observed = observed;
       }
+      override observe(target: Element, options?: ResizeObserverOptions) { this.observed.add(target); super.observe(target, options); }
+      override unobserve(target: Element) { this.observed.delete(target); super.unobserve(target); }
+      override disconnect() { this.observed.clear(); super.disconnect(); }
     };
-  });
+  }, isolateConversationResize);
   await request.post("http://127.0.0.1:4179/test/reset");
   await request.post("http://127.0.0.1:4179/test/seed-demo");
   await openPaired(page);
