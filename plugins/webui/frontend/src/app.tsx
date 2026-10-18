@@ -693,7 +693,7 @@ export function App({controller, browserAccess}: AppProps) {
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
           onSelect={(ids, everyone) => {markAddressing();setRecipientError(0);setRecipientsAggregate(everyone);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markDraft(); setPriority(next); }} />
+        <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markAddressing(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
