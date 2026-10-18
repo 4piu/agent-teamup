@@ -651,6 +651,13 @@ func Paginate(s Snapshot, limit int, encoded string) (Page, error) {
 		candidate := append(append([]Row(nil), p.Rows...), s.Rows[i])
 		probe := p
 		probe.Rows = candidate
+		next := pos + len(candidate)
+		probe.HasMore = next < len(s.Rows)
+		probe.NextCursor = nil
+		if probe.HasMore {
+			value := EncodeCursor(s.ScanID, next)
+			probe.NextCursor = &value
+		}
 		b, _ := json.Marshal(probe)
 		if len(b) > ResponseBudget {
 			if len(p.Rows) == 0 {
@@ -659,13 +666,7 @@ func Paginate(s Snapshot, limit int, encoded string) (Page, error) {
 			}
 			break
 		}
-		p.Rows = candidate
-	}
-	next := pos + len(p.Rows)
-	p.HasMore = next < len(s.Rows)
-	if p.HasMore {
-		v := EncodeCursor(s.ScanID, next)
-		p.NextCursor = &v
+		p = probe
 	}
 	return p, nil
 }

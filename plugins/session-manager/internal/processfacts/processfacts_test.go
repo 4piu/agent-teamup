@@ -1,6 +1,7 @@
 package processfacts
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,32 @@ func TestPagingOrderCursorChangeProgressAndTooLarge(t *testing.T) {
 	ph, err := Paginate(huge, 1, "")
 	if err != nil || ph.TooLarge == nil || len(ph.Rows) != 0 {
 		t.Fatalf("too large=%+v err=%v", ph, err)
+	}
+}
+
+func TestPagingBudgetIncludesFinalCursorAndFooter(t *testing.T) {
+	base := Snapshot{ScanID: "boundary", Rows: []Row{{PID: 1}, {PID: 2}}}
+	found := false
+	for size := ResponseBudget - 1024; size < ResponseBudget; size++ {
+		base.Rows[0].Argv = Preview{Text: strings.Repeat("x", size), FullBytes: size}
+		withoutFooter := Page{ScanID: base.ScanID, Rows: []Row{base.Rows[0]}, Totals: base.Totals}
+		raw, _ := json.Marshal(withoutFooter)
+		withFooter := withoutFooter
+		withFooter.HasMore = true
+		cursor := EncodeCursor(base.ScanID, 1)
+		withFooter.NextCursor = &cursor
+		framed, _ := json.Marshal(withFooter)
+		if len(raw) <= ResponseBudget && len(framed) > ResponseBudget {
+			page, err := Paginate(base, 1, "")
+			if err != nil || page.TooLarge == nil || len(page.Rows) != 0 {
+				t.Fatalf("boundary page=%+v err=%v", page, err)
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("could not construct cursor/footer boundary")
 	}
 }
 func TestFreshThrottleAndSummaryAge(t *testing.T) {
