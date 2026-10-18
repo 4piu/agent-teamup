@@ -1,10 +1,10 @@
-import {useCallback, useContext, useEffect, useId, useRef, useState} from "react";
+import {useCallback, useContext, useEffect, useRef, useState} from "react";
 import {ConversationOpener} from "./conversation-ui";
 import {ActionDialog} from "./dialog";
-import {useDismissOnOutside} from "./dismiss";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
+import {Menu, type MenuItem} from "./ui";
 import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, WorkerActionRefusal, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import "./dialog-results.css";
@@ -52,13 +52,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
   const [error, setError] = useState<ActionError>();
-  const menuID = useId();
   const opener = useRef<HTMLButtonElement>(null);
-  const container = useRef<HTMLDivElement>(null);
-  const closeMenu = useCallback(() => setOpen(false), []);
-  useDismissOnOutside(open, container, closeMenu, opener);
-  const row = useRef<HTMLDivElement>(null);
-  useFloatingRow(open, row, opener);
   const snapshot = room.snapshot;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const self = snapshot?.caller.member_id === member.id;
@@ -99,7 +93,6 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     try { await operation(); } catch (cause) { setError(actionError(cause)); }
   };
   const choose = (action: MenuAction) => {
-    setOpen(false);
     if (action.unavailable) setDialog({kind: "explain", title: `${action.label} is not available`, text: action.unavailable});
     else action.run();
   };
@@ -132,14 +125,12 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   }
   if (actions.length === 0) return null;
 
-  return <div className="member-actions" ref={container}>
+  const items: MenuItem[] = actions.map((action) => ({id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable)}));
+  return <div className="member-actions">
     {self && actions.length === 1
       ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
-      : <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} aria-expanded={open} aria-controls={menuID} onClick={() => setOpen(!open)} />}
-    <div id={menuID} ref={row} popover="manual" className="member-action-row" hidden={!open || (self && actions.length === 1)}>
-      {actions.map((action) => <IconButton key={action.label} icon={action.icon} label={action.label} aria-disabled={Boolean(action.unavailable)}
-        data-tooltip={action.unavailable ? `${action.label}: not available now` : action.label} onClick={() => choose(action)} />)}
-    </div>
+      : <Menu className="member-menu" onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
+        trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} />} />}
     {pending && <p role="status">{pending.message}</p>}
     {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&
       <p role="status">Checking the latest worker details before applying your change…</p>}
@@ -160,42 +151,6 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
 }
 
 /** The runtime view while `held`, refreshed as it changes; undefined otherwise. */
-/**
- * The open action row floats in the top layer (owner, 2026-10-14: "the
- * action menu should be above all"), so no scrolling panel or drawer clips
- * it. It sits left of its trigger, or below it when there is no room, and
- * above the trigger in the sidebar profile; it follows scrolling and resizing.
- */
-export function useFloatingRow(open: boolean, row: React.RefObject<HTMLDivElement | null>, trigger: React.RefObject<HTMLButtonElement | null>): void {
-  useEffect(() => {
-    const element = row.current, anchor = trigger.current;
-    if (!open || !element || !anchor || element.hidden || typeof element.showPopover !== "function") return;
-    element.showPopover();
-    const gap = 4, edge = 8;
-    const place = () => {
-      const at = anchor.getBoundingClientRect(), size = element.getBoundingClientRect();
-      let left: number, top: number;
-      if (anchor.closest(".self-profile")) {
-        left = Math.min(at.right - size.width, window.innerWidth - edge - size.width); top = at.top - gap - size.height;
-      } else if (at.left - gap - size.width >= edge) {
-        left = at.left - gap - size.width; top = at.top + at.height / 2 - size.height / 2;
-      } else {
-        left = at.right - size.width; top = at.bottom + gap;
-      }
-      element.style.left = `${Math.max(edge, left)}px`;
-      element.style.top = `${Math.max(edge, top)}px`;
-    };
-    place();
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
-    return () => {
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
-      if (element.matches(":popover-open")) element.hidePopover();
-    };
-  }, [open, row, trigger]);
-}
-
 export function useHeldRuntime(controller: RoomController, held: boolean): RuntimeView | undefined {
   const [runtime, setRuntime] = useState<RuntimeView>();
   useEffect(() => {

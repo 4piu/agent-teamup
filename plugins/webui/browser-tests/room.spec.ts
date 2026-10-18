@@ -29,7 +29,7 @@ test("room dismissal retains the native conversation and offers no deletion", as
   const person = page.locator("#roster-panel .person").filter({hasText: "Dismiss worker"});
   const opener = person.getByRole("button", {name: "Actions for Dismiss worker"});
   await opener.click();
-  await person.getByRole("button", {name: "Remove from room"}).click();
+  await page.getByRole("menuitem", {name: "Remove from room"}).click();
   const confirmation = page.getByRole("dialog", {name: "Remove Dismiss worker from the room?", exact: true});
   await expect(confirmation.getByText("Its own conversation history in its app is kept.")).toBeVisible();
   await expect(confirmation.getByRole("checkbox")).toHaveCount(0);
@@ -467,7 +467,7 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   await loadRoom(page);
   const person=page.locator(".person").filter({hasText:"BYOC worker"});
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
-  await person.getByRole("button",{name:"Pause room delivery"}).click();
+  await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
   await expect(confirm).toContainText("stay unread in its mailbox");
   await confirm.getByRole("button",{name:"Pause delivery"}).click();
@@ -475,7 +475,7 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Paused");
   await closeMemberCard(page);
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
-  await person.getByRole("button",{name:"Resume room delivery"}).click();
+  await page.getByRole("menuitem", {name: "Resume room delivery"}).click();
   card=await openMemberCard(page,person);
   await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Active");
   await closeMemberCard(page);

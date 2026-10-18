@@ -1,7 +1,7 @@
-import {useCallback, useRef, useState} from "react";
+import {useRef, useState} from "react";
 import {Avatar} from "./avatar";
-import {useDismissOnOutside} from "./dismiss";
 import {awayChoices} from "./human-status";
+import {Popover} from "./ui";
 import type {ConnectionState, HumanStatusState, Member} from "./types";
 
 export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
@@ -18,25 +18,21 @@ export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set
 // form. Cost: a dismissible popover; the status dot greys while offline.
 export function HumanProfile({member, choices, connection}: {member: Member; choices: StatusChoices; connection: ConnectionState}) {
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismissOnOutside(open, root, close, trigger);
+  const trigger = useRef<HTMLButtonElement>(null);
   const status = member.human_status;
   // A brief reconnect is not an offline observation; keep the last colour
   // until the room reports offline or reconnection actually fails.
   const online = connection !== "disconnected" && member.presence === "online";
-  return <div ref={root} className="human-profile" onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
-    <button ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
-      aria-haspopup="dialog" aria-expanded={open} disabled={!status || choices.changing}
-      title={`${status ? labels[status.state] : "Status unavailable"} · ${online ? "Online" : "Offline"}`}
-      onClick={() => setOpen(!open)}>
-      <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
-      <span className="profile-label"><strong title={member.display_name}>{member.display_name}</strong><small>{status ? labels[status.state] : "Status unavailable"}{status?.automatic ? " (automatic)" : ""}</small></span>
-    </button>
-    {open && <div role="dialog" aria-label="Choose your status" className="status-popover">
+  return <div className="human-profile">
+    <Popover label="Choose your status" side="top" align="start" className="status-popover" open={open} onOpenChange={setOpen}
+      trigger={<button ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
+        disabled={!status || choices.changing} title={`${status ? labels[status.state] : "Status unavailable"} · ${online ? "Online" : "Offline"}`}>
+        <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
+        <span className="profile-label"><strong title={member.display_name}>{member.display_name}</strong><small>{status ? labels[status.state] : "Status unavailable"}{status?.automatic ? " (automatic)" : ""}</small></span>
+      </button>}>
       {(["available", "busy", "away"] as const).map((state) => <button type="button" key={state} aria-pressed={status?.state === state && !status.automatic}
-        onClick={async () => { close(); await choices.choose(state); requestAnimationFrame(() => { if (document.activeElement === document.body) trigger.current?.focus(); }); }}><i className="declared-status-dot" data-status={state} aria-hidden="true" />{labels[state]}</button>)}
+        onClick={async () => { setOpen(false); await choices.choose(state); requestAnimationFrame(() => { if (document.activeElement === document.body) trigger.current?.focus(); }); }}><i className="declared-status-dot" data-status={state} aria-hidden="true" />{labels[state]}</button>)}
       <AwaySetting {...choices} />
-    </div>}
+    </Popover>
   </div>;
 }

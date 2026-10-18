@@ -140,7 +140,7 @@ test("real core BYOC Pause and Resume use the fence envelope and preserve its to
     await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     const person = page.locator("#roster-panel .person").filter({hasText: "Pause Probe"});
     await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
-    await person.getByRole("button", {name: "Pause room delivery", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Pause room delivery", exact: true}).click();
     const paused = page.waitForResponse((response) => response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith(`/members/${memberID}:fence-deliveries`));
     await page.getByRole("dialog", {name: "Pause room delivery for Pause Probe?"}).getByRole("button", {name: "Pause delivery", exact: true}).click();
@@ -156,7 +156,7 @@ test("real core BYOC Pause and Resume use the fence envelope and preserve its to
     await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
     const resumed = page.waitForResponse((response) => response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith(`/members/${memberID}:release-deliveries`));
-    await person.getByRole("button", {name: "Resume room delivery", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Resume room delivery", exact: true}).click();
     const resumeResponse = await resumed;
     expect(resumeResponse.status()).toBe(200);
     expect(resumeResponse.request().postDataJSON()).toEqual({expected_revision: 1, operation_token: pauseBody.operation_token});

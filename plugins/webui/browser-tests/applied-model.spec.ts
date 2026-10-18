@@ -14,7 +14,7 @@ async function load(page: Page) {
 async function changeModel(page: Page) {
   const person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
   await person.getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
-  await person.locator(".member-action-row").getByRole("button", {name: "Change model"}).click();
+  await page.getByRole("menuitem", {name: "Change model"}).click();
   return page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
 }
 

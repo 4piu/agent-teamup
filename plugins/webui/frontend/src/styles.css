@@ -393,8 +393,6 @@ button.danger:disabled { opacity: .6; }
 
 
 .member-actions { display: grid; gap: var(--space-1); justify-items: start; }
-.member-action-row { display: flex; gap: var(--space-0_5); }
-.member-action-row[hidden] { display: none; }
 .action-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); background: var(--card); color: var(--foreground); }
 .action-dialog::backdrop { background: var(--scrim); }
 .action-dialog h2 { margin: 0 0 var(--space-2); font-size: var(--text-base); }
@@ -404,9 +402,6 @@ button.danger:disabled { opacity: .6; }
 .composer .priority-field { font-weight: 500; }
 
 .person-head .member-actions { margin-left: auto; position: relative; }
-/* The open row is a top-layer popover placed by useFloatingRow. */
-.member-action-row:popover-open { position: fixed; inset: auto; margin: 0; padding: var(--space-1); color: var(--foreground);
-  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"], .person-head .member-actions > button:not(.icon-button) {
   position: absolute; top: 100%; right: 0; z-index: calc(var(--z-base) + 6); width: max-content; max-width: 14rem; margin: var(--space-1) 0 0; padding: var(--space-1) var(--space-2); font-size: var(--text-xs);
   border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
@@ -438,7 +433,6 @@ button.danger:disabled { opacity: .6; }
 .action-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .action-dialog details { margin-top: var(--space-1); }
 .action-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); min-height: 1.5rem; line-height: 1.5rem; }
-.member-action-row .icon-button[aria-disabled="true"] { opacity: .4; }
 .person-head { flex-wrap: nowrap; }
 .person-head > strong { min-width: 0; overflow-wrap: anywhere; }
 
@@ -607,7 +601,7 @@ button.danger:disabled { opacity: .6; }
 .profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; color: var(--muted-foreground); }
-.status-popover { position: absolute; z-index: calc(var(--z-dropdown) + 5); bottom: calc(100% + .5rem); left: 0; width: min(17rem, calc(var(--channels-w) - 1.5rem)); max-width: calc(100vw - 2rem); padding: var(--space-2); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+.status-popover { width: min(17rem, var(--anchor-width, 17rem), calc(100vw - 2rem)); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: grid; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-xs); }
@@ -640,7 +634,6 @@ button.danger:disabled { opacity: .6; }
   .message-row header .priority { grid-column: 1; grid-row: 3; justify-self: start; }
   .settings-tabs { padding-right: var(--space-4); }
 }
-@media (max-width: 52rem) { .status-popover { width: 17rem; } }
 .for-you { padding-top: var(--space-2); }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .for-you-nav { margin-top: var(--space-1_5); }

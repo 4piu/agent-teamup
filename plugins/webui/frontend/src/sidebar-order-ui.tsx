@@ -1,7 +1,7 @@
-import {useCallback, useEffect, useId, useRef, useState} from "react";
-import {useDismissOnOutside} from "./dismiss";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {IconButton} from "./icons";
-import {useFloatingRow, type MenuOrder} from "./member-menu";
+import type {MenuOrder} from "./member-menu";
+import {Menu} from "./ui";
 import "./sidebar-order.css";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
 
@@ -165,22 +165,14 @@ export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean
 
 /** A channel row's Move up / Move down, in a small menu like a member's. */
 export function OrderMenu({label, order}: {label: string; order: MenuOrder}) {
-  const [open, setOpen] = useState(false);
   const [explain, setExplain] = useState<string>();
-  const id = useId();
-  const container = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const row = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismissOnOutside(open, container, close, opener);
-  useFloatingRow(open, row, opener);
-  const choose = (run: () => void, unavailable?: string) => { setOpen(false); if (unavailable) setExplain(unavailable); else run(); };
-  return <div className="order-menu" ref={container}>
-    <IconButton buttonRef={opener} className="order-menu-button" icon="more" label={`Reorder ${label}`} tabIndex={-1} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} />
-    <div id={id} ref={row} popover="manual" className="member-action-row" hidden={!open}>
-      <IconButton icon="up" label="Move up" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)} />
-      <IconButton icon="down" label="Move down" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)} />
-    </div>
+  const items = [{id: "up", label: "Move up", icon: "up" as const, unavailable: Boolean(order.upUnavailable)}, {id: "down", label: "Move down", icon: "down" as const, unavailable: Boolean(order.downUnavailable)}];
+  const choose = (id: string) => {
+    const unavailable = id === "up" ? order.upUnavailable : order.downUnavailable;
+    if (unavailable) setExplain(unavailable); else (id === "up" ? order.up : order.down)();
+  };
+  return <div className="order-menu">
+    <Menu className="member-menu" items={items} onSelect={choose} trigger={<IconButton className="order-menu-button" icon="more" label={`Reorder ${label}`} tabIndex={-1} />} />
     {explain && <p role="alert" className="order-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
   </div>;
 }

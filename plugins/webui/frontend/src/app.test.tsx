@@ -122,7 +122,8 @@ describe("room shell", () => {
     expect(markup).not.toContain('class="unread-total"');
     // The row keeps the activity line; delivery state lives in the profile card.
     expect(markup).toContain("Working");
-    expect(markup).toContain("Resume room delivery");
+    // Its menu is drawn only when opened (a Menu portal); the browser specs read its items.
+    expect(markup).toContain("Actions for");
     expect(markup).toContain("Shown on your next read or wake.");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);

@@ -16,7 +16,7 @@ async function loadDemo(page: Page) {
 const person = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
 async function openMenu(page: Page, name: string) {
   await person(page, name).getByRole("button", {name: `Actions for ${name}`}).click();
-  return person(page, name).locator(".member-action-row");
+  return page.getByRole("menu");
 }
 const commands = async (request: import("@playwright/test").APIRequestContext) =>
   (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;
@@ -560,14 +560,15 @@ test("an open action menu floats above everything, fully on screen", async ({pag
   await loadDemo(page);
   const row = await openMenu(page, "claude-live 6b4ffc41");
   await expect(row).toBeVisible();
-  expect(await row.evaluate((element) => element.matches(":popover-open"))).toBe(true);
+  // It is drawn in its own layer above the page, not inside the clipped members panel.
+  expect(await row.evaluate((element) => element.closest(".roster") === null)).toBe(true);
   const box = (await row.boundingBox())!, viewport = page.viewportSize()!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
   // Nothing covers it: the element at each action's centre is that action.
-  for (const button of await row.getByRole("button").all()) {
+  for (const button of await row.getByRole("menuitem").all()) {
     const at = (await button.boundingBox())!;
-    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".member-action-row") !== null, [at.x + at.width / 2, at.y + at.height / 2])).toBe(true);
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".member-menu") !== null, [at.x + at.width / 2, at.y + at.height / 2])).toBe(true);
   }
 });
 
@@ -580,7 +581,7 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
   });
   await loadDemo(page);
   const row = await openMenu(page, "claude-live 6b4ffc41");
-  const model = row.getByRole("button", {name: "Change model"});
+  const model = page.getByRole("menuitem", {name: "Change model"});
   await expect(model).toHaveAttribute("aria-disabled", "false");
   await row.evaluate((element) => {
     const changes: string[] = [];
@@ -596,7 +597,7 @@ test("saving an agent's details shows no warning on the way to closing", async (
   // Owner, 2026-10-14: an orange warning flashed while the dialog closed.
   await loadDemo(page);
   const row = await openMenu(page, "opencode-worker a1b2c3");
-  await row.getByRole("button", {name: "Edit details"}).click();
+  await page.getByRole("menuitem", {name: "Edit details"}).click();
   const dialog = page.getByRole("dialog", {name: "Edit opencode-worker a1b2c3"});
   await dialog.evaluate((element) => {
     const seen: string[] = [];
@@ -621,9 +622,9 @@ test("a released managed worker shown as byoc still offers Resume from its menu"
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");
-  const resume = menu.getByRole("button", {name: "Resume"});
+  const resume = page.getByRole("menuitem", {name: "Resume"});
   await expect(resume).toHaveAttribute("aria-disabled", "false");
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveCount(0);
   await resume.click();
   await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "controller.acquire")?.arguments)
     .toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
@@ -644,12 +645,12 @@ test("until the worker list says otherwise, a byoc-flagged agent's delivery cont
   });
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");
-  const pause = menu.getByRole("button", {name: "Pause room delivery"});
+  const pause = page.getByRole("menuitem", {name: "Pause room delivery"});
   await expect(pause).toHaveAttribute("aria-disabled", "true");
   await expect(pause).toHaveAttribute("data-tooltip", /not available now/);
   release();
-  await expect(menu.getByRole("button", {name: "Resume"})).toBeVisible();
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Resume"})).toBeVisible();
+  await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveCount(0);
 });
 
 test("a known binding keeps the worker managed while the manager is briefly unavailable (review of bf7ecbd9)", async ({page, request}) => {
@@ -658,22 +659,22 @@ test("a known binding keeps the worker managed while the manager is briefly unav
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");
-  await expect(menu.getByRole("button", {name: "Resume"})).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByRole("menuitem", {name: "Resume"})).toHaveAttribute("aria-disabled", "false");
   // The manager's service goes away; the next 2 s refresh sees none.
   await page.route("**/api/v1/services", (route) => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({services: []})}));
   // Still managed: its manager controls show, unavailable while the manager
   // is down; the raw BYOC delivery fence never appears.
-  await expect(menu.getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true", {timeout: 6000});
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveCount(0);
-  await expect(menu.getByRole("button", {name: "Resume room delivery"})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true", {timeout: 6000});
+  await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Resume room delivery"})).toHaveCount(0);
 });
 
 test("a byoc agent the complete worker list shows unbound gets its delivery menu", async ({page}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
   // Verified unbound once the manager's worker list is complete.
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
-  await expect(menu.getByRole("button", {name: "Resume"})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByRole("menuitem", {name: "Resume"})).toHaveCount(0);
 });
 
 test("a byoc agent gets its delivery menu when no session manager is enabled", async ({page}) => {
@@ -684,13 +685,13 @@ test("a byoc agent gets its delivery menu when no session manager is enabled", a
   });
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
-  await expect(menu.getByRole("button", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
 });
 
 test("a paused managed worker resumes from its menu with its exact record", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");
-  const resume = menu.getByRole("button", {name: "Resume"});
+  const resume = page.getByRole("menuitem", {name: "Resume"});
   await expect(resume).toHaveAttribute("aria-disabled", "false");
   await resume.click();
   await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "controller.acquire")?.arguments)
@@ -702,7 +703,7 @@ test("an OpenCode worker's Pause is greyed out and says which apps support it", 
   const menu = await openMenu(page, "opencode-worker a1b2c3");
   // The menu asks for an inspection to learn the worker's app.
   await expect.poll(async () => (await commands(request)).some((command) => command.operation_id === "worker.inspect")).toBe(true);
-  const pause = menu.getByRole("button", {name: "Pause"});
+  const pause = page.getByRole("menuitem", {name: "Pause"});
   await expect(pause).toHaveAttribute("aria-disabled", "true");
   await pause.click({force: true});
   const dialog = page.getByRole("dialog", {name: "Pause is not available"});
@@ -712,7 +713,7 @@ test("an OpenCode worker's Pause is greyed out and says which apps support it", 
 test("Change model stays open, lists the worker's models and changes its model", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "opencode-worker a1b2c3");
-  await menu.getByRole("button", {name: "Change model"}).click();
+  await page.getByRole("menuitem", {name: "Change model"}).click();
   const dialog = page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
   await page.waitForTimeout(500);
   await expect(dialog).toBeVisible();
@@ -731,10 +732,10 @@ test("a Pause confirmation still submits after the menu has closed", async ({pag
   await loadDemo(page);
   // Resume the paused Claude worker first; once inspected, it can Pause.
   let menu = await openMenu(page, "claude-live 6b4ffc41");
-  await menu.getByRole("button", {name: "Resume"}).click();
+  await page.getByRole("menuitem", {name: "Resume"}).click();
   await expect.poll(async () => (await commands(request)).some((command) => command.operation_id === "controller.acquire")).toBe(true);
   menu = await openMenu(page, "claude-live 6b4ffc41");
-  const pause = menu.getByRole("button", {name: "Pause", exact: true});
+  const pause = page.getByRole("menuitem", {name: "Pause", exact: true});
   await expect(pause).toHaveAttribute("aria-disabled", "false");
   await pause.click();
   // The menu is closed now; the confirmation must still act.
@@ -748,7 +749,7 @@ test("a Pause confirmation still submits after the menu has closed", async ({pag
 test("Edit details renames a member through a dialog", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
-  await menu.getByRole("button", {name: "Edit details"}).click();
+  await page.getByRole("menuitem", {name: "Edit details"}).click();
   const dialog = page.getByRole("dialog", {name: "Edit Codex 01a0b89d"});
   await dialog.getByRole("textbox", {name: "Name"}).fill("Codex reviewer");
   await dialog.getByRole("button", {name: "Save"}).click();
@@ -760,7 +761,7 @@ test("Edit details renames a member through a dialog", async ({page, request}) =
 test("Remove from room explains, confirms with Cancel focused, and removes", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Reviewer");
-  await menu.getByRole("button", {name: "Remove from room"}).click();
+  await page.getByRole("menuitem", {name: "Remove from room"}).click();
   const dialog = page.getByRole("dialog", {name: "Remove Reviewer from the room?"});
   await expect(dialog).toContainText("leaves the room for good");
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
@@ -771,7 +772,7 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
 test("the owner makes an agent a coordinator from its menu", async ({page, request}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
-  await menu.getByRole("button", {name: "Make a coordinator"}).click();
+  await page.getByRole("menuitem", {name: "Make a coordinator"}).click();
   await page.getByRole("dialog", {name: "Make Codex 01a0b89d a coordinator?"}).getByRole("button", {name: "Make coordinator"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.body?.profile).toBe("coordinator");
 });
@@ -783,6 +784,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await openMenu(page, "opencode-worker a1b2c3");
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    // An open menu is modal (Base UI's default): Escape closes it, and only then is the page behind it reachable.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await page.getByRole("button", {name: "Add agent"}).click();
     await expect(page.getByRole("dialog", {name: "Add agent"})).toBeVisible();
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);

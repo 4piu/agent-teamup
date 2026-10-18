@@ -104,13 +104,11 @@ describe("dragging", () => {
 });
 
 describe("controls and notices", () => {
-  it("a channel menu offers Move up and Move down with accessible labels", () => {
+  it("a channel menu is a menu button with an accessible name, and draws its items only when opened", () => {
     const markup = renderToStaticMarkup(<OrderMenu label="# core" order={{up: () => undefined, down: () => undefined, upUnavailable: "It is already first."}} />);
     expect(markup).toContain('aria-label="Reorder # core"');
-    expect(markup).toContain('aria-label="Move up"');
-    expect(markup).toContain('aria-label="Move down"');
-    expect(markup).toMatch(/aria-label="Move up"[^>]*aria-disabled="true"/);
-    expect(markup).not.toMatch(/aria-label="Move down"[^>]*aria-disabled="true"/);
+    expect(markup).toContain('aria-haspopup="menu"');
+    expect(markup).not.toContain("Move up");
   });
   it("a notice shows only in the list it belongs to, as an alert that can be dismissed", () => {
     const notice = {kind: "members" as const, text: "The order was changed elsewhere. The current order is shown; repeat your move."};

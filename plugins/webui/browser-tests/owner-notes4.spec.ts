@@ -32,7 +32,7 @@ async function editCodex(page: Page) {
   await members(page);
   const member = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
   await member.getByRole("button", {name: "Actions for Codex 01a0b89d", exact: true}).click();
-  await member.getByRole("button", {name: "Edit details", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Edit details", exact: true}).click();
   return page.getByRole("dialog", {name: "Edit Codex 01a0b89d", exact: true});
 }
 function pictureWrites(page: Page) {
@@ -240,8 +240,8 @@ test("the last member's menu tooltip is one layer inside the window and above ch
   await loadDemo(page);
   await members(page);
   const row = page.locator("#roster-panel .person").last();
-  await row.getByRole("button", {name: /^Actions for/}).click();
-  const action = row.getByRole("button", {name: /^Message .* in # global$/});
+  // The menu's items carry their own visible labels now; the tooltip belongs to the "⋯" button that opens it.
+  const action = row.getByRole("button", {name: /^Actions for/});
   // Keyboard focus works on both pointer and touch layouts.
   await action.focus();
   await page.keyboard.press("Shift+Tab");

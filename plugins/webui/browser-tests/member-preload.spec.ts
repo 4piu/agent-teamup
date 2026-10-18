@@ -22,10 +22,10 @@ test("visible Members prepares a worker before its first menu opens", async ({pa
   const reads = new Set(["worker.list", "worker.inspect", "worker.turns", "worker.conversation", "worker.processes"]);
   expect(before.every((command) => reads.has(command.operation_id))).toBe(true);
   await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
-  await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
+  await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
   await page.keyboard.press("Escape");
   await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
-  await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
+  await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
   expect((await commands(request)).filter((command) => command.operation_id === "worker.inspect" &&
     command.arguments.binding_id === "bnd_01JWORKER2CLAUDE00000000000")).toHaveLength(1);
 });
@@ -56,7 +56,7 @@ test("resizing from a closed phone pane to desktop starts preload without a menu
   await page.setViewportSize({width: 1280, height: 900});
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
   await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
-  await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
+  await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
 });
 
 test("a hidden document releases preload and becoming visible refreshes it", async ({page, request}) => {
@@ -115,7 +115,7 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
     await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect").length).toBe(2);
     await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
-    await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
     await page.keyboard.press("Escape");
     const lists = (await commands(request)).filter((command) => command.operation_id === "worker.list").length;
     changed = true;
@@ -125,14 +125,14 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     }
     await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
     if (operation === "worker.remove") {
-      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveCount(0);
-      await expect(row(page).getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true");
-      await row(page).getByRole("button", {name: "Pause", exact: true}).click({force: true});
+      await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveCount(0);
+      await expect(page.getByRole("menuitem", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true");
+      await page.getByRole("menuitem", {name: "Pause", exact: true}).click({force: true});
       await expect(page.getByRole("dialog", {name: "Pause is not available", exact: true})).toContainText("no managed record");
-      await expect(row(page).getByRole("button", {name: "Resume room delivery", exact: true})).toHaveCount(0);
+      await expect(page.getByRole("menuitem", {name: "Resume room delivery", exact: true})).toHaveCount(0);
     } else {
-      await expect(row(page).getByRole("button", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "false");
-      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveCount(0);
+      await expect(page.getByRole("menuitem", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "false");
+      await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveCount(0);
     }
   });
 }
@@ -161,8 +161,8 @@ for (const theme of ["light", "dark"]) for (const outcome of ["unchanged", "chan
       await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
       await expect.poll(() => admitted).toBe(true);
       await page.waitForTimeout(300);
-      await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
-      await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+      await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+      await page.getByRole("menuitem", {name: "Resume", exact: true}).click();
       await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
       expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
       release();
@@ -203,8 +203,8 @@ test("Resume waits for the terminal result of an already admitted list", async (
   try {
     await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
     await expect.poll(() => observed).toBe(true);
-    await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
-    await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+    await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false");
+    await page.getByRole("menuitem", {name: "Resume", exact: true}).click();
     await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
     expect((await commands(request)).filter((command) => command.operation_id === "controller.acquire")).toHaveLength(0);
     release();
@@ -223,7 +223,7 @@ test("a dialog stays explanatory if its refresh removes the worker", async ({pag
   await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
   await firstList;
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  await expect(row(page).getByRole("button", {name: "Change model", exact: true})).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByRole("menuitem", {name: "Change model", exact: true})).toHaveAttribute("aria-disabled", "false");
   let remove = false;
   await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
     const response = await route.fetch();
@@ -232,7 +232,7 @@ test("a dialog stays explanatory if its refresh removes the worker", async ({pag
     await route.fulfill({response, json: value});
   });
   remove = true;
-  await row(page).getByRole("button", {name: "Change model", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Change model", exact: true}).click();
   await expect(page.getByRole("dialog", {name: `Change ${worker}'s model`, exact: true})).toContainText("managed details are no longer available");
   expect(errors).toEqual([]);
   expect((await commands(request)).filter((command) => command.operation_id === "worker.configure")).toHaveLength(0);
@@ -269,7 +269,7 @@ for (const externalOperation of ["controller.acquire", "worker.remove"]) {
     try {
       await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
       await expect.poll(() => lists).toBe(1);
-      await row(page).getByRole("button", {name: "Resume", exact: true}).click();
+      await page.getByRole("menuitem", {name: "Resume", exact: true}).click();
       await expect(row(page).getByRole("status")).toContainText("Checking the latest worker details");
       const external = await request.post(`${mock}/test/room/api/v1/services/svc_manager/commands`, {data: {operation_id: externalOperation, operation_version: 1,
         arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});

@@ -143,14 +143,14 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   const more = person.getByRole("button", {name: "Actions for Claude 98d7fe32"});
   await more.click();
-  await person.getByRole("button", {name: "Pause room delivery"}).click();
+  await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   const dialog = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
   await expect(dialog).toContainText("stay unread in its mailbox");
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await more.click();
-  await person.getByRole("button", {name: "Message Claude 98d7fe32"}).click();
+  await page.getByRole("menuitem", {name: "Message Claude 98d7fe32"}).click();
   await expect(page.locator(".recipient-chips li")).toHaveText(["Claude 98d7fe32"]);
   await expect(page.getByRole("textbox", {name: "Message"})).toBeFocused();
 });
@@ -166,7 +166,7 @@ test("a refused member action names core's reason and can be dismissed", async (
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
-  await person.getByRole("button", {name: "Pause room delivery"}).click();
+  await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   await page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"}).getByRole("button", {name: "Pause delivery"}).click();
   const alert = person.getByRole("alert");
   await expect(alert).toHaveText("expected_revision is stale (400)");
@@ -180,7 +180,7 @@ test("a managed worker's Pause is greyed out here and explains where it lives", 
   const person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
   await person.getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
   // A managed worker pauses as a worker; for OpenCode, Pause is unsupported.
-  const pause = person.getByRole("button", {name: "Pause", exact: true});
+  const pause = page.getByRole("menuitem", {name: "Pause", exact: true});
   await expect(pause).toHaveAttribute("aria-disabled", "true");
   await pause.click({force: true});
   await expect(page.getByRole("dialog", {name: "Pause is not available"})).toBeVisible();

@@ -83,19 +83,19 @@ test("Move up and Move down in a channel's menu and a member's menu", async ({pa
   await showChannels(page);
   const row = channelRow(page, "# webui");
   await row.getByRole("button", {name: "Reorder # webui"}).click();
-  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Move up", exact: true}).click();
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   await savedRevision(request, 1, page);
   // The first row cannot move up, and says so.
   await channelRow(page, "# global").getByRole("button", {name: "Reorder # global"}).click();
-  await page.getByRole("button", {name: "Move up", exact: true}).click({force: true});
+  await page.getByRole("menuitem", {name: "Move up", exact: true}).click({force: true});
   await expect(page.getByRole("dialog", {name: "Move up is not available"}).or(page.getByRole("alert").filter({hasText: "already first"}))).toBeVisible();
   if (phone(page)) await page.keyboard.press("Escape");
   await showMembers(page);
   const before = await memberNames(page).allTextContents();
   const first = memberRow(page, before[0]);
   await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
-  await page.getByRole("button", {name: "Move down", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);
   await savedRevision(request, 2, page);
   expect((await saved(request)).document.members).toHaveLength(before.length);
@@ -188,19 +188,19 @@ test("two browsers see the same order, and a stale move gets the current order a
   await expect(channelNames(other)).toHaveText(demoChannels);
   // The first browser moves a channel.
   await channelRow(page, "# webui").getByRole("button", {name: "Reorder # webui"}).click();
-  await page.getByRole("button", {name: "Move up", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Move up", exact: true}).click();
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   await savedRevision(request, 1, page);
   // The second still shows the old order until it refreshes; its move is stale.
   await expect(channelNames(other)).toHaveText(demoChannels);
   await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
-  await other.getByRole("button", {name: "Move down", exact: true}).click();
+  await other.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(other.getByRole("alert").filter({hasText: "The order was changed elsewhere"})).toBeVisible();
   await expect(channelNames(other)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   // Nothing was overwritten, and the repeated move succeeds.
   expect((await saved(request)).document.revision).toBe(1);
   await channelRow(other, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
-  await other.getByRole("button", {name: "Move down", exact: true}).click();
+  await other.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(channelNames(other)).toHaveText(["# global", "# p3b-manager", "# ops", "# webui", "# reviews"]);
   await savedRevision(request, 2, other);
   await second.close();
@@ -211,7 +211,7 @@ test("a failed save puts the previous order back with a notice", async ({page, r
   await showChannels(page);
   await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
   await channelRow(page, "# ops").getByRole("button", {name: "Reorder # ops"}).click();
-  await page.getByRole("button", {name: "Move down", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
   await expect(channelNames(page)).toHaveText(demoChannels);
   await page.getByRole("alert").filter({hasText: "cannot save the order"}).getByRole("button", {name: "Dismiss"}).click();
@@ -244,7 +244,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
     await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
     await row.getByRole("button", {name: "Reorder # ops"}).click();
-    await page.getByRole("button", {name: "Move down", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
     await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});
     if (phone(page)) await page.keyboard.press("Escape");

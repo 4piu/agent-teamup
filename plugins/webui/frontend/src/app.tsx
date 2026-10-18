@@ -836,7 +836,8 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 		};
 		const contain = (event: FocusEvent) => {
-			if (container.contains(event.target as Node) || document.querySelector("dialog[open]")) return;
+			// A menu or popover opened from inside the drawer is drawn in a portal; it belongs to the drawer while it is open.
+			if (container.contains(event.target as Node) || (event.target as Element).closest?.(".ui-popup") || document.querySelector("dialog[open]")) return;
 			(focusable()[0] ?? container).focus();
 		};
 		// A control disabled while focused (a refresh or a busy form) drops

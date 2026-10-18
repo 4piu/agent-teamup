@@ -169,7 +169,7 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   const row = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
   await row.getByRole("button", {name: "Actions for Codex 01a0b89d"}).click();
-  await expect(row.getByRole("button", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
+  await expect(page.getByRole("menuitem", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
 });
 
 test("without the session manager, Add agent says it is not installed, in one steady dialog", async ({page, request}) => {

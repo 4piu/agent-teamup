@@ -252,7 +252,7 @@ test("a lost admission response stays frozen and sends nothing more", async ({pa
 const person = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
 async function changeModel(page: Page) {
   await person(page, "opencode-worker a1b2c3").getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
-  await person(page, "opencode-worker a1b2c3").locator(".member-action-row").getByRole("button", {name: "Change model"}).click();
+  await page.getByRole("menuitem", {name: "Change model"}).click();
   return page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
 }
 

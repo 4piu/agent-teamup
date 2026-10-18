@@ -63,7 +63,15 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
   /** Optional visible text beside the icon (for example an unread count). */
   text?: ReactNode;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** React 19 passes a ref as a prop; a library that anchors to this button (a menu trigger) sets it. */
+  ref?: Ref<HTMLButtonElement>;
 };
+
+function joinRefs<T>(...refs: Array<Ref<T> | undefined>): Ref<T> | undefined {
+  const present = refs.filter(Boolean);
+  if (present.length < 2) return present[0];
+  return (node: T | null) => { for (const ref of present) { if (typeof ref === "function") ref(node); else if (ref) (ref as {current: T | null}).current = node; } };
+}
 
 /**
  * A button that shows an icon instead of text (owner, 2026-10-13: "Prefer
@@ -71,8 +79,8 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
  * and a tooltip that appears on hover and on keyboard focus, not only as a
  * native title that keyboard users never see.
  */
-export function IconButton({icon, label, text, buttonRef, className, type = "button", ...rest}: IconButtonProps) {
-  return <button ref={buttonRef} type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
+export function IconButton({icon, label, text, buttonRef, ref, className, type = "button", ...rest}: IconButtonProps) {
+  return <button ref={joinRefs(buttonRef, ref)} type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
     <Icon name={icon} />{text !== undefined && <span className="icon-text" aria-hidden="true">{text}</span>}
   </button>;
 }
