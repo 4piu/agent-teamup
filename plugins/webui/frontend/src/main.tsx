@@ -7,6 +7,7 @@ import {authMessage, browserStorage, locatorKey, proveLocator, readLocator, reso
 import {BrowserAccess} from "./browser-session";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
+import {PrimitiveGallery} from "./ui/gallery";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
   const [, update] = useState(0);
@@ -36,6 +37,9 @@ async function main() {
   const root = document.getElementById("root");
   if (!root) throw new Error("The Teamup page is incomplete.");
   const react = createRoot(root);
+  if (new URLSearchParams(location.search).has("ui-primitives")) {
+    react.render(<StrictMode><PrimitiveGallery/></StrictMode>);return;
+  }
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);

@@ -2,6 +2,8 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; min-width: 20rem; background: var(--background); overflow: hidden; overflow: clip; }
+.ui-gallery { min-height: 100dvh; overflow: auto; padding: var(--space-6); display: grid; align-content: start; gap: var(--space-5); background: var(--background); color: var(--foreground); }
+.ui-gallery h1,.ui-gallery h2,.ui-gallery p { margin: 0; }.ui-gallery .ui-button { font-weight: 700; }.ui-gallery section { display: grid; gap: var(--space-2); }.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 button { font: inherit; }
 button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
@@ -781,3 +783,6 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 
 /* One non-modal shell notice for a browser preference that cannot be read or saved (AT-45). */
 .preference-notice { position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); }
+/* C2 primitive target oracle: every icon control has a 24px square hit area. Dense split controls may touch; each half itself remains 24px. */
+button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
+.orderable>.drag-handle { min-width: 24px; }
