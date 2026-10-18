@@ -2,7 +2,9 @@ import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
+const scroller = (page: Page) => page.locator("#message-scroller");
 const height = (page: Page) => input(page).evaluate(element => element.getBoundingClientRect().height);
+const atBottom = (page: Page) => scroller(page).evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 48);
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 test.beforeEach(async ({page, request}) => {
@@ -61,6 +63,27 @@ test("width reflow resizes a draft without another keystroke", async ({page}) =>
   await expect.poll(() => height(page)).toBeGreaterThan(wide + 40);
   await page.setViewportSize({width: 1280, height: 900});
   await expect.poll(() => height(page)).toBeLessThanOrEqual(wide + 2);
+});
+
+test("composer growth keeps the latest message in view", async ({page}) => {
+  await expect.poll(() => atBottom(page)).toBe(true);
+  const latest = page.locator("#message-scroller li[data-message-id]").last();
+  await input(page).fill(Array(12).fill("Growing draft line").join("\n"));
+  await expect.poll(() => height(page)).toBeGreaterThan(180);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await expect(latest).toBeInViewport();
+});
+
+test("composer growth does not move a scrolled-up reader", async ({page}) => {
+  const anchor = page.locator("#message-scroller li[data-message-id]").nth(20);
+  await anchor.evaluate(element => element.scrollIntoView({block: "start"}));
+  await scroller(page).dispatchEvent("scroll");
+  const before = (await anchor.boundingBox())!.y - (await scroller(page).boundingBox())!.y;
+  expect(await atBottom(page)).toBe(false);
+  await input(page).fill(Array(12).fill("Growing draft line").join("\n"));
+  await expect.poll(() => height(page)).toBeGreaterThan(180);
+  await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - (await scroller(page).boundingBox())!.y - before)).toBeLessThan(2);
+  expect(await atBottom(page)).toBe(false);
 });
 
 test("a stationary corner press with a CSS cap change is not manual resizing", async ({page}, testInfo) => {

@@ -14,6 +14,8 @@ export interface ConversationScroll {
   announcement: string;
   /** Whether the reader is at the latest message (no jump button needed). */
   atBottom: boolean;
+  /** Apply a sibling layout change without changing the message being read. */
+  preserveLayout: (change: () => void) => void;
 }
 
 /**
@@ -54,6 +56,28 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const visible = [...scroller.querySelectorAll<HTMLElement>("[data-message-id] article")].find((item) => item.getBoundingClientRect().bottom > top);
     if (chooseAnchor || !anchor.current) anchor.current = visible ? {id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
   }, []);
+
+  // Decision: restore the conversation in the same layout transaction as a
+  // sibling resize. Serves: composer growth must not expose the browser's
+  // scroll-anchor ordering to readers. Evidence: WebKit/Safari can adjust the
+  // scroller after textarea autosizing, before ResizeObserver repairs it.
+  // Alternative: ResizeObserver alone runs after layout and is engine-ordered.
+  // Cost: autosizing calls this small synchronous geometry wrapper.
+  const preserveLayout = useCallback((change: () => void) => {
+    const scroller = scrollerRef.current;
+    if (!scroller) { change(); return; }
+    const wasAtBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    const beforeTop = scroller.scrollTop;
+    const kept = anchor.current;
+    const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
+    const beforeOffset = item?.getBoundingClientRect().top;
+    change();
+    if (wasAtBottom) scrollToBottom();
+    else if (item && beforeOffset !== undefined) scroller.scrollTop += item.getBoundingClientRect().top - beforeOffset;
+    else scroller.scrollTop = beforeTop;
+    recordPosition(false);
+    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
+  }, [recordPosition, scrollToBottom]);
 
   const announce = useCallback((text: string) => {
     // Clear first so an identical text (two single arrivals) is announced again.
@@ -144,5 +168,5 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     scrollToBottom();
   }, [scrollToBottom]);
 
-  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView};
+  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout};
 }

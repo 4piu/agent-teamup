@@ -126,12 +126,14 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const composerSelection = useRef<number>(undefined);
+  const preserveComposerLayout = useRef<(change: () => void) => void>((change) => change());
+  const resizeComposer = useCallback((change: () => void) => preserveComposerLayout.current(change), []);
   useLayoutEffect(() => {
     if (composerSelection.current === undefined) return;
     composerRef.current?.setSelectionRange(composerSelection.current, composerSelection.current);
     composerSelection.current = undefined;
   }, [content]);
-  useAutoGrow(composerRef, content);
+  useAutoGrow(composerRef, content, resizeComposer);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
   const rosterButtonRef = useRef<HTMLButtonElement>(null);
@@ -207,6 +209,7 @@ export function App({controller, browserAccess}: AppProps) {
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
   const [topControls, setTopControls] = useState({paging: false, pagingBottom: 0, noticeHeight: 0});
@@ -1009,7 +1012,7 @@ function snippetOf(text: string): string {
  * 2026-10-13) and can be resized by hand; a size the reader set by dragging
  * is kept until the draft is cleared.
  */
-function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string): void {
+function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void): void {
   const manualHeight = useRef<number>(undefined);
   const previousText = useRef(text);
   const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; dispose: () => void}>(undefined);
@@ -1032,15 +1035,19 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       let dragging = false;
       let startInlineHeight = "";
       let width = element.getBoundingClientRect().width;
-      const measure = () => {
+      const measure = (keepConversation = true) => {
         if (dragging) return;
-        if (manualHeight.current !== undefined) {
-          element.style.height = `${manualHeight.current}px`;
-          return;
-        }
-        element.style.height = "auto";
-        element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+        const resize = () => {
+          if (manualHeight.current !== undefined) {
+            element.style.height = `${manualHeight.current}px`;
+            return;
+          }
+          element.style.height = "auto";
+          element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+        };
+        if (keepConversation) preserveLayout(resize); else resize();
       };
+      const measureViewport = () => measure(false);
       const rememberDrag = () => {
         if (!dragging) return;
         const height = parseFloat(element.style.height);
@@ -1070,15 +1077,15 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
-      window.addEventListener("resize", measure);
-      window.visualViewport?.addEventListener("resize", measure);
+      window.addEventListener("resize", measureViewport);
+      window.visualViewport?.addEventListener("resize", measureViewport);
       binding.current = {element, measure, dispose: () => {
         observer?.disconnect();
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
-        window.removeEventListener("resize", measure);
-        window.visualViewport?.removeEventListener("resize", measure);
+        window.removeEventListener("resize", measureViewport);
+        window.visualViewport?.removeEventListener("resize", measureViewport);
       }};
       measure();
     } else if (changedText) {
