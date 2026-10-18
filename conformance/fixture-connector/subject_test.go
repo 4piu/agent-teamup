@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,6 +37,41 @@ func testSubject(t *testing.T, client *publicClient, output io.Writer) *fixtureS
 		subject.stream = &http.Client{Transport: client.http.Transport}
 	}
 	return subject
+}
+
+func TestSendMessageForwardsUnknownPriorityOnce(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := make(chan string, 2)
+	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body struct {
+			Priority string `json:"priority"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		requests <- body.Priority
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = writer.Write([]byte(`{"message":{"id":"msg_x"}}`))
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+
+	subject := testSubject(t, newPublicClient(runtimeDiscovery{ProjectID: "prj_x", SocketPath: socket}), io.Discard)
+	if _, err := subject.sendMessage(controlCommand{RequestID: "r-priority", ChannelID: "chn_x", RecipientMemberID: "mem_x", Text: "hello", Priority: "priority"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-requests; got != "priority" {
+		t.Fatalf("server received priority %q", got)
+	}
+	select {
+	case duplicate := <-requests:
+		t.Fatalf("server received duplicate request with priority %q", duplicate)
+	case <-time.After(50 * time.Millisecond):
+	}
 }
 
 func wakeJSON(kind, reason, session string, total, priority int64, priorityIDs ...string) []byte {
