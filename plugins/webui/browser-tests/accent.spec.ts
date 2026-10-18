@@ -107,7 +107,11 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await expect(page.locator(".channel-button[data-current=\"true\"]")).toBeVisible();
     await page.waitForTimeout(250);
     await page.screenshot({path: info.outputPath(`channels-${id}-${colorScheme}-${info.project.name}.png`)});
-    if (info.project.name === "phone") await page.keyboard.press("Escape");
+    if (info.project.name === "phone") {
+      await page.keyboard.press("Escape");
+      // The drawer slides out; the picture is taken once it has settled.
+      await expect.poll(() => page.locator("#channel-panel").evaluate((element) => Math.round(element.getBoundingClientRect().right))).toBeLessThanOrEqual(0);
+    }
     await expect(page.locator('[data-message-id="msg_accent_1"]')).toBeVisible();
     await page.locator('[data-message-id="msg_accent_1"]').scrollIntoViewIfNeeded();
     await page.screenshot({path: info.outputPath(`messages-${id}-${colorScheme}-${info.project.name}.png`)});
