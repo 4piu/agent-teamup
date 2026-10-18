@@ -1,0 +1,129 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+)
+
+func lifecycleFixture(t *testing.T, field string) (LifecycleSettings, string) {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.Chmod(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "config.json")
+	body := `{"format_version":1,"on_demand":true` + field + `,"idle_timeout_ms":12345}`
+	if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return LifecycleSettings{ConfigPath: p, LockPath: filepath.Join(d, "lifecycle.lock")}, p
+}
+func TestLifecycleSettingsStatesAndCAS(t *testing.T) {
+	for _, tc := range []struct{ name, field, state, value, source, stored string }{{"default", "", "valid", "last_state", "default", ""}, {"config", `,"agents_after_server_restart":"on"`, "valid", "on", "config", ""}, {"invalid string", `,"agents_after_server_restart":"sometimes"`, "invalid", "", "", `"sometimes"`}, {"invalid null", `,"agents_after_server_restart":null`, "invalid", "", "", "null"}, {"invalid number", `,"agents_after_server_restart":3`, "invalid", "", "", "3"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := lifecycleFixture(t, tc.field)
+			got, err := s.Get(context.Background())
+			if err != nil || got.State != tc.state || got.Value != tc.value || got.Source != tc.source || string(got.Stored) != tc.stored {
+				t.Fatalf("state=%+v err=%v", got, err)
+			}
+		})
+	}
+	s, p := lifecycleFixture(t, `,"agents_after_server_restart":3`)
+	if _, err := s.CompareAndSet(context.Background(), json.RawMessage(`"3"`), "off"); err == nil {
+		t.Fatal("string matched number")
+	}
+	if _, err := s.CompareAndSet(context.Background(), json.RawMessage(`3`), "off"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !bytesContains(b, []byte(`"idle_timeout_ms":12345`)) {
+		t.Fatalf("other field lost: %s", b)
+	}
+	read := agentsAfterServerRestartReader(p)
+	if got, err := read(); err != nil || got != "off" {
+		t.Fatalf("shutdown choice=%q err=%v", got, err)
+	}
+}
+func TestLifecycleSettingsUnavailableShapes(t *testing.T) {
+	for _, content := range []string{`{"format_version":`, `[]`, `{"format_version":1,"on_demand":true,"unknown":1}`} {
+		s, path := lifecycleFixture(t, "")
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Get(context.Background()); !errors.Is(err, httpapi.ErrConfigUnavailable) {
+			t.Fatalf("content=%s err=%v", content, err)
+		}
+	}
+}
+
+func TestLifecycleSettingsUnavailableAndCancelledLockDoNotWrite(t *testing.T) {
+	s, p := lifecycleFixture(t, "")
+	bad := []byte(`{"format_version":`)
+	if err := os.WriteFile(p, bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(context.Background()); !errors.Is(err, httpapi.ErrConfigUnavailable) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := s.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "on"); !errors.Is(err, httpapi.ErrConfigUnavailable) {
+		t.Fatalf("err=%v", err)
+	}
+	after, _ := os.ReadFile(p)
+	if string(after) != string(bad) {
+		t.Fatal("unavailable rewritten")
+	}
+	s, p = lifecycleFixture(t, "")
+	held, err := localruntime.AcquireLifecycleLock(context.Background(), s.LockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err = s.CompareAndSet(ctx, json.RawMessage(`"last_state"`), "on"); !errors.Is(err, httpapi.ErrLifecycleBusy) {
+		t.Fatalf("err=%v", err)
+	}
+	state, _ := s.Get(context.Background())
+	if state.Value != "last_state" {
+		t.Fatal("cancelled write")
+	}
+	_ = p
+}
+func bytesContains(b, sub []byte) bool {
+	for i := 0; i+len(sub) <= len(b); i++ {
+		if string(b[i:i+len(sub)]) == string(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLifecycleSettingsConcurrentValidChangeReturnsCurrent(t *testing.T) {
+	s, path := lifecycleFixture(t, "")
+	if _, err := s.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	changed := `{"format_version":1,"on_demand":true,"agents_after_server_restart":"on","idle_timeout_ms":12345}`
+	if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "off")
+	var stale *httpapi.SettingChangedError
+	if !errors.As(err, &stale) || stale.Current.State != "valid" || stale.Current.Value != "on" || stale.Current.Source != "config" {
+		t.Fatalf("err=%v stale=%+v", err, stale)
+	}
+	state, _ := s.Get(context.Background())
+	if state.Value != "on" {
+		t.Fatal("stale CAS wrote")
+	}
+}

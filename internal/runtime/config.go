@@ -57,6 +57,12 @@ func readConfig(path string) (projectConfig, error) {
 	if err != nil || len(data) > maxProjectConfigBytes {
 		return projectConfig{}, errors.New("invalid project config size")
 	}
+	return decodeConfig(data)
+}
+
+func decodeConfig(data []byte) (projectConfig, error) {
+	defaults := settings.Defaults()
+	config := projectConfig{Settings: &defaults, explicitSettings: map[string]bool{}}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	opening, err := decoder.Token()
 	if err != nil {
@@ -66,7 +72,6 @@ func readConfig(path string) (projectConfig, error) {
 		return projectConfig{}, errors.New("project config must be an object")
 	}
 	seen := map[string]bool{}
-	config = projectConfig{Settings: &defaults, explicitSettings: map[string]bool{}}
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {

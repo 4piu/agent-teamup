@@ -197,6 +197,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration:  server.pluginHost,
+		LifecycleSettings:     LifecycleSettings{ConfigPath: filepath.Join(server.projectRoot, ".teamup", "config.json"), LockPath: server.lockPath},
 		ServiceDirectory:      server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,

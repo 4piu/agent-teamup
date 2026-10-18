@@ -85,6 +85,7 @@ type Config struct {
 	Repository            *chat.Repository
 	AgentBootstrap        AgentBootstrapPolicy
 	PluginAdministration  PluginAdministration
+	LifecycleSettings     LifecycleSettings
 	ServiceDirectory      ServiceDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
@@ -104,6 +105,7 @@ type Server struct {
 	repository            *chat.Repository
 	agentBootstrap        AgentBootstrapPolicy
 	pluginAdministration  PluginAdministration
+	lifecycleSettings     LifecycleSettings
 	serviceDirectory      ServiceDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
@@ -152,6 +154,7 @@ func New(config Config) (*Server, error) {
 	return &Server{
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
+		lifecycleSettings:     config.LifecycleSettings,
 		serviceDirectory:      config.ServiceDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
 		serviceCommands:       config.ServiceCommands,
@@ -278,6 +281,8 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/project/limits", server.roomReadAuthenticatedNoQuery(server.getProjectLimits))
+	mux.HandleFunc("GET /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.getAgentsAfterServerRestart))
+	mux.HandleFunc("PUT /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.putAgentsAfterServerRestart))
 	mux.HandleFunc("GET /v1/attachments", server.authenticated(server.listAttachments))
 	mux.HandleFunc("GET /v1/attachments/{attachment_id}", server.roomReadAuthenticatedNoQuery(server.getAttachment))
 	mux.HandleFunc("DELETE /v1/attachments/{attachment_id}", server.authenticatedNoQuery(server.removeAttachment))
@@ -317,7 +322,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}", "/v1/project/limits",
-		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/project/agents-after-server-restart", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
