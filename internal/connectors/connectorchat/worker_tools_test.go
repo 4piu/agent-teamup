@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -140,5 +141,114 @@ func TestWorkerToolDescriptionsUseTheFrozenCoordinatorWording(t *testing.T) {
 	}
 	if !strings.HasPrefix(WorkerToolDescription(ToolWorkerMessage), "For coordinators: send a managed worker a direct message (not a room message).") {
 		t.Fatal(WorkerToolDescription(ToolWorkerMessage))
+	}
+}
+
+func TestWorkerConversationShrinksPagesUnderTheActualEncoder(t *testing.T) {
+	page := func(limit int) map[string]any {
+		entries := make([]any, limit)
+		for i := range entries {
+			entries[i] = map[string]any{
+				"source": "native_only", "trigger": "self", "turns": []any{},
+				"native": map[string]any{"key": fmt.Sprintf("turn-%d", i), "inputs": []any{}, "items": []any{
+					map[string]any{"id": fmt.Sprintf("item-%d", i), "kind": "assistant", "text": map[string]any{"text": strings.Repeat("x", 320), "truncated": false, "bytes": 320}},
+				}, "running": false},
+				"at": "2026-10-18T00:00:00Z",
+			}
+		}
+		return map[string]any{
+			"binding_id": "bnd_worker", "entries": entries,
+			"history": map[string]any{"available": true}, "next_cursor": fmt.Sprintf("next-%d", limit),
+		}
+	}
+	room := &workerRoomScript{t: t}
+	for _, limit := range []int{4, 2, 1} {
+		room.steps = append(room.steps,
+			workerRoomStep{method: "GET", path: "/v1/services", body: readyWorkerService("worker.conversation")},
+			workerRoomStep{method: "POST", path: "/v1/services/svc_manager/commands", status: 201, body: terminalWorkerCommand(page(limit))},
+		)
+	}
+	presentation := MailboxPresentation{MaxBytes: 900, EncodedSize: func(text string) (int, error) { return len(text), nil }}
+	rendered, err := ExecuteWorkerConversationTool(context.Background(), room, []byte(`{"binding_id":"bnd_worker","limit":4}`), presentation)
+	if err != nil || rendered.EncodedBytes > presentation.MaxBytes || rendered.Oversized {
+		t.Fatalf("rendered=%+v err=%v", rendered, err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(rendered.Text), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["next_cursor"] != "next-1" || len(result["entries"].([]any)) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	var limits []int
+	for _, call := range room.calls {
+		if call.Method != "POST" {
+			continue
+		}
+		var command struct {
+			Arguments struct {
+				Limit int `json:"limit"`
+			} `json:"arguments"`
+		}
+		if err := json.Unmarshal(call.Body, &command); err != nil {
+			t.Fatal(err)
+		}
+		limits = append(limits, command.Arguments.Limit)
+	}
+	if fmt.Sprint(limits) != "[4 2 1]" {
+		t.Fatalf("limits = %v", limits)
+	}
+}
+
+func TestWorkerConversationBoundsAnIndivisibleEntryAndItem(t *testing.T) {
+	bigItem := map[string]any{"id": "item-big", "kind": "assistant", "text": map[string]any{
+		"text": strings.Repeat("<&>", 4000), "truncated": false, "bytes": 12000,
+	}}
+	page := map[string]any{
+		"binding_id": "bnd_worker",
+		"entries": []any{map[string]any{
+			"source": "native_only", "trigger": "self", "turns": []any{},
+			"native": map[string]any{"key": "turn-big", "inputs": []any{}, "items": []any{bigItem}, "running": false},
+			"at":     "2026-10-18T00:00:00Z",
+		}},
+		"history": map[string]any{"available": true}, "next_cursor": "after-big",
+	}
+	item := map[string]any{"binding_id": "bnd_worker", "turn_key": "turn-big", "item": bigItem, "too_large": nil, "unavailable": nil}
+	presentation := MailboxPresentation{MaxBytes: 8192, EncodedSize: func(text string) (int, error) {
+		// Count the JSON string that an MCP-like outer result carries.
+		encoded, err := json.Marshal(text)
+		return len(encoded), err
+	}}
+	for _, test := range []struct {
+		name, raw, operation string
+		result               map[string]any
+	}{
+		{"page", `{"binding_id":"bnd_worker","limit":1}`, "worker.conversation", page},
+		{"item", `{"binding_id":"bnd_worker","view":"item","turn_key":"turn-big","item_id":"item-big"}`, "worker.conversation-item", item},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			room := &workerRoomScript{t: t, steps: []workerRoomStep{
+				{method: "GET", path: "/v1/services", body: readyWorkerService(test.operation)},
+				{method: "POST", path: "/v1/services/svc_manager/commands", status: 201, body: terminalWorkerCommand(test.result)},
+			}}
+			rendered, err := ExecuteWorkerConversationTool(context.Background(), room, []byte(test.raw), presentation)
+			if err != nil || !rendered.Oversized || rendered.EncodedBytes > presentation.MaxBytes {
+				t.Fatalf("rendered=%+v err=%v", rendered, err)
+			}
+			var compact map[string]any
+			if err := json.Unmarshal([]byte(rendered.Text), &compact); err != nil {
+				t.Fatal(err)
+			}
+			if compact["too_large"] == nil {
+				t.Fatalf("compact = %#v", compact)
+			}
+			if test.name == "page" {
+				if compact["next_cursor"] != "after-big" || compact["omitted_entry"].(map[string]any)["turn_key"] != "turn-big" {
+					t.Fatalf("page = %#v", compact)
+				}
+			} else if compact["item"] != nil || compact["turn_key"] != "turn-big" {
+				t.Fatalf("item = %#v", compact)
+			}
+		})
 	}
 }

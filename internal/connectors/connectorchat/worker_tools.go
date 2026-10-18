@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,7 +35,7 @@ const (
 var WorkerTools = []string{ToolWorkerConversation, ToolWorkerMessage}
 
 var workerDescriptions = map[string]string{
-	ToolWorkerConversation: "For coordinators: read a managed worker's turns. view \"conversation\" (the default) reads native history joined to Teamup's turn log; \"turns\" reads the turn log alone; \"item\" reads one whole item named by turn_key and item_id. Pages are newest first, hold at most 50 turns, and continue with next_cursor. Non-coordinators are refused.",
+	ToolWorkerConversation: "For coordinators: read a managed worker's turns. view \"conversation\" (the default) reads native history joined to Teamup's turn log; \"turns\" reads the turn log alone; \"item\" reads one item named by turn_key and item_id. Pages are newest first, hold at most 50 turns, and continue with next_cursor. A single entry or item that cannot fit reports too_large instead of overflowing the tool result. Non-coordinators are refused.",
 	ToolWorkerMessage:      "For coordinators: send a managed worker a direct message (not a room message). It waits behind a running turn and never interrupts one. action \"send\" (the default) takes binding_id, text and idempotency_key; \"cancel\" takes a pending turn_id; \"resend\" takes an uncertain turn_id plus a new idempotency_key; \"discard\" takes an uncertain turn_id. Non-coordinators are refused.",
 }
 
@@ -169,6 +170,140 @@ func encodeWorkerConversation(input WorkerConversationInput) (WorkerCall, error)
 	}
 	key, err := freshWorkerKey()
 	return WorkerCall{Operation: operation, Arguments: body, Key: key}, err
+}
+
+// Decision: worker reads use the actual adapter encoder and halve only the
+// manager page limit; an indivisible entry/item becomes a compact too_large
+// projection. Serves: bounded model results with a manager-issued continuation.
+// Evidence: a legal 50-turn page or 192 KiB item can exceed the project budget.
+// Alternative: the mutation receipt renderer returns the over-budget body
+// whole. Cost: repeated side-effect-free reads and one explicit omitted record.
+func ExecuteWorkerConversationTool(ctx context.Context, room RoomAdminRoom, raw []byte, presentation MailboxPresentation) (RenderedMailbox, error) {
+	if room == nil {
+		return RenderedMailbox{}, errors.New("valid Teamup room is required")
+	}
+	if presentation.MaxBytes <= 0 || presentation.EncodedSize == nil {
+		return RenderedMailbox{}, errors.New("worker conversation requires a positive byte budget and an output encoder")
+	}
+	var input WorkerConversationInput
+	if err := decodeRoomAdmin(raw, &input); err != nil {
+		return RenderedMailbox{}, err
+	}
+	if _, err := encodeWorkerConversation(input); err != nil {
+		return RenderedMailbox{}, err
+	}
+	view := input.View
+	if view == "" {
+		view = "conversation"
+	}
+	limit := input.Limit
+	if view != "item" && limit == 0 {
+		limit = 20 // session-manager's frozen default page size
+	}
+	for {
+		attempt := input
+		if view != "item" {
+			attempt.Limit = limit
+		}
+		arguments, err := json.Marshal(attempt)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		value, err := ExecuteRoomAdmin(ctx, room, ToolWorkerConversation, arguments)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		rendered, err := renderWorkerConversationValue(value, presentation)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		if rendered.EncodedBytes <= presentation.MaxBytes {
+			return rendered, nil
+		}
+		if view != "item" && limit > 1 {
+			limit /= 2
+			if limit < 1 {
+				limit = 1
+			}
+			continue
+		}
+		compact := compactWorkerTooLarge(value, view, rendered.EncodedBytes, presentation.MaxBytes)
+		rendered, err = renderWorkerConversationValue(compact, presentation)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		if rendered.EncodedBytes > presentation.MaxBytes {
+			return RenderedMailbox{}, errors.New("max_tool_result_bytes is too small to report an oversized worker conversation result")
+		}
+		rendered.Oversized = true
+		return rendered, nil
+	}
+}
+
+func renderWorkerConversationValue(value any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return RenderedMailbox{}, err
+	}
+	result := RenderedMailbox{Text: strings.TrimSuffix(encoded.String(), "\n")}
+	size, err := presentation.EncodedSize(result.Text)
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
+	if size < 0 {
+		return RenderedMailbox{}, errors.New("model output encoder returned a negative size")
+	}
+	result.EncodedBytes = size
+	return result, nil
+}
+
+func compactWorkerTooLarge(value map[string]any, view string, encodedBytes, budget int) map[string]any {
+	tooLarge := map[string]any{"bytes": encodedBytes, "budget": budget}
+	if view == "item" {
+		return map[string]any{
+			"binding_id": value["binding_id"], "turn_key": value["turn_key"],
+			"item": nil, "too_large": tooLarge, "unavailable": nil,
+		}
+	}
+	result := map[string]any{
+		"binding_id": value["binding_id"], "next_cursor": value["next_cursor"],
+		"too_large": tooLarge,
+	}
+	if view == "turns" {
+		result["turns"] = []any{}
+		if rows, ok := value["turns"].([]any); ok && len(rows) > 0 {
+			if row, ok := rows[0].(map[string]any); ok {
+				result["omitted_turn"] = map[string]any{"turn_id": row["turn_id"], "state": row["state"]}
+			}
+		}
+		return result
+	}
+	result["entries"] = []any{}
+	if rows, ok := value["entries"].([]any); ok && len(rows) > 0 {
+		if row, ok := rows[0].(map[string]any); ok {
+			omitted := map[string]any{"source": row["source"], "trigger": row["trigger"], "at": row["at"]}
+			if native, ok := row["native"].(map[string]any); ok {
+				omitted["turn_key"] = native["key"]
+				if items, ok := native["items"].([]any); ok {
+					ids := make([]any, 0, min(len(items), 16))
+					for _, candidate := range items {
+						item, _ := candidate.(map[string]any)
+						if id, _ := item["id"].(string); id != "" && len(ids) < 16 {
+							ids = append(ids, id)
+						}
+					}
+					omitted["item_ids"] = ids
+					if len(items) > len(ids) {
+						omitted["more_item_ids"] = len(items) - len(ids)
+					}
+				}
+			}
+			result["omitted_entry"] = omitted
+		}
+	}
+	return result
 }
 
 func freshWorkerKey() (string, error) {

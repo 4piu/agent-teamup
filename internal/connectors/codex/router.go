@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -939,6 +940,9 @@ func (router *byocRouter) send(ctx context.Context, request *mcp.CallToolRequest
 func (router *byocRouter) roomAdmin(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error) {
 	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
 		return nil, nil, err
+	}
+	if tool == connectorchat.ToolWorkerConversation {
+		return router.mailboxEntry(ctx, request, tool, json.RawMessage(raw))
 	}
 	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)

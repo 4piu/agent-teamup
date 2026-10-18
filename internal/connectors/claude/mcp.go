@@ -862,6 +862,16 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if err != nil {
 		return nil, nil, err
 	}
+	if tool == connectorchat.ToolWorkerConversation {
+		rendered, renderErr := connectorchat.ExecuteWorkerConversationTool(ctx, room, raw, presentation)
+		if renderErr != nil {
+			return nil, nil, renderErr
+		}
+		if rendered, renderErr = connector.present(room, rendered, presentation); renderErr != nil {
+			return nil, nil, renderErr
+		}
+		return connectorchat.MailboxMCPText(rendered.Text)
+	}
 	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {
 		return nil, nil, err

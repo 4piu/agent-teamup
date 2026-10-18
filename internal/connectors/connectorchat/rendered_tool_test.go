@@ -9,7 +9,7 @@ import (
 // Every rendered method has a validator and an executor; anything else fails
 // closed in both.
 func TestRenderedToolDispatchCoversEveryClassifiedMethod(t *testing.T) {
-	for _, method := range []string{"inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions"} {
+	for _, method := range []string{"inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions", ToolWorkerConversation} {
 		if !RenderedToolMethod(method) {
 			t.Fatalf("%s is not classified as rendered", method)
 		}

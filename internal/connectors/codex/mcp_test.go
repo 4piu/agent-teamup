@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -37,6 +38,7 @@ type fakeRoom struct {
 	seenAfterClose  bool
 	seenError       error
 	adminCalls      []connectorchat.RoomAdminCall
+	admin           func(connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error)
 }
 
 func (room *fakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -511,7 +513,71 @@ func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 
 func (room *fakeRoom) RoomAdmin(_ context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
 	room.adminCalls = append(room.adminCalls, call)
+	if room.admin != nil {
+		return room.admin(call)
+	}
 	return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"id": "chn_new", "revision": json.Number("1")}}, nil
+}
+
+func TestWorkerConversationMCPBoundsAnOversizedRead(t *testing.T) {
+	room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}
+	room.admin = func(call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
+		switch {
+		case call.Method == "GET" && call.Path == "/v1/services":
+			service := map[string]any{
+				"service_id": "svc_manager", "plugin_id": "teamup.session-manager", "availability": "ready",
+				"operations": []any{map[string]any{"id": "worker.conversation", "version": json.Number("1")}},
+			}
+			return connectorchat.RoomAdminResponse{Status: 200, Body: map[string]any{"services": []any{service}}}, nil
+		case call.Method == "POST":
+			result := map[string]any{
+				"binding_id": "bnd_test", "history": map[string]any{"available": true}, "next_cursor": "older",
+				"entries": []any{map[string]any{
+					"source": "native_only", "trigger": "self", "turns": []any{}, "at": "2026-10-18T00:00:00Z",
+					"native": map[string]any{"key": "turn-big", "inputs": []any{}, "running": false, "items": []any{
+						map[string]any{"id": "item-big", "kind": "assistant", "text": map[string]any{
+							"text": strings.Repeat("<&>", 40000), "truncated": false, "bytes": 120000,
+						}},
+					}},
+				}},
+			}
+			return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"command": map[string]any{
+				"command_id": "cmd_read", "state": "succeeded", "result": result,
+			}}}, nil
+		default:
+			return connectorchat.RoomAdminResponse{}, errors.New("unexpected admin call")
+		}
+	}
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
+	connector.settings = func(context.Context) (settings.Settings, error) {
+		policy := settings.Defaults()
+		policy.MaxToolResultBytes = 65536
+		return policy, nil
+	}
+	client := connectTestMCP(t, connector)
+	attached, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "attach", Meta: mcp.Meta{"threadId": testThreadID},
+		Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"},
+	})
+	if err != nil || attached.IsError {
+		t.Fatalf("attach failed: %v %+v", err, attached)
+	}
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "worker_conversation", Meta: mcp.Meta{"threadId": testThreadID},
+		Arguments: map[string]any{"binding_id": "bnd_test", "limit": 1},
+	})
+	if err != nil || result.IsError || len(result.Content) != 1 {
+		var detail any
+		if result != nil && len(result.Content) > 0 {
+			detail = result.Content[0]
+		}
+		t.Fatalf("worker_conversation failed: %v %+v detail=%+v", err, result, detail)
+	}
+	text := result.Content[0].(*mcp.TextContent).Text
+	if len(text) >= 65536 || strings.Contains(text, strings.Repeat("<&>", 100)) ||
+		!strings.Contains(text, `"too_large"`) || !strings.Contains(text, `"next_cursor":"older"`) {
+		t.Fatalf("unbounded or unusable result (%d bytes): %s", len(text), text)
+	}
 }
 
 func (room *fakeRoom) React(context.Context, bool, string, string, string) (map[string]any, error) {

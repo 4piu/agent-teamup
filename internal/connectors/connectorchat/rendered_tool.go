@@ -19,7 +19,7 @@ type RenderedToolRoom interface {
 // RenderedToolMethod reports the tools whose results are rendered text.
 func RenderedToolMethod(method string) bool {
 	switch method {
-	case "inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions":
+	case "inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions", ToolWorkerConversation:
 		return true
 	}
 	return ReactionTool(method) || QuestionBatchTool(method)
@@ -40,6 +40,9 @@ func ValidateRenderedTool(method string, raw []byte) error {
 		return ValidateReactionTool(method, raw)
 	case ToolQuestionBatchSubmit, ToolQuestionBatchWithdraw, ToolQuestionBatches:
 		return ValidateQuestionBatchTool(method, raw)
+	case ToolWorkerConversation:
+		_, err := EncodeRoomAdmin(method, raw)
+		return err
 	}
 	return ErrUnsupportedToolMethod
 }
@@ -62,6 +65,12 @@ func ExecuteRenderedTool(ctx context.Context, room RenderedToolRoom, method stri
 		return ExecuteReactionTool(ctx, room, method, raw, p)
 	case ToolQuestionBatchSubmit, ToolQuestionBatchWithdraw, ToolQuestionBatches:
 		return ExecuteQuestionBatchTool(ctx, room, method, raw, p)
+	case ToolWorkerConversation:
+		admin, ok := room.(RoomAdminRoom)
+		if !ok {
+			return RenderedMailbox{}, errors.New("Teamup room does not provide managed-worker reads")
+		}
+		return ExecuteWorkerConversationTool(ctx, admin, raw, p)
 	}
 	return RenderedMailbox{}, ErrUnsupportedToolMethod
 }
