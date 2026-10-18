@@ -1,6 +1,8 @@
 package manager
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -55,5 +57,21 @@ func TestCopilotArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 				t.Fatal("invalid profile accepted")
 			}
 		})
+	}
+}
+
+func TestLocalCopilotPrepareObservesExactResolvedBinaryVersion(t *testing.T) {
+	directory := t.TempDir()
+	copilot := filepath.Join(directory, "copilot")
+	teamup := filepath.Join(directory, "teamup")
+	if err := os.WriteFile(copilot, []byte("#!/bin/sh\nprintf 'GitHub Copilot CLI 1.2.3.\\n'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(teamup, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := NewLocalCopilotRuntime(nil).Prepare(config.Profile{Adapter: config.CopilotAdapterID, CopilotBinary: copilot, TeamupBinary: teamup})
+	if err != nil || prepared.SupportedVersion != "1.2.3" || prepared.CopilotBinary != copilot {
+		t.Fatalf("prepared=%+v err=%v", prepared, err)
 	}
 }

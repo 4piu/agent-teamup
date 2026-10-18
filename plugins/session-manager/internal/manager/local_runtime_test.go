@@ -17,6 +17,9 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 	managerExecutable := executableFixture(t, directory, "manager")
 	codexExecutable := executableFixture(t, directory, "codex")
 	teamupExecutable := executableFixture(t, directory, "teamup")
+	if err := os.WriteFile(codexExecutable, []byte("#!/bin/sh\nprintf 'codex-cli 9.8.7\\n'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	runtime, err := NewLocalCodexRuntime(managerExecutable, []string{"PATH=" + directory})
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +28,7 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if profile.CodexBinary != codexExecutable || profile.TeamupBinary != teamupExecutable {
+	if profile.CodexBinary != codexExecutable || profile.TeamupBinary != teamupExecutable || profile.SupportedVersion != "9.8.7" {
 		t.Fatalf("prepared profile=%+v", profile)
 	}
 }

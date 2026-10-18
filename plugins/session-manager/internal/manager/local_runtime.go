@@ -73,6 +73,9 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Codex executable")
 	}
+	if version, versionErr := observedHarnessVersion(profile.CodexBinary); versionErr == nil {
+		profile.SupportedVersion = version
+	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")

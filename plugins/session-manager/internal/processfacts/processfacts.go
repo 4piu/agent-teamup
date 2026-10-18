@@ -412,7 +412,11 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 			v := baseline.Version
 			snap.BaselineVersion = &v
 		} else {
-			m := "helpers not classified for " + t.Adapter + " " + t.Version
+			version := t.Version
+			if version == "" {
+				version = "version unknown"
+			}
+			m := "helpers not classified for " + t.Adapter + " " + version
 			snap.ClassificationSummary = &m
 		}
 		for _, p := range ps {

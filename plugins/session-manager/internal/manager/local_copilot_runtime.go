@@ -39,6 +39,9 @@ func (runtime *LocalCopilotRuntime) Prepare(profile config.Profile) (config.Prof
 	if err != nil {
 		return config.Profile{}, fmt.Errorf("resolve Copilot executable: %w", err)
 	}
+	if version, versionErr := observedHarnessVersion(profile.CopilotBinary); versionErr == nil {
+		profile.SupportedVersion = version
+	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, fmt.Errorf("resolve Teamup executable: %w", err)

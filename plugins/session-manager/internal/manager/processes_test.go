@@ -75,13 +75,20 @@ func TestManagedLaunchesPinBindingAndNonManagedLaunchesDoNot(t *testing.T) {
 	}
 }
 
-func TestProcessTargetUsesLaunchedHarnessVersionAndWorkspace(t *testing.T) {
-	snapshot, err := encodeProfileSnapshot(config.Profile{Adapter: config.CopilotAdapterID, SupportedVersion: "1.0.95", Workspace: "/actual/workspace"}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := processTarget(store.Binding{ID: testBinding, AdapterID: config.CopilotAdapterID, AdapterVersion: managedAdapterVersion, ProfileSnapshot: snapshot}, "/default")
-	if target.Version != "1.0.95" || target.Workspace != "/default" || target.Adapter != config.CopilotAdapterID {
-		t.Fatalf("target=%+v", target)
+func TestProcessTargetUsesSnapshotVersionForNamedAndDirectProfiles(t *testing.T) {
+	for _, tc := range []struct{ name, adapter, version string }{
+		{name: "named copilot", adapter: config.CopilotAdapterID, version: "1.0.95"},
+		{name: "direct codex", adapter: config.CodexAdapterID, version: "0.162.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := encodeProfileSnapshot(config.Profile{Adapter: tc.adapter, SupportedVersion: tc.version}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := processTarget(store.Binding{ID: testBinding, AdapterID: tc.adapter, AdapterVersion: managedAdapterVersion, ProfileSnapshot: snapshot}, "/workspace")
+			if target.Version != tc.version || target.Workspace != "/workspace" || target.Adapter != tc.adapter {
+				t.Fatalf("target=%+v", target)
+			}
+		})
 	}
 }

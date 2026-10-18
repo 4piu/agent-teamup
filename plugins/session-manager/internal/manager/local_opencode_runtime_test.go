@@ -27,7 +27,7 @@ func TestLocalOpenCodePreparePinsVersionModelAndInstalledPlugin(t *testing.T) {
 		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
 	prepared, err := runtime.Prepare(profile)
-	if err != nil || prepared.OpenCodeBinary != executable {
+	if err != nil || prepared.OpenCodeBinary != executable || prepared.SupportedVersion != "2.0.10" {
 		t.Fatalf("prepared=%#v err=%v", prepared, err)
 	}
 	model, err := openCodeModel(prepared)

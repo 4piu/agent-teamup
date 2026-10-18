@@ -111,6 +111,14 @@ func TestBaselineClassificationNormalizationAndSecrets(t *testing.T) {
 		t.Fatalf("baselines=%d err=%v", len(baselines), err)
 	}
 }
+func TestUnknownBaselineVersionIsExplicit(t *testing.T) {
+	reader := fixtureReader{boot: time.Now().Add(-time.Minute)}
+	got, err := (Scanner{Reader: reader}).Scan([]Target{{BindingID: "b", Adapter: "copilot-acp"}})
+	if err != nil || got["b"].ClassificationSummary == nil || *got["b"].ClassificationSummary != "helpers not classified for copilot-acp version unknown" {
+		t.Fatalf("snapshot=%+v err=%v", got["b"], err)
+	}
+}
+
 func TestEmbeddedCopilotBaselineClassifiesProductionShape(t *testing.T) {
 	baselines, err := ModelFreeBaselines()
 	if err != nil {

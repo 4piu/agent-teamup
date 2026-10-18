@@ -61,6 +61,9 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	if err != nil {
 		return config.Profile{}, errors.New("resolve OpenCode executable")
 	}
+	if version, versionErr := observedHarnessVersion(profile.OpenCodeBinary); versionErr == nil {
+		profile.SupportedVersion = version
+	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")

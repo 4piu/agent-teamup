@@ -126,6 +126,21 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 	return profile, profileID, nil
 }
 
+func observedHarnessVersion(binary string) (string, error) {
+	output, err := HarnessVersion(context.Background(), binary)
+	if err != nil || len(output) > 4096 {
+		return "", errors.New("harness version diagnostic is unavailable")
+	}
+	for _, field := range strings.Fields(output) {
+		candidate := strings.TrimLeft(field, "vV")
+		candidate = strings.TrimRight(candidate, ".,;:)")
+		if len(candidate) <= 128 && candidate != "" && candidate[0] >= '0' && candidate[0] <= '9' {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("harness version diagnostic is unavailable")
+}
+
 func exactCodexVersion(binary string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
