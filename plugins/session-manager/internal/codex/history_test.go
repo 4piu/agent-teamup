@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -231,3 +232,46 @@ func TestLiveItemsReturnsRetainedItemNotificationsOfOneThread(t *testing.T) {
 		t.Fatal(LiveNotificationRetention)
 	}
 }
+
+// A thread is loaded again with exactly the settings the controller used to
+// start or resume it, and a thread it never loaded is refused.
+func TestLoadThreadReusesTheSettingsOfTheEarlierResume(t *testing.T) {
+	work := t.TempDir()
+	controller, transport := historyController(t, func(method string, params map[string]any) (any, int, string) {
+		if method != "thread/resume" {
+			return map[string]any{}, 0, ""
+		}
+		return map[string]any{
+			"thread": map[string]any{"id": historyThread, "sessionId": historyThread, "cliVersion": "", "cwd": work, "model": "m", "reasoningEffort": "low",
+				"source": "appServer", "parentThreadId": nil, "status": map[string]any{"type": "idle"}, "turns": []any{}},
+			"cwd": work, "model": "m", "reasoningEffort": "low", "sandbox": map[string]any{"type": "dangerFullAccess"}, "approvalPolicy": "never",
+		}, 0, ""
+	})
+	if err := controller.LoadThread(testContext(t), historyThread); !errors.Is(err, ErrNotLoadable) {
+		t.Fatalf("a thread never loaded by this controller = %v", err)
+	}
+	options := ResumeOptions{ThreadID: historyThread, CWD: work, Model: "m", ReasoningEffort: "low", Sandbox: "danger-full-access",
+		Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": "x"}}}}
+	if _, err := controller.Resume(testContext(t), options); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if err := controller.LoadThread(testContext(t), historyThread); err != nil {
+		t.Fatal(err)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.params) != 2 {
+		t.Fatalf("calls = %v", transport.methods)
+	}
+	first, second := transport.params[0], transport.params[1]
+	for _, key := range []string{"threadId", "cwd", "model", "sandbox", "approvalPolicy"} {
+		if first[key] != second[key] {
+			t.Fatalf("%s changed on load: %v -> %v", key, first[key], second[key])
+		}
+	}
+	if encoded(first["config"]) != encoded(second["config"]) || !strings.Contains(encoded(second["config"]), "mcp_servers") {
+		t.Fatalf("config changed on load: %v -> %v", first["config"], second["config"])
+	}
+}
+
+func encoded(value any) string { data, _ := json.Marshal(value); return string(data) }

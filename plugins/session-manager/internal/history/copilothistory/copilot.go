@@ -52,6 +52,9 @@ const (
 var (
 	wakeMarker   = regexp.MustCompile(`(?m)^\[Teamup input (inp_[0-9a-z]{26})\b`)
 	directMarker = regexp.MustCompile(`(?m)^\[Teamup direct message (chat_[0-9a-z]{26}) from\b`)
+	// onboardingMarker heads the onboarding prompt the manager submits. Its
+	// token is the onboarding correlation the turn record is keyed by.
+	onboardingMarker = regexp.MustCompile(`(?m)^\[Teamup onboarding (teamup-copilot-onboarding:cmd_[A-Za-z0-9_-]{1,128})\]`)
 )
 
 // Reader implements history.Reader over Copilot's session-state directory.
@@ -341,6 +344,9 @@ func markers(content string) []string {
 		keys = append(keys, m[1])
 	}
 	for _, m := range directMarker.FindAllStringSubmatch(content, -1) {
+		keys = append(keys, m[1])
+	}
+	for _, m := range onboardingMarker.FindAllStringSubmatch(content, -1) {
 		keys = append(keys, m[1])
 	}
 	return keys

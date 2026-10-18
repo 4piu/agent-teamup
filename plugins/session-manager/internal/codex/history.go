@@ -295,3 +295,23 @@ func (c *Controller) LiveItems(threadID string) []LiveItem {
 	}
 	return items
 }
+
+// ErrNotLoadable reports a thread this controller never started or resumed, so
+// it holds no settings to load it with.
+var ErrNotLoadable = errors.New("the thread was not started or resumed by this controller")
+
+// LoadThread loads a thread the server has unloaded, with exactly the settings
+// this controller started or resumed it with, so nothing about the thread's
+// behaviour changes. It starts no process and no turn. It is the way to make
+// the server answer a history read for a thread that is not loaded.
+func (c *Controller) LoadThread(ctx context.Context, threadID string) error {
+	c.mu.Lock()
+	options, ok := c.loadable[threadID]
+	c.mu.Unlock()
+	if !ok {
+		return ErrNotLoadable
+	}
+	options.Config = copyConfig(options.Config)
+	_, err := c.Resume(ctx, options)
+	return err
+}

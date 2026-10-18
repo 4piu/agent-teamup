@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -346,7 +349,11 @@ func TestHistoryFinderAnswersFromTheReader(t *testing.T) {
 			func(f turnlog.Finding) bool {
 				return f.Found && f.Terminal != nil && f.Terminal.Disposition == turnlog.Cancelled
 			}, false},
-		{"claude found, history keeps no end", claude.AdapterID, &scriptedReader{finding: history.Finding{Found: true, Ended: true}}, nativeThread,
+		{"claude ended in history, no end value kept", claude.AdapterID, &scriptedReader{finding: history.Finding{Found: true, Ended: true}}, nativeThread,
+			func(f turnlog.Finding) bool {
+				return f.Found && f.Terminal != nil && f.Terminal.Disposition == turnlog.Unmapped && f.Terminal.NativeTerminal == "ended_in_history" && f.Terminal.Error != ""
+			}, false},
+		{"copilot found, still running", acp.AdapterID, &scriptedReader{finding: history.Finding{Found: true}}, nativeThread,
 			func(f turnlog.Finding) bool { return f.Found && f.Terminal == nil }, false},
 		{"absent, session unchanged", acp.AdapterID, &scriptedReader{}, nativeThread,
 			func(f turnlog.Finding) bool { return !f.Found && f.Session == turnlog.SessionPresent }, false},
@@ -409,4 +416,144 @@ func TestHistorySourcesAreLiveWorkersOnly(t *testing.T) {
 	if page.History.Available && len(page.Entries) == 0 {
 		t.Fatalf("an unreadable history was returned as empty: %+v", page)
 	}
+}
+
+func historyBinding(t *testing.T, manager *NativeManager, command, adapter, namespace, session string) string {
+	t.Helper()
+	profile := json.RawMessage(`{"model":"m","reasoning_effort":"low","sandbox":"danger-full-access"}`)
+	binding, _, _, err := manager.store.CreateSpawn(authorizedContext(), store.SpawnRequest{CommandID: command, InputDigest: strings.Repeat("a", 64), ProfileID: "default",
+		AdapterID: adapter, AdapterVersion: "fixture", SubjectNamespace: namespace, ProfileSnapshot: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.store.Advance(authorizedContext(), command, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.store.SetNativeIdentity(authorizedContext(), command, namespace, session); err != nil {
+		t.Fatal(err)
+	}
+	return binding.ID
+}
+
+func submitRecord(t *testing.T, manager *NativeManager, bindingID, session string, trigger turnlog.Trigger, key string) string {
+	t.Helper()
+	digest, size := turnlog.Digest("text " + key)
+	sub := turnlog.Submission{BindingID: bindingID, NativeSessionID: session, Trigger: trigger, NativeKey: key, TextSHA256: digest, TextBytes: size}
+	switch trigger {
+	case turnlog.TriggerOnboarding:
+		sub.OnboardingCorrelation = key
+	default:
+		if strings.HasPrefix(key, "inp_") {
+			sub.NativeInputID = key
+		}
+	}
+	id, err := manager.store.Submit(authorizedContext(), sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// After a restart a Claude or Copilot turn whose history shows it ended but
+// keeps no end value is settled as unmapped, with the evidence named, never as
+// completed; a terminal the live capture already recorded is kept; a turn the
+// history shows still running stays open.
+func TestRestartSettlesTurnsEndedInClaudeAndCopilotHistoryAsUnmapped(t *testing.T) {
+	manager, _, _ := nativeManagerFixture(t)
+	ctx := authorizedContext()
+	const claudeSession = "b5bb26b2-45c8-4607-9ddd-85c67290e225"
+	const copilotSession = "22222222-2222-4222-8222-222222222222"
+	claudeDir, copilotDir := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(claudeDir, "projects", "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../history/claudehistory/testdata/probe-interrupt.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "projects", "p", claudeSession+".jsonl"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(copilotDir, "session-state", copilotSession), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copilotData, err := os.ReadFile("../history/copilothistory/testdata/onboarding-then-wake.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The onboarding prompt of the fixture carries the correlation marker.
+	const correlation = "teamup-copilot-onboarding:cmd_restart"
+	copilotData = []byte(shiftTimestamps(t, string(copilotData), time.Now().Add(time.Second)))
+	lines := strings.Split(string(copilotData), "\n")
+	lines[0] = strings.Replace(lines[0], `"content":"Call the status tool`, `"content":"`+copilotOnboardingMarker(correlation)+`\\nCall the status tool`, 1)
+	if err := os.WriteFile(filepath.Join(copilotDir, "session-state", copilotSession, "events.jsonl"), []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	claudeBinding := historyBinding(t, manager, "cmd_claude_restart", claude.AdapterID, "claude", claudeSession)
+	copilotBinding := historyBinding(t, manager, "cmd_copilot_restart", acp.AdapterID, "copilot", copilotSession)
+	endedClaude := submitRecord(t, manager, claudeBinding, claudeSession, turnlog.TriggerWake, "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb")
+	keptClaude := submitRecord(t, manager, claudeBinding, claudeSession, turnlog.TriggerWake, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")
+	if err := manager.store.End(ctx, keptClaude, turnlog.Terminal{Disposition: turnlog.Cancelled, NativeTerminal: "error_during_execution/aborted_tools"}); err != nil {
+		t.Fatal(err)
+	}
+	onboarding := submitRecord(t, manager, copilotBinding, copilotSession, turnlog.TriggerOnboarding, correlation)
+	wake := submitRecord(t, manager, copilotBinding, copilotSession, turnlog.TriggerWake, "inp_ws80bzwtcaxwec69t2g4n35ayc")
+
+	readers := manager.HistoryReaders(HistoryLocations{ClaudeConfigDir: func() string { return claudeDir }, CopilotHome: func() string { return copilotDir }})
+	manager.UseHistoryReaders(readers)
+	if err := manager.reconcileTurnLog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]string{"claude turn": endedClaude, "copilot onboarding": onboarding, "copilot wake": wake} {
+		turn, err := manager.store.GetTurn(ctx, id)
+		if err != nil || turn.State != turnlog.StateEnded || turn.Disposition != turnlog.Unmapped || turn.NativeTerminal != "ended_in_history" ||
+			!strings.Contains(turn.Error, "does not keep") && !strings.Contains(turn.Error, "keeps no terminal value") {
+			t.Fatalf("%s = %+v %v", name, turn, err)
+		}
+	}
+	// The terminal the live capture already recorded is kept, not replaced.
+	kept, err := manager.store.GetTurn(ctx, keptClaude)
+	if err != nil || kept.Disposition != turnlog.Cancelled || kept.NativeTerminal != "error_during_execution/aborted_tools" {
+		t.Fatalf("live terminal replaced: %+v %v", kept, err)
+	}
+	// A second pass changes nothing.
+	if err := manager.reconcileTurnLog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := manager.store.GetTurn(ctx, endedClaude); again.Disposition != turnlog.Unmapped {
+		t.Fatalf("%+v", again)
+	}
+}
+
+// Copilot's onboarding prompt names the correlation the turn is keyed by, on
+// its first line, where the history reader finds it.
+func TestCopilotOnboardingMarkerIsTheCorrelationOfTheRecord(t *testing.T) {
+	correlation := "teamup-copilot-onboarding:" + testCommand
+	marker := copilotOnboardingMarker(correlation)
+	if marker != "[Teamup onboarding teamup-copilot-onboarding:"+testCommand+"]" {
+		t.Fatalf("marker = %q", marker)
+	}
+}
+
+// shiftTimestamps moves a recorded history so that it begins at start, keeping
+// the distances between its records: the records of a test are made now.
+func shiftTimestamps(t *testing.T, data string, start time.Time) string {
+	t.Helper()
+	pattern := regexp.MustCompile(`"timestamp":"([^"]+)"`)
+	var first time.Time
+	for _, m := range pattern.FindAllStringSubmatch(data, -1) {
+		at, err := time.Parse(time.RFC3339Nano, m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+	}
+	delta := start.Sub(first)
+	return pattern.ReplaceAllStringFunc(data, func(match string) string {
+		at, _ := time.Parse(time.RFC3339Nano, pattern.FindStringSubmatch(match)[1])
+		return `"timestamp":"` + at.Add(delta).UTC().Format("2006-01-02T15:04:05.000Z") + `"`
+	})
 }

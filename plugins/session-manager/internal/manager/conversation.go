@@ -126,12 +126,20 @@ func (finder readerFinder) Find(ctx context.Context, turn turnlog.Turn) (turnlog
 // none, so a turn found there stays open until the live capture or a lost
 // connection settles it.
 func terminalFromHistory(adapter string, found history.Finding) (turnlog.Terminal, bool) {
-	if found.NativeTerminal == "" {
-		return turnlog.Terminal{}, false
-	}
 	at := time.Now()
 	if found.EndedAt != nil {
 		at = *found.EndedAt
+	}
+	if found.NativeTerminal == "" {
+		// Claude and Copilot keep no end value. When their history shows the turn
+		// finished and the live capture was missed, the record is settled as
+		// unmapped, with the evidence named: never as completed, which would be
+		// a claim the history does not make.
+		if adapter == claude.AdapterID || adapter == acp.AdapterID {
+			return turnlog.Terminal{Disposition: turnlog.Unmapped, NativeTerminal: "ended_in_history", At: at,
+				Error: "the native history shows the turn ended, but it keeps no terminal value and the live one was not captured"}, true
+		}
+		return turnlog.Terminal{}, false
 	}
 	switch adapter {
 	case codex.AdapterID:

@@ -961,7 +961,9 @@ func (s *Store) markDeliveryUncertain(ctx context.Context, t turnlog.Turn, repor
 
 func (s *Store) reconcileSubmitted(ctx context.Context, t turnlog.Turn, readers turnlog.Reconciliation, report *turnlog.ReconcileReport) error {
 	finder := readers.Finders[t.AdapterID]
-	if finder == nil || (t.NativeKey == "" && t.Trigger != turnlog.TriggerDirect) {
+	// Any key the record carries can be looked up: its native key, its input
+	// or direct-message ID, or the correlation an onboarding was submitted with.
+	if finder == nil || (t.NativeKey == "" && t.NativeInputID == "" && t.DirectMessageID == "" && t.OnboardingCorrelation == "") {
 		return nil
 	}
 	finding, err := finder.Find(ctx, t)

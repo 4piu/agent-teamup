@@ -994,3 +994,28 @@ func TestTurnsByKeysAndLogOnlyCandidates(t *testing.T) {
 		t.Fatalf("states = %v %v", states, err)
 	}
 }
+
+// An onboarding record is looked up by the correlation it was submitted with
+// even when it carries no separate native key.
+func TestReconcileLooksUpAnOnboardingByItsCorrelation(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_onboarding_lookup")
+	digest, size := turnlog.Digest("onboarding")
+	id, err := s.Submit(ctx, turnlog.Submission{BindingID: b.ID, NativeSessionID: b.NativeLocator, Trigger: turnlog.TriggerOnboarding,
+		OnboardingCorrelation: "teamup-copilot-onboarding:cmd_x", TextSHA256: digest, TextBytes: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turnOf(t, s, id).NativeKey != "" {
+		t.Fatal("the fixture was meant to have no native key")
+	}
+	finder := &fakeFinder{finding: turnlog.Finding{Found: true, NativeTurnID: "native-onboarding", Terminal: &turnlog.Terminal{Disposition: turnlog.Unmapped, NativeTerminal: "ended_in_history"}}}
+	report, err := s.Reconcile(ctx, turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": finder}})
+	if err != nil || finder.asked != 1 || report.Settled != 1 {
+		t.Fatalf("asked=%d report=%+v %v", finder.asked, report, err)
+	}
+	if turn := turnOf(t, s, id); turn.State != turnlog.StateEnded || turn.Disposition != turnlog.Unmapped || turn.NativeTurnID != "native-onboarding" {
+		t.Fatalf("%+v", turn)
+	}
+}

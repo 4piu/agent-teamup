@@ -31,6 +31,17 @@ const (
 	findPageSize = 10
 
 	notLoadedStatus = "notLoaded"
+
+	// A page of turns is listed as summaries, and each turn's items are then
+	// read so that every submission that joined the turn (a steered input is
+	// another user message in it) is known by its key; a summary is only "a
+	// display summary" and is not relied on for that. The reads are bounded:
+	// at most correlationItemPages item pages of itemPageSize items for a turn,
+	// and no more than correlationByteBudget bytes of items for one page of
+	// turns. Past either bound the turn is returned with the items it has and
+	// the note inputs_incomplete, never as if it were whole.
+	correlationItemPages  = 5
+	correlationByteBudget = 4 << 20
 )
 
 // Source is the reader's view of the worker's live Codex controller; the
@@ -40,6 +51,9 @@ type Source interface {
 	ListItems(ctx context.Context, threadID, turnID, cursor string, limit int) (codex.ItemPage, error)
 	// ThreadStatus reads the thread's metadata without its turns.
 	ThreadStatus(ctx context.Context, threadID string) (string, error)
+	// LoadThread loads a thread the server has unloaded, with the settings
+	// the controller already used for it. It starts no process and no turn.
+	LoadThread(ctx context.Context, threadID string) error
 	// LiveItems returns the retained item/started and item/completed
 	// notifications of the thread, oldest first.
 	LiveItems(threadID string) []codex.LiveItem
@@ -122,23 +136,129 @@ func (r *Reader) Page(ctx context.Context, target history.Target, cursor string,
 	}
 	if cursor == "" && len(page.Turns) == 0 {
 		// An empty first page is either a thread with no turns or a thread the
-		// server has not loaded. Only the server's own status tells them apart.
-		status, err := source.ThreadStatus(ctx, target.NativeSessionID)
-		if err != nil {
-			unavailable, err := failure(ctx, err)
+		// server has not loaded. Only the server's own status tells them apart,
+		// and a not-loaded one is loaded (the worker is running, so this starts
+		// nothing) before it is read.
+		var unavailable *history.Unavailable
+		page, unavailable, err = r.loadAndList(ctx, source, target.NativeSessionID, limit, "list")
+		if errors.Is(err, errGone) {
+			return history.Page{Unavailable: &history.Unavailable{Code: history.ReadFailed, Summary: "Codex reports that the native thread does not exist"}}, nil
+		}
+		if err != nil || unavailable != nil {
 			return history.Page{Unavailable: unavailable}, err
 		}
-		if status == notLoadedStatus {
-			return history.Page{Unavailable: &history.Unavailable{Code: history.NotLoaded, Summary: "Codex has this conversation but has not loaded it, so its history cannot be shown yet"}}, nil
+		if len(page.Turns) == 0 {
+			return history.Page{}, nil
 		}
-		return history.Page{}, nil
+	}
+	incomplete, err := openTurns(ctx, source, target.NativeSessionID, page.Turns)
+	if err != nil {
+		return history.Page{}, err
 	}
 	live := runningItems(source.LiveItems(target.NativeSessionID))
 	result := history.Page{Turns: make([]history.Turn, 0, len(page.Turns)), NextCursor: encodeCursor(page.NextCursor)}
-	for _, turn := range page.Turns {
-		result.Turns = append(result.Turns, convertTurn(turn, previewBytes, live[turn.ID]))
+	for i, turn := range page.Turns {
+		converted := convertTurn(turn, previewBytes, live[turn.ID])
+		if incomplete[i] {
+			converted.Notes = append(converted.Notes, "inputs_incomplete")
+		}
+		result.Turns = append(result.Turns, converted)
 	}
 	return result, nil
+}
+
+// loadAndList reads the first page of a thread whose first read came back
+// empty. A thread the server reports as not loaded is loaded and read again;
+// one that cannot be loaded is reported as not loaded, never as empty.
+// errGone: the server positively says the thread does not exist.
+var errGone = errors.New("the native thread does not exist")
+
+func (r *Reader) loadAndList(ctx context.Context, source Source, threadID string, limit int, purpose string) (codex.TurnPage, *history.Unavailable, error) {
+	status, err := source.ThreadStatus(ctx, threadID)
+	if err != nil {
+		if ctx.Err() == nil && codex.IsThreadNotFound(err) {
+			return codex.TurnPage{}, nil, errGone
+		}
+		unavailable, err := failure(ctx, err)
+		return codex.TurnPage{}, unavailable, err
+	}
+	if status != notLoadedStatus {
+		return codex.TurnPage{}, nil, nil
+	}
+	if err := source.LoadThread(ctx, threadID); err != nil {
+		if ctx.Err() != nil {
+			return codex.TurnPage{}, nil, ctx.Err()
+		}
+		return codex.TurnPage{}, &history.Unavailable{Code: history.NotLoaded, Summary: "Codex has this conversation but has not loaded it, and loading it failed: " + err.Error()}, nil
+	}
+	view := codex.ItemsSummary
+	if purpose == "find" {
+		view = codex.ItemsFull
+	}
+	page, err := source.ListTurns(ctx, threadID, "", limit, view)
+	if err != nil {
+		unavailable, err := failure(ctx, err)
+		return codex.TurnPage{}, unavailable, err
+	}
+	return page, nil, nil
+}
+
+// openTurns reads each listed turn's items so that every user message in it is
+// known, replacing the summary with the whole turn when it was read to the end.
+// It reports, per turn, whether a bound stopped the read short.
+func openTurns(ctx context.Context, source Source, threadID string, turns []codex.NativeTurn) ([]bool, error) {
+	incomplete := make([]bool, len(turns))
+	spent := 0
+	for i := range turns {
+		if spent >= correlationByteBudget {
+			incomplete[i] = true
+			continue
+		}
+		var collected []codex.ThreadItem
+		cursor, complete := "", false
+		for pages := 0; pages < correlationItemPages; pages++ {
+			page, err := source.ListItems(ctx, threadID, turns[i].ID, cursor, itemPageSize)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				break
+			}
+			for _, row := range page.Items {
+				spent += len(row.Item.Raw)
+				collected = append(collected, row.Item)
+			}
+			if page.NextCursor == "" {
+				complete = true
+				break
+			}
+			cursor = page.NextCursor
+			if spent >= correlationByteBudget {
+				break
+			}
+		}
+		// The server lists a turn's items newest first.
+		for a, b := 0, len(collected)-1; a < b; a, b = a+1, b-1 {
+			collected[a], collected[b] = collected[b], collected[a]
+		}
+		if complete {
+			if len(collected) > 0 {
+				turns[i].Items = collected
+			}
+			continue
+		}
+		incomplete[i] = true
+		have := map[string]bool{}
+		for _, item := range turns[i].Items {
+			have[item.ID] = true
+		}
+		for _, item := range collected {
+			if item.Type == "userMessage" && !have[item.ID] {
+				turns[i].Items = append(turns[i].Items, item)
+			}
+		}
+	}
+	return incomplete, nil
 }
 
 // runningItems returns, per turn, the commands and tool calls that were
@@ -383,16 +503,14 @@ func (r *Reader) Find(ctx context.Context, target history.Target, key string, si
 			return history.Finding{Unavailable: unavailable}, err
 		}
 		if first && len(page.Turns) == 0 {
-			status, err := source.ThreadStatus(ctx, target.NativeSessionID)
-			if err != nil {
-				if ctx.Err() == nil && codex.IsThreadNotFound(err) {
-					return history.Finding{Gone: true}, nil
-				}
-				unavailable, err := failure(ctx, err)
-				return history.Finding{Unavailable: unavailable}, err
+			var unavailable *history.Unavailable
+			var err error
+			page, unavailable, err = r.loadAndList(ctx, source, target.NativeSessionID, findPageSize, "find")
+			if errors.Is(err, errGone) {
+				return history.Finding{Gone: true}, nil
 			}
-			if status == notLoadedStatus {
-				return history.Finding{Unavailable: &history.Unavailable{Code: history.NotLoaded, Summary: "Codex has this conversation but has not loaded it, so its history cannot be searched yet"}}, nil
+			if err != nil || unavailable != nil {
+				return history.Finding{Unavailable: unavailable}, err
 			}
 		}
 		for _, turn := range page.Turns {

@@ -501,7 +501,9 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
 		return "", &onboardingError{err: err, code: "state_unknown", summary: "the Copilot onboarding correlation could not be recorded", outcomeUnknown: true}
 	}
-	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and finish this onboarding turn with a brief READY response. Do not wait for future messages or begin project work in this turn. " + askUserInstruction
+	// The prompt's first line carries the onboarding correlation, so the turn
+	// can be found again in Copilot's own history, which keeps the text.
+	text := copilotOnboardingMarker(correlation) + "\nCall the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and finish this onboarding turn with a brief READY response. Do not wait for future messages or begin project work in this turn. " + askUserInstruction
 	if baseInstructions != "" {
 		text += " Project instructions: " + baseInstructions
 	}
@@ -614,4 +616,10 @@ func decodeCopilotProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
 		return config.Profile{}, errors.New("invalid stored Copilot profile snapshot")
 	}
 	return snapshot.Profile, nil
+}
+
+// copilotOnboardingMarker is the first line of the onboarding prompt: the
+// correlation the turn record is keyed by.
+func copilotOnboardingMarker(correlation string) string {
+	return "[Teamup onboarding " + correlation + "]"
 }

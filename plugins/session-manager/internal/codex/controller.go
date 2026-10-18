@@ -74,10 +74,14 @@ type Controller struct {
 	closeOnce            sync.Once
 	closeErr             error
 	observed             map[string]ControllerObservation
-	expectedVersion      string
-	transportOnly        bool
-	unixSocketPath       string
-	terminateOnClose     bool
+	// loadable keeps, per thread this controller started or resumed, exactly
+	// the settings it used, so a thread the server later unloads can be loaded
+	// again unchanged.
+	loadable         map[string]ResumeOptions
+	expectedVersion  string
+	transportOnly    bool
+	unixSocketPath   string
+	terminateOnClose bool
 	// The pinned shared App Server broadcasts request_user_input to every
 	// connected client, even though only the turn-initiating client may answer
 	// it. The attachable manager has no request_user_input tool of its own, so
@@ -171,7 +175,7 @@ func newController(transport messageTransport, expectedVersion string, closeGrac
 		transport: transport, nextID: 1, pending: make(map[string]chan pendingResponse),
 		notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}),
 		closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr},
-		observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion,
+		observed: make(map[string]ControllerObservation), loadable: make(map[string]ResumeOptions), expectedVersion: expectedVersion,
 		transportOnly: transportOnly,
 	}
 }
@@ -243,6 +247,10 @@ func (c *Controller) Start(ctx context.Context, options StartOptions) (Controlle
 	}
 	c.mu.Lock()
 	c.observed[observation.Thread.ID] = observation
+	if !options.Ephemeral {
+		c.loadable[observation.Thread.ID] = ResumeOptions{ThreadID: observation.Thread.ID, CWD: options.CWD, Model: options.Model,
+			ReasoningEffort: options.ReasoningEffort, Sandbox: options.Sandbox, Config: copyConfig(options.Config)}
+	}
 	c.mu.Unlock()
 	return observation, nil
 }
@@ -272,6 +280,9 @@ func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (Control
 	}
 	c.mu.Lock()
 	c.observed[observation.Thread.ID] = observation
+	loaded := options
+	loaded.Config = copyConfig(options.Config)
+	c.loadable[observation.Thread.ID] = loaded
 	c.mu.Unlock()
 	return observation, nil
 }

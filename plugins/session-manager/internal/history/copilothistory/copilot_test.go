@@ -435,3 +435,21 @@ func TestLargeFileNewestPageReadsASmallTail(t *testing.T) {
 		t.Fatalf("second page read %d bytes", read.Load())
 	}
 }
+
+// The onboarding prompt names its correlation on its first line; the reader
+// returns it as a key of the interaction.
+func TestOnboardingMarkerIsAKeyOfTheInteraction(t *testing.T) {
+	keys := markers("[Teamup onboarding teamup-copilot-onboarding:cmd_abc-DEF_1]\nCall the status tool.")
+	if len(keys) != 1 || keys[0] != "teamup-copilot-onboarding:cmd_abc-DEF_1" {
+		t.Fatalf("keys = %v", keys)
+	}
+	for _, text := range []string{
+		"Call the status tool. [Teamup onboarding teamup-copilot-onboarding:cmd_x]", // not at the start of a line
+		"[Teamup onboarding cmd_x]",
+		"[Teamup onboarding teamup-copilot-onboarding:notacommand]",
+	} {
+		if got := markers(text); len(got) != 0 {
+			t.Fatalf("%q gave keys %v", text, got)
+		}
+	}
+}
