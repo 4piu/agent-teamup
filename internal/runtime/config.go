@@ -36,28 +36,39 @@ type projectConfig struct {
 
 func readConfig(path string) (projectConfig, error) {
 	defaults := settings.Defaults()
-	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
+	fallback := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
+	data, missing, err := readSafeConfigBytes(path)
+	if err != nil {
+		return projectConfig{}, err
+	}
+	if missing {
+		return fallback, nil
+	}
+	return decodeConfig(data)
+}
+
+func readSafeConfigBytes(path string) ([]byte, bool, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, syscall.ENOENT) {
-		return config, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return projectConfig{}, fmt.Errorf("open project config: %w", err)
+		return nil, false, fmt.Errorf("open project config: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	var stat syscall.Stat_t
 	if err := syscall.Fstat(fd, &stat); err != nil {
-		return projectConfig{}, err
+		return nil, false, err
 	}
 	if stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0o077 != 0 || stat.Size > maxProjectConfigBytes {
-		return projectConfig{}, errors.New("unsafe project config metadata")
+		return nil, false, errors.New("unsafe project config metadata")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxProjectConfigBytes+1))
 	if err != nil || len(data) > maxProjectConfigBytes {
-		return projectConfig{}, errors.New("invalid project config size")
+		return nil, false, errors.New("invalid project config size")
 	}
-	return decodeConfig(data)
+	return data, false, nil
 }
 
 func decodeConfig(data []byte) (projectConfig, error) {

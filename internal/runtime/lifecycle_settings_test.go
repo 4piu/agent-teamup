@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,5 +126,25 @@ func TestLifecycleSettingsConcurrentValidChangeReturnsCurrent(t *testing.T) {
 	state, _ := s.Get(context.Background())
 	if state.Value != "on" {
 		t.Fatal("stale CAS wrote")
+	}
+}
+
+func TestLifecycleSettingsConcurrentValidToInvalidReturnsExactCurrent(t *testing.T) {
+	s, path := lifecycleFixture(t, "")
+	if state, err := s.Get(context.Background()); err != nil || state.Value != "last_state" {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	changed := []byte(`{"format_version":1,"on_demand":true,"agents_after_server_restart":3,"idle_timeout_ms":12345}`)
+	if err := os.WriteFile(path, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "off")
+	var stale *httpapi.SettingChangedError
+	if !errors.As(err, &stale) || stale.Current.State != "invalid" || string(stale.Current.Stored) != "3" {
+		t.Fatalf("err=%v current=%+v", err, stale)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(after, changed) {
+		t.Fatalf("file changed: %s", after)
 	}
 }

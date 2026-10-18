@@ -71,6 +71,9 @@ func (server *Server) putAgentsAfterServerRestart(w http.ResponseWriter, r *http
 	}
 	state, err := server.lifecycleSettings.CompareAndSet(r.Context(), body.ExpectedValue, body.Value)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		if changed := (*SettingChangedError)(nil); errors.As(err, &changed) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"code": "setting_changed"}, "current": changed.Current})
 			return

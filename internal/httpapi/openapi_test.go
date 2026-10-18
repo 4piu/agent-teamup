@@ -314,3 +314,44 @@ func containsJSONText(values []any, wanted string) bool {
 	}
 	return false
 }
+
+func TestOpenAPILifecycleSettingSchemasMatchWire(t *testing.T) {
+	data, err := os.ReadFile("../../protocol/openapi-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	components := root["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	for _, name := range []string{"AgentsAfterServerRestart", "AgentsAfterServerRestartPut", "AgentsAfterServerRestartValidState", "AgentsAfterServerRestartInvalidState", "AgentsAfterServerRestartInvalid", "AgentsAfterServerRestartChanged"} {
+		if schema := schemas[name].(map[string]any); schema["additionalProperties"] != false {
+			t.Errorf("%s is not closed: %#v", name, schema)
+		}
+	}
+	paths := root["paths"].(map[string]any)
+	route := paths["/v1/project/agents-after-server-restart"].(map[string]any)
+	want409 := map[string]string{"get": "#/components/schemas/AgentsAfterServerRestartInvalid", "put": "#/components/schemas/AgentsAfterServerRestartChanged"}
+	for method, want := range want409 {
+		op := route[method].(map[string]any)
+		response := op["responses"].(map[string]any)["409"].(map[string]any)
+		ref := response["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
+		if ref != want {
+			t.Errorf("%s 409 schema=%v want=%s", method, ref, want)
+		}
+	}
+	errorCodes := schemas["Error"].(map[string]any)["properties"].(map[string]any)["error"].(map[string]any)["properties"].(map[string]any)["code"].(map[string]any)["enum"].([]any)
+	for _, want := range []string{"setting_invalid", "setting_changed", "config_unavailable", "lifecycle_busy"} {
+		found := false
+		for _, code := range errorCodes {
+			if code == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("Error code enum misses %s", want)
+		}
+	}
+}

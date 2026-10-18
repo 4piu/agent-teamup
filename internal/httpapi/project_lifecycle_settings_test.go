@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 type fakeLifecycleSettings struct {
@@ -73,5 +77,29 @@ func TestProjectLifecycleSettingsWireAndAuthorization(t *testing.T) {
 	r = fixture.request(http.MethodPut, "/v1/project/agents-after-server-restart", `{"value":"off","expected_value":"on"}`, operator, nil)
 	if r.Code != 500 {
 		t.Fatalf("internal=%d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestLifecycleBusyWritesOnlyForLiveRequest(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	fixture.server.lifecycleSettings = &fakeLifecycleSettings{casErr: ErrLifecycleBusy}
+	body := `{"value":"on","expected_value":"last_state"}`
+	body = strings.ReplaceAll(body, `"`, `"`)
+	invoke := func(ctx context.Context) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/v1/project/agents-after-server-restart", strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		fixture.server.putAgentsAfterServerRestart(out, req, session.Session{Role: session.RoleOperator}, chatActor{})
+		return out
+	}
+	live := invoke(context.Background())
+	if live.Code != http.StatusServiceUnavailable || !strings.Contains(live.Body.String(), `"lifecycle_busy"`) {
+		t.Fatalf("live=%d %s", live.Code, live.Body.String())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	gone := invoke(ctx)
+	if gone.Body.Len() != 0 {
+		t.Fatalf("gone status=%d body=%s", gone.Code, gone.Body.String())
 	}
 }

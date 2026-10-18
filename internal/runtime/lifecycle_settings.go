@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"reflect"
-	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -101,22 +99,16 @@ func readLifecycleSetting(path string) (httpapi.LifecycleSettingState, projectCo
 }
 
 func readLifecycleConfigBytes(path string) ([]byte, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	data, missing, err := readSafeConfigBytes(path)
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
-	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 || st.Size > maxProjectConfigBytes {
-		return nil, errors.New("unsafe project config metadata")
+	if missing {
+		return nil, errors.New("project config is missing")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
-	if err != nil || len(b) > maxProjectConfigBytes {
-		return nil, errors.New("invalid project config size")
-	}
-	return b, nil
+	return data, nil
 }
+
 func rawObject(data []byte) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	tok, err := d.Token()
