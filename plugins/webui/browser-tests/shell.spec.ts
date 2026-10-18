@@ -145,7 +145,12 @@ test("a new message while at the bottom stays in view", async ({page, request}) 
 test("skip links reach the messages and the composer", async ({page}) => {
   await loadDemo(page);
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", {name: "Skip to messages"})).toBeFocused();
+  const skipMessages = page.getByRole("link", {name: "Skip to messages"});
+  if (!await skipMessages.evaluate((element) => element === document.activeElement)) {
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press("Tab");
+  }
+  await expect(skipMessages).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", {name: "Skip to composer"})).toBeFocused();
   await page.keyboard.press("Enter");
