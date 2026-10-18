@@ -1,0 +1,35 @@
+package manager
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+func TestProcessScanLifecycleEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		binding store.Binding
+		want    bool
+	}{
+		{"idle", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "ready"}, true},
+		{"root gone", store.Binding{BindingState: "managed", TurnState: "unknown", ControllerState: "none"}, true},
+		{"paused root gone", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "none", PauseState: "paused"}, true},
+		{"busy", store.Binding{BindingState: "managed", TurnState: "working"}, false},
+		{"removing", store.Binding{BindingState: "removing", TurnState: "idle"}, false},
+		{"removed", store.Binding{BindingState: "removed", TurnState: "idle"}, false},
+	} {
+		if got := processScanEligible(tc.binding); got != tc.want {
+			t.Errorf("%s eligible=%v", tc.name, got)
+		}
+	}
+}
+
+func TestBindingEnvironmentPinsFreshMarker(t *testing.T) {
+	got := bindingEnvironment([]string{"A=1", processfacts.BindingEnvironment + "=stale", "B=2"}, "bnd_fresh")
+	if strings.Join(got, "|") != "A=1|B=2|"+processfacts.BindingEnvironment+"=bnd_fresh" {
+		t.Fatalf("environment=%v", got)
+	}
+}

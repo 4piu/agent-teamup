@@ -70,7 +70,7 @@ func (runtime *LocalClaudeRuntime) LaunchNew(ctx context.Context, authority Regi
 	if err := authority.validate(runtime); err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	controller, err := runtime.launch(ctx, profile, sessionID, false, mcpConfig)
+	controller, err := runtime.launchManaged(ctx, profile, sessionID, false, mcpConfig, authority.bindingID)
 	if controller == nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, authority R
 	if err := authority.validate(runtime); err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	controller, err := runtime.launch(ctx, profile, sessionID, true, mcpConfig)
+	controller, err := runtime.launchManaged(ctx, profile, sessionID, true, mcpConfig, authority.bindingID)
 	if controller == nil {
 		return nil, err
 	}
@@ -89,6 +89,10 @@ func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, authority R
 }
 
 func (runtime *LocalClaudeRuntime) launch(ctx context.Context, profile config.Profile, sessionID string, resume bool, mcpConfig string) (*claude.Controller, error) {
+	return runtime.launchManaged(ctx, profile, sessionID, resume, mcpConfig, "")
+}
+
+func (runtime *LocalClaudeRuntime) launchManaged(ctx context.Context, profile config.Profile, sessionID string, resume bool, mcpConfig, bindingID string) (*claude.Controller, error) {
 	if profile.ClaudeBinary == "" {
 		return nil, nativeprocess.WrapLaunchError(errors.New("prepared Claude executable is required"), false, nativeprocess.Identity{})
 	}
@@ -98,7 +102,7 @@ func (runtime *LocalClaudeRuntime) launch(ctx context.Context, profile config.Pr
 	}
 	return claude.Launch(ctx, claude.LaunchOptions{
 		Executable: profile.ClaudeBinary, Args: arguments, Directory: profile.Workspace,
-		Environment: append([]string(nil), runtime.environment...), ExpectedSessionID: sessionID,
+		Environment: bindingEnvironment(runtime.environment, bindingID), ExpectedSessionID: sessionID,
 		CloseGrace: runtime.closeGrace,
 	})
 }

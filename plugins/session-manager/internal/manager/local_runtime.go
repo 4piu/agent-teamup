@@ -89,7 +89,7 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, authority Register
 	if err := authority.validate(runtime); err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	return runtime.launch(ctx, profile)
+	return runtime.launchManaged(ctx, profile, authority.bindingID)
 }
 
 func (runtime *LocalCodexRuntime) LaunchProbe(ctx context.Context, profile config.Profile) (CodexCatalogProbe, error) {
@@ -144,6 +144,10 @@ func (inspection *codexInspection) ProcessID() int {
 }
 
 func (runtime *LocalCodexRuntime) launch(ctx context.Context, profile config.Profile) (CodexController, error) {
+	return runtime.launchManaged(ctx, profile, "")
+}
+
+func (runtime *LocalCodexRuntime) launchManaged(ctx context.Context, profile config.Profile, bindingID string) (CodexController, error) {
 	if !filepath.IsAbs(profile.CodexBinary) || filepath.Clean(profile.CodexBinary) != profile.CodexBinary {
 		return nil, nativeprocess.WrapLaunchError(errors.New("prepared Codex executable is required"), false, nativeprocess.Identity{})
 	}
@@ -151,7 +155,7 @@ func (runtime *LocalCodexRuntime) launch(ctx context.Context, profile config.Pro
 		Executable:      profile.CodexBinary,
 		Args:            []string{"app-server"},
 		Directory:       profile.Workspace,
-		Environment:     append([]string(nil), runtime.environment...),
+		Environment:     bindingEnvironment(runtime.environment, bindingID),
 		ExpectedVersion: profile.SupportedVersion,
 		ConnectTimeout:  runtime.connectTimeout,
 		CloseGrace:      runtime.closeGrace,

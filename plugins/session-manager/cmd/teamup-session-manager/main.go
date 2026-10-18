@@ -17,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -324,6 +325,12 @@ func runService(ctx context.Context) error {
 	if err = native.InitializeServiceContext(ctx); err != nil {
 		return err
 	}
+	baselines, err := processfacts.ModelFreeBaselines()
+	if err != nil {
+		return fmt.Errorf("load process baselines: %w", err)
+	}
+	processInterval, argvPreview, cwdPreview := document.ProcessObservationSettings()
+	processes := manager.NewProcessService(state, document.Workspace, baselines, argvPreview, cwdPreview)
 	pauseCtx, stopPause := context.WithCancel(ctx)
 	pauseDone := make(chan struct{})
 	go func() {
@@ -354,21 +361,33 @@ func runService(ctx context.Context) error {
 		defer close(directDone)
 		native.RunDirectDispatcher(directCtx)
 	}()
-	handler := manager.Handler{Queries: state, Mutator: native, Conversations: native.NewConversationService(historyReaders), Messages: native}
+	processCtx, stopProcesses := context.WithCancel(ctx)
+	processDone := make(chan struct{})
+	go func() { defer close(processDone); processes.Run(processCtx, processInterval) }()
+	handler := manager.Handler{Queries: state, Mutator: native, Conversations: native.NewConversationService(historyReaders), Messages: native, Processes: processes}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
-		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile(); stopDirect() },
+		OnStopping: func() {
+			stopPause()
+			stopRecovery()
+			stopRemoval()
+			stopReconcile()
+			stopDirect()
+			stopProcesses()
+		},
 	})
 	stopPause()
 	stopRecovery()
 	stopRemoval()
 	stopReconcile()
 	stopDirect()
+	stopProcesses()
 	<-directDone
 	<-pauseDone
 	<-recoveryDone
 	<-removalDone
 	<-reconcileDone
+	<-processDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	closeErr := native.CloseOwned(shutdownCtx)
 	cancel()

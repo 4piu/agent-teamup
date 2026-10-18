@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
@@ -42,6 +43,7 @@ type BindingSummary struct {
 	LastReleasedAt         *string                   `json:"last_released_at"`
 	LastOnlineAt           *string                   `json:"last_online_at"`
 	LastFailureAt          *string                   `json:"last_failure_at"`
+	ProcessSummary         *processfacts.Summary     `json:"process_summary,omitempty"`
 }
 
 type EffectiveSettingsSummary struct {

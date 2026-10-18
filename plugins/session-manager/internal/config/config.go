@@ -57,7 +57,10 @@ type Document struct {
 	ReconciliationMaxBackoff     string `json:"reconciliation_max_backoff,omitempty"`
 	// TurnLogMaxTurnsPerWorker bounds the finished turn records kept for each
 	// worker; zero means the default. Open records are never pruned.
-	TurnLogMaxTurnsPerWorker int `json:"turn_log_max_turns_per_worker,omitempty"`
+	TurnLogMaxTurnsPerWorker   int `json:"turn_log_max_turns_per_worker,omitempty"`
+	ProcessScanIntervalSeconds int `json:"process_scan_interval_seconds,omitempty"`
+	ProcessArgvPreviewBytes    int `json:"process_argv_preview_bytes,omitempty"`
+	ProcessCWDPreviewBytes     int `json:"process_cwd_preview_bytes,omitempty"`
 	// Workspace is derived from the canonical service config directory. It is
 	// never accepted from plugin-private JSON.
 	Workspace string `json:"-"`
@@ -214,6 +217,9 @@ func (document Document) Validate() error {
 	if _, _, err := document.ReconciliationBackoff(); err != nil {
 		return err
 	}
+	if document.ProcessScanIntervalSeconds < 0 || document.ProcessScanIntervalSeconds > 3600 || document.ProcessArgvPreviewBytes < 0 || document.ProcessArgvPreviewBytes > 16384 || document.ProcessCWDPreviewBytes < 0 || document.ProcessCWDPreviewBytes > 16384 {
+		return errors.New("process observation settings are outside supported bounds")
+	}
 	for id, profile := range document.Profiles {
 		if !profileIDPattern.MatchString(id) {
 			return fmt.Errorf("profile %q has an invalid ID", id)
@@ -223,6 +229,22 @@ func (document Document) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (document Document) ProcessObservationSettings() (time.Duration, int, int) {
+	seconds := document.ProcessScanIntervalSeconds
+	if seconds == 0 {
+		seconds = 30
+	}
+	argv := document.ProcessArgvPreviewBytes
+	if argv == 0 {
+		argv = 1024
+	}
+	cwd := document.ProcessCWDPreviewBytes
+	if cwd == 0 {
+		cwd = 1024
+	}
+	return time.Duration(seconds) * time.Second, argv, cwd
 }
 
 func (profile Profile) validate() error {

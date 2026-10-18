@@ -90,7 +90,7 @@ func (runtime *LocalOpenCodeRuntime) Launch(ctx context.Context, authority Regis
 	if err := authority.validate(runtime); err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
-	return runtime.launch(ctx, profile)
+	return runtime.launchManaged(ctx, profile, authority.bindingID)
 }
 
 func (runtime *LocalOpenCodeRuntime) LaunchProbe(ctx context.Context, profile config.Profile) (OpenCodeCatalogProbe, error) {
@@ -102,9 +102,12 @@ func (runtime *LocalOpenCodeRuntime) LaunchProbe(ctx context.Context, profile co
 }
 
 func (runtime *LocalOpenCodeRuntime) launch(ctx context.Context, profile config.Profile) (OpenCodeController, error) {
+	return runtime.launchManaged(ctx, profile, "")
+}
+func (runtime *LocalOpenCodeRuntime) launchManaged(ctx context.Context, profile config.Profile, bindingID string) (OpenCodeController, error) {
 	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
 		Executable: profile.OpenCodeBinary, Directory: profile.Workspace,
-		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
+		Environment: bindingEnvironment(runtime.environment, bindingID), CloseGrace: runtime.closeGrace,
 	})
 	if controller == nil {
 		return nil, err

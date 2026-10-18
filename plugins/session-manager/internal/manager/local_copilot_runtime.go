@@ -70,7 +70,7 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, authority Regist
 	}
 	controller, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
-		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
+		Environment: bindingEnvironment(runtime.environment, authority.bindingID), CloseGrace: runtime.closeGrace,
 	})
 	if err != nil {
 		return nil, err

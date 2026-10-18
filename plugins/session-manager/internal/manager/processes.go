@@ -1,0 +1,120 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+// ProcessService owns the latest process snapshot for each retained binding.
+type ProcessService struct {
+	store     *store.Store
+	scanner   processfacts.Scanner
+	cache     *processfacts.Cache
+	workspace string
+}
+
+func NewProcessService(state *store.Store, workspace string, baselines processfacts.Baselines, previews ...int) *ProcessService {
+	argv, cwd := 0, 0
+	if len(previews) > 0 {
+		argv = previews[0]
+	}
+	if len(previews) > 1 {
+		cwd = previews[1]
+	}
+	return &ProcessService{store: state, workspace: workspace, cache: processfacts.NewCache(), scanner: processfacts.Scanner{Reader: processfacts.LinuxReader{}, Baselines: baselines, ArgvBytes: argv, CWDBytes: cwd}}
+}
+
+func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh bool, limit int, cursor string) (processfacts.Page, error) {
+	if runtime.GOOS != "linux" {
+		return processfacts.Page{}, errors.New("os_unsupported")
+	}
+	if _, err := s.store.Get(ctx, bindingID); err != nil {
+		return processfacts.Page{}, err
+	}
+	if fresh && s.cache.FreshAllowed(bindingID) {
+		if err := s.Scan(ctx); err != nil {
+			return processfacts.Page{}, err
+		}
+	}
+	snap, ok := s.cache.Get(bindingID)
+	if !ok {
+		if err := s.Scan(ctx); err != nil {
+			return processfacts.Page{}, err
+		}
+		snap, ok = s.cache.Get(bindingID)
+	}
+	if !ok {
+		return processfacts.Page{}, errors.New("process_snapshot_unavailable")
+	}
+	return processfacts.Paginate(snap, limit, cursor)
+}
+
+// Scan performs one /proc read for every eligible binding.
+func (s *ProcessService) Scan(ctx context.Context) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	var after string
+	targets := []processfacts.Target{}
+	for {
+		bindings, next, err := s.store.List(ctx, after, 100)
+		if err != nil {
+			return err
+		}
+		for _, b := range bindings {
+			if !processScanEligible(b) {
+				continue
+			}
+			record, found, err := s.store.NativeProcess(ctx, b.ID)
+			if err != nil {
+				return err
+			}
+			target := processfacts.Target{BindingID: b.ID, Workspace: s.workspace, Adapter: b.AdapterID, Version: b.AdapterVersion}
+			if found && !record.Exited {
+				target.Root = record.Identity
+			}
+			targets = append(targets, target)
+		}
+		if next == "" {
+			break
+		}
+		after = next
+	}
+	all, err := s.scanner.Scan(targets)
+	if err != nil {
+		return err
+	}
+	s.cache.Put(all)
+	return nil
+}
+
+func processScanEligible(binding store.Binding) bool {
+	return binding.BindingState != "removed" && binding.BindingState != "removing" && binding.TurnState != "working"
+}
+func (s *ProcessService) Summary(binding store.Binding) (processfacts.Summary, bool) {
+	if !processScanEligible(binding) {
+		return processfacts.Summary{}, false
+	}
+	return s.cache.Summary(binding.ID)
+}
+func (s *ProcessService) Run(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	_ = s.Scan(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = s.Scan(ctx)
+		}
+	}
+}

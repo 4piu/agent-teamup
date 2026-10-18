@@ -9,6 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -104,7 +105,11 @@ type Handler struct {
 	Conversations ConversationReader
 	// Messages serves the direct-message operations; without it they are
 	// unsupported.
-	Messages DirectMessenger
+	Messages  DirectMessenger
+	Processes interface {
+		Processes(context.Context, string, bool, int, string) (processfacts.Page, error)
+		Summary(store.Binding) (processfacts.Summary, bool)
+	}
 }
 
 func (handler Handler) Handle(ctx context.Context, command teamup.Command) service.Outcome {
@@ -170,6 +175,38 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		result, err := operations.List(ctx, handler.Queries, input)
+		if err == nil && handler.Processes != nil {
+			for i := range result.Bindings {
+				binding, e := handler.Queries.Get(ctx, result.Bindings[i].BindingID)
+				if e == nil {
+					if summary, ok := handler.Processes.Summary(binding); ok {
+						result.Bindings[i].ProcessSummary = &summary
+					}
+				}
+			}
+		}
+		return queryOutcome(result, err)
+	case "worker.processes":
+		if handler.Processes == nil {
+			return failure("unsupported_operation", "process observation is unavailable")
+		}
+		input, _, err := operations.DecodeProcesses(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		cursor := ""
+		if input.Cursor != nil {
+			cursor = *input.Cursor
+		}
+		result, err := handler.Processes.Processes(ctx, input.BindingID, input.Fresh, input.Limit, cursor)
+		if err != nil {
+			if err.Error() == "scan_changed" {
+				return failure("scan_changed", "the process snapshot changed; restart paging")
+			}
+			if err.Error() == "os_unsupported" {
+				return failure("os_unsupported", "process facts are unavailable on this operating system")
+			}
+		}
 		return queryOutcome(result, err)
 	case "worker.inspect":
 		input, _, err := operations.DecodeInspect(command.Arguments)
@@ -246,7 +283,7 @@ func destructiveOperation(operation string) (bool, bool) {
 	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove",
 		"worker.cancel", "worker.close-unresolved":
 		return true, true
-	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
+	case "worker.list", "worker.processes", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
 		"worker.turns", "worker.conversation", "worker.conversation-item":
 		return false, true
 	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
@@ -269,7 +306,9 @@ func messageOperation(id string) bool {
 }
 
 // coordinatorOperation: the operations a coordinator the core resolved may call.
-func coordinatorOperation(id string) bool { return conversationOperation(id) || messageOperation(id) }
+func coordinatorOperation(id string) bool {
+	return conversationOperation(id) || messageOperation(id) || id == "worker.processes"
+}
 
 // conversation serves the three read operations. A history that cannot be read
 // is a result that says so, never an empty conversation.

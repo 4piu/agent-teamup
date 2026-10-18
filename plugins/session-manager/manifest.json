@@ -361,11 +361,236 @@
                 "last_acquired_at": {"type": ["string", "null"]},
                 "last_released_at": {"type": ["string", "null"]},
                 "last_online_at": {"type": ["string", "null"]},
-                "last_failure_at": {"type": ["string", "null"]}
+                "last_failure_at": {"type": ["string", "null"]},
+                "process_summary": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["processes", "unclassified", "helpers", "scanned_at", "scan_age_seconds"],
+                  "properties": {
+                    "processes": {"type": "integer", "minimum": 0},
+                    "unclassified": {"type": "integer", "minimum": 0},
+                    "helpers": {"type": "integer", "minimum": 0},
+                    "scanned_at": {"type": "string", "format": "date-time"},
+                    "scan_age_seconds": {"type": "integer", "minimum": 0}
+                  }
+                }
               }
             }
           },
           "next_cursor": {"type": ["string", "null"], "maxLength": 2048}
+        }
+      }
+    },
+    {
+      "id": "worker.processes",
+      "version": 1,
+      "description": "Read a bounded page from the latest Linux process snapshot for a managed worker; fresh requests are throttled to one scan per five seconds.",
+      "destructive": false,
+      "allowed_callers": [
+        "operator",
+        "coordinator"
+      ],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "binding_id"
+        ],
+        "properties": {
+          "binding_id": {
+            "type": "string",
+            "pattern": "^bnd_[A-Za-z0-9_-]+$"
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scan_id",
+          "scanned_at",
+          "os",
+          "baseline_version",
+          "rows",
+          "unreadable",
+          "totals",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "scan_id": {
+            "type": "string"
+          },
+          "scanned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "os": {
+            "type": "string"
+          },
+          "baseline_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "classification_summary": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "pid",
+                "start_time",
+                "elapsed_seconds",
+                "argv",
+                "cwd",
+                "relation",
+                "class"
+              ],
+              "properties": {
+                "pid": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "start_time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "elapsed_seconds": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "argv": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text",
+                    "truncated",
+                    "full_bytes"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 1024
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "full_bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "cwd": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text",
+                    "truncated",
+                    "full_bytes"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 1024
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "full_bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "relation": {
+                  "enum": [
+                    "descendant",
+                    "escaped"
+                  ]
+                },
+                "class": {
+                  "enum": [
+                    "process",
+                    "unclassified",
+                    "helper"
+                  ]
+                }
+              }
+            }
+          },
+          "unreadable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totals": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "processes",
+              "unclassified",
+              "helpers"
+            ],
+            "properties": {
+              "processes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unclassified": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "helpers": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "too_large": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bytes",
+              "budget"
+            ],
+            "properties": {
+              "bytes": {
+                "type": "integer"
+              },
+              "budget": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     },

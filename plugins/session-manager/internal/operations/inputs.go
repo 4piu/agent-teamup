@@ -90,6 +90,28 @@ type ListInput struct {
 	Cursor *string `json:"cursor,omitempty"`
 }
 
+type ProcessesInput struct {
+	BindingID string  `json:"binding_id"`
+	Fresh     bool    `json:"fresh,omitempty"`
+	Limit     int     `json:"limit,omitempty"`
+	Cursor    *string `json:"cursor,omitempty"`
+}
+
+func DecodeProcesses(raw json.RawMessage) (ProcessesInput, string, error) {
+	var input ProcessesInput
+	if err := rejectNullFields(raw, "binding_id", "fresh", "limit", "cursor"); err != nil {
+		return input, "", err
+	}
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) || input.Limit < 0 || input.Limit > 200 || (input.Cursor != nil && (*input.Cursor == "" || len(*input.Cursor) > MaximumCursorBytes)) {
+		return input, "", errors.New("process query is invalid")
+	}
+	return input, digest, nil
+}
+
 type InspectInput struct {
 	BindingID       *string `json:"binding_id,omitempty"`
 	OriginCommandID *string `json:"origin_command_id,omitempty"`
