@@ -861,7 +861,44 @@ func (s *Store) Reconcile(ctx context.Context, readers turnlog.Reconciliation) (
 			return report, err
 		}
 	}
+	// A turn that ended with its message unadmitted still has its key looked
+	// for: if the harness took the message after all, it is admitted and the
+	// kept text goes, without ending the turn again.
+	ended, err := s.endedUncertain(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, t := range ended {
+		finder := readers.Finders[t.AdapterID]
+		if finder == nil {
+			continue
+		}
+		if finding, err := finder.Find(ctx, t); err == nil && finding.Found {
+			if err := s.settleFound(ctx, t, finding); err != nil {
+				return report, err
+			}
+			report.Settled++
+		}
+	}
 	return report, nil
+}
+
+func (s *Store) endedUncertain(ctx context.Context) ([]turnlog.Turn, error) {
+	rows, err := s.db.QueryContext(ctx, turnSelect+` WHERE t.state='ended' AND EXISTS (
+SELECT 1 FROM manager_direct_messages d WHERE d.turn_id=t.turn_id AND d.attempt_state='uncertain') ORDER BY t.seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []turnlog.Turn
+	for rows.Next() {
+		t, err := scanTurn(rows)
+		if err != nil {
+			return nil, err
+		}
+		turns = append(turns, t)
+	}
+	return turns, rows.Err()
 }
 
 func (s *Store) cancelPendingOfFencedWorkers(ctx context.Context, report *turnlog.ReconcileReport) error {

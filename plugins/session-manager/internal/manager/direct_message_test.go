@@ -674,6 +674,37 @@ func TestUncertainCopilotMessageSettlesInSessionOnTheLateKey(t *testing.T) {
 	}
 }
 
+// A prompt that ended unadmitted still has its key looked for: found in
+// session, the message is admitted, its text goes, and the turn keeps the end
+// it already has.
+func TestEndedUncertainCopilotMessageSettlesOnTheLateKey(t *testing.T) {
+	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended-late")
+	first := send(t, manager, bindingID, "first", "k1")
+	ended := time.Now().Add(-time.Minute).UTC()
+	if err := manager.store.End(authorizedContext(), first.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.TimedOut, At: ended}); err != nil {
+		t.Fatal(err)
+	}
+	bridge.open = false
+	if _, state := payloadKept(t, manager, first.Turn.TurnID); state != turnlog.AttemptUncertain {
+		t.Fatalf("not uncertain: %q", state)
+	}
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"copilot-acp": foundFinder{}}})
+	if err := manager.reconcileTurnLog(authorizedContext()); err != nil {
+		t.Fatal(err)
+	}
+	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "" || state != "" {
+		t.Fatalf("the payload stayed: %q %q", text, state)
+	}
+	turn := mustTurn(t, manager, first.Turn.TurnID)
+	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != "native-late" || turn.Error != "" {
+		t.Fatalf("%+v", turn)
+	}
+	// Send again no longer offers the text.
+	if _, err := manager.ResendMessage(authorizedContext(), alice(), operations.MessageResendInput{TurnID: first.Turn.TurnID, IdempotencyKey: "again"}); !errors.Is(err, store.ErrPhase) {
+		t.Fatalf("send again after settlement = %v", err)
+	}
+}
+
 // The direct-message operations through the handler: the operator and a
 // resolved coordinator, strict arguments, and the failure codes.
 func TestDirectMessageOperationsThroughTheHandler(t *testing.T) {
