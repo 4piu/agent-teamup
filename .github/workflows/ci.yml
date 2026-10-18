@@ -60,10 +60,24 @@ jobs:
           npx playwright install --with-deps chromium
           npm run test:browser
       - name: Build reproducible release artifacts with exact toolchains
+        shell: bash
         env:
           TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE: "1"
           TEAMUP_RELEASE_STRICT_TOOLCHAIN: "1"
-        run: go test ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndRegistrable)$' -count=1
+        run: |
+          set -o pipefail
+          release_json="$(mktemp /tmp/teamup-release-conformance.XXXXXX.jsonl)"
+          trap 'rm -f -- "$release_json"' EXIT
+          go test -json ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1 | tee "$release_json"
+          python3 scripts/check-go-test-skips.py \
+            --expected /dev/null \
+            --stage release \
+            --require-run TestR8BaseReleaseIsReproducible \
+            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable \
+            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable/webui \
+            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable/session-manager \
+            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable/discord-bridge \
+            "$release_json"
       - name: Vet
         env:
           GOTOOLCHAIN: local
