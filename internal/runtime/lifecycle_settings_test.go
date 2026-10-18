@@ -9,11 +9,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func lifecycleFixture(t *testing.T, field string) (LifecycleSettings, string) {
@@ -30,7 +34,15 @@ func lifecycleFixture(t *testing.T, field string) (LifecycleSettings, string) {
 	return LifecycleSettings{ConfigPath: p, LockPath: filepath.Join(d, "lifecycle.lock")}, p
 }
 func TestLifecycleSettingsStatesAndCAS(t *testing.T) {
-	for _, tc := range []struct{ name, field, state, value, source, stored string }{{"default", "", "valid", "last_state", "default", ""}, {"config", `,"agents_after_server_restart":"on"`, "valid", "on", "config", ""}, {"invalid string", `,"agents_after_server_restart":"sometimes"`, "invalid", "", "", `"sometimes"`}, {"invalid null", `,"agents_after_server_restart":null`, "invalid", "", "", "null"}, {"invalid number", `,"agents_after_server_restart":3`, "invalid", "", "", "3"}} {
+	for _, tc := range []struct{ name, field, state, value, source, stored string }{
+		{"default", "", "valid", "last_state", "default", ""},
+		{"config off", `,"agents_after_server_restart":"off"`, "valid", "off", "config", ""},
+		{"config last state", `,"agents_after_server_restart":"last_state"`, "valid", "last_state", "config", ""},
+		{"config on", `,"agents_after_server_restart":"on"`, "valid", "on", "config", ""},
+		{"invalid string", `,"agents_after_server_restart":"sometimes"`, "invalid", "", "", `"sometimes"`},
+		{"invalid null", `,"agents_after_server_restart":null`, "invalid", "", "", "null"},
+		{"invalid number", `,"agents_after_server_restart":3`, "invalid", "", "", "3"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := lifecycleFixture(t, tc.field)
 			got, err := s.Get(context.Background())
@@ -38,6 +50,25 @@ func TestLifecycleSettingsStatesAndCAS(t *testing.T) {
 				t.Fatalf("state=%+v err=%v", got, err)
 			}
 		})
+	}
+	for _, invalid := range []struct {
+		field    string
+		expected json.RawMessage
+	}{
+		{`,"agents_after_server_restart":null`, json.RawMessage(`null`)},
+		{`,"agents_after_server_restart":"sometimes"`, json.RawMessage(`"sometimes"`)},
+	} {
+		s, path := lifecycleFixture(t, invalid.field)
+		if _, err := s.CompareAndSet(context.Background(), invalid.expected, "on"); err != nil {
+			t.Fatal(err)
+		}
+		state, err := s.Get(context.Background())
+		if err != nil || state.Value != "on" || state.Source != "config" {
+			t.Fatalf("state=%+v err=%v", state, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || !bytes.Contains(data, []byte(`"agents_after_server_restart":"on"`)) {
+			t.Fatalf("repair=%s err=%v", data, err)
+		}
 	}
 	s, p := lifecycleFixture(t, `,"agents_after_server_restart":3`)
 	if _, err := s.CompareAndSet(context.Background(), json.RawMessage(`"3"`), "off"); err == nil {
@@ -146,5 +177,86 @@ func TestLifecycleSettingsConcurrentValidToInvalidReturnsExactCurrent(t *testing
 	after, _ := os.ReadFile(path)
 	if !bytes.Equal(after, changed) {
 		t.Fatalf("file changed: %s", after)
+	}
+}
+
+func TestLifecycleSettingsUnsafeModeIsUnavailableAndUnchanged(t *testing.T) {
+	s, path := lifecycleFixture(t, "")
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if _, err := s.Get(context.Background()); !errors.Is(err, httpapi.ErrConfigUnavailable) {
+		t.Fatalf("get err=%v", err)
+	}
+	if _, err := s.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "on"); !errors.Is(err, httpapi.ErrConfigUnavailable) {
+		t.Fatalf("put err=%v", err)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(after, before) {
+		t.Fatal("unsafe config rewritten")
+	}
+}
+
+func TestLifecycleSettingsCLIWriteBetweenGetAndPUTIsChanged(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting := LifecycleSettings{ConfigPath: filepath.Join(selected.Root, ".teamup", "config.json"), LockPath: filepath.Join(selected.Root, ".teamup", "lifecycle.lock")}
+	before, err := setting.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetAgentsAfterServerRestart(context.Background(), selected.Root, "on"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = setting.CompareAndSet(context.Background(), json.RawMessage(`"`+before.Value+`"`), "off")
+	var stale *httpapi.SettingChangedError
+	if !errors.As(err, &stale) || stale.Current.State != "valid" || stale.Current.Value != "on" {
+		t.Fatalf("err=%v current=%+v", err, stale)
+	}
+}
+
+func TestLifecycleSettingsPUTFeedsCaptureShutdownChoice(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(selected.Root, ".teamup", "config.json")
+	setting := LifecycleSettings{ConfigPath: configPath, LockPath: filepath.Join(selected.Root, ".teamup", "lifecycle.lock")}
+	if _, err := setting.CompareAndSet(context.Background(), json.RawMessage(`"last_state"`), "off"); err != nil {
+		t.Fatal(err)
+	}
+	document := toolchain.Document{
+		FormatVersion: toolchain.FormatVersion,
+		Platform:      toolchain.Platform,
+		Core: toolchain.Core{
+			Source:           "local",
+			Version:          "test",
+			Commit:           "test",
+			BuildTime:        "test",
+			ExecutableSHA256: strings.Repeat("0", 64),
+		},
+		Plugins: map[string]toolchain.Plugin{},
+	}
+	if err := toolchain.Create(selected.Root, document); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(selected.Binding.ProjectID, filepath.Join(selected.Root, ".teamup", "data", "capture.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	registry, err := plugins.NewProjectRegistry(selected.Root, plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := plugins.NewProjectRepository(store, registry, "instance-capture-setting", plugins.ProjectRepositoryConfig{AgentsAfterServerRestart: agentsAfterServerRestartReader(configPath)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := repository.CaptureShutdownChoice(); got != plugins.AgentsOff {
+		t.Fatalf("shutdown choice=%q", got)
 	}
 }

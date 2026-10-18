@@ -47,6 +47,16 @@ func TestProjectLifecycleSettingsWireAndAuthorization(t *testing.T) {
 	if r.Code != 403 {
 		t.Fatalf("agent=%d %s", r.Code, r.Body.String())
 	}
+	r = fixture.request(http.MethodPut, "/v1/project/agents-after-server-restart", `{"value":"on","expected_value":"last_state"}`, agent, nil)
+	if r.Code != 403 {
+		t.Fatalf("agent put=%d %s", r.Code, r.Body.String())
+	}
+	fake.err = ErrConfigUnavailable
+	r = fixture.request(http.MethodGet, "/v1/project/agents-after-server-restart", "", operator, nil)
+	if r.Code != 503 || !strings.Contains(r.Body.String(), `"config_unavailable"`) {
+		t.Fatalf("unavailable get=%d %s", r.Code, r.Body.String())
+	}
+	fake.err = nil
 	fake.state = LifecycleSettingState{State: "invalid", Stored: json.RawMessage(`3`)}
 	r = fixture.request(http.MethodGet, "/v1/project/agents-after-server-restart", "", operator, nil)
 	if r.Code != 409 || r.Body.String() != `{"error":{"code":"setting_invalid"},"stored":3}`+"\n" {
