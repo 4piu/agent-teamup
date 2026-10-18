@@ -1,0 +1,1 @@
+{"adapter":"opencode-service","version":"2.0.32","model_free":true,"helpers":[],"measurement":{"command":["opencode","serve","--hostname","127.0.0.1","--port","0"],"disposable_home":true,"idle_observation_ms":1500,"root_alive":true,"note":"No descendants were observed. The generated server password was discarded."}}

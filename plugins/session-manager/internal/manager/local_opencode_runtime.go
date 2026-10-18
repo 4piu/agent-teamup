@@ -107,12 +107,16 @@ func (runtime *LocalOpenCodeRuntime) launch(ctx context.Context, profile config.
 func (runtime *LocalOpenCodeRuntime) launchManaged(ctx context.Context, profile config.Profile, bindingID string) (OpenCodeController, error) {
 	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
 		Executable: profile.OpenCodeBinary, Directory: profile.Workspace,
-		Environment: bindingEnvironment(runtime.environment, bindingID), CloseGrace: runtime.closeGrace,
+		Environment: runtime.launchEnvironment(bindingID), CloseGrace: runtime.closeGrace,
 	})
 	if controller == nil {
 		return nil, err
 	}
 	return controller, err
+}
+
+func (runtime *LocalOpenCodeRuntime) launchEnvironment(bindingID string) []string {
+	return bindingEnvironment(runtime.environment, bindingID)
 }
 
 func openCodeModel(profile config.Profile) (*managedopencode.ModelRef, error) {
@@ -142,7 +146,7 @@ func (runtime *LocalOpenCodeRuntime) ConnectDisposition(ctx context.Context, pro
 	if err := requireVerifiedBinary(ctx, config.OpenCodeAdapterID, prepared.OpenCodeBinary); err != nil {
 		return nil, err
 	}
-	environment := append(append([]string(nil), runtime.environment...), "XDG_DATA_HOME="+filepath.Dir(nativeStore))
+	environment := append(runtime.launchEnvironment(""), "XDG_DATA_HOME="+filepath.Dir(nativeStore))
 	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
 		Executable: prepared.OpenCodeBinary, Directory: location, Environment: environment, CloseGrace: runtime.closeGrace,
 	})

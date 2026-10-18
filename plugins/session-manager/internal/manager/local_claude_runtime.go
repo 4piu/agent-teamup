@@ -102,9 +102,13 @@ func (runtime *LocalClaudeRuntime) launchManaged(ctx context.Context, profile co
 	}
 	return claude.Launch(ctx, claude.LaunchOptions{
 		Executable: profile.ClaudeBinary, Args: arguments, Directory: profile.Workspace,
-		Environment: bindingEnvironment(runtime.environment, bindingID), ExpectedSessionID: sessionID,
+		Environment: runtime.launchEnvironment(bindingID), ExpectedSessionID: sessionID,
 		CloseGrace: runtime.closeGrace,
 	})
+}
+
+func (runtime *LocalClaudeRuntime) launchEnvironment(bindingID string) []string {
+	return bindingEnvironment(runtime.environment, bindingID)
 }
 
 func (runtime *LocalClaudeRuntime) ProxyConfig(profile config.Profile, bindingID, sessionID, lifecycleSocket, driverSocket string) (string, error) {

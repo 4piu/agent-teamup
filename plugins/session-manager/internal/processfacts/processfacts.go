@@ -30,6 +30,11 @@ const (
 	ResponseBudget      = 64 << 10
 )
 
+var (
+	ErrInvalidCursor = errors.New("invalid process cursor")
+	ErrScanChanged   = errors.New("process scan changed")
+)
+
 type Target struct {
 	BindingID, Workspace, Adapter, Version string
 	Root                                   nativeprocess.Identity
@@ -632,15 +637,15 @@ func Paginate(s Snapshot, limit int, encoded string) (Page, error) {
 	if encoded != "" {
 		c, e := DecodeCursor(encoded)
 		if e != nil {
-			return Page{}, e
+			return Page{}, ErrInvalidCursor
 		}
 		if c.ScanID != s.ScanID {
-			return Page{}, fmt.Errorf("scan_changed")
+			return Page{}, ErrScanChanged
 		}
 		pos = c.Position
 	}
 	if pos > len(s.Rows) {
-		return Page{}, errors.New("invalid cursor")
+		return Page{}, ErrInvalidCursor
 	}
 	p := Page{ScanID: s.ScanID, ScannedAt: s.ScannedAt, OS: s.OS, BaselineVersion: s.BaselineVersion, Rows: []Row{}, Unreadable: s.Unreadable, Totals: s.Totals, ClassificationSummary: s.ClassificationSummary}
 	end := pos + limit
@@ -662,6 +667,10 @@ func Paginate(s Snapshot, limit int, encoded string) (Page, error) {
 		if len(b) > ResponseBudget {
 			if len(p.Rows) == 0 {
 				p.TooLarge = &TooLarge{Bytes: len(b), Budget: ResponseBudget}
+				next := pos + 1
+				p.HasMore = next < len(s.Rows)
+				value := EncodeCursor(s.ScanID, next)
+				p.NextCursor = &value
 				return p, nil
 			}
 			break

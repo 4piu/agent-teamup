@@ -10,6 +10,8 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
+var ErrProcessSnapshotUnavailable = errors.New("process snapshot unavailable")
+
 // ProcessService owns the latest process snapshot for each retained binding.
 type ProcessService struct {
 	store     *store.Store
@@ -38,7 +40,7 @@ func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh 
 		return processfacts.Page{}, err
 	}
 	if !s.cachedEligible(binding) {
-		return processfacts.Page{}, errors.New("process_snapshot_unavailable")
+		return processfacts.Page{}, ErrProcessSnapshotUnavailable
 	}
 	if fresh && s.cache.FreshAllowed(bindingID) {
 		if err := s.Scan(ctx); err != nil {
@@ -53,7 +55,7 @@ func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh 
 		snap, ok = s.cache.Get(bindingID)
 	}
 	if !ok {
-		return processfacts.Page{}, errors.New("process_snapshot_unavailable")
+		return processfacts.Page{}, ErrProcessSnapshotUnavailable
 	}
 	return processfacts.Paginate(snap, limit, cursor)
 }

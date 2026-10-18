@@ -48,3 +48,28 @@ func TestBindingEnvironmentPinsFreshMarker(t *testing.T) {
 		t.Fatalf("environment=%v", got)
 	}
 }
+
+func TestManagedLaunchesPinBindingAndNonManagedLaunchesDoNot(t *testing.T) {
+	base := []string{"A=1", processfacts.BindingEnvironment + "=stale"}
+	adapters := []struct {
+		name        string
+		environment func(string) []string
+	}{
+		{"codex", (&LocalCodexRuntime{environment: base}).launchEnvironment},
+		{"claude", (&LocalClaudeRuntime{environment: base}).launchEnvironment},
+		{"copilot", (&LocalCopilotRuntime{environment: base}).launchEnvironment},
+		{"opencode", (&LocalOpenCodeRuntime{environment: base}).launchEnvironment},
+	}
+	for _, adapter := range adapters {
+		t.Run(adapter.name, func(t *testing.T) {
+			managed := strings.Join(adapter.environment(testBinding), "|")
+			if !strings.Contains(managed, processfacts.BindingEnvironment+"="+testBinding) || strings.Contains(managed, "=stale") {
+				t.Fatalf("managed environment=%s", managed)
+			}
+			probe := strings.Join(adapter.environment(""), "|")
+			if strings.Contains(probe, processfacts.BindingEnvironment+"=") {
+				t.Fatalf("probe/inspection inherited marker: %s", probe)
+			}
+		})
+	}
+}

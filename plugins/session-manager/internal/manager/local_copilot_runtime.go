@@ -50,7 +50,7 @@ func (runtime *LocalCopilotRuntime) OpenBridge(ctx context.Context, profile conf
 	return copilotbridge.Listen(ctx, copilotbridge.Options{
 		TeamupExecutable: profile.TeamupBinary,
 		Directory:        profile.Workspace,
-		Environment:      append([]string(nil), runtime.environment...),
+		Environment:      runtime.launchEnvironment(""),
 	})
 }
 
@@ -70,12 +70,16 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, authority Regist
 	}
 	controller, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
-		Environment: bindingEnvironment(runtime.environment, authority.bindingID), CloseGrace: runtime.closeGrace,
+		Environment: runtime.launchEnvironment(authority.bindingID), CloseGrace: runtime.closeGrace,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return controller, nil
+}
+
+func (runtime *LocalCopilotRuntime) launchEnvironment(bindingID string) []string {
+	return bindingEnvironment(runtime.environment, bindingID)
 }
 
 // LaunchProbe starts Copilot ACP to read its session list: no binding,
@@ -88,7 +92,7 @@ func (runtime *LocalCopilotRuntime) LaunchProbe(ctx context.Context, profile con
 	}
 	controller, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
-		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
+		Environment: runtime.launchEnvironment(""), CloseGrace: runtime.closeGrace,
 	})
 	if controller == nil {
 		return nil, err

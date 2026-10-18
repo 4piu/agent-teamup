@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -47,6 +49,60 @@ type mutationRecorder struct {
 	cancel           []CancelRequest
 	closeUnresolved  []CloseUnresolvedRequest
 	removes          []RemoveRequest
+}
+
+type processReaderFixture struct {
+	page              processfacts.Page
+	err               error
+	bindingID, cursor string
+	fresh             bool
+	limit             int
+	summary           processfacts.Summary
+	hasSummary        bool
+}
+
+func (f *processReaderFixture) Processes(_ context.Context, bindingID string, fresh bool, limit int, cursor string) (processfacts.Page, error) {
+	f.bindingID, f.fresh, f.limit, f.cursor = bindingID, fresh, limit, cursor
+	return f.page, f.err
+}
+func (f *processReaderFixture) Summary(store.Binding) (processfacts.Summary, bool) {
+	return f.summary, f.hasSummary
+}
+
+func TestHandlerProcessWireAndListSummary(t *testing.T) {
+	recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: map[string]any{}}}
+	reader := &processReaderFixture{page: processfacts.Page{ScanID: "scan"}}
+	handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder, Processes: reader}
+	out := handler.Handle(authorizedContext(), command("worker.processes", false, `{"binding_id":"`+testBinding+`","fresh":true,"limit":17,"cursor":"opaque"}`))
+	if out.Terminal != "succeeded" || reader.bindingID != testBinding || !reader.fresh || reader.limit != 17 || reader.cursor != "opaque" {
+		t.Fatalf("out=%+v request=%+v", out, reader)
+	}
+	reader.err = processfacts.ErrInvalidCursor
+	if out = handler.Handle(authorizedContext(), command("worker.processes", false, `{"binding_id":"`+testBinding+`","cursor":"bad"}`)); out.Code != "invalid_arguments" {
+		t.Fatalf("invalid cursor=%+v", out)
+	}
+	reader.err = processfacts.ErrScanChanged
+	if out = handler.Handle(authorizedContext(), command("worker.processes", false, `{"binding_id":"`+testBinding+`","cursor":"old"}`)); out.Code != "scan_changed" {
+		t.Fatalf("scan changed=%+v", out)
+	}
+	reader.err = ErrProcessSnapshotUnavailable
+	if out = handler.Handle(authorizedContext(), command("worker.processes", false, `{"binding_id":"`+testBinding+`"}`)); out.Code != "process_snapshot_unavailable" {
+		t.Fatalf("unavailable=%+v", out)
+	}
+	reader.err = nil
+	reader.hasSummary = true
+	reader.summary = processfacts.Summary{Processes: 2, ScannedAt: "2026-10-18T00:00:00Z"}
+	out = handler.Handle(authorizedContext(), command("worker.list", false, `{}`))
+	result, ok := out.Result.(operations.ListResult)
+	if !ok || result.Bindings[0].ProcessSummary == nil || result.Bindings[0].ProcessSummary.Processes != 2 {
+		t.Fatalf("list summary=%+v", out)
+	}
+	reader.hasSummary = false
+	out = handler.Handle(authorizedContext(), command("worker.list", false, `{}`))
+	result = out.Result.(operations.ListResult)
+	if result.Bindings[0].ProcessSummary != nil {
+		t.Fatalf("unexpected summary=%+v", result)
+	}
 }
 
 func (recorder *mutationRecorder) SpawnOptions(_ context.Context, request SpawnOptionsRequest) service.Outcome {

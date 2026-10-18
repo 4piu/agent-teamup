@@ -1,0 +1,1 @@
+{"adapter":"codex-app-server","version":"0.162.1","model_free":true,"helpers":[],"measurement":{"command":["codex","app-server"],"disposable_home":true,"idle_observation_ms":1500,"root_alive":true,"note":"A transient git child initialized the empty plugin cache and was not recorded as an idle helper."}}

@@ -200,8 +200,14 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		}
 		result, err := handler.Processes.Processes(ctx, input.BindingID, input.Fresh, input.Limit, cursor)
 		if err != nil {
-			if err.Error() == "scan_changed" {
+			if errors.Is(err, processfacts.ErrInvalidCursor) {
+				return invalidArguments()
+			}
+			if errors.Is(err, processfacts.ErrScanChanged) {
 				return failure("scan_changed", "the process snapshot changed; restart paging")
+			}
+			if errors.Is(err, ErrProcessSnapshotUnavailable) {
+				return failure("process_snapshot_unavailable", "process facts are unavailable for the worker's current state")
 			}
 			if err.Error() == "os_unsupported" {
 				return failure("os_unsupported", "process facts are unavailable on this operating system")

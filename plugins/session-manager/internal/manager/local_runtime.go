@@ -155,7 +155,7 @@ func (runtime *LocalCodexRuntime) launchManaged(ctx context.Context, profile con
 		Executable:      profile.CodexBinary,
 		Args:            []string{"app-server"},
 		Directory:       profile.Workspace,
-		Environment:     bindingEnvironment(runtime.environment, bindingID),
+		Environment:     runtime.launchEnvironment(bindingID),
 		ExpectedVersion: profile.SupportedVersion,
 		ConnectTimeout:  runtime.connectTimeout,
 		CloseGrace:      runtime.closeGrace,
@@ -171,6 +171,10 @@ func (runtime *LocalCodexRuntime) launchManaged(ctx context.Context, profile con
 		return nil, err
 	}
 	return controller, err
+}
+
+func (runtime *LocalCodexRuntime) launchEnvironment(bindingID string) []string {
+	return bindingEnvironment(runtime.environment, bindingID)
 }
 
 func (runtime *LocalCodexRuntime) PublishAttach(profile config.Profile, bindingID string, controller CodexController) error {

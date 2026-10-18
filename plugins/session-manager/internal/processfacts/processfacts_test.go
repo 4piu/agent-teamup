@@ -2,6 +2,7 @@ package processfacts
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func TestBaselineClassificationNormalizationAndSecrets(t *testing.T) {
 		t.Fatalf("snapshot=%+v", got["b"])
 	}
 	baselines, err := ModelFreeBaselines()
-	if err != nil || len(baselines) != 0 {
+	if err != nil || len(baselines) != 3 {
 		t.Fatalf("baselines=%d err=%v", len(baselines), err)
 	}
 }
@@ -121,12 +122,12 @@ func TestPagingOrderCursorChangeProgressAndTooLarge(t *testing.T) {
 		t.Fatalf("page2=%+v err=%v", p2, err)
 	}
 	s.ScanID = "two"
-	if _, err = Paginate(s, 2, *p.NextCursor); err == nil || err.Error() != "scan_changed" {
+	if _, err = Paginate(s, 2, *p.NextCursor); !errors.Is(err, ErrScanChanged) {
 		t.Fatalf("scan change=%v", err)
 	}
 	huge := Snapshot{ScanID: "huge", Rows: []Row{{PID: 1, Argv: Preview{Text: strings.Repeat("x", ResponseBudget)}}}}
 	ph, err := Paginate(huge, 1, "")
-	if err != nil || ph.TooLarge == nil || len(ph.Rows) != 0 {
+	if err != nil || ph.TooLarge == nil || len(ph.Rows) != 0 || ph.NextCursor == nil || ph.HasMore {
 		t.Fatalf("too large=%+v err=%v", ph, err)
 	}
 }
@@ -145,7 +146,7 @@ func TestPagingBudgetIncludesFinalCursorAndFooter(t *testing.T) {
 		framed, _ := json.Marshal(withFooter)
 		if len(raw) <= ResponseBudget && len(framed) > ResponseBudget {
 			page, err := Paginate(base, 1, "")
-			if err != nil || page.TooLarge == nil || len(page.Rows) != 0 {
+			if err != nil || page.TooLarge == nil || len(page.Rows) != 0 || page.NextCursor == nil || !page.HasMore {
 				t.Fatalf("boundary page=%+v err=%v", page, err)
 			}
 			found = true
@@ -154,6 +155,19 @@ func TestPagingBudgetIncludesFinalCursorAndFooter(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("could not construct cursor/footer boundary")
+	}
+}
+
+func TestTooLargeRowAdvancesToLaterRows(t *testing.T) {
+	hostile := strings.Repeat("<\x01", 16<<10) + strings.Repeat("\\", 16<<10)
+	snapshot := Snapshot{ScanID: "hostile", Rows: []Row{{PID: 1, Argv: Preview{Text: hostile, FullBytes: len(hostile)}, CWD: Preview{Text: hostile, FullBytes: len(hostile)}}, {PID: 2, Argv: Preview{Text: "reachable", FullBytes: 9}}}}
+	first, err := Paginate(snapshot, 1, "")
+	if err != nil || first.TooLarge == nil || first.NextCursor == nil || !first.HasMore {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	second, err := Paginate(snapshot, 1, *first.NextCursor)
+	if err != nil || second.TooLarge != nil || len(second.Rows) != 1 || second.Rows[0].PID != 2 || second.HasMore {
+		t.Fatalf("second=%+v err=%v", second, err)
 	}
 }
 func TestFreshThrottleAndSummaryAge(t *testing.T) {
