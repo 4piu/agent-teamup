@@ -5,7 +5,7 @@ export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
  trigger: RefObject<HTMLButtonElement | null>; composer: RefObject<HTMLTextAreaElement | null>; heading: RefObject<HTMLHeadingElement | null>;
- onClose: () => void; onSelect: (ids: string[]) => void; id: string};
+ onClose: () => void; onSelect: (ids: string[], everyone: boolean) => void; id: string};
 export function recipientChoices(members: Member[], selected: string[], audience: string[], channel: string, query: string) {
  const selectedIDs = new Set(selected), filter = query.trim().toLowerCase();
  const audienceIDs = new Set(audience);
@@ -107,7 +107,7 @@ export function RecipientPicker(props: Props) {
   if (current.locked || !current.open) return;
   const ids = recipientAddition(id, current.members, current.recipients, current.audience);
   if (!ids.length) return;
-  returnFocus.current = true;current.onSelect(ids);close("selection");
+  returnFocus.current = true;current.onSelect(ids, id === "*");close("selection");
  };
  const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <button type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><span className="recipient-name">{member.display_name}</span></button>)}</div>;
  return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!props.open}

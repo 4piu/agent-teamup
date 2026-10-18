@@ -433,6 +433,7 @@ button.danger:disabled { opacity: .6; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .add-agent.action-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.add-agent.action-dialog > p { font-size: var(--text-sm); white-space: nowrap; }
 .action-dialog .compact-form, .action-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
 .action-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .action-dialog details { margin-top: var(--space-1); }
@@ -782,7 +783,8 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 .authenticated-frame .app-shell {height:100%;}
 
 /* One non-modal shell notice for a browser preference that cannot be read or saved (AT-45). */
-.preference-notice { position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); }
+.preference-notice { position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); pointer-events:none; }
 /* C2 primitive target oracle: every icon control has a 24px square hit area. Dense split controls may touch; each half itself remains 24px. */
 button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .orderable>.drag-handle { min-width: 24px; }
+input[name="agents-after-restart"] { width:24px; height:24px; flex:none; }

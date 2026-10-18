@@ -14,9 +14,10 @@ const rowStubs = {
 };
 
 describe("room shell", () => {
-  it("keeps a complete audience as individual recipient pills", () => {
+  it("collapses a complete channel audience while preserving ordinary recipient pills", () => {
     const audience = ["mem_claude", "human_peer", "mem_worker"];
     expect(recipientPillIDs(audience, new Set(audience))).toEqual(audience);
+    expect(recipientPillIDs(audience, new Set(audience), audience)).toEqual(["*"]);
   });
 
   it("passes the saved sidebar member order through both recipient membership groups", () => {

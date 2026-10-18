@@ -19,7 +19,8 @@ test("visible Members prepares a worker before its first menu opens", async ({pa
   await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.inspect" &&
     command.arguments.binding_id === "bnd_01JWORKER2CLAUDE00000000000").length).toBe(1);
   const before = await commands(request);
-  expect(before.every((command) => command.operation_id === "worker.list" || command.operation_id === "worker.inspect")).toBe(true);
+  const reads = new Set(["worker.list", "worker.inspect", "worker.turns", "worker.conversation", "worker.processes"]);
+  expect(before.every((command) => reads.has(command.operation_id))).toBe(true);
   await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
   await expect(row(page).getByRole("button", {name: "Resume", exact: true})).toHaveAttribute("aria-disabled", "false", {timeout: 250});
   await page.keyboard.press("Escape");

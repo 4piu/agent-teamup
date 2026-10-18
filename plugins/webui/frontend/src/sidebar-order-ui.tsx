@@ -159,7 +159,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
 
 /** The handle that appears on hover or focus; the whole row also answers to Alt+↑ / Alt+↓. */
 export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean} & React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean}) {
-  return <IconButton className="drag-handle" icon="grip" label={`Drag ${label} to reorder`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
+  return <IconButton className="drag-handle" icon="grip" label={`Drag ${label} to reorder`} tabIndex={-1} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
     data-tooltip="Drag to reorder, or press Alt+↑ / Alt+↓" {...rest} />;
 }
 
@@ -176,7 +176,7 @@ export function OrderMenu({label, order}: {label: string; order: MenuOrder}) {
   useFloatingRow(open, row, opener);
   const choose = (run: () => void, unavailable?: string) => { setOpen(false); if (unavailable) setExplain(unavailable); else run(); };
   return <div className="order-menu" ref={container}>
-    <IconButton buttonRef={opener} className="order-menu-button" icon="more" label={`Reorder ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} />
+    <IconButton buttonRef={opener} className="order-menu-button" icon="more" label={`Reorder ${label}`} tabIndex={-1} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} />
     <div id={id} ref={row} popover="manual" className="member-action-row" hidden={!open}>
       <IconButton icon="up" label="Move up" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)} />
       <IconButton icon="down" label="Move down" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)} />

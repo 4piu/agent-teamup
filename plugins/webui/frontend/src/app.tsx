@@ -46,8 +46,13 @@ import "./styles.css";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
-export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>): string[] {
-  return recipients.filter((id) => activeRecipientIDs.has(id));
+export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
+  const visible = recipients.filter((id) => activeRecipientIDs.has(id));
+  if (audience.length > 0 && visible.length === audience.length) {
+    const selected = new Set(visible);
+    if (audience.every((id) => selected.has(id))) return ["*"];
+  }
+  return visible;
 }
 
 export function App({controller, browserAccess}: AppProps) {
@@ -96,6 +101,7 @@ export function App({controller, browserAccess}: AppProps) {
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
+  const [recipientsAggregate, setRecipientsAggregate] = useState(false);
   const [priority, setPriority] = useState<ComposerPriority>("normal");
   const [content, setContent] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -188,6 +194,11 @@ export function App({controller, browserAccess}: AppProps) {
   const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
   const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
+  useEffect(() => {
+    if (!snapshot || selected || channels.length === 0) return;
+    const fallback = channels.find((channel) => channel.global) ?? channels[0];
+    void controller.selectChannel(fallback.id);
+  }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
@@ -381,23 +392,23 @@ export function App({controller, browserAccess}: AppProps) {
   const recipientDefault = useRecipientDefault();
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
-  const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs);
-  const defaultRecipients = (channelID: string | undefined): string[] => {
-    if (!channelID) return [];
+  const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs, recipientsAggregate ? channelAudience : []);
+  const defaultRecipients = (channelID: string | undefined): {ids: string[]; aggregate: boolean} => {
+    if (!channelID) return {ids: [], aggregate: false};
     const last = recipientDefault.choice === "last" ? lastRecipients(channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
-    return last && last.length > 0 ? last : channelAudience;
+    return last && last.length > 0 ? {ids: last, aggregate: false} : {ids: channelAudience, aggregate: true};
   };
   // A new draft in a channel starts addressed by the default (owner,
   // 2026-10-13); a draft in progress keeps its recipients.
   const hasDraftText = content.trim().length > 0;
   const hasDraftContent = hasDraftText || files.length > 0;
   const addressedChannel = useRef<string>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!selected || !snapshot || addressedChannel.current === selected.id) return;
     addressedChannel.current = selected.id;
-    if (!hasDraftContent && !replyTo && !room.submission) {
+    if (!hasDraftContent && !replyTo && !room.submission && !draftChannelID) {
       setDraftChannelID(undefined);
-      setRecipients(defaultRecipients(selected.id));
+      const next = defaultRecipients(selected.id); setRecipients(next.ids); setRecipientsAggregate(next.aggregate);
     }
   });
   const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
@@ -413,6 +424,7 @@ export function App({controller, browserAccess}: AppProps) {
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
+  const markAddressing = () => { draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
   const changeFiles = (next: File[]) => {
     if (composeLocked) return;
     markDraft(); setFiles(next);
@@ -423,6 +435,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (!snapshot) return;
     markDraft();
     setRecipients(replyRecipients(message, snapshot, all));
+    setRecipientsAggregate(false);
     setReplyTo(message.id);
     setComposeError(undefined);
     composerRef.current?.focus();
@@ -452,7 +465,7 @@ export function App({controller, browserAccess}: AppProps) {
       rememberRecipients(request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
       setPriority((current) => priorityAfterSend(current, true, unchanged));
-      if (draftVersion.current === submittedVersion) { setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(defaultRecipients(request.channel_id)); setDraftChannelID(undefined); }
+      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
@@ -664,9 +677,11 @@ export function App({controller, browserAccess}: AppProps) {
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
           <span className="to-label" aria-hidden="true">To</span>
-          {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) =>
-            <li key={id}><span title={memberName(memberByID, id)}>{memberName(memberByID, id)}</span>
-              <IconButton icon="close" label={`Remove ${memberName(memberByID, id)}`} onClick={() => { markDraft(); setRecipients(recipients.filter((value) => value !== id)); }} /></li>)}</ul>}
+          {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) => {
+            const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
+            return <li key={id}><span title={label}>{label}</span>
+              <IconButton icon="close" label={`Remove ${label}`} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
+          })}</ul>}
           {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient"
             aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
             aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
@@ -677,11 +692,11 @@ export function App({controller, browserAccess}: AppProps) {
         <RecipientPicker open={recipientPickerOpen} onClose={() => setRecipientPickerOpen(false)} id={recipientPickerID}
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
-          onSelect={ids => {markDraft();setRecipientError(0);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
+          onSelect={(ids, everyone) => {markAddressing();setRecipientError(0);setRecipientsAggregate(everyone);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
         <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markDraft(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => setRecipients((current) => current.filter((id) => id !== memberID))} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+          {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>

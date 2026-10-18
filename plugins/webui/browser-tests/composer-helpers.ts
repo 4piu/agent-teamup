@@ -1,5 +1,10 @@
 import type {Page} from "@playwright/test";
 
+/** Give a test that asserts the initial audience an explicit browser preference. */
+export async function defaultEveryone(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("teamup.webui.recipient-default", "everyone"));
+}
+
 // Explicit addressing tests clear the initial draft's recipients first;
 // new drafts now start with everyone in the channel rather than nobody.
 export async function clearDefaultRecipients(page: Page) {

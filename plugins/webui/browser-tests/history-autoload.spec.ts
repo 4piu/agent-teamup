@@ -139,11 +139,13 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
 });
 
 test("storage unavailable keeps the choice working within this tab", async ({page}) => {
+  await page.goto("about:blank");
   await page.addInitScript(() => {
     Storage.prototype.getItem = () => { throw new Error("unavailable"); };
     Storage.prototype.setItem = () => { throw new Error("unavailable"); };
   });
-  await page.reload();
+  await openPaired(page);
+  await expect(rows(page)).toHaveCount(40);
   const choice = await settings(page);
   await expect(choice).toBeChecked(); await choice.uncheck(); await expect(choice).not.toBeChecked();
   await page.getByRole("button", {name: "Close", exact: true}).click();

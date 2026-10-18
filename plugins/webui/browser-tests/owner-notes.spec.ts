@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {openMemberCard} from "./member-card-helpers";
 import {expect, test, type Page} from "@playwright/test";
-import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
@@ -105,6 +105,7 @@ test("recipients are chips plus one picker; priority offers Low, Normal and Urge
 });
 
 test("Everyone adds every other member in one step", async ({page}) => {
+  await defaultEveryone(page);
   await loadDemo(page);
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Everyone in # global (5)"});

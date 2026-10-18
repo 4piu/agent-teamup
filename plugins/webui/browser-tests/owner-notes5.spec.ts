@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
-import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
+import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {openProjectRename} from "./preference-controls";
 
 // Decision: assert browser-observable results, including CAS race cuts and
@@ -43,6 +43,7 @@ test.beforeEach(async ({request}) => {
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 test("new global drafts address everyone with one inline To chip and send exact IDs", async ({page, request}) => {
+  await defaultEveryone(page);
   await load(page);
   const chips = page.locator(".recipient-chips li");
   await expect(chips).toHaveText(["Everyone in # global"]);
@@ -61,6 +62,7 @@ test("new global drafts address everyone with one inline To chip and send exact 
 });
 
 test("the add picker expands the channel audience, not unrelated agents", async ({page, request}) => {
+  await defaultEveryone(page);
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   room.cohorts = room.cohorts.filter((item: {channel_id: string}) => item.channel_id !== "chn_webui");
   room.cohorts.push({channel_id: "chn_webui", member_ids: ["mem_codex"], revision: 1});

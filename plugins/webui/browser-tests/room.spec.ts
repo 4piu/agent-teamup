@@ -213,7 +213,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
 test("desktop supports secure bootstrap, keyboard composition, and modal focus", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
-  expect(new URL(page.url()).pathname).toBe(`/test-launch/c/${"n".repeat(43)}/`);
+  expect(new URL(page.url()).pathname).toBe("/test-launch/");
   await expectAccessible(page);
 
   // The recipient picker works from the keyboard: focus it and choose.

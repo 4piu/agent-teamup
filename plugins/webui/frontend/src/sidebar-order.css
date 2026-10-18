@@ -25,6 +25,7 @@
 @media (hover: hover) { .channel-scroller { padding-left: var(--space-5); } }
 
 .order-menu { position: absolute; top: 50%; right: 2.1rem; transform: translateY(-50%); }
+.channels .channel-unread-action { margin-right: calc(var(--space-14) + var(--space-3)); }
 .order-menu-button { opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
 .order-menu-button .icon { width: .9rem; height: .9rem; }
 .channels li:hover .order-menu-button, .order-menu-button:focus-visible, .order-menu-button[aria-expanded="true"] { opacity: 1; }

@@ -122,6 +122,10 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     });
     observer.observe(scroller);
+    // Message rows can finish measuring and folding after the scroller's own
+    // box is stable. Observe the content box too so a reader at latest stays
+    // there when that late layout changes the scroll height.
+    for (const child of scroller.children) observer.observe(child);
     observed.current = {element: scroller, observer};
   });
 

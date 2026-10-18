@@ -720,6 +720,8 @@ test("Change model stays open, lists the worker's models and changes its model",
   await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
   await model.selectOption({label: "Big Pickle"});
   await dialog.getByRole("button", {name: "Change model"}).click();
+  await expect(dialog.getByRole("status")).toContainText("Model set to opencode/big-pickle");
+  await dialog.getByRole("button", {name: "Close", exact: true}).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await commands(request)).find((command) => command.operation_id === "worker.configure")?.arguments)
     .toMatchObject({binding_id: "bnd_01JWORKER1OPENCODE000000000", expected_revision: 1, model: "opencode/big-pickle"});
@@ -810,14 +812,16 @@ test("Add agent names a pending server restart instead of an empty app list", as
   await loadDemo(page);
   await page.getByRole("button", {name: "Add agent"}).click();
   const dialog = page.getByRole("dialog", {name: "Add agent"});
-  const notice = dialog.getByText("Restart Teamup to update.", {exact: true});
-  await expect(notice).toHaveAttribute("title", "An update to managed agents is installed; it runs after the Teamup server restarts.");
+  const notice = dialog.getByText("Update installed — Restart to apply", {exact: true});
+  await expect(notice).toHaveAttribute("title", "An update to managed agents is installed and applies when the session manager restarts.");
   // One line (spec09 rule 5), down to a 320 px phone.
   const lines = async () => notice.evaluate((element) => { const range = document.createRange(); range.selectNodeContents(element); return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size; });
   expect(await lines()).toBe(1);
   if (page.viewportSize()!.width < 600) { await page.setViewportSize({width: 320, height: 568}); expect(await lines()).toBe(1); }
   await expect(dialog.getByRole("combobox", {name: "App"})).toHaveCount(0);
   await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+  await dialog.getByRole("button", {name: "Restart session manager", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: "Restart to apply the update?", exact: true})).toBeVisible();
 });
 
 test("a version mismatch without a pending restart is one line too", async ({page}) => {
