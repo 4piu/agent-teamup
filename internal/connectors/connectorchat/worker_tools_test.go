@@ -104,7 +104,7 @@ func TestWorkerMessageLostResponseExplainsTheSafeRetry(t *testing.T) {
 		{method: "POST", path: "/v1/services/svc_manager/commands", err: lost},
 	}}
 	_, err := ExecuteRoomAdmin(context.Background(), room, ToolWorkerMessage, []byte(`{"binding_id":"bnd_worker","text":"hello","idempotency_key":"direct-once"}`))
-	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "same idempotency_key") {
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "same idempotency_key") || !strings.Contains(err.Error(), "finds the command again") {
 		t.Fatalf("lost result = %v", err)
 	}
 
@@ -113,8 +113,38 @@ func TestWorkerMessageLostResponseExplainsTheSafeRetry(t *testing.T) {
 		{method: "POST", path: "/v1/services/svc_manager/commands", err: lost},
 	}}
 	_, err = ExecuteRoomAdmin(context.Background(), discard, ToolWorkerMessage, []byte(`{"action":"discard","turn_id":"trn_00000000000000000000000000"}`))
-	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "same call") || strings.Contains(err.Error(), "same idempotency_key") {
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "fresh call") || !strings.Contains(err.Error(), "new command") || strings.Contains(err.Error(), "same idempotency_key") {
 		t.Fatalf("lost discard = %v", err)
+	}
+}
+
+func TestWorkerCancelAndDiscardUseFreshKeysAcrossAttempts(t *testing.T) {
+	turnID := "trn_00000000000000000000000000"
+	for _, action := range []string{"cancel", "discard"} {
+		t.Run(action, func(t *testing.T) {
+			operation := "worker.message-" + action
+			failed := map[string]any{"command": map[string]any{
+				"command_id": "cmd_first", "state": "failed", "terminal_code": "wrong_state", "terminal_summary": "not ready yet",
+			}}
+			succeeded := terminalWorkerCommand(map[string]any{"turn_id": turnID, "state": action + "led"})
+			room := &workerRoomScript{t: t, steps: []workerRoomStep{
+				{method: "GET", path: "/v1/services", body: readyWorkerService(operation)},
+				{method: "POST", path: "/v1/services/svc_manager/commands", status: 201, body: failed},
+				{method: "GET", path: "/v1/services", body: readyWorkerService(operation)},
+				{method: "POST", path: "/v1/services/svc_manager/commands", status: 201, body: succeeded},
+			}}
+			raw := []byte(fmt.Sprintf(`{"action":%q,"turn_id":%q}`, action, turnID))
+			if _, err := ExecuteRoomAdmin(context.Background(), room, ToolWorkerMessage, raw); err == nil || !strings.Contains(err.Error(), "wrong_state") {
+				t.Fatalf("first attempt = %v", err)
+			}
+			if result, err := ExecuteRoomAdmin(context.Background(), room, ToolWorkerMessage, raw); err != nil || result["turn_id"] != turnID {
+				t.Fatalf("second attempt = %#v, %v", result, err)
+			}
+			first, second := room.calls[1].IdempotencyKey, room.calls[3].IdempotencyKey
+			if first == second || !strings.HasPrefix(first, "wc-") || !strings.HasPrefix(second, "wc-") || len(first) != 35 || len(second) != 35 {
+				t.Fatalf("service command keys = %q, %q", first, second)
+			}
+		})
 	}
 }
 

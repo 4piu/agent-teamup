@@ -368,8 +368,14 @@ func encodeWorkerMessage(input WorkerMessageInput) (WorkerCall, error) {
 		body, err := json.Marshal(struct {
 			TurnID string `json:"turn_id"`
 		}{input.TurnID})
-		// Cancel and discard are the same request however often they are made.
-		return WorkerCall{Operation: "worker.message-" + action, Arguments: body, Key: "wm-" + action + "-" + input.TurnID, Changes: true}, err
+		if err != nil {
+			return WorkerCall{}, err
+		}
+		// A failed state-dependent attempt must not pin every later invocation
+		// to the first service command. The manager makes repeated cancel and
+		// discard attempts harmless once their target state permits them.
+		key, err := freshWorkerKey()
+		return WorkerCall{Operation: "worker.message-" + action, Arguments: body, Key: key, Changes: true}, err
 	}
 	return WorkerCall{}, errors.New("action must be send, cancel, resend or discard")
 }
@@ -417,7 +423,7 @@ func workerUnanswered(worker *WorkerCall, err error, commandID string) error {
 	if commandID != "" {
 		where = " (command " + commandID + ")"
 	}
-	return fmt.Errorf("outcome unknown: Teamup did not answer%s (%w). Repeat %s: it finds the command again rather than making a second one", where, err, workerRepeatInstruction(worker))
+	return fmt.Errorf("outcome unknown: Teamup did not answer%s (%w). %s", where, err, workerUnknownGuidance(worker))
 }
 
 func findWorkerService(ctx context.Context, room RoomAdminRoom, tool, operation string) (string, int, error) {
@@ -471,7 +477,7 @@ func followWorkerCommand(ctx context.Context, room RoomAdminRoom, call RoomAdmin
 		if !time.Now().Before(deadline) {
 			return map[string]any{
 				"command_id": commandID, "state": "running",
-				"next": "the command has not finished yet; repeat the call" + workerRepeatNote(call.Worker),
+				"next": "the command has not finished yet;" + workerRepeatNote(call.Worker),
 			}, nil
 		}
 		timer := time.NewTimer(pause)
@@ -497,18 +503,26 @@ func followWorkerCommand(ctx context.Context, room RoomAdminRoom, call RoomAdmin
 }
 
 func workerRepeatNote(worker *WorkerCall) string {
-	if worker.Changes {
-		return " " + workerRepeatInstruction(worker) + " to see its outcome"
-	}
-	return ""
+	return " " + workerRepeatInstruction(worker)
 }
 
 func workerRepeatInstruction(worker *WorkerCall) string {
 	switch worker.Operation {
 	case "worker.message", "worker.message-resend":
-		return "the call with the same idempotency_key and fields"
+		return "repeat the call with the same idempotency_key and fields to see its outcome"
+	case "worker.message-cancel", "worker.message-discard":
+		return "make a fresh call with the same action and turn_id; manager state rules make duplicate attempts harmless"
 	default:
-		return "the same call"
+		return "repeat the same call to see its outcome"
+	}
+}
+
+func workerUnknownGuidance(worker *WorkerCall) string {
+	switch worker.Operation {
+	case "worker.message-cancel", "worker.message-discard":
+		return workerRepeatInstruction(worker) + ". The fresh call submits a new command"
+	default:
+		return workerRepeatInstruction(worker) + ": it finds the command again rather than making a second one"
 	}
 }
 
