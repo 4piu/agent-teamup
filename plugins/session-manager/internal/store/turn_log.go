@@ -268,6 +268,18 @@ started_at=COALESCE(started_at,?),error=CASE WHEN error=? THEN NULL ELSE error E
 	})
 }
 
+// Started records that the manager observed a submitted turn running. It
+// changes nothing else: no admission, no native ID, no kept payload.
+func (s *Store) Started(ctx context.Context, turnID string, at time.Time) error {
+	return s.inTurnTx(ctx, turnID, func(tx *sql.Tx, t turnlog.Turn) error {
+		if t.State != turnlog.StateSubmitted {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE manager_turns SET started_at=COALESCE(started_at,?) WHERE turn_id=?`, stamp(at), turnID)
+		return err
+	})
+}
+
 func (s *Store) inTurnTx(ctx context.Context, turnID string, fn func(*sql.Tx, turnlog.Turn) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

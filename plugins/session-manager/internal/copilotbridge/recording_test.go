@@ -2,10 +2,15 @@ package copilotbridge
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest"
 )
@@ -37,12 +42,12 @@ func TestWakeRecordIsWrittenBeforeThePromptAndEndedByItsResult(t *testing.T) {
 		raw    string
 		calls  []string
 	}{
-		{"end_turn", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, turnlog.Completed, "end_turn", []string{"submit", "end"}},
-		{"end_turn after a Teamup cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "explicit"}, turnlog.Cancelled, "end_turn", []string{"submit", "controlturn:cancel", "end"}},
-		{"end_turn after the deadline cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "deadline"}, turnlog.TimedOut, "end_turn", []string{"submit", "controlturn:deadline_cancel", "end"}},
-		{"cancelled", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled", CancellationReason: "explicit"}, turnlog.Cancelled, "cancelled", []string{"submit", "end"}},
-		{"max_tokens is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "max_tokens"}, turnlog.Unmapped, "max_tokens", []string{"submit", "end"}},
-		{"refusal is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "refusal"}, turnlog.Unmapped, "refusal", []string{"submit", "end"}},
+		{"end_turn", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, turnlog.Completed, "end_turn", []string{"submit", "start", "end"}},
+		{"end_turn after a Teamup cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "explicit"}, turnlog.Cancelled, "end_turn", []string{"submit", "start", "controlturn:cancel", "end"}},
+		{"end_turn after the deadline cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "deadline"}, turnlog.TimedOut, "end_turn", []string{"submit", "start", "controlturn:deadline_cancel", "end"}},
+		{"cancelled", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled", CancellationReason: "explicit"}, turnlog.Cancelled, "cancelled", []string{"submit", "start", "end"}},
+		{"max_tokens is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "max_tokens"}, turnlog.Unmapped, "max_tokens", []string{"submit", "start", "end"}},
+		{"refusal is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "refusal"}, turnlog.Unmapped, "refusal", []string{"submit", "start", "end"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bridge, recorder := recordedBridge(&fixturePromptController{result: tc.result})
@@ -136,7 +141,70 @@ func TestTheRecordExistsBeforeTheNativePromptIsSent(t *testing.T) {
 	bridge := &Bridge{sessionID: bridgeSessionID, controller: controller, deliveries: make(map[string]*deliveryExecution)}
 	bridge.SetRecorder(recorder, recordedBinding)
 	settle(t, bridge, "inp_00000000000000000000000000", "wake")
-	if len(controller.seen) != 1 || controller.seen[0] != "submit" {
+	if len(controller.seen) != 2 || controller.seen[0] != "submit" || controller.seen[1] != "start" {
 		t.Fatalf("calls at the native prompt = %v", controller.seen)
+	}
+}
+
+// With a real store: the prompt in flight is the worker's active turn, so a
+// control reaches it, and a record from an earlier, faulted submission does
+// not.
+func TestRunningCopilotPromptIsTheActiveTurnForControls(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Open(ctx, filepath.Join(dir, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	profile := json.RawMessage(`{"model":"m","reasoning_effort":"low","sandbox":"danger-full-access"}`)
+	binding, _, _, err := state.CreateSpawn(ctx, store.SpawnRequest{CommandID: "cmd_copilot_active", InputDigest: strings.Repeat("a", 64), ProfileID: "default",
+		AdapterID: "copilot-acp", AdapterVersion: "fixture", SubjectNamespace: "copilot", ProfileSnapshot: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Advance(ctx, "cmd_copilot_active", "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.SetNativeIdentity(ctx, "cmd_copilot_active", "copilot", bridgeSessionID); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier submission whose delivery was left uncertain.
+	digest, size := turnlog.Digest("older")
+	stale, err := state.Submit(ctx, turnlog.Submission{BindingID: binding.ID, NativeSessionID: bridgeSessionID, Trigger: turnlog.TriggerWake,
+		NativeInputID: "inp_00000000000000000000000004", NativeKey: "inp_00000000000000000000000004", TextSHA256: digest, TextBytes: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Uncertain(ctx, stale, "transport fault"); err != nil {
+		t.Fatal(err)
+	}
+	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
+	bridge := &Bridge{sessionID: bridgeSessionID, controller: controller, deliveries: make(map[string]*deliveryExecution)}
+	bridge.SetRecorder(state, binding.ID)
+	done := make(chan struct{})
+	go func() {
+		settle(t, bridge, "inp_00000000000000000000000000", "running prompt")
+		close(done)
+	}()
+	<-controller.started
+	if err := state.Control(ctx, binding.ID, turnlog.ControlStopTask, "requested"); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := state.ListTurns(ctx, binding.ID, 0, 10)
+	if err != nil || len(turns) != 2 {
+		t.Fatalf("turns = %+v %v", turns, err)
+	}
+	running, older := turns[0], turns[1]
+	if running.StartedAt == nil || len(running.ControlEvents) != 1 || older.TurnID != stale || len(older.ControlEvents) != 0 {
+		t.Fatalf("running=%+v older=%+v", running, older)
+	}
+	close(controller.release)
+	<-done
+	if ended, err := state.GetTurn(ctx, running.TurnID); err != nil || ended.State != turnlog.StateEnded {
+		t.Fatalf("ended = %+v %v", ended, err)
 	}
 }

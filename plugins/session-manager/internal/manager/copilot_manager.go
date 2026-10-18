@@ -512,6 +512,8 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 	prompt := make(chan promptResult, 1)
 	record := manager.beginOnboardingRecord(ctx, commandID, sessionID, correlation, text)
 	go func() {
+		// ACP runs one prompt at a time: the prompt in flight is the active turn.
+		record.started(ctx)
 		value, promptErr := controller.Prompt(ctx, sessionID, text)
 		record.finishCopilot(value, promptErr)
 		prompt <- promptResult{value: value, err: promptErr}

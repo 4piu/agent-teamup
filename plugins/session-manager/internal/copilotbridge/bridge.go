@@ -671,6 +671,7 @@ func (bridge *Bridge) settleDelivery(ctx context.Context, request streamFrame, e
 	}
 
 	turnID := bridge.recordSubmission(ctx, request)
+	bridge.recordStart(ctx, turnID)
 	response, result, promptErr := bridge.runPrompt(ctx, request.Text)
 	bridge.recordOutcome(ctx, turnID, response, result, promptErr)
 	bridge.deliveryMu.Lock()
@@ -703,6 +704,17 @@ func (bridge *Bridge) recordSubmission(ctx context.Context, request streamFrame)
 		return ""
 	}
 	return turnID
+}
+
+// recordStart marks the turn running just before the prompt is sent: ACP
+// runs one prompt at a time, so the prompt in flight is the active turn.
+func (bridge *Bridge) recordStart(ctx context.Context, turnID string) {
+	bridge.mu.RLock()
+	recorder := bridge.recorder
+	bridge.mu.RUnlock()
+	if recorder != nil && turnID != "" {
+		_ = recorder.Started(context.WithoutCancel(ctx), turnID, time.Now())
+	}
 }
 
 // recordOutcome settles the turn record from the prompt's own answer. Copilot

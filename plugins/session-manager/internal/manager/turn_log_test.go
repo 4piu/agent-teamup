@@ -353,3 +353,34 @@ func TestClaudeOnboardingMismatchedReceiptStaysUncertain(t *testing.T) {
 		})
 	}
 }
+
+// While the Claude onboarding command is running it is the worker's active
+// turn: Claude's own start marks it, and a control reaches it.
+func TestClaudeOnboardingIsActiveOnceStarted(t *testing.T) {
+	controller := &fakeManagedClaudeController{blockResult: true}
+	manager, bindingID, evidence := claudeOnboardingSetup(t, controller)
+	ctx, cancel := context.WithTimeout(authorizedContext(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := manager.onboardClaude(ctx, controller, evidence, testCommand, "native_identity_recorded", controller.sessionID, false)
+		done <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		turns, _ := manager.store.ListTurns(authorizedContext(), bindingID, 0, 5)
+		if len(turns) == 1 && turns[0].StartedAt != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the running onboarding command was never marked started: %+v", turns)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	manager.recordControl(authorizedContext(), bindingID, turnlog.ControlStopTask, "requested")
+	if turn := onboardingTurnOf(t, manager, bindingID); len(turn.ControlEvents) != 1 || turn.State != turnlog.StateSubmitted {
+		t.Fatalf("running onboarding = %+v", turn)
+	}
+	cancel()
+	<-done
+}

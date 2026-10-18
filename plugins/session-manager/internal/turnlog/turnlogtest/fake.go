@@ -153,3 +153,11 @@ func (f *FakeRecorder) ControlTurn(_ context.Context, _, kind, _ string) error {
 	f.note("controlturn:" + kind)
 	return nil
 }
+
+func (f *FakeRecorder) Started(_ context.Context, id string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Turns[id].Started = true
+	f.note("start")
+	return nil
+}

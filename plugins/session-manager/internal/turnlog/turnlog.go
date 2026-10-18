@@ -155,6 +155,10 @@ type Recorder interface {
 	// Admit records the native turn ID once the harness definitely took the
 	// submission, and when the turn started.
 	Admit(ctx context.Context, turnID, nativeTurnID string, at time.Time) error
+	// Started records that the manager observed the turn running, with no
+	// claim that the harness admitted it (an ACP prompt has no admission
+	// before its result). It makes the turn the worker's active turn.
+	Started(ctx context.Context, turnID string, at time.Time) error
 	// Reject records that the submission definitely had no native effect.
 	Reject(ctx context.Context, turnID, reason string) error
 	// Uncertain keeps the turn submitted and records the fault.
@@ -182,6 +186,7 @@ type nopRecorder struct{}
 
 func (nopRecorder) Submit(context.Context, Submission) (string, error)        { return "", nil }
 func (nopRecorder) Admit(context.Context, string, string, time.Time) error    { return nil }
+func (nopRecorder) Started(context.Context, string, time.Time) error          { return nil }
 func (nopRecorder) Reject(context.Context, string, string) error              { return nil }
 func (nopRecorder) Uncertain(context.Context, string, string) error           { return nil }
 func (nopRecorder) End(context.Context, string, Terminal) error               { return nil }

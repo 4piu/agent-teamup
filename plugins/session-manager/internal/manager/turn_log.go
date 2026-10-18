@@ -53,6 +53,16 @@ func (record onboardingRecord) admitted(ctx context.Context, nativeTurnID string
 	_ = record.manager.store.Admit(persist, record.id, nativeTurnID, at)
 }
 
+// started marks the onboarding turn running, with no claim of admission.
+func (record onboardingRecord) started(ctx context.Context) {
+	if !record.active() {
+		return
+	}
+	persist, cancel := persistenceContext(ctx)
+	defer cancel()
+	_ = record.manager.store.Started(persist, record.id, time.Now())
+}
+
 func (record onboardingRecord) rejected(ctx context.Context, reason string) {
 	if !record.active() {
 		return

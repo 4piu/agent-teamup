@@ -48,6 +48,11 @@ func (controller *fakeManagedClaudeController) Submit(_ context.Context, command
 	}
 	return claude.Receipt{MessageID: commandID, SessionID: controller.sessionID, State: "queued"}, nil
 }
+
+// WaitStarted reports the command started at once.
+func (controller *fakeManagedClaudeController) WaitStarted(_ context.Context, commandID string) (claude.Receipt, error) {
+	return claude.Receipt{MessageID: commandID, SessionID: controller.sessionID, State: "started"}, nil
+}
 func (controller *fakeManagedClaudeController) WaitResult(ctx context.Context, commandID string) (claude.Result, error) {
 	if controller.blockResult {
 		<-ctx.Done()

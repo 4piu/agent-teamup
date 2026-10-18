@@ -903,3 +903,40 @@ func TestMissingOrFailingReaderLeavesAnAttemptingMessageUnchanged(t *testing.T) 
 		})
 	}
 }
+
+// A turn the manager saw start is the active turn, with no claim that the
+// harness admitted it: it leaves a kept direct payload and a recorded fault
+// alone.
+func TestStartedMakesATurnActiveWithoutAdmittingIt(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_turn_started")
+	id, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
+	if err := s.Control(ctx, b.ID, turnlog.ControlStopTask, "requested"); err != nil {
+		t.Fatal(err)
+	}
+	if len(turnOf(t, s, id).ControlEvents) != 0 {
+		t.Fatal("a turn nobody saw start received a control")
+	}
+	if err := s.Started(ctx, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Control(ctx, b.ID, turnlog.ControlStopTask, "requested"); err != nil {
+		t.Fatal(err)
+	}
+	turn := turnOf(t, s, id)
+	if len(turn.ControlEvents) != 1 || turn.StartedAt == nil || turn.NativeTurnID != "" {
+		t.Fatalf("started turn = %+v", turn)
+	}
+	// A direct message keeps its payload and its fault through Started.
+	message := attempting(t, s, b, "kept")
+	if err := s.Uncertain(ctx, message.Turn.TurnID, "transport fault"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Started(ctx, message.Turn.TurnID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, s, `SELECT count(*) FROM manager_direct_messages WHERE turn_id=?`, message.Turn.TurnID) != 1 || turnOf(t, s, message.Turn.TurnID).Error == "" {
+		t.Fatal("Started deleted the payload or cleared the fault")
+	}
+}

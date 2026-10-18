@@ -160,6 +160,18 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		return "", &onboardingError{code: "state_unknown", summary: "Claude returned mismatched onboarding acceptance", outcomeUnknown: true}
 	}
 	record.admitted(ctx, "", false)
+	// The command is the worker's active turn once Claude starts it.
+	if starter, ok := controller.(interface {
+		WaitStarted(context.Context, string) (claude.Receipt, error)
+	}); ok && record.active() {
+		startCtx, stopWatching := context.WithCancel(ctx)
+		defer stopWatching()
+		go func() {
+			if _, err := starter.WaitStarted(startCtx, correlation); err == nil {
+				record.started(context.Background())
+			}
+		}()
+	}
 	type terminalResult struct {
 		value claude.Result
 		err   error
