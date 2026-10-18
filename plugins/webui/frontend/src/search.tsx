@@ -4,7 +4,7 @@ import {PagingError, ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
-import {MentionPreview} from "./mentions";
+import {MentionSearchExcerpt} from "./mentions";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -140,7 +140,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
-            {message.mentions?.length?<span className="search-excerpt"><MentionPreview message={message} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/></span>:<Excerpt excerpt={message.search_excerpt} format={message.content.format} />}
+            {message.mentions?.length?<MentionSearchExcerpt message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format} />}
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
           </span></>;return <li key={message.id}>{message.mentions?.length?<div className="search-result"><button type="button" className="search-result-open" aria-label="Open message" onClick={()=>void activate()}>Open</button>{details}</div>:<button type="button" className="search-result" onClick={()=>void activate()}>{details}</button>}</li>;})}
     </ol>}

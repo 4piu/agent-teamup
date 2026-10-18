@@ -2,7 +2,7 @@ import {forwardRef, memo, useCallback, useLayoutEffect, useMemo, useRef, useStat
 import {createPortal} from "react-dom";
 import type {Channel, Member, Mention, Message} from "./types";
 import type {RoomController} from "./state";
-import {renderMarkdown} from "./markdown";
+import {plainMarkdownExcerpt, renderMarkdown} from "./markdown";
 import {MemberCardPopover} from "./member-card";
 
 export interface DraftMention {start:number;length:number;kind:"member"|"channel";id:string}
@@ -36,13 +36,20 @@ export function MentionText({message,members,channels,selfID,controller,onChanne
   out.push(points.slice(at).join(""));return <>{out}</>;
 }
 export function validSpans(message:Message):Mention[]{const size=pointLength(message.content.text);let end=0;return [...(message.mentions??[])].sort((a,b)=>a.start-b.start).filter(m=>Number.isInteger(m.start)&&Number.isInteger(m.length)&&m.start>=end&&m.length>0&&m.start+m.length<=size&&(end=m.start+m.length)>0);}
-function MentionChip({mention,stored,members,channels,selfID,controller,onChannel}:{mention:Mention;stored:string;members:Map<string,Member>;channels:Channel[];selfID?:string;controller?:RoomController;onChannel?:(id:string)=>void}){
-  const [card,setCard]=useState<Member|"loading"|"failed">();const [open,setOpen]=useState(false);const request=useRef<Promise<Member>|undefined>(undefined);const anchor=useRef<HTMLButtonElement>(null);const member=members.get(mention.id),channel=channels.find(c=>c.id===mention.id);
+export class MentionMemberLoader {
+  state:Member|"loading"|"failed"|undefined; private inflight?:Promise<Member|undefined>;
+  constructor(private readonly read:()=>Promise<Member>,private readonly publish:(state:MentionMemberLoader["state"])=>void=()=>undefined){}
+  open(projected?:Member):Promise<Member|undefined>{if(projected){this.state=projected;this.publish(projected);return Promise.resolve(projected);}if(typeof this.state==="object")return Promise.resolve(this.state);if(this.state==="failed")return Promise.resolve(undefined);if(this.inflight)return this.inflight;this.state="loading";this.publish(this.state);const request=this.read().then(member=>{this.state=member;this.publish(member);return member;},()=>{this.state="failed";this.publish(this.state);return undefined;}).finally(()=>{this.inflight=undefined;});this.inflight=request;return request;}
+  retry():Promise<Member|undefined>{this.state=undefined;return this.open();}
+}
+export function MentionChip({mention,stored,members,channels,selfID,controller,onChannel}:{mention:Mention;stored:string;members:Map<string,Member>;channels:Channel[];selfID?:string;controller?:RoomController;onChannel?:(id:string)=>void}){
+  const [card,setCard]=useState<Member|"loading"|"failed">();const [open,setOpen]=useState(false);const anchor=useRef<HTMLButtonElement>(null);const member=members.get(mention.id),channel=channels.find(c=>c.id===mention.id);
+  const loader=useRef<MentionMemberLoader|undefined>(undefined);if(!loader.current&&controller)loader.current=new MentionMemberLoader(()=>controller.member(mention.id),setCard);
   if(mention.kind==="channel"&&mention.state==="deleted")return <>{stored}</>;
   const label=mention.kind==="member"?`@${member?.display_name??mention.name??stored.replace(/^@/,"")}`:`#${channel?.name??mention.name??stored.replace(/^#/,"")}`;
   const state=mention.kind==="member"?(member?.membership??mention.state):(channel?.status??mention.state);const inactive=state!=="active";
-  const activate=async()=>{if(mention.kind==="channel"){onChannel?.(mention.id);return;}if(member){setCard(member);setOpen(true);return;}if(typeof card==="object"){setOpen(true);return;}if(mention.state==="dismissed"&&controller){if(request.current)return;setCard("loading");const reading=controller.member(mention.id);request.current=reading;try{const loaded=await reading;setCard(loaded);setOpen(true);}catch{setCard("failed");setOpen(true);}finally{request.current=undefined;}}};
-  const retry=()=>{setCard(undefined);setOpen(false);queueMicrotask(()=>void activate());};
+  const activate=()=>{if(mention.kind==="channel"){onChannel?.(mention.id);return;}if(member){void loader.current?.open(member);setOpen(true);return;}if(typeof card==="object"){setOpen(true);return;}if(mention.state==="dismissed"&&loader.current){setOpen(true);void loader.current.open();}};
+  const retry=()=>{setOpen(true);void loader.current?.retry();};
   const closeCard=useCallback(()=>setOpen(false),[]);
   const accessible=mention.kind==="member"?`Member ${label.slice(1)}`:`Channel ${label}`;
   return <span className="mention-anchor"><button ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</button>
@@ -53,6 +60,20 @@ function MentionChip({mention,stored,members,channels,selfID,controller,onChanne
 
 export interface MentionContext {members:Map<string,Member>;channels:Channel[];selfID?:string;controller?:RoomController;onChannel?:(id:string)=>void}
 
+export function mentionSearchProjection(message:Message,markdown:boolean):{text:string;ranges:Array<[number,number]>;mentions:Mention[]}|undefined{
+  const excerpt=message.search_excerpt;if(!excerpt)return;
+  const raw=Array.from(excerpt.text),start=excerpt.text_start,end=start+raw.length;
+  const source=validSpans(message).flatMap((mention,index)=>{const from=Math.max(mention.start,start),to=Math.min(mention.start+mention.length,end);return from<to?[{mention:{...mention,start:from-start,length:to-from},marker:String.fromCodePoint(0xF0000+index),stored:raw.slice(from-start,to-start).join("")}]:[];});
+  const masked=[...raw];for(const item of source)for(let at=item.mention.start;at<item.mention.start+item.mention.length;at++)masked[at]=item.marker;
+  const flattened=markdown?plainMarkdownExcerpt(masked.join(""),excerpt.ranges):{text:masked.join(""),ranges:excerpt.ranges};
+  const points=Array.from(flattened.text),mentions:Mention[]=[];let text="",at=0;
+  while(at<points.length){const item=source.find(candidate=>candidate.marker===points[at]);if(!item){text+=points[at++];continue;}const projectedStart=pointLength(text);while(points[at]===item.marker)at++;text+=item.stored;mentions.push({...item.mention,start:projectedStart,length:pointLength(item.stored)});}
+  return{text,ranges:flattened.ranges,mentions};
+}
+
+/** The server-selected search excerpt with matches and intersecting mention spans projected together. */
+export function MentionSearchExcerpt({message,markdown,...context}:{message:Message;markdown:boolean}&MentionContext){const projected=mentionSearchProjection(message,markdown);if(!projected)return <span className="search-excerpt field-note">No excerpt for this result; open it to read the message.</span>;const points=Array.from(projected.text),out:React.ReactNode[]=[];let at=0,key=0;while(at<points.length){const mention=projected.mentions.find(item=>item.start===at);if(mention){const chip=<MentionChip mention={mention} stored={points.slice(at,at+mention.length).join("")} {...context}/>;out.push(projected.ranges.some(([from,to])=>from<at+mention.length&&to>at)?<mark key={key++}>{chip}</mark>:<span key={key++}>{chip}</span>);at+=mention.length;continue;}const range=projected.ranges.find(([from,to])=>from<=at&&to>at);const boundaries=[points.length,...projected.mentions.map(item=>item.start).filter(value=>value>at),...projected.ranges.flat().filter(value=>value>at)];const next=Math.min(...boundaries),text=points.slice(at,next).join("");out.push(range?<mark key={key++}>{text}</mark>:text);at=next;}const excerpt=message.search_excerpt!;return <span className="search-excerpt">{excerpt.cut_before&&"…"}{out}{excerpt.cut_after&&"…"}</span>;}
+
 export function mentionMarkdownPlan(message:Message):{html:string;spans:Mention[];stored:string[]}{const spans=validSpans(message),points=Array.from(message.content.text);let at=0,source="";const marks:string[]=[];for(const [index,mention] of spans.entries()){let mark=`\uE000teamupmention${index}\uE001`;while(message.content.text.includes(mark))mark=`\uE000${mark}\uE001`;marks.push(mark);source+=points.slice(at,mention.start).join("")+mark;at=mention.start+mention.length;}source+=points.slice(at).join("");let html=renderMarkdown(source);marks.forEach((mark,index)=>{html=html.split(mark).join(`<span data-mention-slot="${index}"></span>`);});return{html,spans,stored:spans.map(m=>points.slice(m.start,m.start+m.length).join(""))};}
 
 const MarkdownIsland=memo(forwardRef<HTMLDivElement,{html:string;className:string;onClick:(event:React.MouseEvent<HTMLDivElement>)=>void}>(function MarkdownIsland({html,className,onClick},ref){return <div ref={ref} className={className} onClick={onClick} dangerouslySetInnerHTML={{__html:html}}/>;}));
@@ -62,7 +83,8 @@ export function MentionMarkdown({message,className="markdown-body",...context}:{
   const plan=useMemo(()=>mentionMarkdownPlan(message),[message]);const spans=plan.spans;
   const root=useRef<HTMLDivElement>(null);const [slots,setSlots]=useState<Element[]>([]);
   useLayoutEffect(()=>setSlots(root.current?[...root.current.querySelectorAll("[data-mention-slot]")]:[]),[plan.html]);
-  const copyCode=useCallback(async(event:React.MouseEvent<HTMLDivElement>)=>{const button=(event.target as Element).closest<HTMLButtonElement>("button.code-copy");if(!button)return;const snippet=button.closest(".code-snippet"),code=snippet?.querySelector("pre > code"),status=snippet?.querySelector(".code-copy-status");if(!code||!status)return;try{await navigator.clipboard.writeText(code.textContent??"");status.textContent="Code copied.";}catch{status.textContent="Copy failed.";}},[]);
+  const attempts=useRef(new WeakMap<Element,symbol>());
+  const copyCode=useCallback(async(event:React.MouseEvent<HTMLDivElement>)=>{const button=(event.target as Element).closest<HTMLButtonElement>("button.code-copy");if(!button)return;const snippet=button.closest(".code-snippet"),code=snippet?.querySelector("pre > code"),status=snippet?.querySelector(".code-copy-status");if(!code||!status)return;const attempt=Symbol();attempts.current.set(status,attempt);status.textContent="";const publish=(text:string)=>{if(status.isConnected&&attempts.current.get(status)===attempt)status.textContent=text;};try{await navigator.clipboard.writeText(code.textContent??"");publish("Code copied.");}catch{publish("Copy failed.");}},[]);
   return <><MarkdownIsland ref={root} className={className} onClick={copyCode} html={plan.html}/>{slots.map((slot,index)=>createPortal(<MentionChip key={index} mention={spans[index]} stored={plan.stored[index]} {...context}/>,slot))}</>;
 }
 

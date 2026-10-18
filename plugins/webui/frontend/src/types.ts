@@ -373,6 +373,8 @@ export interface AttachmentLimits {
 /** Where a search result matched: ranges are half-open code-point spans within text. */
 export interface SearchExcerpt {
   text: string;
+  /** Code-point offset of text within the complete message body. */
+  text_start: number;
   ranges: Array<[number, number]>;
   cut_before: boolean;
   cut_after: boolean;

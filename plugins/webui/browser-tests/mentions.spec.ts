@@ -75,12 +75,38 @@ test("picker keeps every candidate and follows saved member order", async ({page
   await expect(options).toHaveCount(16);
   await expect(options.nth(0)).toContainText("Person 9");
   await expect(options.nth(1)).toContainText("Owner");
+  await expect(options.nth(0).locator("img.member-avatar")).toBeVisible();
   await expect(options.last()).toBeVisible();
   expect(await list.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   const box = page.getByRole("textbox", {name: "Message", exact: true});
   for (let index = 0; index < 10; index++) await box.press("ArrowDown");
   await expect(box).toHaveAttribute("aria-activedescendant", await options.nth(9).getAttribute("id") ?? "missing-option-id");
   await expect(options.nth(9)).toBeInViewport();
+});
+
+test("search keeps a late matched excerpt when an earlier mention is outside it", async ({page, request}, info) => {
+  test.skip(info.project.name !== "desktop", "the desktop probe permanently pins the reviewer regression");
+  const text = `@Owner ${"x".repeat(220)} needle`;
+  await append(request, mentioned("msg_late_search", 201, text, [{start: 0, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
+  await ready(page);
+  const search = page.getByRole("combobox", {name: "Search messages"});
+  await search.fill("needle"); await search.press("Enter");
+  const result = page.getByRole("dialog", {name: "Search messages"}).locator(".search-result").filter({hasText: "needle"});
+  await expect(result.locator("mark")).toHaveText("needle");
+  await expect(result.locator(".search-excerpt")).toContainText("…");
+  await expect(result.getByRole("button", {name: "Member Owner"})).toHaveCount(0);
+});
+
+test("mentioned code keeps the latest copy attempt status", async ({page, request}, info) => {
+  test.skip(info.project.name !== "desktop", "one controlled browser is sufficient for the copy race");
+  await page.addInitScript(() => {const state=window as unknown as {copyRequests:Array<{resolve:()=>void;reject:(error:Error)=>void}>};state.copyRequests=[];Object.defineProperty(navigator,"clipboard",{value:{writeText:()=>new Promise<void>((resolve,reject)=>state.copyRequests.push({resolve,reject}))}});});
+  await append(request, mentioned("msg_code_mention", 201, "```\n@Owner\n```", [{start: 4, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
+  await ready(page);
+  const snippet=page.locator('[data-message-id="msg_code_mention"] .code-snippet'),button=snippet.getByRole("button",{name:"Copy code"});
+  await button.click();await button.click();
+  const settle=async(index:number,success:boolean)=>page.evaluate(async({index,success})=>{const item=(window as unknown as {copyRequests:Array<{resolve:()=>void;reject:(error:Error)=>void}>}).copyRequests[index];success?item.resolve():item.reject(new DOMException("Denied","NotAllowedError"));await Promise.resolve();await Promise.resolve();},{index,success});
+  await settle(1,true);await expect(snippet.getByRole("status")).toHaveText("Code copied.");
+  await settle(0,false);await expect(snippet.getByRole("status")).toHaveText("Code copied.");
 });
 
 test("Markdown and code keep formatting while chips rename on every body projection", async ({page, request}, info) => {

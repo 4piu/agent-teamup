@@ -39,5 +39,5 @@ export function searchExcerpt(text, query) {
   while (begin > 0 && lead + Buffer.byteLength(points[begin - 1]) <= budget / 4) lead += Buffer.byteLength(points[--begin]);
   let end = begin, bytes = 0;
   while (end < points.length && bytes + Buffer.byteLength(points[end]) <= budget) bytes += Buffer.byteLength(points[end++]);
-  return {text: points.slice(begin, end).join(""), ranges: merged.filter(([a, b]) => b > begin && a < end).map(([a, b]) => [Math.max(a, begin) - begin, Math.min(b, end) - begin]), cut_before: begin > 0, cut_after: end < points.length};
+  return {text: points.slice(begin, end).join(""), text_start: begin, ranges: merged.filter(([a, b]) => b > begin && a < end).map(([a, b]) => [Math.max(a, begin) - begin, Math.min(b, end) - begin]), cut_before: begin > 0, cut_after: end < points.length};
 }
