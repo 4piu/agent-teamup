@@ -47,7 +47,7 @@ class CheckGoTestSkipsTest(unittest.TestCase):
         self.expected.write_text(
             "# reviewed skips\n"
             "plain\troot\texample.test\tTestConditional\n"
-            "plain\troot\texample.unavailable\t\n"
+            "plain\troot\texample.unavailable\t<package>\n"
             "race\troot\texample.other\tTestRaceOnly\n",
             encoding="utf-8",
         )
@@ -124,6 +124,51 @@ class CheckGoTestSkipsTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(MODULE.CheckError, "duplicate inventory"):
             MODULE.read_expected(self.expected, "plain")
+
+    def test_release_inventory_is_sorted_documented_and_parseable(self):
+        inventory = Path(__file__).parents[1] / "conformance" / "release-expected-skips.txt"
+        lines = inventory.read_text(encoding="utf-8").splitlines()
+        rows = []
+        previous = ""
+        for number, line in enumerate(lines, 1):
+            if not line or line.startswith("#"):
+                previous = line
+                continue
+            fields = line.split("\t")
+            self.assertEqual(4, len(fields), f"line {number}")
+            self.assertTrue(all(fields[:3]), f"line {number}")
+            self.assertIn(fields[0], {"cgo", "plain", "privileged", "race", "release"})
+            self.assertTrue(previous.startswith("# reason:"), f"line {number} lacks adjacent reason")
+            self.assertIn("; authority:", previous, f"line {number}")
+            self.assertIn("; owner:", previous, f"line {number}")
+            if fields[3] == "<package>":
+                fields[3] = ""
+            else:
+                self.assertTrue(fields[3], f"line {number}")
+            rows.append(tuple(fields))
+            previous = line
+        self.assertEqual(sorted(rows), rows)
+        self.assertEqual(len(rows), len(set(rows)))
+        self.assertFalse(any(row[0] in {"release", "privileged"} for row in rows))
+        by_stage = {
+            stage: {row[1:] for row in rows if row[0] == stage}
+            for stage in ("cgo", "plain", "race")
+        }
+        self.assertEqual(by_stage["plain"], by_stage["race"])
+        self.assertEqual(
+            by_stage["cgo"],
+            by_stage["plain"]
+            - {
+                (
+                    "discord-bridge-fixture",
+                    "github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge",
+                    "",
+                )
+            },
+        )
+        for stage in ("cgo", "plain", "privileged", "race", "release"):
+            parsed = MODULE.read_expected(inventory, stage)
+            self.assertEqual({row for row in rows if row[0] == stage}, parsed)
 
 
 if __name__ == "__main__":

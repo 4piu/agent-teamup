@@ -1,0 +1,421 @@
+# Exact intentional Go-test skips for the AT-19 Linux x86-64 release candidate.
+# Derived statically at product fe205c1d from test skip branches, Linux build
+# tags, CI environment/commands, and go-list test-file metadata; no test matrix.
+# Data rows are sorted lexicographically as stage<TAB>module<TAB>package<TAB>test.
+# `<package>` is the diff-clean wire spelling of an empty test field and the
+# checker normalizes it to the empty test tuple used by Go package skips.
+# Each adjacent comment records reason, authority boundary, and owning reviewer.
+# Module is the JSONL basename consumed by scripts/check-go-test-skips.py; the
+# discord-bridge-fixture module is the explicit teamup_discord_fixture run.
+# Host-dependent tool/permission skips are intentionally absent: the pinned CI
+# toolchain and non-root runner must satisfy them or the exact oracle fails.
+# The release stage sets the packaging opt-in and requires both top-level tests plus all plugin subtests: no skips expected.
+# The privileged stage selects the two root-required security tests under sudo: no skips expected.
+
+
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
+cgo	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+cgo	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+cgo	fixture-claude-stream	github.com/4piu/agent-teamup/conformance/fixture-claude-stream	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+cgo	fixture-client	github.com/4piu/agent-teamup/conformance/fixture-client	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+cgo	fixture-codex-mcp	github.com/4piu/agent-teamup/conformance/fixture-codex-mcp	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+cgo	fixture-plugin	github.com/4piu/agent-teamup/conformance/fixture-plugin	<package>
+# reason: credentialed Claude BYOC gate is opt-in; authority: credential/model grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume
+# reason: credentialed Claude session-message gate is opt-in; authority: credential/model grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
+# reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
+# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
+# reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
+# reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
+# reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
+# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
+cgo	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+cgo	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+cgo	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
+# reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
+cgo	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+# reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+cgo	root	github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+cgo	root	github.com/4piu/agent-teamup/internal/connectors/connectortest	<package>
+# reason: helper runs only under the privileged parent test; authority: privileged launcher; owner: local-security owner
+cgo	root	github.com/4piu/agent-teamup/internal/localruntime	TestCrossUIDPeerHelper
+# reason: different-UID rejection requires the privileged stage; authority: privileged launcher; owner: local-security owner
+cgo	root	github.com/4piu/agent-teamup/internal/localruntime	TestVerifyAcceptedPeerRejectsDifferentUIDRealUnixSocket
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: core management owner
+cgo	root	github.com/4piu/agent-teamup/internal/management	<package>
+# reason: crash helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: plugin-install owner
+cgo	root	github.com/4piu/agent-teamup/internal/plugininstall	TestPluginInstallCrashHelper
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+cgo	root	github.com/4piu/agent-teamup/internal/plugins	TestLoadManifestRejectsUnsafeFilesAndEntrypoints/foreign-owned_executable
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+cgo	root	github.com/4piu/agent-teamup/internal/plugins	TestTrustedPathAncestorsStickyAndOwnershipBoundaries/foreign-owned_ancestor
+# reason: installed OpenCode wake-source probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+cgo	root	github.com/4piu/agent-teamup/opencodebootstrap	TestLiveOpenCodeWakeSourceEvidence
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskLifecycle
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskModelPreflight
+# reason: installed Antigravity probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravity	TestLiveAntigravityModelFreeSurface
+# reason: replay helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestClaudeStreamReplayHelper
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveActiveTurnInput
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResume
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResumeAfterWorkspaceMove
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveInterruptReceipt
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveMCPBinding
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveTwoPromptContinuity
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveUnauthenticatedResult
+# reason: account-backed Codex controls gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexActiveControls
+# reason: account-backed Codex request-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalRequestUserInputRouting
+# reason: account-backed external Codex TUI gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUI
+# reason: account-backed Codex approval-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUIPermissionOverrideIsolated
+# reason: installed Codex manager-crash gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexManagerCrash
+# reason: installed Codex thread-list probe is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexThreadListPages
+# reason: installed Codex WebSocket launch gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
+# reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
+# reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
+# reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/geminiacp	TestLiveGeminiACPModelFreeHandshake
+# reason: installed grokacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp	TestLiveGrokACPModelFreeHandshake
+# reason: installed kimiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp	TestLiveKimiACPModelFreeHandshake
+# reason: managed Claude user-question gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedAsksUserByMessage
+# reason: managed Claude round-trip gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedRoundTrip
+# reason: managed Codex round-trip gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagedExactIdentityRoundTrip
+# reason: managed Codex crash/reacquire gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagerCrashReacquire
+# reason: managed Copilot current gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotCurrentManagedRoundTrip
+# reason: managed Copilot round-trip gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotManagedRoundTrip
+# reason: Copilot session-list probe needs an explicit fixture directory; authority: user session-directory grant; owner: managed Copilot owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotProbeListsSessions
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveExactSessionAfterWorkspaceMove
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOpenCodeSessionListShape
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession
+# reason: installed Pi extension probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiExtensionRootIdentityModelFree
+# reason: installed Pi wake-source probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiWakeSourceModelFree
+# reason: installed pirpc probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/pirpc	TestLivePiRPCModelFreeHandshake
+# reason: installed qwenacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp	TestLiveQwenACPModelFreeHandshake
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: session-manager test-fixture owner
+cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
+plain	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
+plain	discord-bridge-fixture	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+plain	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+plain	fixture-claude-stream	github.com/4piu/agent-teamup/conformance/fixture-claude-stream	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+plain	fixture-client	github.com/4piu/agent-teamup/conformance/fixture-client	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+plain	fixture-codex-mcp	github.com/4piu/agent-teamup/conformance/fixture-codex-mcp	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+plain	fixture-plugin	github.com/4piu/agent-teamup/conformance/fixture-plugin	<package>
+# reason: credentialed Claude BYOC gate is opt-in; authority: credential/model grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume
+# reason: credentialed Claude session-message gate is opt-in; authority: credential/model grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
+# reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
+# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
+# reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
+# reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
+# reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
+# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
+plain	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+plain	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+plain	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
+# reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
+plain	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+# reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+plain	root	github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+plain	root	github.com/4piu/agent-teamup/internal/connectors/connectortest	<package>
+# reason: helper runs only under the privileged parent test; authority: privileged launcher; owner: local-security owner
+plain	root	github.com/4piu/agent-teamup/internal/localruntime	TestCrossUIDPeerHelper
+# reason: different-UID rejection requires the privileged stage; authority: privileged launcher; owner: local-security owner
+plain	root	github.com/4piu/agent-teamup/internal/localruntime	TestVerifyAcceptedPeerRejectsDifferentUIDRealUnixSocket
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: core management owner
+plain	root	github.com/4piu/agent-teamup/internal/management	<package>
+# reason: crash helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: plugin-install owner
+plain	root	github.com/4piu/agent-teamup/internal/plugininstall	TestPluginInstallCrashHelper
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+plain	root	github.com/4piu/agent-teamup/internal/plugins	TestLoadManifestRejectsUnsafeFilesAndEntrypoints/foreign-owned_executable
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+plain	root	github.com/4piu/agent-teamup/internal/plugins	TestTrustedPathAncestorsStickyAndOwnershipBoundaries/foreign-owned_ancestor
+# reason: installed OpenCode wake-source probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+plain	root	github.com/4piu/agent-teamup/opencodebootstrap	TestLiveOpenCodeWakeSourceEvidence
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskLifecycle
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskModelPreflight
+# reason: installed Antigravity probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravity	TestLiveAntigravityModelFreeSurface
+# reason: replay helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestClaudeStreamReplayHelper
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveActiveTurnInput
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResume
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResumeAfterWorkspaceMove
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveInterruptReceipt
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveMCPBinding
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveTwoPromptContinuity
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveUnauthenticatedResult
+# reason: account-backed Codex controls gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexActiveControls
+# reason: account-backed Codex request-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalRequestUserInputRouting
+# reason: account-backed external Codex TUI gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUI
+# reason: account-backed Codex approval-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUIPermissionOverrideIsolated
+# reason: installed Codex manager-crash gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexManagerCrash
+# reason: installed Codex thread-list probe is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexThreadListPages
+# reason: installed Codex WebSocket launch gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
+# reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
+# reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
+# reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/geminiacp	TestLiveGeminiACPModelFreeHandshake
+# reason: installed grokacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp	TestLiveGrokACPModelFreeHandshake
+# reason: installed kimiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp	TestLiveKimiACPModelFreeHandshake
+# reason: managed Claude user-question gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedAsksUserByMessage
+# reason: managed Claude round-trip gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedRoundTrip
+# reason: managed Codex round-trip gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagedExactIdentityRoundTrip
+# reason: managed Codex crash/reacquire gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagerCrashReacquire
+# reason: managed Copilot current gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotCurrentManagedRoundTrip
+# reason: managed Copilot round-trip gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotManagedRoundTrip
+# reason: Copilot session-list probe needs an explicit fixture directory; authority: user session-directory grant; owner: managed Copilot owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotProbeListsSessions
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveExactSessionAfterWorkspaceMove
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOpenCodeSessionListShape
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession
+# reason: installed Pi extension probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiExtensionRootIdentityModelFree
+# reason: installed Pi wake-source probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiWakeSourceModelFree
+# reason: installed pirpc probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/pirpc	TestLivePiRPCModelFreeHandshake
+# reason: installed qwenacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp	TestLiveQwenACPModelFreeHandshake
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: session-manager test-fixture owner
+plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
+race	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
+race	discord-bridge-fixture	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+race	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+race	fixture-claude-stream	github.com/4piu/agent-teamup/conformance/fixture-claude-stream	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+race	fixture-client	github.com/4piu/agent-teamup/conformance/fixture-client	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+race	fixture-codex-mcp	github.com/4piu/agent-teamup/conformance/fixture-codex-mcp	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
+race	fixture-plugin	github.com/4piu/agent-teamup/conformance/fixture-plugin	<package>
+# reason: credentialed Claude BYOC gate is opt-in; authority: credential/model grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume
+# reason: credentialed Claude session-message gate is opt-in; authority: credential/model grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
+# reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
+# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
+# reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
+# reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
+# reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
+# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
+race	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+race	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
+# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
+race	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
+# reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
+race	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+# reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+race	root	github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest	<package>
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
+race	root	github.com/4piu/agent-teamup/internal/connectors/connectortest	<package>
+# reason: helper runs only under the privileged parent test; authority: privileged launcher; owner: local-security owner
+race	root	github.com/4piu/agent-teamup/internal/localruntime	TestCrossUIDPeerHelper
+# reason: different-UID rejection requires the privileged stage; authority: privileged launcher; owner: local-security owner
+race	root	github.com/4piu/agent-teamup/internal/localruntime	TestVerifyAcceptedPeerRejectsDifferentUIDRealUnixSocket
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: core management owner
+race	root	github.com/4piu/agent-teamup/internal/management	<package>
+# reason: crash helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: plugin-install owner
+race	root	github.com/4piu/agent-teamup/internal/plugininstall	TestPluginInstallCrashHelper
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+race	root	github.com/4piu/agent-teamup/internal/plugins	TestLoadManifestRejectsUnsafeFilesAndEntrypoints/foreign-owned_executable
+# reason: foreign ownership fixture requires root; authority: privileged launcher; owner: plugin-security owner
+race	root	github.com/4piu/agent-teamup/internal/plugins	TestTrustedPathAncestorsStickyAndOwnershipBoundaries/foreign-owned_ancestor
+# reason: installed OpenCode wake-source probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
+race	root	github.com/4piu/agent-teamup/opencodebootstrap	TestLiveOpenCodeWakeSourceEvidence
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskLifecycle
+# reason: account-backed Copilot task gate is opt-in; authority: credential/model grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/acp	TestLiveCopilotTaskModelPreflight
+# reason: installed Antigravity probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravity	TestLiveAntigravityModelFreeSurface
+# reason: replay helper runs only in its parent-controlled subprocess; authority: test helper environment; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestClaudeStreamReplayHelper
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveActiveTurnInput
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResume
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveExactResumeAfterWorkspaceMove
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveInterruptReceipt
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveMCPBinding
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveTwoPromptContinuity
+# reason: installed/account-backed Claude gate is opt-in; authority: credential/model or installed-harness grant; owner: Claude adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/claude	TestLiveUnauthenticatedResult
+# reason: account-backed Codex controls gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexActiveControls
+# reason: account-backed Codex request-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalRequestUserInputRouting
+# reason: account-backed external Codex TUI gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUI
+# reason: account-backed Codex approval-routing gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexExternalTUIPermissionOverrideIsolated
+# reason: installed Codex manager-crash gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexManagerCrash
+# reason: installed Codex thread-list probe is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexThreadListPages
+# reason: installed Codex WebSocket launch gate is opt-in; authority: installed-harness live grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
+# reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
+# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
+# reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
+# reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/geminiacp	TestLiveGeminiACPModelFreeHandshake
+# reason: installed grokacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp	TestLiveGrokACPModelFreeHandshake
+# reason: installed kimiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp	TestLiveKimiACPModelFreeHandshake
+# reason: managed Claude user-question gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedAsksUserByMessage
+# reason: managed Claude round-trip gate is opt-in; authority: credential/model grant; owner: managed Claude owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveClaudeManagedRoundTrip
+# reason: managed Codex round-trip gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagedExactIdentityRoundTrip
+# reason: managed Codex crash/reacquire gate is opt-in; authority: credential/model grant; owner: managed Codex owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCodexManagerCrashReacquire
+# reason: managed Copilot current gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotCurrentManagedRoundTrip
+# reason: managed Copilot round-trip gate is opt-in; authority: credential/model grant; owner: managed Copilot owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotManagedRoundTrip
+# reason: Copilot session-list probe needs an explicit fixture directory; authority: user session-directory grant; owner: managed Copilot owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/manager	TestLiveCopilotProbeListsSessions
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveExactSessionAfterWorkspaceMove
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOpenCodeSessionListShape
+# reason: installed OpenCode gate is opt-in; authority: installed-harness live grant; owner: OpenCode adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession
+# reason: installed Pi extension probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiExtensionRootIdentityModelFree
+# reason: installed Pi wake-source probe is opt-in; authority: installed-harness live grant; owner: Pi adapter owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/piextension	TestLivePiWakeSourceModelFree
+# reason: installed pirpc probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/pirpc	TestLivePiRPCModelFreeHandshake
+# reason: installed qwenacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp	TestLiveQwenACPModelFreeHandshake
+# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: session-manager test-fixture owner
+race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest	<package>

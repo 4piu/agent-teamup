@@ -11,6 +11,7 @@ from pathlib import Path
 
 TERMINAL_ACTIONS = {"pass", "fail", "skip"}
 KNOWN_ACTIONS = TERMINAL_ACTIONS | {"start", "run", "pause", "cont", "output", "bench"}
+PACKAGE_SKIP = "<package>"
 
 
 class CheckError(Exception):
@@ -34,6 +35,10 @@ def read_expected(path: Path, stage: str) -> set[tuple[str, str, str, str]]:
         fields = raw.split("\t")
         if len(fields) != 4 or any(not value for value in fields[:3]):
             raise CheckError(f"{path}:{number}: expected stage<TAB>module<TAB>package<TAB>test")
+        if fields[3] == PACKAGE_SKIP:
+            fields[3] = ""
+        elif not fields[3]:
+            raise CheckError(f"{path}:{number}: encode an empty package-skip test as {PACKAGE_SKIP}")
         row = tuple(fields)
         if row in expected:
             raise CheckError(f"{path}:{number}: duplicate inventory row: {raw}")
