@@ -89,8 +89,53 @@ func generate(input io.Reader) ([]byte, error) {
 	fmt.Fprintf(&output, "// fullyQualified holds every fully-qualified emoji, sorted by byte order.\n")
 	fmt.Fprintf(&output, "var fullyQualified = [...]string{\n")
 	for _, sequence := range sequences {
-		fmt.Fprintf(&output, "\t%s,\n", strconv.Quote(sequence))
+		fmt.Fprintf(&output, "\t%s,\n", quoteSequence(sequence))
 	}
 	fmt.Fprintf(&output, "}\n")
 	return format.Source(output.Bytes())
+}
+
+// quoteSequence returns a valid interpreted Go string literal without relying
+// on the toolchain's Unicode tables. strconv.Quote changes whether newly
+// assigned emoji are emitted literally as Go updates Unicode, which makes the
+// generated table differ across otherwise supported Go toolchains.
+func quoteSequence(value string) string {
+	var output strings.Builder
+	output.Grow(len(value) + 2)
+	output.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '\\':
+			output.WriteString(`\\`)
+		case '"':
+			output.WriteString(`\"`)
+		case '\a':
+			output.WriteString(`\a`)
+		case '\b':
+			output.WriteString(`\b`)
+		case '\f':
+			output.WriteString(`\f`)
+		case '\n':
+			output.WriteString(`\n`)
+		case '\r':
+			output.WriteString(`\r`)
+		case '\t':
+			output.WriteString(`\t`)
+		case '\v':
+			output.WriteString(`\v`)
+		case '\u200d', '\u2028', '\u2029':
+			fmt.Fprintf(&output, `\u%04x`, r)
+		default:
+			switch {
+			case r < 0x20 || r == 0x7f:
+				fmt.Fprintf(&output, `\x%02x`, r)
+			case r >= 0xe0000 && r <= 0xe007f:
+				fmt.Fprintf(&output, `\U%08x`, r)
+			default:
+				output.WriteRune(r)
+			}
+		}
+	}
+	output.WriteByte('"')
+	return output.String()
 }
