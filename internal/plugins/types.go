@@ -43,7 +43,23 @@ type CallerRole string
 const (
 	CallerOperator CallerRole = "operator"
 	CallerAgent    CallerRole = "agent"
+	// CallerCoordinator is an agent whose member has the coordinator
+	// profile. Core resolves it after the ordinary agent-session checks; a
+	// session never claims it.
+	CallerCoordinator CallerRole = "coordinator"
 )
+
+// actsAsAgent reports whether a resolved caller is an agent of any profile.
+func (role CallerRole) actsAsAgent() bool {
+	return role == CallerAgent || role == CallerCoordinator
+}
+
+// permittedBy reports whether an operation that lists allowed accepts a caller
+// resolved as role. A coordinator is an agent, so an operation open to agents
+// accepts it; one that lists coordinator accepts only a resolved coordinator.
+func (role CallerRole) permittedBy(allowed CallerRole) bool {
+	return allowed == role || allowed == CallerAgent && role == CallerCoordinator
+}
 
 // ProtocolRange is the inclusive Teamup plugin protocol compatibility range.
 type ProtocolRange struct {

@@ -242,6 +242,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
 	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
 	mux.HandleFunc("GET /v1/members/{member_id}/dismissal", server.roomReadAuthenticatedNoQuery(server.getDismissal))
+	mux.HandleFunc("GET /v1/members/{member_id}/room-actions", server.authenticated(server.getRoomActions))
 	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
 	// net/http wildcards must occupy a full path segment. The action routers
 	// preserve the public colon-action spelling while parsing that segment.
@@ -304,7 +305,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	for _, pattern := range []string{
 		"/v1/room/instructions",
 		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session/service-context", "/v1/session",
-		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
+		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile", "/v1/members/{member_id}/room-actions",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",

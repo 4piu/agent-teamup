@@ -126,6 +126,9 @@ type commandContract struct {
 	serviceSessionID string
 	operation        Operation
 	resultSchema     json.RawMessage
+	// callerRole is the resolved role the operation was matched for. The
+	// admission transaction resolves it again and refuses a change.
+	callerRole CallerRole
 }
 
 type preparedCommandRequest struct {
@@ -147,7 +150,8 @@ func (host *Host) SubmitServiceCommand(
 	if err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
-	if replay, found, err := host.repository.findServiceCommandReplay(ctx, actor, prepared); err != nil {
+	role, replay, found, err := host.repository.findServiceCommandReplay(ctx, actor, prepared)
+	if err != nil {
 		return SubmitServiceCommandResult{}, err
 	} else if found {
 		return SubmitServiceCommandResult{Command: replay, Replayed: true}, nil
@@ -158,7 +162,7 @@ func (host *Host) SubmitServiceCommand(
 	if host.draining {
 		return SubmitServiceCommandResult{}, ErrProcessHostDraining
 	}
-	process, operation, err := host.commandOperationLocked(actor, serviceID, prepared.request)
+	process, operation, err := host.commandOperationLocked(role, serviceID, prepared.request)
 	if err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
@@ -175,12 +179,12 @@ func (host *Host) SubmitServiceCommand(
 	}
 	return host.repository.createServiceCommand(ctx, actor, prepared, commandContract{
 		serviceID: serviceID, serviceSessionID: process.sessionID,
-		operation: operation, resultSchema: resultSchema,
+		operation: operation, resultSchema: resultSchema, callerRole: role,
 	})
 }
 
 func (host *Host) commandOperationLocked(
-	actor session.Session,
+	role CallerRole,
 	serviceID string,
 	request SubmitServiceCommandRequest,
 ) (*ownedProcess, Operation, error) {
@@ -198,7 +202,6 @@ func (host *Host) commandOperationLocked(
 	if !publication.Ready || !host.now().UTC().Before(publication.FreshUntil) {
 		return nil, Operation{}, ErrServiceCommandUnavailable
 	}
-	role := callerRoleFromSession(actor.Role)
 	if role == "" {
 		return nil, Operation{}, ErrServiceCommandForbidden
 	}
@@ -207,7 +210,7 @@ func (host *Host) commandOperationLocked(
 			continue
 		}
 		for _, allowed := range operation.AllowedCallers {
-			if allowed == role {
+			if role.permittedBy(allowed) {
 				return process, operation, nil
 			}
 		}
@@ -305,29 +308,31 @@ func callerRoleFromSession(role session.Role) CallerRole {
 	}
 }
 
+// findServiceCommandReplay authorizes the caller, resolving its role, and
+// returns an exact idempotent replay when there is one. The resolved role is
+// what the operation is matched against.
 func (repository *ProjectRepository) findServiceCommandReplay(
 	ctx context.Context,
 	actor session.Session,
 	prepared preparedCommandRequest,
-) (ServiceCommand, bool, error) {
+) (CallerRole, ServiceCommand, bool, error) {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	role, _, scope, err := repository.authorizeServiceCommandCaller(ctx, repository.store.DB(), actor, repository.now().UTC())
 	if err != nil {
-		return ServiceCommand{}, false, err
+		return "", ServiceCommand{}, false, err
 	}
-	_ = role
 	command, digest, err := readServiceCommandByIdempotency(ctx, repository.store.DB(), scope, prepared.request.IdempotencyKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ServiceCommand{}, false, nil
+		return role, ServiceCommand{}, false, nil
 	}
 	if err != nil {
-		return ServiceCommand{}, false, err
+		return "", ServiceCommand{}, false, err
 	}
 	if !bytes.Equal(digest, prepared.digest[:]) {
-		return ServiceCommand{}, false, ErrServiceCommandIdempotencyConflict
+		return "", ServiceCommand{}, false, ErrServiceCommandIdempotencyConflict
 	}
-	return command, true, nil
+	return role, command, true, nil
 }
 
 func (repository *ProjectRepository) createServiceCommand(
@@ -358,6 +363,12 @@ func (repository *ProjectRepository) createServiceCommand(
 		return SubmitServiceCommandResult{Command: replay, Replayed: true}, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return SubmitServiceCommandResult{}, err
+	}
+	// The operation was matched for the role resolved before this transaction.
+	// A profile that changed in between is refused, never recorded as the
+	// other role.
+	if role != contract.callerRole {
+		return SubmitServiceCommandResult{}, ErrServiceCommandForbidden
 	}
 	var currentSessionID string
 	err = tx.QueryRowContext(ctx, `SELECT c.session_id
@@ -479,6 +490,20 @@ WHERE m.member_id = ?`, memberID).Scan(&memberStatus, &currentSessionID)
 	if err != nil {
 		return "", "", "", fmt.Errorf("authorize service command agent: %w", err)
 	}
+	// Only an authorized agent session reaches here: a stale session or a
+	// dismissed member was forbidden above and is never resolved to a role.
+	// The member's active profile then decides between agent and coordinator.
+	var profile string
+	if err := querier.QueryRowContext(ctx, `SELECT profile FROM agent_members WHERE member_id = ?`, memberID).Scan(&profile); err != nil {
+		return "", "", "", fmt.Errorf("resolve service command caller profile: %w", err)
+	}
+	switch profile {
+	case "worker":
+	case "coordinator":
+		role = CallerCoordinator
+	default:
+		return "", "", "", ErrServiceCommandForbidden
+	}
 	return role, memberID, "member:" + memberID, nil
 }
 
@@ -487,7 +512,12 @@ type commandEventActor struct {
 	memberID string
 }
 
+// actorEvent names the caller of a durable event or activity. Those records
+// keep their session roles: a coordinator is recorded as the agent it is.
 func actorEvent(role CallerRole, memberID string) commandEventActor {
+	if role == CallerCoordinator {
+		role = CallerAgent
+	}
 	return commandEventActor{role: string(role), memberID: memberID}
 }
 
@@ -980,7 +1010,7 @@ func (repository *ProjectRepository) GetServiceCommand(
 	if errors.Is(err, sql.ErrNoRows) {
 		return ServiceCommand{}, ErrServiceCommandNotFound
 	}
-	if err == nil && role == CallerAgent && command.RequesterMemberID != strings.TrimPrefix(scope, "member:") {
+	if err == nil && role.actsAsAgent() && command.RequesterMemberID != strings.TrimPrefix(scope, "member:") {
 		return ServiceCommand{}, ErrServiceCommandNotFound
 	}
 	return command, err
@@ -1010,7 +1040,7 @@ func (repository *ProjectRepository) ListServiceCommands(
 	var watermark int64
 	watermarkQuery := "SELECT coalesce(max(creation_sequence), 0) FROM plugin_service_commands"
 	var visibilityArgs []any
-	if role == CallerAgent {
+	if role.actsAsAgent() {
 		watermarkQuery += " WHERE requester_scope = ?"
 		visibilityArgs = append(visibilityArgs, scope)
 	}
@@ -1023,7 +1053,7 @@ func (repository *ProjectRepository) ListServiceCommands(
 	page := ServiceCommandPage{Commands: []ServiceCommand{}, ThroughSequence: afterSequence}
 	query := serviceCommandSelect + "WHERE creation_sequence > ? AND creation_sequence <= ?"
 	args := []any{afterSequence, watermark}
-	if role == CallerAgent {
+	if role.actsAsAgent() {
 		query += " AND requester_scope = ?"
 		args = append(args, scope)
 	}

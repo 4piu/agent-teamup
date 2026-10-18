@@ -315,7 +315,7 @@ func validateOperations(kind ComponentKind, operations []Operation) error {
 		}
 		callers := make(map[CallerRole]struct{}, len(operation.AllowedCallers))
 		for _, caller := range operation.AllowedCallers {
-			if caller != CallerOperator && caller != CallerAgent {
+			if caller != CallerOperator && caller != CallerAgent && caller != CallerCoordinator {
 				return fmt.Errorf("operations[%d] has unsupported caller %q", index, caller)
 			}
 			if _, exists := callers[caller]; exists {

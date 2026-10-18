@@ -266,7 +266,7 @@ func validateServiceOperation(operation map[string]any) error {
 		return errors.New("local API returned invalid service operation callers")
 	}
 	for _, caller := range callers {
-		if caller != "operator" && caller != "agent" {
+		if caller != "operator" && caller != "agent" && caller != "coordinator" {
 			return errors.New("local API returned invalid service operation caller")
 		}
 	}

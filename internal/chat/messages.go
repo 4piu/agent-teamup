@@ -250,12 +250,18 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if request.CorrelationID != "" {
 		correlation = request.CorrelationID
 	}
+	// The authenticated session that sent it, for exact per-turn room-action
+	// attribution. A bridge admission has no logical session and stays null.
+	var senderSession any
+	if admission.actor.SessionID != "" {
+		senderSession = admission.actor.SessionID
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
 content_text, priority, reply_to_message_id, selector_provenance_json,
-correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+correlation_id, created_at_us, sender_session_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
-		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro()); err != nil {
+		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), senderSession); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	for _, recipientID := range prepared.recipients {

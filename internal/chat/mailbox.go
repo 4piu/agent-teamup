@@ -429,8 +429,12 @@ WHERE notice_id = ? AND owner_member_id = ?`, id, memberID).Scan(&item.State, &a
 WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread' AND seen_at_us IS NULL`, now, id, memberID); err != nil {
 		return AckItem{}, fmt.Errorf("record acknowledged presentation: %w", err)
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET state = 'acknowledged', acknowledged_at_us = ?
-WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, now, id, memberID)
+	var acknowledgedBy any
+	if actor.SessionID != "" {
+		acknowledgedBy = actor.SessionID
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET state = 'acknowledged', acknowledged_at_us = ?, acknowledged_by_session_id = ?
+WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, now, acknowledgedBy, id, memberID)
 	if err != nil {
 		return AckItem{}, fmt.Errorf("acknowledge entry: %w", err)
 	}

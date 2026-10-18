@@ -69,7 +69,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/managed/recovery-authorities:register":                   {"post"},
 		"/v1/managed/recovery-authorities/{command_id}:report-result": {"post"},
 		"/v1/sessions/operator":                                       {"post"}, "/v1/sessions/agent": {"post"}, "/v1/sessions/agent:join": {"post"},
-		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/room/settings": {"get", "patch"},
+		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/members/{member_id}/room-actions": {"get"}, "/v1/room/settings": {"get", "patch"},
 		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
 		"/v1/members/{member_id}:dismiss":                {"post"},
 		"/v1/members/{member_id}:detach-current-session": {"post"}, "/v1/members/{member_id}/profile": {"put"},
@@ -164,7 +164,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage", "ServiceCommandAbandonRequest", "ServiceCommandAbandonResponse",
 		"ServiceCommandCancelObligation", "ServiceCommandCancelRecordRequest", "ServiceCommandCancelRecordResult", "ServiceCommandReportReceipt", "ServiceCommandReportResponse",
-		"ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
+		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage", "ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
 		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed", "ServiceControlHandover",
 		"ControlCleanupSubject", "ControlCleanupLink", "ControlCleanupReport", "ControlCleanupReceipt", "ControlCleanupReported", "ControlCleanupRecordedConflict", "BindingRetirement", "BindingRetirementResult",
 	} {
