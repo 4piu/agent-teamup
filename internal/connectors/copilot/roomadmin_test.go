@@ -63,6 +63,10 @@ func TestCopilotRoomAdminSchemas(t *testing.T) {
 		if schema["additionalProperties"] != false || schema["properties"] == nil || (tool != connectorchat.ToolWorkerMessage && len(required) == 0) {
 			t.Fatalf("%s schema: %v", tool, schema)
 		}
+		encoded, err := json.Marshal(schema)
+		if err != nil || strings.Contains(string(encoded), `"required":null`) {
+			t.Fatalf("%s encoded schema: %s (%v)", tool, encoded, err)
+		}
 	}
 	properties := roomAdminSchema(connectorchat.ToolSetChannelAgents)["properties"].(map[string]any)
 	if properties["member_ids"].(map[string]any)["minItems"] != nil {

@@ -42,7 +42,10 @@ func roomAdminSchema(tool string) map[string]any {
 			"turn_id":         text,
 			"idempotency_key": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"},
 		}
-		required = nil
+		// The action-specific requirements are enforced by the shared
+		// validator. Keep this an empty array rather than nil: JSON Schema's
+		// required keyword does not admit null.
+		required = []string{}
 	}
 	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 }
