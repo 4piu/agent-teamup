@@ -218,10 +218,13 @@ Replies, search and For you show attachment counts rather than file previews.
 The banner keeps the title, sound, notifications, Channels/Members on phones,
 and Settings. Theme, accent colour and project rename live only in Settings → General.
 The accent is one of six presets (Teal, the default, Blue, Violet, Rose, Amber and Slate),
-chosen under Appearance next to the theme and remembered by each browser; a stored
-value that is not a preset is Teal. The colours, radii, type sizes, shadows and layers of
-the whole page come from design tokens (`tokens.css`, `accent-presets.css`), and a test
-rejects a raw value anywhere else. The project name is shown there too. Save without changing it just closes
+chosen under Appearance next to the theme and remembered by each browser for each
+project address (key `teamup.webui.v1:` plus project ID, public prefix and name). A stored
+value that is not a preset is kept as it is, Teal applies, and a notice names the Accent
+colour setting until you pick a preset; blocked or full storage keeps the choice for the
+tab only, with a notice. The colours, radii, type sizes, shadows, layers, spacing and
+motion of the whole page come from design tokens (`tokens.css`, `accent-presets.css`), and
+a test rejects a raw value anywhere else, custom properties included. The project name is shown there too. Save without changing it just closes
 the rename dialog. Settings tabs scroll sideways
 when needed. Search previews show up to three lines; open a result for its body.
 Settings and channel-details drawers close on Escape or a click outside.

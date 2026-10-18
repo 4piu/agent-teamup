@@ -5,6 +5,9 @@ import {expect, test, type Page} from "@playwright/test";
 // AT-62 C1 (with AT-57's presets): the Appearance setting, six accent presets in both themes, and the semantic colours
 // that must not move with them.
 const mock = "http://127.0.0.1:4179";
+// The scoped preference key (AT-45): project ID, public prefix and name.
+const scoped = (projectID: string, publicPrefix: string) => `teamup.webui.v1:${JSON.stringify([projectID, publicPrefix, "accent"])}`;
+const thisProject = scoped("prj_browser_test", "/test-launch/");
 const presets = [["Teal", "teal"], ["Blue", "blue"], ["Violet", "violet"], ["Rose", "rose"], ["Amber", "amber"], ["Slate", "slate"]] as const;
 const summary = (emoji: string, count: number, own: boolean) => ({emoji, count, reacted_by_caller: own, member_ids: ["human_peer"], more_members: Math.max(0, count - 1)});
 
@@ -60,7 +63,8 @@ test("a chosen preset applies at once, without a reload, and is remembered by th
   await expect(page.locator("html")).toHaveAttribute("data-accent", "violet");
   expect(await token(page, "--primary")).not.toBe(before);
   expect(navigations).toBe(0);
-  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.accent"))).toBe("violet");
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("violet");
+  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.accent"))).toBeNull();
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-accent", "violet");
@@ -68,12 +72,62 @@ test("a chosen preset applies at once, without a reload, and is remembered by th
   await expect(again.getByRole("radio", {name: "Violet"})).toBeChecked();
 });
 
-test("an unknown stored accent is Teal", async ({page}) => {
-  await page.addInitScript(() => localStorage.setItem("teamup.webui.accent", "pink"));
+test("an invalid stored accent is kept, reported until replaced, and never overwritten with Teal", async ({page}) => {
+  await page.addInitScript(([key]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, "pink-secret"); }, [thisProject]);
   await load(page);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
+  const notice = page.locator(".preference-notice");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("Accent colour");
+  await expect(notice).not.toContainText("pink-secret");
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("pink-secret");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
+  await expect(notice).toHaveCount(1);
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("pink-secret");
   const panel = await openSettings(page);
   await expect(panel.getByRole("radio", {name: "Teal"})).toBeChecked();
+  await panel.getByRole("radio", {name: "Blue"}).check();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("blue");
+});
+
+test("another project's or the old global accent does not apply here", async ({page}) => {
+  await page.addInitScript(([other, otherPrefix]) => {
+    localStorage.setItem(other, "violet"); localStorage.setItem(otherPrefix, "rose"); localStorage.setItem("teamup.webui.accent", "amber");
+  }, [scoped("prj_other", "/test-launch/"), scoped("prj_browser_test", "/elsewhere/")]);
+  await load(page);
+  await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
+  await expect(page.locator(".preference-notice")).toHaveCount(0);
+  const panel = await openSettings(page);
+  await expect(panel.getByRole("radio", {name: "Teal"})).toBeChecked();
+});
+
+test("a storage event for this project's key updates the accent; other keys are ignored", async ({page}) => {
+  await load(page);
+  await page.evaluate(([, other]) => {
+    window.dispatchEvent(new StorageEvent("storage", {key: other, newValue: "rose"}));
+    window.dispatchEvent(new StorageEvent("storage", {key: "teamup.webui.accent", newValue: "rose"}));
+  }, [thisProject, scoped("prj_other", "/test-launch/")]);
+  await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
+  await page.evaluate(([mine]) => window.dispatchEvent(new StorageEvent("storage", {key: mine, newValue: "amber"})), [thisProject]);
+  await expect(page.locator("html")).toHaveAttribute("data-accent", "amber");
+});
+
+test("blocked storage keeps the choice for this tab and shows one notice", async ({page}) => {
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) { if (key.startsWith("teamup.webui.v1:")) throw new DOMException("full", "QuotaExceededError"); return original.call(this, key, value); };
+  });
+  await load(page);
+  const panel = await openSettings(page);
+  await panel.getByRole("radio", {name: "Rose"}).check();
+  await expect(page.locator("html")).toHaveAttribute("data-accent", "rose");
+  await expect(page.locator(".preference-notice")).toHaveCount(1);
+  await expect(page.locator(".preference-notice")).toContainText("this tab only");
+  await panel.getByRole("radio", {name: "Blue"}).check();
+  await expect(page.locator(".preference-notice")).toHaveCount(1);
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBeNull();
 });
 
 test("each preset resolves its own accent while the semantic colours stay fixed", async ({page}) => {

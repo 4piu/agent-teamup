@@ -441,7 +441,7 @@ button.danger:disabled { opacity: .6; }
 
 /* Owner notes, 2026-10-13 (third round). */
 /* Thinner top bar and channel header. */
-.topbar { min-height: 0; padding: var(--space-1_5) var(--space-4); gap: var(--space-3); }
+.topbar { min-height: 0; padding: var(--space-1) var(--space-4); gap: var(--space-3); }
 .topbar h1 { margin: 0; font-size: var(--text-base); }
 .topbar .icon-button { min-width: 1.9rem; min-height: 1.9rem; }
 .conversation-top { padding-top: var(--space-2); }
@@ -778,3 +778,6 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 .authenticated-notice {flex:none;margin: 0;padding: var(--space-1_5) var(--space-2_5);color:var(--muted-foreground);font-size: var(--text-sm);overflow-wrap:anywhere;}
 .authenticated-content {flex:1;min-height:0;}
 .authenticated-frame .app-shell {height:100%;}
+
+/* One non-modal shell notice for a browser preference that cannot be read or saved (AT-45). */
+.preference-notice { position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); }
