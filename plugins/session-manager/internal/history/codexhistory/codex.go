@@ -27,21 +27,12 @@ const (
 	itemPageSize = 100
 	// findPageSize is the page size of a key search. It reads full items
 	// because a summary may leave out the extra user messages that joined a
-	// turn, and the key of such an input lives on them.
+	// turn, and the key of such an input lives on them. A page of turns does
+	// not: it lists summaries only, and the merge joins every recorded steer to
+	// its turn by the native turn ID the record holds.
 	findPageSize = 10
 
 	notLoadedStatus = "notLoaded"
-
-	// A page of turns is listed as summaries, and each turn's items are then
-	// read so that every submission that joined the turn (a steered input is
-	// another user message in it) is known by its key; a summary is only "a
-	// display summary" and is not relied on for that. The reads are bounded:
-	// at most correlationItemPages item pages of itemPageSize items for a turn,
-	// and no more than correlationByteBudget bytes of items for one page of
-	// turns. Past either bound the turn is returned with the items it has and
-	// the note inputs_incomplete, never as if it were whole.
-	correlationItemPages  = 5
-	correlationByteBudget = 4 << 20
 )
 
 // Source is the reader's view of the worker's live Codex controller; the
@@ -151,18 +142,10 @@ func (r *Reader) Page(ctx context.Context, target history.Target, cursor string,
 			return history.Page{}, nil
 		}
 	}
-	incomplete, err := openTurns(ctx, source, target.NativeSessionID, page.Turns)
-	if err != nil {
-		return history.Page{}, err
-	}
 	live := runningItems(source.LiveItems(target.NativeSessionID))
 	result := history.Page{Turns: make([]history.Turn, 0, len(page.Turns)), NextCursor: encodeCursor(page.NextCursor)}
-	for i, turn := range page.Turns {
-		converted := convertTurn(turn, previewBytes, live[turn.ID])
-		if incomplete[i] {
-			converted.Notes = append(converted.Notes, "inputs_incomplete")
-		}
-		result.Turns = append(result.Turns, converted)
+	for _, turn := range page.Turns {
+		result.Turns = append(result.Turns, convertTurn(turn, previewBytes, live[turn.ID]))
 	}
 	return result, nil
 }
@@ -201,64 +184,6 @@ func (r *Reader) loadAndList(ctx context.Context, source Source, threadID string
 		return codex.TurnPage{}, unavailable, err
 	}
 	return page, nil, nil
-}
-
-// openTurns reads each listed turn's items so that every user message in it is
-// known, replacing the summary with the whole turn when it was read to the end.
-// It reports, per turn, whether a bound stopped the read short.
-func openTurns(ctx context.Context, source Source, threadID string, turns []codex.NativeTurn) ([]bool, error) {
-	incomplete := make([]bool, len(turns))
-	spent := 0
-	for i := range turns {
-		if spent >= correlationByteBudget {
-			incomplete[i] = true
-			continue
-		}
-		var collected []codex.ThreadItem
-		cursor, complete := "", false
-		for pages := 0; pages < correlationItemPages; pages++ {
-			page, err := source.ListItems(ctx, threadID, turns[i].ID, cursor, itemPageSize)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				break
-			}
-			for _, row := range page.Items {
-				spent += len(row.Item.Raw)
-				collected = append(collected, row.Item)
-			}
-			if page.NextCursor == "" {
-				complete = true
-				break
-			}
-			cursor = page.NextCursor
-			if spent >= correlationByteBudget {
-				break
-			}
-		}
-		// The server lists a turn's items newest first.
-		for a, b := 0, len(collected)-1; a < b; a, b = a+1, b-1 {
-			collected[a], collected[b] = collected[b], collected[a]
-		}
-		if complete {
-			if len(collected) > 0 {
-				turns[i].Items = collected
-			}
-			continue
-		}
-		incomplete[i] = true
-		have := map[string]bool{}
-		for _, item := range turns[i].Items {
-			have[item.ID] = true
-		}
-		for _, item := range collected {
-			if item.Type == "userMessage" && !have[item.ID] {
-				turns[i].Items = append(turns[i].Items, item)
-			}
-		}
-	}
-	return incomplete, nil
 }
 
 // runningItems returns, per turn, the commands and tool calls that were

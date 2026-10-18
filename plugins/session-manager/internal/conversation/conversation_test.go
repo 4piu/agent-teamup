@@ -380,3 +380,21 @@ func TestItemReadsWholeAndPropagatesTheReaderAnswers(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// Two records that hold the same native turn ID join that turn and say its
+// reply answers them together, even when the history lists only the first
+// input (a summary page leaves the steered one out).
+func TestRecordsSharingANativeTurnIDJoinEvenWhenOnlyTheFirstInputIsListed(t *testing.T) {
+	first := record(1, turnlog.TriggerWake, turnlog.StateEnded, func(t *turnlog.Turn) { t.Disposition, t.NativeTurnID = turnlog.Completed, "n1" })
+	steer := record(2, turnlog.TriggerWake, turnlog.StateEnded, func(t *turnlog.Turn) { t.Disposition, t.NativeTurnID = turnlog.Completed, "n1" })
+	service, _, _ := newService([]turnlog.Turn{first, steer}, []history.Turn{native("n1", 1, first.NativeKey)})
+	page, err := service.Conversation(context.Background(), "bnd_x", 0, "")
+	if err != nil || len(page.Entries) != 1 || len(page.Entries[0].Turns) != 2 {
+		t.Fatalf("page = %+v %v", page, err)
+	}
+	entry := page.Entries[0]
+	if entry.Source != "joined" || !contains(entry.Notes, "reply_answers_inputs_together") ||
+		entry.Turns[0].TurnID != first.TurnID || entry.Turns[1].TurnID != steer.TurnID {
+		t.Fatalf("entry = %+v", entry)
+	}
+}

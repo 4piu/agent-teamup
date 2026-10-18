@@ -542,91 +542,39 @@ func TestNotLoadedThreadIsLoadedBeforeTheFirstPage(t *testing.T) {
 	}
 }
 
-func inputRow(t *testing.T, id, clientID string) codex.TurnItem {
-	t.Helper()
-	var item codex.ThreadItem
-	raw := `{"type":"userMessage","id":"` + id + `","clientId":"` + clientID + `","content":[{"type":"text","text":"steer"}]}`
-	if err := json.Unmarshal([]byte(raw), &item); err != nil {
-		t.Fatal(err)
-	}
-	item.Raw = json.RawMessage(raw)
-	return codex.TurnItem{Item: item}
-}
-
-// A summary is only a display summary: the reader opens each listed turn and
-// takes every user message from its items, so a steered input a summary left
-// out is still correlated.
-func TestEveryStoredInputOfASummarizedTurnIsCorrelated(t *testing.T) {
-	summary := fixture[codex.NativeTurn](t, "turn-empty-reply.json") // one user message in its summary
-	f := &fake{pages: map[string]codex.TurnPage{"": {Turns: []codex.NativeTurn{summary}}}}
-	f.itemFor = func(turnID, cursor string) codex.ItemPage {
-		return codex.ItemPage{Items: []codex.TurnItem{inputRow(t, "u-late", "inp_steer0000000000000000a4"), inputRow(t, "u-first", "inp_first00000000000000000a0")}}
-	}
-	page, err := reader(f).Page(context.Background(), target, "", 10, 0)
-	if err != nil || len(page.Turns) != 1 {
-		t.Fatalf("%+v %v", page, err)
-	}
-	turn := page.Turns[0]
-	var keys []string
-	for _, input := range turn.Inputs {
-		keys = append(keys, strings.Join(input.Keys, ","))
-	}
-	// Oldest first, as the turn happened.
-	if strings.Join(keys, " ") != "inp_first00000000000000000a0 inp_steer0000000000000000a4" || !strings.Contains(strings.Join(turn.Notes, ","), "reply_answers_inputs_together") ||
-		strings.Contains(strings.Join(turn.Notes, ","), "inputs_incomplete") {
-		t.Fatalf("keys=%v notes=%v", keys, turn.Notes)
-	}
-	if f.itemCalls != 1 {
-		t.Fatalf("item reads = %d", f.itemCalls)
-	}
-}
-
-// The reads are bounded: at most correlationItemPages item pages for a turn and
-// correlationByteBudget bytes for a page of turns. Past a bound the turn is
-// returned with what was read and the note inputs_incomplete.
-func TestInputCorrelationReadsAreBounded(t *testing.T) {
+// A page of turns costs one turns/list call and reads no items: a summary is
+// not relied on for steered inputs, because the merge joins every recorded
+// steer to its turn by native turn ID.
+func TestPageIsOneListCallAndReadsNoItems(t *testing.T) {
 	turns := make([]codex.NativeTurn, 6)
 	for i := range turns {
 		turns[i] = fixture[codex.NativeTurn](t, "turn-empty-reply.json")
 		turns[i].ID = "turn-" + string(rune('a'+i))
 	}
-	t.Run("page bound per turn", func(t *testing.T) {
-		f := &fake{pages: map[string]codex.TurnPage{"": {Turns: turns[:1]}}}
-		f.itemFor = func(turnID, cursor string) codex.ItemPage {
-			return codex.ItemPage{Items: []codex.TurnItem{inputRow(t, "u"+cursor, "inp_k"+cursor)}, NextCursor: cursor + "x"}
-		}
-		page, err := reader(f).Page(context.Background(), target, "", 10, 0)
-		if err != nil || f.itemCalls != correlationItemPages || !strings.Contains(strings.Join(page.Turns[0].Notes, ","), "inputs_incomplete") {
-			t.Fatalf("calls=%d notes=%v %v", f.itemCalls, page.Turns[0].Notes, err)
-		}
-	})
-	t.Run("byte budget per page", func(t *testing.T) {
-		chunk := strings.Repeat("x", 1<<20)
-		f := &fake{pages: map[string]codex.TurnPage{"": {Turns: turns}}}
-		f.itemFor = func(turnID, cursor string) codex.ItemPage {
-			row := inputRow(t, "u-"+turnID+cursor, "inp_k"+turnID)
-			row.Item.Raw = json.RawMessage(chunk)
-			return codex.ItemPage{Items: []codex.TurnItem{row}, NextCursor: cursor + "x"}
-		}
-		page, err := reader(f).Page(context.Background(), target, "", 10, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := correlationByteBudget / (1 << 20)
-		if f.itemCalls != want {
-			t.Fatalf("item reads = %d, want %d (bytes %d)", f.itemCalls, want, correlationByteBudget)
-		}
-		for i, turn := range page.Turns {
-			if !strings.Contains(strings.Join(turn.Notes, ","), "inputs_incomplete") {
-				t.Fatalf("turn %d is shown as whole", i)
+	f := &fake{pages: map[string]codex.TurnPage{"": {Turns: turns}}}
+	page, err := reader(f).Page(context.Background(), target, "", 50, 0)
+	if err != nil || len(page.Turns) != 6 || len(f.turnCalls) != 1 || f.itemCalls != 0 || f.statusRead != 0 || f.loaded != 0 {
+		t.Fatalf("turn calls=%d item calls=%d status reads=%d loads=%d %v", len(f.turnCalls), f.itemCalls, f.statusRead, f.loaded, err)
+	}
+	for _, turn := range page.Turns {
+		for _, note := range turn.Notes {
+			if note == "inputs_incomplete" {
+				t.Fatal("a summary page claims incomplete inputs")
 			}
 		}
-	})
-	t.Run("a failing item read still returns the turn", func(t *testing.T) {
-		f := &fake{pages: map[string]codex.TurnPage{"": {Turns: turns[:1]}}}
-		f.itemFor = func(string, string) codex.ItemPage { return codex.ItemPage{} }
-		if page, err := reader(f).Page(context.Background(), target, "", 10, 0); err != nil || len(page.Turns) != 1 {
-			t.Fatalf("%+v %v", page, err)
-		}
-	})
+	}
+}
+
+// A steer whose user message a summary leaves out is still correlated by a key
+// search, which reads full items.
+func TestFindCorrelatesALostSteerFromFullItems(t *testing.T) {
+	steered := fixture[codex.NativeTurn](t, "turn-steered.json")
+	f := &fake{pages: map[string]codex.TurnPage{"": {Turns: []codex.NativeTurn{steered}}}}
+	finding, err := reader(f).Find(context.Background(), target, "inp_spike000000000000000000c4", time.Time{})
+	if err != nil || !finding.Found || finding.NativeTurnID != steered.ID {
+		t.Fatalf("%+v %v", finding, err)
+	}
+	if len(f.turnCalls) != 1 || f.turnCalls[0].view != "full" || f.itemCalls != 0 {
+		t.Fatalf("calls = %+v items=%d", f.turnCalls, f.itemCalls)
+	}
 }
