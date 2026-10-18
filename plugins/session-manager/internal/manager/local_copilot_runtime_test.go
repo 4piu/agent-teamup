@@ -1,10 +1,15 @@
 package manager
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 )
@@ -70,8 +75,44 @@ func TestLocalCopilotPrepareObservesExactResolvedBinaryVersion(t *testing.T) {
 	if err := os.WriteFile(teamup, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := NewLocalCopilotRuntime(nil).Prepare(config.Profile{Adapter: config.CopilotAdapterID, CopilotBinary: copilot, TeamupBinary: teamup})
+	prepared, err := NewLocalCopilotRuntime(nil).PrepareContext(context.Background(), config.Profile{Adapter: config.CopilotAdapterID, CopilotBinary: copilot, TeamupBinary: teamup})
 	if err != nil || prepared.SupportedVersion != "1.2.3" || prepared.CopilotBinary != copilot {
 		t.Fatalf("prepared=%+v err=%v", prepared, err)
+	}
+}
+
+func TestPrepareVersionObservationHonorsCallerDeadlineAndKillsGroup(t *testing.T) {
+	directory := t.TempDir()
+	pidFile := filepath.Join(directory, "child.pid")
+	copilot := filepath.Join(directory, "copilot")
+	teamup := filepath.Join(directory, "teamup")
+	script := "#!/bin/sh\nsleep 30 &\necho $! > " + pidFile + "\nwait\n"
+	if err := os.WriteFile(copilot, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(teamup, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	prepared, err := NewLocalCopilotRuntime(nil).PrepareContext(ctx, config.Profile{Adapter: config.CopilotAdapterID, CopilotBinary: copilot, TeamupBinary: teamup})
+	if err != nil || time.Since(started) > time.Second || prepared.SupportedVersion != "" {
+		t.Fatalf("prepared=%+v err=%v elapsed=%v", prepared, err, time.Since(started))
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if syscall.Kill(pid, 0) == nil {
+		t.Fatalf("version child %d survived caller deadline", pid)
 	}
 }

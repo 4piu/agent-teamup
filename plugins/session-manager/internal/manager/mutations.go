@@ -31,7 +31,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	// Exact resume inherits the native conversation's current defaults. The
 	// initial profile and requested settings remain intent, not restore policy.
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.runtime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.runtime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
 	}

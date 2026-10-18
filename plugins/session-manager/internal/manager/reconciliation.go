@@ -309,7 +309,7 @@ func (manager *NativeManager) withCodexInspection(ctx context.Context, record st
 	profile := snapshot.Profile
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	if profile, err = manager.runtime.Prepare(profile); err != nil {
+	if profile, err = prepareRuntime(ctx, manager.runtime, profile); err != nil {
 		closeNeverLaunched()
 		return fmt.Errorf("native_observation_unavailable: %v", err)
 	}

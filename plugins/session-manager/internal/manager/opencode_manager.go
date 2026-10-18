@@ -17,7 +17,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	if !managedopencode.ValidSessionID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact OpenCode conversation ID is invalid")
 	}
-	profile, err := manager.openCodeRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
 		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
 	}
@@ -127,7 +127,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 
 func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
-	profile, err := manager.openCodeRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
 		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
 	}
@@ -273,7 +273,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.openCodeRuntime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
 	}

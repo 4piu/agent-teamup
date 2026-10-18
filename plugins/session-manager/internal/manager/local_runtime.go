@@ -73,9 +73,6 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Codex executable")
 	}
-	if version, versionErr := observedHarnessVersion(profile.CodexBinary); versionErr == nil {
-		profile.SupportedVersion = version
-	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
@@ -86,6 +83,17 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 		}
 	}
 	return profile, nil
+}
+
+func (runtime *LocalCodexRuntime) PrepareContext(ctx context.Context, profile config.Profile) (config.Profile, error) {
+	prepared, err := runtime.Prepare(profile)
+	if err != nil {
+		return config.Profile{}, err
+	}
+	if version, versionErr := observedHarnessVersion(ctx, prepared.CodexBinary); versionErr == nil {
+		prepared.SupportedVersion = version
+	}
+	return prepared, nil
 }
 
 func (runtime *LocalCodexRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CodexController, error) {
@@ -434,7 +442,7 @@ func (deferred *deferredCodexController) RuntimeObservation(ctx context.Context,
 // ConnectDisposition launches a cleanup-owned app-server on the exact
 // captured CODEX_HOME for a P3b B4 archive or delete.
 func (runtime *LocalCodexRuntime) ConnectDisposition(ctx context.Context, profile config.Profile, nativeStore, _ string) (DispositionConnection, error) {
-	prepared, err := runtime.Prepare(profile)
+	prepared, err := runtime.PrepareContext(ctx, profile)
 	if err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}

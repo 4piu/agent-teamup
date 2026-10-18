@@ -204,7 +204,7 @@ func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, jou
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.runtime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.runtime, profile)
 	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("setup_required", "the pinned worker executables are unavailable for reconciliation")
 	}

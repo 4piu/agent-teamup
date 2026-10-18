@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,7 @@ func TestLocalOpenCodePreparePinsVersionModelAndInstalledPlugin(t *testing.T) {
 		Workspace: root, OpenCodeBinary: executable, TeamupBinary: teamupExecutable, Model: "provider/model", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
-	prepared, err := runtime.Prepare(profile)
+	prepared, err := runtime.PrepareContext(context.Background(), profile)
 	if err != nil || prepared.OpenCodeBinary != executable || prepared.SupportedVersion != "2.0.10" {
 		t.Fatalf("prepared=%#v err=%v", prepared, err)
 	}
@@ -40,13 +41,13 @@ func TestLocalOpenCodePreparePinsVersionModelAndInstalledPlugin(t *testing.T) {
 	if err := os.Remove(plugin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.Prepare(profile); err != nil {
+	if _, err := runtime.PrepareContext(context.Background(), profile); err != nil {
 		t.Fatalf("missing Teamup plugin was not prepared: %v", err)
 	}
 	if err := os.WriteFile(plugin, []byte("user plugin"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.Prepare(profile); err == nil {
+	if _, err := runtime.PrepareContext(context.Background(), profile); err == nil {
 		t.Fatal("unrelated plugin was overwritten")
 	}
 }

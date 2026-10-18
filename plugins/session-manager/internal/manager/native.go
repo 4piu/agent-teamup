@@ -450,7 +450,7 @@ func (manager *NativeManager) spawn(ctx context.Context, request SpawnRequest) (
 	if profile.Adapter != config.CodexAdapterID {
 		return failure("setup_required", "the requested adapter is recognized but not yet enabled by this manager")
 	}
-	profile, err = manager.runtime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.runtime, profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}

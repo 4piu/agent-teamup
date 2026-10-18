@@ -18,7 +18,7 @@ import (
 func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CursorAdapterID, Label: "Cursor"}}
-	profile, err := manager.cursorRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.cursorRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
@@ -135,7 +135,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CursorAdapterID, Label: "Cursor"}}
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err := manager.cursorRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.cursorRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
@@ -276,7 +276,7 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.cursorRuntime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.cursorRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Cursor and Teamup executables are unavailable")

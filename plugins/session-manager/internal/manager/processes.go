@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -144,4 +145,18 @@ func processTarget(binding store.Binding, defaultWorkspace string) processfacts.
 		}
 	}
 	return processfacts.Target{BindingID: binding.ID, Workspace: workspace, Adapter: binding.AdapterID, Version: version}
+}
+
+type contextProfilePreparer interface {
+	PrepareContext(context.Context, config.Profile) (config.Profile, error)
+}
+type profilePreparer interface {
+	Prepare(config.Profile) (config.Profile, error)
+}
+
+func prepareRuntime(ctx context.Context, runtime profilePreparer, profile config.Profile) (config.Profile, error) {
+	if contextual, ok := runtime.(contextProfilePreparer); ok {
+		return contextual.PrepareContext(ctx, profile)
+	}
+	return runtime.Prepare(profile)
 }

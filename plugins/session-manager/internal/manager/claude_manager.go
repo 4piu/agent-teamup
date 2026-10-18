@@ -20,7 +20,7 @@ var claudeOnboardingNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://
 
 func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
-	profile, err := manager.claudeRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.claudeRuntime, profile)
 	if err != nil {
 		return failure("setup_required", "the Claude and Teamup executables could not be resolved")
 	}
@@ -291,7 +291,7 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.claudeRuntime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.claudeRuntime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Claude and Teamup executables are unavailable")
 	}

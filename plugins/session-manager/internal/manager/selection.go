@@ -86,7 +86,6 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 				return config.Profile{}, "", errors.New("Codex executable is unavailable")
 			}
 			profile.CodexBinary = binary
-			profile.SupportedVersion, _ = exactCodexVersion(binary)
 		}
 	}
 	if model != nil {
@@ -126,8 +125,8 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 	return profile, profileID, nil
 }
 
-func observedHarnessVersion(binary string) (string, error) {
-	output, err := HarnessVersion(context.Background(), binary)
+func observedHarnessVersion(ctx context.Context, binary string) (string, error) {
+	output, err := HarnessVersion(ctx, binary)
 	if err != nil || len(output) > 4096 {
 		return "", errors.New("harness version diagnostic is unavailable")
 	}

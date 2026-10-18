@@ -24,7 +24,7 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := runtime.Prepare(config.Profile{CodexBinary: codexExecutable, TeamupBinary: teamupExecutable})
+	profile, err := runtime.PrepareContext(context.Background(), config.Profile{CodexBinary: codexExecutable, TeamupBinary: teamupExecutable})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestLocalRuntimeRejectsMissingOrNonExecutableFiles(t *testing.T) {
 		{CodexBinary: plain, TeamupBinary: managerExecutable},
 		{CodexBinary: managerExecutable, TeamupBinary: plain},
 	} {
-		if _, err = runtime.Prepare(profile); err == nil {
+		if _, err = runtime.PrepareContext(context.Background(), profile); err == nil {
 			t.Fatalf("invalid executables accepted: %+v", profile)
 		}
 	}

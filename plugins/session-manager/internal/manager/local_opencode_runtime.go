@@ -61,9 +61,6 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	if err != nil {
 		return config.Profile{}, errors.New("resolve OpenCode executable")
 	}
-	if version, versionErr := observedHarnessVersion(profile.OpenCodeBinary); versionErr == nil {
-		profile.SupportedVersion = version
-	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
@@ -87,6 +84,17 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 		return config.Profile{}, errors.New("the Teamup OpenCode project plugin is not recognized")
 	}
 	return profile, nil
+}
+
+func (runtime *LocalOpenCodeRuntime) PrepareContext(ctx context.Context, profile config.Profile) (config.Profile, error) {
+	prepared, err := runtime.Prepare(profile)
+	if err != nil {
+		return config.Profile{}, err
+	}
+	if version, versionErr := observedHarnessVersion(ctx, prepared.OpenCodeBinary); versionErr == nil {
+		prepared.SupportedVersion = version
+	}
+	return prepared, nil
 }
 
 func (runtime *LocalOpenCodeRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (OpenCodeController, error) {
@@ -142,7 +150,7 @@ func (runtime *LocalOpenCodeRuntime) ConnectDisposition(ctx context.Context, pro
 	if !filepath.IsAbs(nativeStore) || filepath.Base(nativeStore) != "opencode" || !filepath.IsAbs(location) {
 		return nil, nativeprocess.WrapLaunchError(errors.New("an exact OpenCode data directory and location are required"), false, nativeprocess.Identity{})
 	}
-	prepared, err := runtime.Prepare(profile)
+	prepared, err := runtime.PrepareContext(ctx, profile)
 	if err != nil {
 		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}

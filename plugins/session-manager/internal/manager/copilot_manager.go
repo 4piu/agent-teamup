@@ -19,7 +19,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err := manager.copilotRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.copilotRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", copilotFailureSummary("prepare Copilot worker", err))
@@ -152,7 +152,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
-	profile, err := manager.copilotRuntime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.copilotRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", copilotFailureSummary("prepare Copilot worker", err))
@@ -283,7 +283,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = manager.copilotRuntime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, manager.copilotRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", copilotFailureSummary("prepare Copilot worker", err))

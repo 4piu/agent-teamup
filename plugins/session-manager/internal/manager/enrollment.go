@@ -61,7 +61,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if !codex.ValidThreadID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact Codex conversation ID is invalid")
 	}
-	profile, err := manager.runtime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, manager.runtime, profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}

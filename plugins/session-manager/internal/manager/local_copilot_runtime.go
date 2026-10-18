@@ -39,14 +39,22 @@ func (runtime *LocalCopilotRuntime) Prepare(profile config.Profile) (config.Prof
 	if err != nil {
 		return config.Profile{}, fmt.Errorf("resolve Copilot executable: %w", err)
 	}
-	if version, versionErr := observedHarnessVersion(profile.CopilotBinary); versionErr == nil {
-		profile.SupportedVersion = version
-	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, fmt.Errorf("resolve Teamup executable: %w", err)
 	}
 	return profile, nil
+}
+
+func (runtime *LocalCopilotRuntime) PrepareContext(ctx context.Context, profile config.Profile) (config.Profile, error) {
+	prepared, err := runtime.Prepare(profile)
+	if err != nil {
+		return config.Profile{}, err
+	}
+	if version, versionErr := observedHarnessVersion(ctx, prepared.CopilotBinary); versionErr == nil {
+		prepared.SupportedVersion = version
+	}
+	return prepared, nil
 }
 
 func (runtime *LocalCopilotRuntime) OpenBridge(ctx context.Context, profile config.Profile) (CopilotBridge, error) {

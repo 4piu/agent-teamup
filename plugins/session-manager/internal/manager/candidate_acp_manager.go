@@ -18,7 +18,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: runtime.Descriptor()}
 	descriptor := runtime.Descriptor()
-	profile, err := runtime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, runtime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", fmt.Sprintf("the %s and Teamup executables could not be resolved", descriptor.Label))
@@ -142,7 +142,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: runtime.Descriptor()}
 	profile.Model, profile.ReasoningEffort = "", ""
 	descriptor := runtime.Descriptor()
-	profile, err := runtime.Prepare(profile)
+	profile, err := prepareRuntime(ctx, runtime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", fmt.Sprintf("the %s and Teamup executables could not be resolved", descriptor.Label))
@@ -290,7 +290,7 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	profile, err = runtime.Prepare(profile)
+	profile, err = prepareRuntime(ctx, runtime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", fmt.Sprintf("the %s and Teamup executables are unavailable", descriptor.Label))

@@ -175,7 +175,7 @@ func (manager *NativeManager) copilotCandidates(ctx context.Context, cursor *str
 	if manager.copilotRuntime == nil || manager.config.Workspace == "" {
 		return page, failure("setup_required", "Copilot runtime or project workspace is unavailable")
 	}
-	profile, err := manager.copilotRuntime.Prepare(config.Profile{Adapter: config.CopilotAdapterID, Workspace: manager.config.Workspace,
+	profile, err := prepareRuntime(ctx, manager.copilotRuntime, config.Profile{Adapter: config.CopilotAdapterID, Workspace: manager.config.Workspace,
 		Sandbox: "danger-full-access", ApprovalPolicy: "never"})
 	if err != nil {
 		return page, failure("setup_required", copilotFailureSummary("prepare Copilot", err))
