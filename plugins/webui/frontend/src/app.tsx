@@ -1,5 +1,5 @@
 import {RecipientPicker} from "./recipient-picker";
-import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
@@ -7,6 +7,7 @@ import {PriorityField} from "./priority-field";
 import {DragHandle, OrderMenu, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {ConversationOpener, ConversationPanel, LastTurnLine} from "./conversation-ui";
 import {ActivityLine, MemberAvatar} from "./member-card";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
@@ -79,6 +80,17 @@ export function App({controller, browserAccess}: AppProps) {
   const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
+  // A managed worker's Conversation panel (AT-77); focus returns to what opened it.
+  const [conversationMemberID, setConversationMemberID] = useState<string>();
+  const conversationOpener = useRef<HTMLElement | null>(null);
+  const openConversation = useCallback((member: Member) => {
+    conversationOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    setConversationMemberID(member.id);
+  }, []);
+  const closeConversation = useCallback(() => {
+    setConversationMemberID(undefined);
+    window.requestAnimationFrame(() => { if (conversationOpener.current?.isConnected) conversationOpener.current.focus(); });
+  }, []);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
@@ -447,7 +459,7 @@ export function App({controller, browserAccess}: AppProps) {
     }
   };
 
-  return <AvatarContext.Provider value={avatars.members}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     {accentNotice(accent.problem) && <p className="preference-notice notice warning" role="status">{accentNotice(accent.problem)}</p>}
     <nav className="skip-links" aria-label="Skip links">
@@ -735,6 +747,7 @@ export function App({controller, browserAccess}: AppProps) {
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible} order={memberOrder.menuOrder(member.id)}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <ActivityLine member={condition} />
+            <LastTurnLine member={condition} controller={controller} />
 
           </div>
         </li>;
@@ -752,7 +765,16 @@ export function App({controller, browserAccess}: AppProps) {
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           webui={<WebUISettings roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
-  </div></AvatarContext.Provider>;
+  {conversationMemberID && (() => {
+    const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);
+    if (!member) return null;
+    return <ConversationPanel member={member} controller={controller} nameOf={(id) => memberNames.get(id)} onClose={closeConversation}
+      onShowMessage={(messageID, channelID) => { void (async () => {
+        const target = channelID ? {id: messageID, channel_id: channelID} : await controller.message(messageID);
+        if (target && await openSearchResult(target)) closeConversation();
+      })(); }} />;
+  })()}
+  </div></ConversationOpener.Provider></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

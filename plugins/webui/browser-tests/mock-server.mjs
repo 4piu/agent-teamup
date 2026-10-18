@@ -285,6 +285,7 @@ createServer(async (request, response) => {
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
+    resetConversation();
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
@@ -320,6 +321,20 @@ createServer(async (request, response) => {
   // held admissions. Finish moves a dispatched command to a terminal state.
   if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); managerPosts = []; return json(response, {ok: true}); }
   if (url.pathname === "/test/manager-posts") return json(response, {posts: managerPosts});
+  if (url.pathname === "/test/managed-conversation" && request.method === "POST") {
+    const input = await body(request);
+    if (input.action === "submit") {
+      const turn = conversationEntries.flatMap((entry) => entry.turns).find((value) => value.turn_id === input.turn_id);
+      if (turn) Object.assign(turn, {state:"submitted", submitted_at:conversationTime(3)});
+    } else if (input.action === "advance") {
+      const turn = logTurn("trn_demo_live", {created_at:conversationTime(4),submitted_at:conversationTime(4),started_at:conversationTime(5),ended_at:conversationTime(6)});
+      conversationEntries.unshift({source:"joined",trigger:"wake",turns:[turn],native:{...nativeTurn("native_live",[]),started_at:conversationTime(5),ended_at:conversationTime(6)},disposition:"completed",notes:[],at:conversationTime(6)});
+      const value=structuredClone(snapshot);value.through_sequence++;
+      for(const list of [value.members,value.live.members]){const member=list.find((item)=>item.id==="mem_worker1");if(member){member.activity={...member.activity,status:"idle",observed_at:conversationTime(6)};member.revision++;}}
+      publishSnapshot(value);
+    } else if (input.action === "reset") resetConversation();
+    return json(response, {ok:true});
+  }
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
   if (url.pathname === "/test/held-commands") return json(response, {held: heldCommands.length});
   if (url.pathname === "/test/finish-command" && request.method === "POST") {
@@ -610,6 +625,15 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: services?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: services?.services ?? []});
+  const roomActionsPath = path.match(/^\/api\/v1\/members\/([^/]+)\/room-actions$/);
+  if (request.method === "GET" && roomActionsPath) {
+    const cursor = url.searchParams.get("cursor");
+    if (!cursor) return json(response, {sent:[{message_id:"msg_070",channel_id:"chn_global",accepted_sequence:71,created_at:conversationTime(1),session_id:null}],
+      acknowledged:[{message_id:"msg_069",acknowledged_at:conversationTime(1),session_id:null}],has_more:true,next_cursor:"room-page-2"});
+    if (cursor === "room-page-2") return json(response, {sent:[{message_id:"msg_071",channel_id:"chn_global",accepted_sequence:72,created_at:conversationTime(2),session_id:null}],
+      acknowledged:[],has_more:false,next_cursor:null});
+    return json(response,{error:{code:"invalid_request"}},400);
+  }
   if (request.method === "GET" && path === "/api/v1/service-commands") {
     const after = Number(url.searchParams.get("after_creation_sequence") ?? 0);
     const commands = (services?.commands ?? []).filter((command) => command.creation_sequence > after);
@@ -783,6 +807,35 @@ function serviceCommand(input) {
       change({effective_settings});
       break;
     }
+    case "worker.turns": result = {binding_id: args.binding_id, turns: conversationEntries.flatMap((entry) => entry.turns).slice(0, args.limit ?? 20), next_cursor: null}; break;
+    case "worker.conversation": {
+      const older = args.cursor === "older";
+      result = {binding_id: args.binding_id, entries: older ? [{source:"native_only",trigger:"self",turns:[],native:nativeTurn("native_old",[
+        {id:"old_reply",kind:"assistant",text:{text:"An older native reply",truncated:false,bytes:21}}
+      ]),disposition:"completed",notes:[],at:conversationTime(-20)}] : conversationEntries,
+        history:{available: args.binding_id !== "bnd_01JWORKER2CLAUDE00000000000", ...(args.binding_id === "bnd_01JWORKER2CLAUDE00000000000" ? {unavailable:{code:"worker_not_running",summary:"native history available while the worker is running"}} : {})},
+        next_cursor: older ? null : "older"};
+      break;
+    }
+    case "worker.conversation-item": result = {binding_id: args.binding_id, turn_key: args.turn_key,
+      item:{id:args.item_id,kind:"assistant",text:{text:"The checklist is complete and every required gate passed.",truncated:false,bytes:58}},too_large:null,unavailable:null}; break;
+    case "worker.message": {
+      const id = `trn_direct_${++directCounter}`;
+      const turn = logTurn(id,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,text_bytes:Buffer.byteLength(args.text ?? "")});
+      conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});
+      result={binding_id:args.binding_id,turn,replayed:false}; break;
+    }
+    case "worker.message-cancel": {
+      const entry=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));const turn=entry?.turns.find((value)=>value.turn_id===args.turn_id);
+      if(turn)Object.assign(turn,{state:"cancelled_before_submit",disposition:"cancelled",reject_reason:"cancelled_by_author",ended_at:conversationTime(3)});
+      result={turn}; break;
+    }
+    case "worker.message-resend": {
+      const old=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(old)old.turns[0].delivery="";
+      const turn=logTurn(`trn_resent_${++directCounter}`,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined});
+      conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});result={turn};break;
+    }
+    case "worker.message-discard": {const entry=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(entry)entry.turns[0].delivery="";result={turn:entry?.turns[0]};break;}
     case "controller.pause": result = change({pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline"}); break;
     case "controller.acquire": result = change({pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"}); break;
     default: result = current ? change({}) : {};
@@ -811,6 +864,23 @@ let managerPosts = [];
 const heldCommands = [];
 let queueNextList = false;
 let candidatePages;
+let directCounter = 0;
+const conversationTime = (minute) => new Date(Date.UTC(2026, 9, 12, 11, minute)).toISOString().replace(".000", "");
+const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_id:"human_self",state:"ended",disposition:"completed",control_events:[],text_bytes:18,
+  created_at:conversationTime(0),submitted_at:conversationTime(0),started_at:conversationTime(1),ended_at:conversationTime(2),...extra});
+const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
+let conversationEntries = [];
+function resetConversation() {
+  directCounter = 0;
+  conversationEntries = [
+    {source:"joined",trigger:"direct",turns:[logTurn("trn_demo_done")],native:nativeTurn("native_demo",[
+      {id:"prompt_demo",kind:"prompt",text:{text:"Review the release checklist",truncated:false,bytes:28}},
+      {id:"reply_demo",kind:"assistant",text:{text:"The checklist is complete…",truncated:true,bytes:64}}
+    ]),disposition:"completed",notes:[],at:conversationTime(2)},
+    {source:"log_only",trigger:"direct",turns:[logTurn("trn_demo_uncertain",{state:"submitted",disposition:"",delivery:"uncertain",ended_at:undefined})],native:null,notes:[],at:conversationTime(0)}
+  ];
+}
+resetConversation();
 const defaultCandidatePages = {
   codex: {"": {conversations: [
     {native_conversation_id: "019a3f12-0000-7000-8000-000000000001", title: "Fix the flaky attachment test", updated_at: now, state: "adoptable", member_id: null},

@@ -7,6 +7,12 @@ import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
 
+// What the member rows read from the controller beyond the room itself: the manager's view, and each worker's newest turn.
+const rowStubs = {
+  runtime: {current: () => ({bindings: [], commands: [], plugins: [], services: []}), subscribe: () => () => undefined},
+  lastTurns: {subscribe: () => () => undefined, snapshot: () => 0, get: () => undefined, observe: () => undefined}
+};
+
 describe("room shell", () => {
   it("keeps a complete audience as individual recipient pills", () => {
     const audience = ["mem_claude", "human_peer", "mem_worker"];
@@ -23,7 +29,7 @@ describe("room shell", () => {
         channels: [{id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}}};
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
-    const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder} as unknown as RoomController;
+    const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
     expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
     expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));
@@ -73,7 +79,7 @@ describe("room shell", () => {
       inbox: {unreadTotal: 1, unreadPriority: 0, unreadNotices: 1, byChannel: {}, notices: [{id: "ntc_x", sequence: 2, kind: "delivery_closed", created_at: "2026-01-01T00:00:00Z", state: "unread",
         body: {message_id: "msg_y", channel_id: "chn_gone", channel_name: hostile, recipient_member_id: "mem_x", recipient_label: hostile, closed_reason: "channel_deleted", excerpt: hostile, excerpt_of_bytes: 60}}]}
     };
-    const controller = {current: () => state, subscribe: () => () => undefined} as unknown as RoomController;
+    const controller = {current: () => state, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />);
     expect(markup).toContain("&lt;script&gt;");
     expect(markup).not.toContain("<script>");
@@ -101,7 +107,7 @@ describe("room shell", () => {
         message("msg_untracked", 2, null),
         {...message("msg_unread", 3, [{member_id: "mem_owner", state: "unread"}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
       ]};
-    const controller = {current: () => view, subscribe: () => () => undefined} as unknown as RoomController;
+    const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />);
     expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
     expect(markup).toContain('aria-label="Read by Ada"');
@@ -132,8 +138,7 @@ describe("room shell", () => {
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [],
         caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
-    const runtime = {current: () => ({bindings: [], commands: [], plugins: [], services: []}), subscribe: () => () => undefined};
-    const controller = {current: () => view, subscribe: () => () => undefined, runtime} as unknown as RoomController;
+        const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     // The row no longer carries the note; the profile card does, for a differing build only.
     expect(renderToStaticMarkup(<App controller={controller} />)).not.toContain("connector-skew");
     const note = (member: typeof members[number]) => memberFacts(member as never, undefined, String).some((fact) => fact.label === "Connector" && fact.value === connectorBuildNote);

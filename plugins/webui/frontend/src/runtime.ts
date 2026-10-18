@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.message", "worker.message-cancel", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -82,6 +82,14 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
     }
     case "worker.enroll-candidates": return {harness_id: requiredString(fields.harness_id, "harness"), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
+    case "worker.turns":
+    case "worker.conversation": return {binding_id: requiredString(fields.binding_id, "binding ID"), ...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
+    case "worker.conversation-item": return {binding_id: requiredString(fields.binding_id, "binding ID"), turn_key: requiredString(fields.turn_key, "turn key"), item_id: requiredString(fields.item_id, "item ID")};
+    case "worker.message": return {binding_id: requiredString(fields.binding_id, "binding ID"), text: requiredString(fields.text, "message"), idempotency_key: requiredString(fields.idempotency_key, "idempotency key")};
+    // These three name the message's turn, not the binding (the turn record knows its worker).
+    case "worker.message-cancel":
+    case "worker.message-discard": return {turn_id: requiredString(fields.turn_id, "turn ID")};
+    case "worker.message-resend": return {turn_id: requiredString(fields.turn_id, "turn ID"), idempotency_key: requiredString(fields.idempotency_key, "idempotency key")};
     case "worker.inspect": {
       const bindingID = typeof fields.binding_id === "string" ? fields.binding_id : "";
       const originID = typeof fields.origin_command_id === "string" ? fields.origin_command_id : "";

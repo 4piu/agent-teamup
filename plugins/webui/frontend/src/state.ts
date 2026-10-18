@@ -1,5 +1,6 @@
 import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
+import {ConversationController, LastTurnStore, RuntimePort, type Clock} from "./conversation";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {SidebarOrderStore} from "./sidebar-order";
@@ -126,8 +127,16 @@ export class RoomController {
   readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
   readonly roomInstructions: RoomInstructionsStore;
+  /** The newest turn of each managed worker, for the member rows (AT-77). */
+  readonly lastTurns: LastTurnStore;
+  private readonly managerPort: RuntimePort;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
+
+  /** A managed worker's conversation (AT-77), read and written through the manager lane. */
+  openConversation(bindingID: string, memberID: string, clock: Clock): ConversationController {
+    return new ConversationController(this.managerPort, bindingID, clock, () => crypto.randomUUID(), memberID, this.transport);
+  }
 
   subscribe(listener: (state: RoomView) => void): () => void {
     this.listeners.add(listener);

@@ -1,4 +1,5 @@
 import {useEffect, useState} from "react";
+import {ConversationButton} from "./conversation-ui";
 import {connectorBuildDiffers, connectorBuildNote, humanize} from "./composition";
 import {activityText, limitHue} from "./member-card-state";
 import type {RoomController} from "./state";
@@ -17,7 +18,8 @@ const harnessNames: Record<string, string> = {"claude-code": "Claude Code", code
 export function BoundMemberCardBody({member, controller}: {member: Member; controller: RoomController}) {
   const [bindings, setBindings] = useState(() => controller.runtime.current().bindings);
   useEffect(() => controller.runtime.subscribe((runtime) => setBindings(runtime.bindings)), [controller]);
-  return <MemberCardBody member={member} effective={bindings.find((binding) => binding.member_id === member.id)?.effective_settings} />;
+  return <><MemberCardBody member={member} effective={bindings.find((binding) => binding.member_id === member.id)?.effective_settings} />
+    <ConversationButton member={member} controller={controller} /></>;
 }
 
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};

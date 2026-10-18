@@ -1,4 +1,5 @@
-import {useCallback, useEffect, useId, useRef, useState} from "react";
+import {useCallback, useContext, useEffect, useId, useRef, useState} from "react";
+import {ConversationOpener} from "./conversation-ui";
 import {ActionDialog} from "./dialog";
 import {useDismissOnOutside} from "./dismiss";
 import {adminBodies, roomPermissions} from "./admin";
@@ -91,6 +92,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   const ownershipKnown = managed || !permissions?.managerOperations || Boolean(runtime?.loaded && (runtime.provenanceKnown || !managerEnabled));
   const checking = ownershipKnown ? undefined : "Checking whether this agent is managed; try again in a moment.";
   const pending = room.memberActions?.[member.id];
+  const openConversation = useContext(ConversationOpener);
   useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {
     setError(undefined);
@@ -106,7 +108,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   if (order) actions.push(...orderActions(order));
   if (!self) actions.push({icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member)});
   if (member.kind === "agent" && snapshot?.caller.role === "operator") {
-    if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform));
+    if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform, openConversation));
     else actions.push(member.delivery_paused
       ? {icon: "play", label: "Resume room delivery", unavailable: checking ?? (pending ? "The previous delivery change is still being applied." : undefined),
         run: () => void perform(() => controller.setBYOCPause(member.id, false))}
@@ -236,7 +238,7 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
  * inspection tells; the menu asks for one (a read-only command) when needed.
  */
 export function managedActions(member: Member, runtime: RuntimeView | undefined, controller: RoomController,
-  setDialog: (dialog: Dialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>): MenuAction[] {
+  setDialog: (dialog: Dialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>, openConversation?: (member: Member) => void): MenuAction[] {
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   // "loading" is true during every 2 s refresh; "loaded" is the first answer.
@@ -253,6 +255,11 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
   const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => perform(() => controller.runtime.submitWorkerAction(id, {binding_id: target.binding_id, expected_revision: String(target.revision)}));
   const has = (id: ManagerOperationID) => Boolean(service && managerOperation(service, id));
   const actions: MenuAction[] = [];
+  // Reading a conversation changes nothing, so it is judged only on whether the manager offers it for this worker.
+  if (openConversation && has("worker.conversation")) {
+    actions.push({icon: "conversation", label: "Conversation", unavailable: absent ?? loading ?? unknown ?? (binding?.binding_state !== "managed" ? "This worker is not managed by Teamup." : undefined),
+      run: () => openConversation(member)});
+  }
   const paused = binding?.pause_state === "paused" || binding?.pause_state === "resuming";
   if (paused || (binding && binding.controller_state === "none" && binding.pause_state === "none")) {
     actions.push({icon: "play", label: "Resume", unavailable: blocked ?? (!has("controller.acquire") ? "The session manager does not offer Resume." : !gates?.canAcquire
