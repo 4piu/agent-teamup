@@ -70,6 +70,8 @@ class CheckGoTestSkipsTest(unittest.TestCase):
     def test_malformed_empty_and_truncated_streams_fail(self):
         cases = {
             "malformed": "{\n",
+            "blank line": event("start") + "\n" + event("pass"),
+            "non-object": "[]\n",
             "unknown action": event("mystery"),
             "empty": "",
             "unterminated package": event("start"),
@@ -99,6 +101,11 @@ class CheckGoTestSkipsTest(unittest.TestCase):
         self.expected.write_text("plain\tskipped\texample.test\tTestRelease/plugin\n", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.CheckError, "did not pass"):
             MODULE.check(self.args(skipped, required=["TestRelease/plugin"]))
+
+        missing_run = self.write_stream(event("start") + event("pass"), "missing-run.jsonl")
+        self.expected.write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(MODULE.CheckError, "did not run"):
+            MODULE.check(self.args(missing_run, required=["TestRelease/plugin"]))
 
     def test_duplicate_modules_and_inventory_rows_fail(self):
         first = self.write_stream(event("start") + event("pass"), "same.jsonl")

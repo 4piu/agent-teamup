@@ -59,6 +59,8 @@ jobs:
           git diff --exit-code -- assets
           npx playwright install --with-deps chromium
           npm run test:browser
+      - name: Test Go JSON release oracle
+        run: python3 -m unittest discover -s scripts -p 'check_go_test_skips_test.py' -v
       - name: Build reproducible release artifacts with exact toolchains
         shell: bash
         env:
