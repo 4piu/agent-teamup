@@ -312,7 +312,9 @@ func secretPattern(s string) bool {
 	}
 	return false
 }
-func NormalizeArgv(s, home string) string {
+func NormalizeArgv(s, home string) string { return NormalizeArgvFor(s, home, "") }
+
+func NormalizeArgvFor(s, home, workspace string) string {
 	fields := strings.Fields(s)
 	for i, v := range fields {
 		switch {
@@ -325,6 +327,8 @@ func NormalizeArgv(s, home string) string {
 					fields[i+1] = "<secret>"
 				}
 			}
+		case workspace != "" && strings.Contains(v, workspace):
+			fields[i] = strings.ReplaceAll(v, workspace, "<workspace>")
 		case home != "" && strings.Contains(v, home):
 			fields[i] = strings.ReplaceAll(v, home, "<home>")
 		case strings.HasPrefix(v, "/tmp/"):
@@ -353,7 +357,9 @@ func isPort(v string) bool {
 	n, e := strconv.Atoi(strings.TrimPrefix(v, ":"))
 	return e == nil && n > 0 && n < 65536
 }
-func looksID(v string) bool { return len(v) >= 20 && !strings.ContainsRune(v, '/') }
+func looksID(v string) bool {
+	return len(v) >= 20 && !strings.HasPrefix(v, "-") && !strings.ContainsRune(v, '/')
+}
 
 type Scanner struct {
 	Reader              Reader
@@ -425,7 +431,7 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 			class := "unclassified"
 			if hasBaseline {
 				class = "process"
-				if helperMatch(p, byPID, baseline, home) {
+				if helperMatch(p, byPID, baseline, home, t.Workspace) {
 					class = "helper"
 				}
 			}
@@ -538,9 +544,9 @@ func RedactArgv(value string) string {
 	}
 	return strings.Join(fields, " ")
 }
-func helperMatch(p rawProcess, all map[int]rawProcess, b Baseline, home string) bool {
-	a := NormalizeArgv(p.argv, home)
-	parent := NormalizeArgv(all[p.ppid].argv, home)
+func helperMatch(p rawProcess, all map[int]rawProcess, b Baseline, home, workspace string) bool {
+	a := NormalizeArgvFor(p.argv, home, workspace)
+	parent := NormalizeArgvFor(all[p.ppid].argv, home, workspace)
 	for _, r := range b.Helpers {
 		if a == r.Argv && (r.ParentArgv == "" || parent == r.ParentArgv) {
 			return true

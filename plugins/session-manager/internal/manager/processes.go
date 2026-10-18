@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime"
 	"time"
@@ -80,7 +81,7 @@ func (s *ProcessService) Scan(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			target := processfacts.Target{BindingID: b.ID, Workspace: s.workspace, Adapter: b.AdapterID, Version: b.AdapterVersion}
+			target := processTarget(b, s.workspace)
 			if found && !record.Exited {
 				target.Root = record.Identity
 			}
@@ -130,4 +131,17 @@ func (s *ProcessService) Run(ctx context.Context, interval time.Duration) {
 			_ = s.Scan(ctx)
 		}
 	}
+}
+
+func processTarget(binding store.Binding, defaultWorkspace string) processfacts.Target {
+	version := ""
+	workspace := defaultWorkspace
+	var snapshot profileSnapshot
+	if json.Unmarshal(binding.ProfileSnapshot, &snapshot) == nil {
+		version = snapshot.Profile.SupportedVersion
+		if snapshot.Profile.Workspace != "" {
+			workspace = snapshot.Profile.Workspace
+		}
+	}
+	return processfacts.Target{BindingID: binding.ID, Workspace: workspace, Adapter: binding.AdapterID, Version: version}
 }

@@ -111,6 +111,28 @@ func TestBaselineClassificationNormalizationAndSecrets(t *testing.T) {
 		t.Fatalf("baselines=%d err=%v", len(baselines), err)
 	}
 }
+func TestEmbeddedCopilotBaselineClassifiesProductionShape(t *testing.T) {
+	baselines, err := ModelFreeBaselines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := "/users/alice"
+	workspace := home + "/Documents/Project/agent-teamup"
+	flags := "--acp --allow-all --disable-builtin-mcps --no-experimental --no-custom-instructions --no-auto-update --no-color -C " + workspace
+	reader := fixtureReader{boot: time.Now().Add(-time.Minute), rows: []rawProcess{
+		{pid: 1, start: 1, argv: home + "/.bun/bin/copilot " + flags, cwd: workspace},
+		{pid: 2, ppid: 1, start: 2, argv: home + "/.bun/install/global/node_modules/@github/copilot-linux-x64/copilot " + flags, cwd: workspace},
+	}}
+	got, err := (Scanner{Reader: reader, Home: home, Baselines: baselines}).Scan([]Target{{BindingID: "b", Workspace: workspace, Adapter: "copilot-acp", Version: "1.0.95", Root: nativeprocess.Identity{PID: 1, StartTicks: 1}}})
+	if err != nil || len(got["b"].Rows) != 1 || got["b"].Rows[0].Class != "helper" || got["b"].BaselineVersion == nil || *got["b"].BaselineVersion != "1.0.95" {
+		t.Fatalf("snapshot=%+v err=%v", got["b"], err)
+	}
+	normalized := NormalizeArgvFor("tool --disable-builtin-mcps --no-custom-instructions -C "+workspace, home, workspace)
+	if normalized != "tool --disable-builtin-mcps --no-custom-instructions -C <workspace>" {
+		t.Fatalf("normalized=%q", normalized)
+	}
+}
+
 func TestPagingOrderCursorChangeProgressAndTooLarge(t *testing.T) {
 	s := Snapshot{ScanID: "one", Rows: []Row{{PID: 1}, {PID: 2}, {PID: 3}}}
 	p, err := Paginate(s, 2, "")

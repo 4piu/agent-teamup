@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -71,5 +72,16 @@ func TestManagedLaunchesPinBindingAndNonManagedLaunchesDoNot(t *testing.T) {
 				t.Fatalf("probe/inspection inherited marker: %s", probe)
 			}
 		})
+	}
+}
+
+func TestProcessTargetUsesLaunchedHarnessVersionAndWorkspace(t *testing.T) {
+	snapshot, err := encodeProfileSnapshot(config.Profile{Adapter: config.CopilotAdapterID, SupportedVersion: "1.0.95", Workspace: "/actual/workspace"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := processTarget(store.Binding{ID: testBinding, AdapterID: config.CopilotAdapterID, AdapterVersion: managedAdapterVersion, ProfileSnapshot: snapshot}, "/default")
+	if target.Version != "1.0.95" || target.Workspace != "/default" || target.Adapter != config.CopilotAdapterID {
+		t.Fatalf("target=%+v", target)
 	}
 }
