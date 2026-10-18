@@ -14,13 +14,17 @@ function fixture() {
     read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:01:00Z"}],
     attachments: [{id: "att_reactions", file_name: "evidence.txt", media_type: "text/plain", size_bytes: 8, sha256: "0".repeat(64), removed: false}],
     reactions: {sequence: 5, items: all.slice(0, 2), more_emoji: 2, next_cursor: "emoji-2"}, all_reactions: all,
-    reactor_pages: {"👍": reactors, "✅": reactors.slice(0, 1), "🎉": reactors.slice(0, 2), "😂": reactors.slice(0, 1)}, question_batch: null}],
+    reactor_pages: {"👍": reactors, "✅": reactors.slice(0, 1), "🎉": reactors.slice(0, 2), "😂": reactors.slice(0, 1)}, question_batch: null},
+  {id: "msg_no_reactions", accepted_sequence: 2, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
+    content: {format: "text/plain", text: "No reactions yet"}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:01:00Z",
+    read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:02:00Z"}], question_batch: null}],
     lose: {POST: 1, DELETE: 1}, summary_conflict: true, reactor_conflict: true};
 }
 
 async function seed(request: APIRequestContext) { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/reactions-seed`, {data: fixture()}); }
 async function load(page: Page) { await openPaired(page); await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible(); }
 const row = (page: Page) => page.locator('[data-message-id="msg_reactions"]');
+const emptyRow = (page: Page) => page.locator('[data-message-id="msg_no_reactions"]');
 const chip = (page: Page) => row(page).getByRole("button", {name: /^👍, /});
 
 test.beforeEach(async ({request}) => seed(request));
@@ -42,6 +46,8 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   })).toEqual([2, 3, 4]);
   await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page)).toHaveAccessibleName("👍, 1 reaction; add your reaction");
+  await expect(emptyRow(page).locator(".message-reactions")).toHaveCount(0);
+  await expect(emptyRow(page).getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(1);
 
   const capture = async (name: string, target: Locator, axeTarget: string) => {
     if (testInfo.project.name !== "desktop") return;
@@ -53,6 +59,16 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     }
   };
   await capture("chips", message, '[data-message-id="msg_reactions"]');
+  await message.hover();
+  await capture("actions-with-reactions-hover", message, '[data-message-id="msg_reactions"]');
+  await message.getByRole("button", {name: "Add reaction", exact: true}).focus();
+  await capture("actions-with-reactions-focus", message, '[data-message-id="msg_reactions"]');
+  await emptyRow(page).hover();
+  await capture("actions-without-reactions-hover", emptyRow(page), '[data-message-id="msg_no_reactions"]');
+  await emptyRow(page).getByRole("button", {name: "Add reaction", exact: true}).focus();
+  await capture("actions-without-reactions-focus", emptyRow(page), '[data-message-id="msg_no_reactions"]');
+  await page.setViewportSize({width: 390, height: 900});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
   // Hold the first add at the network boundary for pending evidence, then let
   // the mock commit it and lose the reply. Retry must reuse the exact key.
@@ -97,6 +113,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(dialog.getByRole("button", {name: "🎉 2", exact: true})).toBeVisible();
   if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
 
   // Reactor paging restarts once after reactions_changed, then reaches all names.
   const detailButton = message.getByRole("button", {name: "See who reacted 👍", exact: true});

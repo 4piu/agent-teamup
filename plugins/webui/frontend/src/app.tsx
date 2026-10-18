@@ -40,7 +40,6 @@ import {useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
-import {MessageReactions} from "./reactions";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./tokens.css";
 import "./accent-presets.css";
@@ -641,7 +640,8 @@ export function App({controller, browserAccess}: AppProps) {
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
                   attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
-                  reactions={message.reactions && <MessageReactions message={message} controller={controller} archived={channelArchived(message.channel_id)} />}
+                  reactionController={controller}
+                  reactionsArchived={channelArchived(message.channel_id)}
                   questions={message.question_batch && questionStore && snapshot?.caller.member_id ? <QuestionForm message={controller.currentQuestion(message)} viewerID={snapshot.caller.member_id}
                     channelArchived={channelArchived(message.channel_id)} names={(id) => memberName(memberByID, id)} controller={controller} store={questionStore} variant="inline"
                     openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : undefined}

@@ -113,19 +113,17 @@ test("Everyone adds every other member in one step", async ({page}) => {
   await expect(page.getByRole("button", {name: "Add recipient", exact: true})).toHaveCount(0);
 });
 
-test("message actions open beside their button as icons", async ({page}) => {
+test("message actions remain ordered and contained in their row", async ({page}) => {
   await loadDemo(page);
   const message = row(page, "msg_079");
   await message.hover();
-  const toggle = message.getByRole("button", {name: "Message actions"});
-  await toggle.click();
-  const menu = message.locator(".message-actions");
-  await expect(menu.getByRole("button", {name: "Reply all"})).toBeVisible();
-  const toggleBox = (await toggle.boundingBox())!;
-  const menuBox = (await menu.boundingBox())!;
-  // Beside the button, inside the row: not dropped below the message.
-  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(toggleBox.x + 1);
-  expect(Math.abs((menuBox.y + menuBox.height / 2) - (toggleBox.y + toggleBox.height / 2))).toBeLessThan(6);
+  const actions = message.locator(".actions-anchor");
+  expect(await actions.locator("> button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))))
+    .toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
+  const rowBox = (await message.boundingBox())!;
+  const actionsBox = (await actions.boundingBox())!;
+  expect(actionsBox.x).toBeGreaterThanOrEqual(rowBox.x);
+  expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
 });
 
 test("Show more sits below the folded text", async ({page}) => {
@@ -241,7 +239,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await chooseRecipient(page, {label: "Codex 01a0b89d"});
     const message = row(page, "msg_079");
     await message.hover();
-    await message.getByRole("button", {name: "Message actions"}).click();
+    await message.getByRole("button", {name: "Copy message"}).focus();
     await openPeople(page);
     await page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"}).getByRole("button", {name: /^Actions for/}).click();
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();

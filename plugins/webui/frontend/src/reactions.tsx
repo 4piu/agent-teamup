@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {ActionDialog} from "./dialog";
 import {standardEmoji} from "./emoji-data";
+import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
 import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
 
@@ -21,7 +22,11 @@ export function ReactionError({failure, archived, pending, retry, dismiss}: {fai
     <button type="button" onClick={dismiss}>Dismiss</button></p>;
 }
 
-export function MessageReactions({message, controller, archived}: {message: Message; controller: RoomController; archived: boolean}) {
+export function hasReactionRow(message: Message, failed = false): boolean {
+  return (message.reactions?.items.length ?? 0) > 0 || (message.reactions?.more_emoji ?? 0) > 0 || failed;
+}
+
+export function useMessageReactions(message: Message, controller: RoomController | undefined, archived: boolean) {
   const [picker, setPicker] = useState(false);
   const [detail, setDetail] = useState<ReactionSummary>();
   const [pending, setPending] = useState<PendingReaction>();
@@ -33,13 +38,13 @@ export function MessageReactions({message, controller, archived}: {message: Mess
     if (mutationBusy.current) return;
     mutationBusy.current = true;
     setPending(action); setFailed(undefined);
+    if (!controller) return;
     try { await controller.react(message.id, action.emoji, action.add, action.key); }
     catch (error) { setFailed({...action, message: error instanceof Error ? error.message : "The reaction request failed."}); }
     finally { mutationBusy.current = false; setPending(undefined); }
   };
   const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: crypto.randomUUID()});
-  return <>
-    <div className="message-reactions" aria-label="Reactions">
+  const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
       {items.map((item) => <span className="reaction-chip-wrap" key={item.emoji}>
         <button type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
           disabled={archived || Boolean(pending)} onClick={() => choose(item.emoji, !item.reacted_by_caller)}>
@@ -49,13 +54,28 @@ export function MessageReactions({message, controller, archived}: {message: Mess
       </span>)}
       {(message.reactions?.more_emoji ?? 0) > 0 && <button type="button" className="reaction-more" onClick={() => setPicker(true)}>
         +{message.reactions!.more_emoji} more</button>}
-      {!archived && <button ref={opener} type="button" className="reaction-add" aria-label="Add reaction" disabled={Boolean(pending)} onClick={() => setPicker(true)}>+</button>}
-      {archived && items.length === 0 && <span className="visually-hidden">No reactions</span>}
+      {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
-    {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
+    : null;
+  const dialogs = controller && <>
     {picker && <ReactionPicker message={message} controller={controller} archived={archived} pending={Boolean(pending)}
       choose={choose} close={() => setPicker(false)} showDetail={(item) => {setPicker(false); setDetail(item);}} returnTo={opener} />}
     {detail && <ReactionDetail messageID={message.id} summary={detail} controller={controller} close={() => setDetail(undefined)} />}
+  </>;
+  return {
+    addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="plus" label="Add reaction"
+      disabled={Boolean(pending)} onClick={() => setPicker(true)} /> : null,
+    row,
+    dialogs,
+  };
+}
+
+export function MessageReactions({message, controller, archived}: {message: Message; controller: RoomController; archived: boolean}) {
+  const ui = useMessageReactions(message, controller, archived);
+  return <>
+    {ui.addButton}
+    {ui.row}
+    {ui.dialogs}
   </>;
 }
 

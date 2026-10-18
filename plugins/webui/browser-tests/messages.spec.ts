@@ -69,7 +69,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
   const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "true");
-  await message.getByRole("button", {name: "Message actions"}).focus();
+  await message.getByRole("button", {name: "Copy message"}).focus();
   await page.keyboard.press("Tab");
   const link = message.getByRole("link", {name: /link at end/});
   await expect(link).toBeFocused();
@@ -90,27 +90,24 @@ test("markdown is rendered for markdown messages", async ({page}) => {
   await expect(message.locator(".markdown pre code")).toContainText("func example() error {");
 });
 
-test("message actions sit behind one disclosure and Copy message copies the full text", async ({page, context}, testInfo) => {
+test("message actions are direct, ordered controls and Copy message copies the full text", async ({page, context}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "clipboard permission is granted on the desktop project");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await loadDemo(page);
   const message = row(page, "msg_055");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
-  // Reply sits beside the menu; Reply all and Copy are inside it.
-  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
-  const toggle = message.getByRole("button", {name: "Message actions"});
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
+  const labels = await message.locator(".actions-anchor > button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(labels).toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
+  await expect(message.getByRole("button", {name: "Message actions"})).toHaveCount(0);
   await message.getByRole("button", {name: "Copy message"}).click();
-  await expect(message.locator(".message-actions").getByRole("status")).toHaveText("Message copied.");
+  await expect(message.locator(".actions-anchor").getByRole("status")).toHaveText("Message copied.");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied.endsWith("Please reply with ACCEPT or CHANGES.")).toBe(true);
   await message.getByRole("button", {name: "Reply", exact: true}).click();
   await expect(page.locator("#composer-text")).toBeFocused();
 });
 
-test("the message list budgets two row controls, folds and two code-snippet stops (links aside)", async ({page}) => {
+test("the message list budgets four row controls, folds and two code-snippet stops (links aside)", async ({page}) => {
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
     // Message links are expected stops of their own; this counts controls.
@@ -131,7 +128,7 @@ test("the message list budgets two row controls, folds and two code-snippet stop
     expect(await code.evaluate(element => element.tagName)).toBe("PRE");
   }
   // Each snippet intentionally adds Copy plus a keyboard-scrollable code group.
-  expect(counts.focusable).toBeLessThanOrEqual(2 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
+  expect(counts.focusable).toBeLessThanOrEqual(4 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
 });
 
 test("only urgent messages carry an urgent badge", async ({page}) => {
@@ -167,21 +164,22 @@ for (const key of ["Control+Enter", "Send button"] as const) {
   });
 }
 
-test("on touch screens the actions button is always visible", async ({page}, testInfo) => {
+test("on touch screens all message actions are always visible", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await loadDemo(page);
-  const toggle = row(page, "msg_079").getByRole("button", {name: "Message actions"});
-  expect(await toggle.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
+  const actions = row(page, "msg_079").locator(".actions-anchor > button");
+  await expect(actions).toHaveCount(4);
+  expect(await actions.evaluateAll((buttons) => buttons.every((button) => getComputedStyle(button).opacity === "1"))).toBe(true);
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`expanded messages and open actions have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+test(`expanded messages and direct actions have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
     const message = row(page, "msg_055");
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     await message.getByRole("button", {name: "Show more"}).click();
-    await message.getByRole("button", {name: "Message actions"}).click();
+    await message.getByRole("button", {name: "Copy message"}).focus();
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

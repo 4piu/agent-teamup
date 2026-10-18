@@ -1,11 +1,11 @@
-import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {useDismissOnOutside} from "./dismiss";
+import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
+import {useMessageReactions} from "./reactions";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -40,6 +40,8 @@ export interface MessageRowProps {
   attachments?: React.ReactNode;
   /** Reaction chips sit after attachments and before the receipt footer. */
   reactions?: React.ReactNode;
+  reactionController?: RoomController;
+  reactionsArchived?: boolean;
   /** The batch of questions on this message, after its body and before files. */
   questions?: React.ReactNode;
   lowUnread?: boolean;
@@ -53,19 +55,14 @@ export interface MessageRowProps {
  * recipients and the time; a reply quotes the message it answers and links
  * to it; the formatted body folds when long, with its "Show more" control at
  * the bottom where the text continues (the full text always stays in the
- * document); the footer holds only read receipts. One "Message actions"
- * button opens a small menu beside it with Reply, Reply all and Copy.
+ * document); the footer holds only read receipts. The header exposes the four
+ * message actions directly so they remain discoverable to pointer and keyboard.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, questions, lowUnread, composeLocked, onReply, mentionContext}: MessageRowProps) {
-  const [actionsOpen, setActionsOpen] = useState(false);
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, lowUnread, composeLocked, onReply, mentionContext}: MessageRowProps) {
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const actionsID = useId();
-  const anchor = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const closeActions = useCallback(() => setActionsOpen(false), []);
-  useDismissOnOutside(actionsOpen, anchor, closeActions, toggle);
+  const reactionUI = useMessageReactions(message, reactionController, reactionsArchived);
   const bodyID = useId();
   const copy = async () => {
     try {
@@ -87,17 +84,12 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       {message.priority === "low" && <span className="priority priority-low">Low</span>}
       {lowUnread && <span className="low-explanation">Shown on your next read or wake.</span>}
       <time dateTime={message.created_at} title={fullTime}>{time}</time>
-      <div className="actions-anchor" ref={anchor}>
-        {/* Reply is common enough to sit beside the menu, not inside it;
-            the menu opens to the left of both. */}
-        <IconButton className="actions-toggle quick-reply" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
-        <IconButton buttonRef={toggle} className="actions-toggle" icon="more" label="Message actions" aria-expanded={actionsOpen} aria-controls={actionsID}
-          onClick={() => { setActionsOpen(!actionsOpen); setCopied(undefined); }} />
-        <div id={actionsID} className="message-actions" hidden={!actionsOpen}>
-          <IconButton icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => { setActionsOpen(false); onReply(message, true); }} />
-          <IconButton icon="copy" label="Copy message" onClick={() => void copy()} />
-          {copied && <span role="status">{copied}</span>}
-        </div>
+      <div className="actions-anchor">
+        {reactionUI.addButton}
+        <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
+        <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => onReply(message, true)} />
+        <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
+        {copied && <span role="status">{copied}</span>}
       </div>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
@@ -117,8 +109,9 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       {expanded ? "Show less" : "Show more"}</button>}
     {questions}
     {attachments}
-    {reactions}
+    {reactions ?? reactionUI.row}
     {receipts && <footer>{receipts}</footer>}
+    {reactionUI.dialogs}
     </div>
   </article>;
 }

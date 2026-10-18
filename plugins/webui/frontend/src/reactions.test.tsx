@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {MessageRow} from "./message-row";
-import {MessageReactions, ReactionError, reactionLabel} from "./reactions";
+import {hasReactionRow, MessageReactions, ReactionError, reactionLabel} from "./reactions";
 import {newerReactions, RoomController} from "./state";
 import type {Message, ReactionSummaryPage} from "./types";
 
@@ -42,6 +42,35 @@ describe("message reactions", () => {
       composeLocked={false} onReply={() => undefined} />);
     expect(markup.indexOf("ATTACHMENTS")).toBeLessThan(markup.indexOf("REACTIONS"));
     expect(markup.indexOf("REACTIONS")).toBeLessThan(markup.indexOf("RECEIPTS"));
+  });
+
+  it("renders the direct header actions in contract order without a menu", () => {
+    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
+      receipts={null} composeLocked={false} onReply={() => undefined} reactionController={{} as RoomController} />);
+    const labels = ["Add reaction", "Reply", "Reply all", "Copy message"];
+    for (let index = 1; index < labels.length; index++) expect(markup.indexOf(`aria-label="${labels[index - 1]}"`)).toBeLessThan(markup.indexOf(`aria-label="${labels[index]}"`));
+    expect(markup).not.toContain("Message actions");
+    expect(markup).not.toContain('class="message-actions"');
+  });
+
+  it("omits Add reaction after archival and locks both reply actions", () => {
+    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
+      receipts={null} composeLocked onReply={() => undefined} reactionController={{} as RoomController} reactionsArchived />);
+    expect(markup).not.toContain('aria-label="Add reaction"');
+    expect(markup).toMatch(/aria-label="Reply"[^>]*disabled=""/);
+    expect(markup).toMatch(/aria-label="Reply all"[^>]*disabled=""/);
+    expect(markup).toContain('aria-label="Copy message"');
+  });
+
+  it("creates the reactions row only for content, more, or an error", () => {
+    const empty = {...message, reactions: {sequence: 4, items: [], more_emoji: 0, next_cursor: null}};
+    expect(hasReactionRow(empty as Message)).toBe(false);
+    expect(hasReactionRow(message)).toBe(true);
+    expect(hasReactionRow({...empty, reactions: {...empty.reactions, more_emoji: 2}} as Message)).toBe(true);
+    expect(hasReactionRow(empty as Message, true)).toBe(true);
+    const markup = renderToStaticMarkup(<MessageReactions message={empty as Message} controller={{} as RoomController} archived={false} />);
+    expect(markup).not.toContain('aria-label="Reactions"');
+    expect(markup).toContain('aria-label="Add reaction"');
   });
 
   it("accepts only a higher reaction sequence", () => {

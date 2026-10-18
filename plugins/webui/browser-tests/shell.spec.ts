@@ -183,7 +183,6 @@ test("after Load older, a live arrival keeps the older message being read, its p
   const row = page.locator('#message-scroller li[data-message-id="msg_010"]');
   await row.evaluate((element) => element.scrollIntoView({block: "center"}));
   await scroller(page).dispatchEvent("scroll");
-  await row.getByRole("button", {name: "Message actions"}).click();
   const reply = row.getByRole("button", {name: "Reply", exact: true});
   await reply.focus();
   const offset = async () => (await row.boundingBox())!.y - (await scroller(page).boundingBox())!.y;

@@ -109,23 +109,19 @@ test("side panels resize by keyboard and pointer, and keep their width", async (
   await expect(roster).toHaveAttribute("aria-valuenow", "560");
 });
 
-test("menus close on a click elsewhere and on Escape", async ({page}) => {
+test("message actions have no disclosure state", async ({page}) => {
   await loadDemo(page);
   const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
   await message.hover();
-  const toggle = message.getByRole("button", {name: "Message actions"});
-  await toggle.click();
+  await expect(message.getByRole("button", {name: "Message actions"})).toHaveCount(0);
   await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
   await page.locator("#messages-heading").click();
-  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
   await message.hover();
-  await toggle.click();
   await page.keyboard.press("Escape");
-  await expect(message.getByRole("button", {name: "Reply all"})).toBeHidden();
-  await expect(toggle).toBeFocused();
+  await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
 });
 
-test("Reply is one click beside the menu; Send shows a spinner, not a notice, while sending", async ({page}) => {
+test("Reply is one direct click; Send shows a spinner, not a notice, while sending", async ({page}) => {
   await loadDemo(page);
   const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
   await message.hover();
