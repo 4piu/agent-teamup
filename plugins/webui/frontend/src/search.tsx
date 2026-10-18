@@ -4,6 +4,7 @@ import {PagingError, ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
+import {MentionPreview} from "./mentions";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -19,12 +20,13 @@ interface Results { query: string; scope: Scope; channelID?: string; messages: M
  * result opens its channel at that message. An answer to an older query or
  * scope never replaces the current one.
  */
-export function SearchPanel({room, controller, memberByID, close, expand, expanded, inputRef, panelRef, open}: {
+export function SearchPanel({room, controller, memberByID, close, expand, expanded, inputRef, panelRef, open, onChannel}: {
   room: RoomView; controller: RoomController; memberByID: Map<string, Member>;
   close: () => void; panelRef?: RefObject<HTMLElement | null>;
   expand: () => void; expanded: boolean; inputRef: RefObject<HTMLInputElement | null>;
   /** False when gone; undefined when a newer navigation superseded it. */
   open: (message: Message) => Promise<boolean | undefined>;
+  onChannel:(id:string)=>void;
 }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("all");
@@ -131,20 +133,16 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     </p>
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     {results && count > 0 && <ol className="search-results" data-stale={stale} aria-busy={stale}>
-      {results.messages.map((message) => <li key={message.id}>
-        <button type="button" className="search-result" onClick={async () => {
+      {results.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           if (await open(message) === false) setNotice("That message is no longer in the room.");
-        }}>
-          <Avatar memberID={message.sender_member_id} size={24} />
+        };const details=<><Avatar memberID={message.sender_member_id} size={24} />
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
-            <Excerpt excerpt={message.search_excerpt} format={message.content.format} />
+            {message.mentions?.length?<span className="search-excerpt"><MentionPreview message={message} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/></span>:<Excerpt excerpt={message.search_excerpt} format={message.content.format} />}
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span>
-        </button>
-      </li>)}
+          </span></>;return <li key={message.id}>{message.mentions?.length?<div className="search-result"><button type="button" className="search-result-open" aria-label="Open message" onClick={()=>void activate()}>Open</button>{details}</div>:<button type="button" className="search-result" onClick={()=>void activate()}>{details}</button>}</li>;})}
     </ol>}
     {error && <PagingError message={results && !stale ? "Couldn’t load more results." : "Couldn’t search messages."} details={error} retry={() => void run(Boolean(results?.hasMore && !stale))} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}

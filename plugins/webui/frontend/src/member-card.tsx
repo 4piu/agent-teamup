@@ -76,6 +76,25 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
   </>;
 }
 
+/** The established AT-46 card anchored to a non-avatar control, such as a mention chip. */
+export function MemberCardPopover({member, controller, anchor, open, onClose}: {member: Member; controller: RoomController; anchor: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void}) {
+  const card = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{left:number;top:number}>();
+  useEffect(() => {
+    if (!open) return;
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); anchor.current?.focus(); } };
+    const down = (event: PointerEvent) => { const target=event.target as Node;if(!anchor.current?.contains(target)&&!card.current?.contains(target))onClose(); };
+    window.addEventListener("keydown",key,true);document.addEventListener("pointerdown",down);
+    return()=>{window.removeEventListener("keydown",key,true);document.removeEventListener("pointerdown",down);};
+  },[open,onClose,anchor]);
+  useLayoutEffect(()=>{if(!open){setPosition(undefined);return;}const place=()=>{if(!anchor.current||!card.current)return;const box=anchor.current.getBoundingClientRect();setPosition(placeCard(box,{width:card.current.offsetWidth,height:card.current.offsetHeight},{width:document.documentElement.clientWidth,height:document.documentElement.clientHeight}));};place();window.addEventListener("resize",place);return()=>window.removeEventListener("resize",place);},[open,member,anchor]);
+  if(!open)return null;
+  return createPortal(<div ref={card} className="member-card" role="group" data-placed={position?"true":"false"} style={position??{left:0,top:0}}>
+    <div className="member-card-head"><Avatar memberID={member.id} size={36}/><div><strong>{member.display_name}</strong>{member.description&&<p>{member.description}</p>}</div></div>
+    <BoundMemberCardBody member={member} controller={controller}/>
+  </div>,document.body);
+}
+
 /** The line under the name: an online agent's activity, as an icon and a word. */
 export function ActivityLine({member}: {member: Member}) {
   if (!showsActivityLine(member)) return null;

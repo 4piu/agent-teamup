@@ -5,7 +5,7 @@ import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
-import {MentionText} from "./mentions";
+import {MentionMarkdown, MentionPreview} from "./mentions";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -18,6 +18,7 @@ export interface ReplyPreview {
   /** The channel the original was posted in. */
   channelID?: string;
   attachmentCount?: number;
+  message?: Message;
   /** "loading" while it is fetched; "missing" when it no longer exists. */
   state: "known" | "loading" | "missing";
 }
@@ -99,7 +100,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         </div>
       </div>
     </header>
-    {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} />}
+    {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
     {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
@@ -123,12 +124,14 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 }
 
 /** The quoted start of the message a reply answers, linked to it. */
-export function ReplyQuote({reply, onShowOriginal, label = "Reply to"}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string}) {
+export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
   const text = reply.state === "loading" ? "Loading the original message…"
     : reply.state === "missing" ? "The original message no longer exists."
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
-    {reply.state === "known" && onShowOriginal
+    {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
+      ? <><button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      : reply.state === "known" && onShowOriginal
       ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</button>
       : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
   </blockquote>;
@@ -195,7 +198,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   };
   return <div className="message-body">
     {(message.mentions?.length??0)>0&&mentionContext
-      ? <div ref={bodyRef} id={id} className={`message-content ${html!==undefined?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}><MentionText message={message} {...mentionContext}/></div>
+      ? <div ref={bodyRef} id={id} className={`message-content ${html!==undefined?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}>{html!==undefined?<MentionMarkdown message={message} {...mentionContext}/>:<MentionPreview message={message} limit={Number.MAX_SAFE_INTEGER} {...mentionContext}/>}</div>
       : html !== undefined
       ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
       : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}

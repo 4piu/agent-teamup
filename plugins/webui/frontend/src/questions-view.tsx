@@ -6,6 +6,8 @@ import {QuestionForm, type QuestionController} from "./question-form";
 import {PagingError, ScrollMore} from "./scroll-more";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import "./questions.css";
+import {MentionMarkdown,MentionPreview} from "./mentions";
+import type {RoomController} from "./state";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number}
@@ -52,11 +54,12 @@ function excerpt(message: Message): string {
  * waiting for this person's answer, oldest first, and the ones answered.
  * Server-filtered and paged; selecting one opens its full form in place.
  */
-export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage}: {
+export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage, onChannel}: {
   snapshot: RoomSnapshot; revision: number | undefined; controller: QuestionsController; store: QuestionStore; memberByID: Map<string, Member>;
   /** Opens a source message in its channel; false when it is gone. */
   open: (message: Message) => Promise<boolean | undefined>;
   openMessage: (messageID: string, channelID: string) => void;
+  onChannel?:(id:string)=>void;
 }) {
   const [tab, setTab] = useState<Tab>("open");
   const [results, setResults] = useState<Results>();
@@ -136,7 +139,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
         <button type="button" className="question-link" onClick={() => void show(message)}>Open the message</button></p>
       {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
       {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
-        <p className="question-source">{message.content.text}</p>
+        {message.mentions?.length?<div className="question-source"><MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/></div>:<p className="question-source">{message.content.text}</p>}
         <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
           store={store} variant="detail" openMessage={openMessage} />
       </>}
@@ -169,6 +172,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
                 <span className="question-row-excerpt">{excerpt(message)}</span></span>
             </span>
           </button>
+          {message.mentions?.length&&<span className="question-row-mentions"><MentionPreview message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/></span>}
           <IconButton icon="message" label={`Open the message in # ${channelName(message.channel_id) ?? "deleted channel"}`} onClick={() => void show(message)} />
         </li>;
       })}

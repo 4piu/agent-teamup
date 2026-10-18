@@ -66,6 +66,8 @@ let rejectNextChannelCreate = false;
 let avatarChoices = {revision: 0, members: {}};
 let sidebarOrder = {revision: 0, channels: [], members: []}; let sidebarOrderPuts = []; let sidebarOrderFailNext;
 let projectName = {revision: 0, alias: null};
+let formerMemberReads = 0, failFormerMemberReads = 0;
+let failMentionPages = 0;
 let agentsAfterRestart = {mode:"valid",value:"last_state",source:"default"};
 const roomStreams = new Set();
 
@@ -242,6 +244,9 @@ createServer(async (request, response) => {
     return json(response,snapshot.room_instructions);
   }
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
+  if (url.pathname === "/test/former-member" && request.method === "POST") { const input=await body(request);failFormerMemberReads=Number(input.fail_reads??0);formerMemberReads=0;return json(response,{ok:true}); }
+  if (url.pathname === "/test/former-member" && request.method === "GET") return json(response,{reads:formerMemberReads,remaining_failures:failFormerMemberReads});
+  if (url.pathname === "/test/mention-pages" && request.method === "POST") { failMentionPages=Number((await body(request)).fail_reads??0);return json(response,{ok:true}); }
   if (url.pathname === "/test/last-member-mutation") return json(response, lastMemberMutation ?? null);
   if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
   if (url.pathname === "/test/reaction-calls") return json(response, {calls: reactionCalls, messageAdmissions, mailboxCalls});
@@ -279,6 +284,7 @@ createServer(async (request, response) => {
     roomInstructionCalls = [];
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectName = {revision: 0, alias: null};
+    formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
     avatarChoices = {revision: 0, members: {}};
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
@@ -460,6 +466,7 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/messages") {
     if (url.searchParams.has("mentions_member_id")) {
+      if(failMentionPages>0){failMentionPages--;return json(response,{error:{code:"unavailable",message:"mentions unavailable"}},503);}
       const member = url.searchParams.get("mentions_member_id"), before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity), limit = Number(url.searchParams.get("limit") ?? 20);
       const eligible = history.filter(message => message.accepted_sequence <= before && (message.mentions ?? []).some(mention => mention.kind === "member" && mention.id === member)).sort((a,b)=>a.accepted_sequence-b.accepted_sequence);
       const messages=eligible.slice(-limit),hasMore=eligible.length>messages.length;
@@ -551,11 +558,11 @@ createServer(async (request, response) => {
     const {all_reactions, reactor_pages, ...wire} = copy;
     return json(response, wire);
   }
-  if (request.method === "GET" && path.startsWith("/api/v1/members/")) {
+  if (request.method === "GET" && /^\/api\/v1\/members\/[^/]+$/.test(path)) {
     const id=decodeURIComponent(path.slice("/api/v1/members/".length));
     const member=members.find(item=>item.id===id);
     if(member)return json(response,member);
-    if(id==="human_former")return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});
+    if(id==="human_former"){formerMemberReads++;if(failFormerMemberReads>0){failFormerMemberReads--;return json(response,{error:{code:"unavailable"}},503);}return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});}
     return json(response,{error:{code:"not_found"}},404);
   }
   // Q&A batches (AT-25): the answerer's queue, submit and withdraw with

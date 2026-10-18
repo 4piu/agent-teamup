@@ -391,8 +391,9 @@ export function App({controller, browserAccess}: AppProps) {
   };
   const activeRecipientMembers = rosterMembers;
   const mentionCandidates = mentionToken?.kind === "member"
-    ? filterMentions([...(self ? [self] : []), ...memberOrder.sorted(rosterMembers)].map(member => ({id:member.id,name:member.display_name,kind:member.kind})), mentionToken.query)
+    ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), mentionToken.query)
     : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), mentionToken?.query??"");
+  useEffect(()=>{if(!mentionOpen||mentionCandidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${mentionListID}-${mentionIndex}`)?.scrollIntoView({block:"nearest"}));},[mentionOpen,mentionIndex,mentionCandidates.length,mentionListID]);
   const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
   // Everyone in the channel: every active member in # global; elsewhere the
   // channel's agents plus the people in the room.
@@ -493,7 +494,7 @@ export function App({controller, browserAccess}: AppProps) {
     <header className="topbar">
       <ProjectName store={controller.project} projectID={snapshot?.project.project_id} />
       <SearchPanel panelRef={searchPanelRef} inputRef={searchInputRef} expanded={searchOpen} expand={() => setSearchOpen(true)}
-        room={room} controller={controller} memberByID={memberByID} open={openSearchResult} close={() => setSearchOpen(false)} />
+        room={room} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setSearchOpen(false);setView("channel");void openChannel(id);}} close={() => setSearchOpen(false)} />
       <div className="banner-actions">
       {/* Connection changes remain announced; the only visible indicator is
           the profile dot, which greys on a confirmed disconnect. */}
@@ -585,10 +586,10 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
 
       {crossView && disconnectedNotice(room) && <p className="notice warning" role="status">{disconnectedNotice(room)}</p>}
-      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} />
+      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionRevision} controller={controller} store={questionStore} memberByID={memberByID}
-          open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : <>
+          open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
       <div className="message-pane">
       {/* A lost connection floats over the top of the messages instead of
           pushing them down (owner, 2026-10-13). */}
@@ -682,7 +683,7 @@ export function App({controller, browserAccess}: AppProps) {
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} />
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
@@ -714,7 +715,7 @@ export function App({controller, browserAccess}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
         </div>}
-        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.slice(0,8).map((item,index)=><button key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"?"@":"#"}{item.name}<small>{item.kind}</small></button>)}</div>}
+        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><button key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"?"@":"#"}{item.name}<small>{item.kind}</small></button>)}</div>}
         <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
@@ -728,7 +729,7 @@ export function App({controller, browserAccess}: AppProps) {
               ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
           }}
           onKeyDown={(event) => {
-            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+Math.min(8,mentionCandidates.length))%Math.min(8,mentionCandidates.length));return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
+            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length);return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
             const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
               isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
             if (action === "send") {
@@ -994,7 +995,7 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
     const original = loaded.get(id) ?? fetched.get(id);
     if (original === null) return [id, {state: "missing"}];
     if (!original) return [id, {state: "loading"}];
-    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
+    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), message:original, channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
   })), [wanted, loaded, fetched, memberByID]);
 }
 

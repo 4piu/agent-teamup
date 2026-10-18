@@ -2,13 +2,15 @@ import {useEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import type {RoomController} from "./state";
 import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
+import {MentionPreview} from "./mentions";
 
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, controller, memberByID, open}: {
+export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
   snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
   open: (message: Message) => Promise<boolean | undefined>;
+  onChannel:(id:string)=>void;
 }) {
   const [results, setResults] = useState<Results>();
   const [busy, setBusy] = useState(false);
@@ -57,24 +59,19 @@ export function ForYou({snapshot, controller, memberByID, open}: {
     {error && <div className="notice error" role="alert"><p>{error}</p><button type="button" onClick={() => void run(false)}>Retry</button></div>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     <ol className="search-results">
-      {results?.messages.map((message) => <li key={message.id} data-for-you-id={message.id}>
-        <button type="button" className="search-result" onClick={async () => {
+      {results?.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
           catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
-        }}>
-          <Avatar memberID={message.sender_member_id} size={24} />
+        };const details=<><Avatar memberID={message.sender_member_id} size={24} />
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {snapshot.channels.find((channel) => channel.id === message.channel_id)?.name ?? "deleted channel"}</span>
               <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
-              {message.priority === "urgent" && <span>Urgent</span>}
-              {message.priority === "low" && <span>Low</span>}</span>
-            <span className="for-you-excerpt">{preview(message.content.text)}</span>
+              {message.priority === "urgent" && <span>Urgent</span>}{message.priority === "low" && <span>Low</span>}</span>
+            <span className="for-you-excerpt">{message.mentions?.length?<MentionPreview message={message} members={memberByID} channels={snapshot.channels} selfID={snapshot.caller.member_id} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}</span>
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span>
-        </button>
-      </li>)}
+          </span></>;return <li key={message.id} data-for-you-id={message.id}>{message.mentions?.length?<div className="search-result"><button type="button" className="search-result-open" onClick={()=>void activate()} aria-label="Open message">Open</button>{details}</div>:<button type="button" className="search-result" onClick={()=>void activate()}>{details}</button>}</li>;})}
     </ol>
     {results?.hasMore && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</button>}
   </section>;

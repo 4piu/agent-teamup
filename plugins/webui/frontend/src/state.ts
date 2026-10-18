@@ -64,7 +64,8 @@ function validActivity(value: LiveMember["activity"]): boolean {
 
 export function mergeMessages(current: Message[], older: Message[]): Message[] {
   const byID = new Map<string, Message>();
-  for (const message of [...current, ...older]) {const previous=byID.get(message.id);byID.set(message.id,previous?.mentions?.length&&!message.mentions?.length?{...message,mentions:previous.mentions}:message);}
+  for (const message of older) byID.set(message.id, message);
+  for (const message of current) {const previous=byID.get(message.id);byID.set(message.id,!message.mentions?.length&&previous?.mentions?.length?{...message,mentions:previous.mentions}:message);}
   return [...byID.values()].sort((left, right) => left.accepted_sequence - right.accepted_sequence);
 }
 
@@ -533,7 +534,8 @@ export class RoomController {
         const history = historyState(page);
         const messages = history.messages.map((message) => {
           const current = shown.get(message.id);
-          return current ? {...message, read_state: mergeReadState(current.read_state, message.read_state), reactions: newerReactions(current.reactions, message.reactions)} : message;
+          return current ? {...message, mentions: message.mentions?.length ? message.mentions : current.mentions,
+            read_state: mergeReadState(current.read_state, message.read_state), reactions: newerReactions(current.reactions, message.reactions)} : message;
         });
         this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
       } else {
