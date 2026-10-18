@@ -101,6 +101,19 @@ it("an add pending for one app cannot switch App, mode or details", () => {
   for (const [name, control] of entryControls) expect(disabled(markup, control), name).toBe(true);
 });
 
+it("offers the managed restart action when only Adopt needs the installed update", () => {
+  const operation = (id: string, version: number) => ({id, version, destructive: false, allowed_callers: ["operator"], input_schema: {type: "object", properties: {}, additionalProperties: false}});
+  const runtime = {...runtimeWith([]), loaded: true,
+    plugins: [{plugin_id: "teamup.session-manager", enabled: true, service_id: "svc_manager", enablement_revision: 1, restart_needed: true}],
+    services: [{plugin_id: "teamup.session-manager", service_id: "svc_manager", enablement_revision: 1, fresh: true, availability: "ready",
+      operations: [operation("worker.list", 1), operation("worker.spawn-options", 1), operation("worker.spawn", 3), operation("worker.enroll", 4)]}]};
+  const markup = renderToStaticMarkup(createElement(AddAgentForm,
+    {controller: {current:()=>({connection:"disconnected"})} as unknown as RoomController, runtime: runtime as unknown as RuntimeView, names: new Map(), onClose: () => {}, admission: {state: "idle"}, setAdmission: () => {}}));
+  expect(markup).toContain("Update installed — Restart to apply");
+  expect(markup).toContain("Restart session manager");
+  expect(markup).toContain(">Start new</button>");
+});
+
 it("every operation-defining control is frozen while the add is pending, unknown or succeeded", () => {
   for (const [state, admission, commands] of frozen) {
     const markup = formMarkup(admission, commands);

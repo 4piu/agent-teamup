@@ -194,6 +194,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
         <button type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
     </div>
+    {adoptOutdated?.restart&&runtime&&<div className="notice warning"><p title={adoptOutdated.detail}>{adoptOutdated.line}</p><ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/></div>}
     <form className="compact-form" onSubmit={async (event) => {
       event.preventDefault();
       if (entry.locked || sending.current) return;
