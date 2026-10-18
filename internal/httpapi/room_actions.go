@@ -48,13 +48,19 @@ func (server *Server) getRoomActions(writer http.ResponseWriter, request *http.R
 		}
 		*field.target = parsed
 	}
-	if raw := values.Get("limit"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			writeError(writer, invalidRequest(errors.New("limit must be an integer")))
+	// Omitting limit or cursor uses the default; a present value must be one
+	// OpenAPI allows (limit 1..100, a non-empty cursor).
+	if values.Has("limit") {
+		parsed, err := strconv.Atoi(values.Get("limit"))
+		if err != nil || parsed < 1 {
+			writeError(writer, invalidRequest(errors.New("limit must be an integer from 1")))
 			return
 		}
 		query.Limit = parsed
+	}
+	if values.Has("cursor") && query.Cursor == "" {
+		writeError(writer, invalidRequest(errors.New("cursor must not be empty")))
+		return
 	}
 	page, err := server.repository.ListRoomActions(request.Context(), actor, query)
 	if err != nil {

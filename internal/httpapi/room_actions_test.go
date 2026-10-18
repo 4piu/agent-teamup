@@ -43,10 +43,18 @@ func TestRoomActionsHTTPIsOperatorOrCoordinatorAndMatchesTheContract(t *testing.
 		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&unexpected=1",
 		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&limit=101",
 		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&cursor=nope",
+		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&limit=0",
+		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&limit=-1",
+		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&limit=",
+		"/v1/members/" + f.agentMember + "/room-actions?from_us=0&to_us=1&cursor=",
 	} {
 		if r := f.api.request(http.MethodGet, bad, "", f.operator, nil); r.Code != http.StatusBadRequest {
 			t.Errorf("%s=%d %s", bad, r.Code, r.Body.String())
 		}
+	}
+	// Omitted limit and cursor still use the defaults.
+	if r := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/room-actions?from_us=0&to_us=1", "", f.operator, nil); r.Code != http.StatusOK {
+		t.Fatalf("defaults=%d %s", r.Code, r.Body.String())
 	}
 	if r := f.api.request(http.MethodGet, "/v1/members/mem_00000000000000000000000000/room-actions?from_us=0&to_us=1", "", f.operator, nil); r.Code != http.StatusNotFound {
 		t.Fatalf("unknown member=%d %s", r.Code, r.Body.String())
