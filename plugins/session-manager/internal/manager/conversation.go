@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -72,7 +73,10 @@ func (manager *NativeManager) UseHistoryReaders(readers map[string]history.Reade
 	for adapter, reader := range readers {
 		finders[adapter] = readerFinder{manager: manager, adapter: adapter, reader: reader}
 	}
-	manager.SetTurnReaders(turnlog.Reconciliation{Finders: finders})
+	// OpenCode alone answers a repeated message ID with the original item, so it
+	// alone may be sent a message again without asking the author.
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: finders,
+		Resenders: map[string]turnlog.Resender{managedopencode.AdapterID: openCodeResender{manager: manager}}})
 }
 
 // readerFinder answers a turn record's native-key lookup from a history
@@ -171,4 +175,35 @@ func (manager *NativeManager) settleTurnLogAfterAcquire() {
 		defer cancel()
 		_ = manager.reconcileTurnLog(ctx)
 	}()
+}
+
+// openCodeResender sends a message OpenCode may not have received again, under
+// the same message ID: if it was received, the server returns the original item
+// and runs nothing twice.
+type openCodeResender struct{ manager *NativeManager }
+
+func (resender openCodeResender) Resend(ctx context.Context, turn turnlog.Turn, text string) (turnlog.ResendOutcome, string, string, error) {
+	control := resender.manager.currentOpenCodeControl(turn.BindingID)
+	if control == nil {
+		return 0, "", "", errors.New("the OpenCode server is not running")
+	}
+	prompter, ok := control.controller.(interface {
+		Prompt(ctx context.Context, sessionID, id, text string) error
+	})
+	if !ok {
+		return 0, "", "", errors.New("the OpenCode controller cannot send a prompt")
+	}
+	id, err := openCodeMessageID(turn.NativeInputID)
+	if err != nil {
+		return turnlog.ResendRejected, "", "invalid_request", nil
+	}
+	err = prompter.Prompt(ctx, turn.NativeSessionID, id, text)
+	var failure *managedopencode.PromptError
+	switch {
+	case err == nil:
+		return turnlog.ResendAdmitted, "", "", nil
+	case errors.As(err, &failure) && failure.DefiniteNoEffect:
+		return turnlog.ResendRejected, "", "native_not_executed", nil
+	}
+	return turnlog.ResendUncertain, "", err.Error(), nil
 }

@@ -309,6 +309,11 @@ func (s *Store) Reject(ctx context.Context, turnID, reason string) error {
 		if t.State != turnlog.StateSubmitted {
 			return ErrPhase
 		}
+		// A direct message the harness answered "busy" had no effect and keeps
+		// its place: it goes back to waiting, not to rejected.
+		if t.Trigger == turnlog.TriggerDirect && reason == turnlog.ReasonBusy {
+			return deferDirectTx(ctx, tx, turnID)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET state='rejected',reject_reason=?,error=NULL WHERE turn_id=?`, reason, turnID); err != nil {
 			return err
 		}
@@ -458,6 +463,15 @@ func appendControlEventTx(ctx context.Context, tx *sql.Tx, turnID, kind, result 
 // pruneTx keeps the newest finished records of a worker. Open records, and a
 // finished record whose direct payload is still kept, are never pruned.
 func (s *Store) pruneTx(ctx context.Context, tx *sql.Tx, bindingID string) error {
+	if err := s.pruneFinished(ctx, tx, bindingID); err != nil {
+		return err
+	}
+	// A key record outlives nothing it names.
+	_, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_requests WHERE binding_id=?1 AND turn_id NOT IN (SELECT turn_id FROM manager_turns WHERE binding_id=?1)`, bindingID)
+	return err
+}
+
+func (s *Store) pruneFinished(ctx context.Context, tx *sql.Tx, bindingID string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM manager_turns WHERE binding_id=?1 AND state IN ('ended','rejected','cancelled_before_submit')
 AND NOT EXISTS (SELECT 1 FROM manager_direct_messages d WHERE d.turn_id=manager_turns.turn_id)
 AND seq NOT IN (SELECT seq FROM manager_turns WHERE binding_id=?1 AND state IN ('ended','rejected','cancelled_before_submit') ORDER BY seq DESC LIMIT ?2)`,
@@ -475,13 +489,15 @@ type DirectRequest struct {
 
 // DirectMessage is a kept payload with its turn record.
 type DirectMessage struct {
-	Turn         turnlog.Turn
-	Text         string
-	AttemptState string
-	AttemptedAt  *time.Time
+	Turn turnlog.Turn
+	// Text is the author's text, kept for Send again; SubmittedText is exactly
+	// what was sent (header and text), kept so an idempotent send can repeat it.
+	Text, SubmittedText string
+	AttemptState        string
+	AttemptedAt         *time.Time
 }
 
-const directSelect = `SELECT d.text,d.attempt_state,d.attempted_at FROM manager_direct_messages d WHERE d.turn_id=?`
+const directSelect = `SELECT d.text,d.attempt_state,d.attempted_at,COALESCE(d.submitted_text,'') FROM manager_direct_messages d WHERE d.turn_id=?`
 
 func validDirectText(text string, max int) bool {
 	return text != "" && utf8.ValidString(text) && !strings.ContainsRune(text, 0) && (max <= 0 || len(text) <= max)
@@ -491,14 +507,22 @@ func validDirectText(text string, max int) bool {
 // before anything is sent. It is addressed to the worker, not to a session:
 // the session is recorded when the message is submitted.
 func (s *Store) EnqueueDirect(ctx context.Context, request DirectRequest) (DirectMessage, error) {
-	if !validText(request.BindingID, 128) || !validText(request.AuthorMemberID, 128) || !validDirectText(request.Text, request.MaxBytes) {
-		return DirectMessage{}, errors.New("a direct message needs a worker, an author and valid text")
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return DirectMessage{}, err
 	}
 	defer tx.Rollback()
+	message, err := enqueueDirectTx(ctx, tx, request)
+	if err != nil {
+		return DirectMessage{}, err
+	}
+	return message, tx.Commit()
+}
+
+func enqueueDirectTx(ctx context.Context, tx *sql.Tx, request DirectRequest) (DirectMessage, error) {
+	if !validText(request.BindingID, 128) || !validText(request.AuthorMemberID, 128) || !validDirectText(request.Text, request.MaxBytes) {
+		return DirectMessage{}, errors.New("a direct message needs a worker, an author and valid text")
+	}
 	b, err := getBindingTx(ctx, tx, request.BindingID)
 	if err != nil {
 		return DirectMessage{}, err
@@ -527,11 +551,7 @@ text_sha256,text_bytes,state,created_at) VALUES(?,?,?,?,'direct',?,?,?,?,?,'pend
 VALUES(?,?,?,?,?,?,?,'queued',?)`, ids["chat"], ids["trn"], request.BindingID, request.AuthorMemberID, ids["inp"], digest, request.Text, now); err != nil {
 		return DirectMessage{}, err
 	}
-	message, err := directTx(ctx, tx, ids["trn"])
-	if err != nil {
-		return DirectMessage{}, err
-	}
-	return message, tx.Commit()
+	return directTx(ctx, tx, ids["trn"])
 }
 
 func directTx(ctx context.Context, tx *sql.Tx, turnID string) (DirectMessage, error) {
@@ -541,7 +561,7 @@ func directTx(ctx context.Context, tx *sql.Tx, turnID string) (DirectMessage, er
 	}
 	message := DirectMessage{Turn: t}
 	var attempted sql.NullString
-	err = tx.QueryRowContext(ctx, directSelect, turnID).Scan(&message.Text, &message.AttemptState, &attempted)
+	err = tx.QueryRowContext(ctx, directSelect, turnID).Scan(&message.Text, &message.AttemptState, &attempted, &message.SubmittedText)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return DirectMessage{}, err
 	}
@@ -592,6 +612,21 @@ func (s *Store) GetDirect(ctx context.Context, turnID string) (DirectMessage, er
 // actually submitted (the header plus the author's text). From here a crash
 // leaves a row to reconcile.
 func (s *Store) BeginDirectAttempt(ctx context.Context, turnID, nativeSessionID, nativeKey, submittedSHA256 string, submittedBytes int64) (DirectMessage, error) {
+	return s.beginDirect(ctx, turnID, nativeSessionID, nativeKey, submittedSHA256, submittedBytes, "")
+}
+
+// BeginDirectSubmission is BeginDirectAttempt for text the manager is about to
+// send: it records the digest and size of submittedText and keeps the text with
+// the payload, so the same text can be sent again with the same ID.
+func (s *Store) BeginDirectSubmission(ctx context.Context, turnID, nativeSessionID, nativeKey, submittedText string) (DirectMessage, error) {
+	if !validDirectText(submittedText, 0) {
+		return DirectMessage{}, errors.New("a submission needs its text")
+	}
+	digest, size := turnlog.Digest(submittedText)
+	return s.beginDirect(ctx, turnID, nativeSessionID, nativeKey, digest, size, submittedText)
+}
+
+func (s *Store) beginDirect(ctx context.Context, turnID, nativeSessionID, nativeKey, submittedSHA256 string, submittedBytes int64, submittedText string) (DirectMessage, error) {
 	if !validText(nativeSessionID, 256) || len(nativeKey) > 256 || strings.ContainsRune(nativeKey, 0) || !digestPattern.MatchString(submittedSHA256) || submittedBytes < 0 {
 		return DirectMessage{}, errors.New("a direct message needs the native session it is submitted to")
 	}
@@ -626,7 +661,7 @@ WHERE d.binding_id=? AND d.attempt_state='queued' AND x.state='pending' AND x.se
 	if _, err = tx.ExecContext(ctx, `UPDATE manager_turns SET state='submitted',native_session_id=?,native_key=?,text_sha256=?,text_bytes=?,submitted_at=?,error=NULL WHERE turn_id=?`, nativeSessionID, nullText(nativeKey), submittedSHA256, submittedBytes, now, turnID); err != nil {
 		return DirectMessage{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='attempting',attempted_at=? WHERE turn_id=? AND attempt_state='queued'`, now, turnID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='attempting',attempted_at=?,submitted_text=? WHERE turn_id=? AND attempt_state='queued'`, now, nullText(submittedText), turnID); err != nil {
 		return DirectMessage{}, err
 	}
 	message, err := directTx(ctx, tx, turnID)
@@ -643,18 +678,22 @@ func (s *Store) DeferDirect(ctx context.Context, turnID string) error {
 		if t.Trigger != turnlog.TriggerDirect || t.State != turnlog.StateSubmitted {
 			return ErrPhase
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET state='pending',submitted_at=NULL,started_at=NULL,error=NULL WHERE turn_id=?`, turnID); err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='queued',attempted_at=NULL WHERE turn_id=?`, turnID)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n != 1 {
-			return ErrPhase
-		}
-		return nil
+		return deferDirectTx(ctx, tx, turnID)
 	})
+}
+
+func deferDirectTx(ctx context.Context, tx *sql.Tx, turnID string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE manager_turns SET state='pending',submitted_at=NULL,started_at=NULL,error=NULL WHERE turn_id=?`, turnID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='queued',attempted_at=NULL,submitted_text=NULL WHERE turn_id=?`, turnID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrPhase
+	}
+	return nil
 }
 
 // CancelDirect cancels a message that is still waiting. Only its author or an
@@ -717,6 +756,9 @@ func (s *Store) cancelPendingForBindingTx(ctx context.Context, tx *sql.Tx, bindi
 // deleteWorkerTurnsTx drops a removed worker's turn records and payloads.
 func deleteWorkerTurnsTx(ctx context.Context, tx *sql.Tx, bindingID string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_messages WHERE binding_id=?`, bindingID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_requests WHERE binding_id=?`, bindingID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM manager_turns WHERE binding_id=?`, bindingID)
@@ -927,7 +969,12 @@ func (s *Store) reconcileAttempt(ctx context.Context, message DirectMessage, rea
 	// message may be sent again (a harness whose duplicate ID is proven
 	// idempotent) or offered to the author as uncertain.
 	if resender := readers.Resenders[t.AdapterID]; resender != nil && t.AdapterID == idempotentResendAdapter {
-		outcome, nativeTurnID, detail, err := resender.Resend(ctx, t, message.Text)
+		// The text goes out exactly as it did the first time.
+		sent := message.SubmittedText
+		if sent == "" {
+			sent = message.Text
+		}
+		outcome, nativeTurnID, detail, err := resender.Resend(ctx, t, sent)
 		switch {
 		case err == nil && outcome == turnlog.ResendAdmitted:
 			if err := s.Admit(ctx, t.TurnID, nativeTurnID, time.Now()); err != nil {

@@ -19,6 +19,9 @@ const openCodeFixtureSession = "ses_0123456789abcdefghijklmnop"
 
 type fakeOpenCodeController struct {
 	fakeProcess
+	// prompts are the direct messages queued on this server.
+	prompts           []fakePrompt
+	promptErr         error
 	done              chan struct{}
 	closeOnce         sync.Once
 	memberID          string
@@ -595,3 +598,10 @@ func TestOpenCodeDirectSpawnCanReacquirePinnedConversationWithoutPreset(t *testi
 }
 
 var _ OpenCodeRuntime = (*fakeOpenCodeRuntime)(nil)
+
+type fakePrompt struct{ session, id, text string }
+
+func (controller *fakeOpenCodeController) Prompt(_ context.Context, session, id, text string) error {
+	controller.prompts = append(controller.prompts, fakePrompt{session, id, text})
+	return controller.promptErr
+}

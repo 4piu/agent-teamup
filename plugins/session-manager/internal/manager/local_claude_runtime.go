@@ -158,7 +158,12 @@ type localClaudeControl struct {
 }
 
 func (control *localClaudeControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
-func (control *localClaudeControl) DriverPath() string        { return control.driver.Path() }
+
+// Deliver runs one delivery request through the control plane's driver.
+func (control *localClaudeControl) Deliver(ctx context.Context, request claudedriver.Request) claudedriver.Response {
+	return control.driver.Execute(ctx, request)
+}
+func (control *localClaudeControl) DriverPath() string { return control.driver.Path() }
 func (control *localClaudeControl) SetManagedContext(managed teamup.ManagedContext) error {
 	return control.driver.SetManagedContext(managed)
 }

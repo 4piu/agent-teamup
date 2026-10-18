@@ -74,6 +74,19 @@ func Listen(ctx context.Context, runtimeDirectory string, driver *Driver) (*Serv
 
 func (server *Server) Path() string { return server.path }
 
+// Execute runs one delivery request through the same driver the private socket
+// serves, in process: the manager's own direct messages take exactly the path a
+// room delivery does, with the same replay protection and recording.
+func (server *Server) Execute(ctx context.Context, request Request) Response {
+	return server.driver.Execute(ctx, request)
+}
+
+// ExecuteDirect is Execute for a message retried under one input ID until the
+// thread is idle (see Driver.ExecuteDirect).
+func (server *Server) ExecuteDirect(ctx context.Context, request Request) Response {
+	return server.driver.ExecuteDirect(ctx, request)
+}
+
 func (server *Server) SetManagedContext(value teamup.ManagedContext) error {
 	if value.SessionHandle == "" || value.SubjectNamespace != "codex" || !canonicalUUID(value.SubjectValue) || value.Owner.BindingID != server.driver.bindingID || value.Owner.ControlMode != "managed" || value.Owner.Revision < 1 {
 		return errors.New("invalid managed Codex bootstrap context")

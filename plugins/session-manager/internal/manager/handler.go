@@ -102,6 +102,9 @@ type Handler struct {
 	// Conversations serves worker.turns, worker.conversation and
 	// worker.conversation-item; without it they are unsupported.
 	Conversations ConversationReader
+	// Messages serves the direct-message operations; without it they are
+	// unsupported.
+	Messages DirectMessenger
 }
 
 func (handler Handler) Handle(ctx context.Context, command teamup.Command) service.Outcome {
@@ -111,7 +114,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	// The conversation reads admit a coordinator the core resolved; every other
 	// operation is the operator's alone. The role is the core's resolution and
 	// is not re-derived here.
-	if command.RequesterRole != "operator" && !(command.RequesterRole == "coordinator" && conversationOperation(command.OperationID)) {
+	if command.RequesterRole != "operator" && !(command.RequesterRole == "coordinator" && coordinatorOperation(command.OperationID)) {
 		return failure("forbidden", "the operation requires an operator")
 	}
 	if !operations.ValidCommandID(command.ID) {
@@ -225,6 +228,8 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		return validateMutationOutcome(handler.Mutator.Remove(ctx, RemoveRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "worker.turns", "worker.conversation", "worker.conversation-item":
 		return handler.conversation(ctx, command)
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+		return handler.message(ctx, command)
 	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
@@ -244,6 +249,8 @@ func destructiveOperation(operation string) (bool, bool) {
 	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
 		"worker.turns", "worker.conversation", "worker.conversation-item":
 		return false, true
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+		return true, true
 	default:
 		return false, false
 	}
@@ -252,6 +259,17 @@ func destructiveOperation(operation string) (bool, bool) {
 func conversationOperation(id string) bool {
 	return id == "worker.turns" || id == "worker.conversation" || id == "worker.conversation-item"
 }
+
+func messageOperation(id string) bool {
+	switch id {
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+		return true
+	}
+	return false
+}
+
+// coordinatorOperation: the operations a coordinator the core resolved may call.
+func coordinatorOperation(id string) bool { return conversationOperation(id) || messageOperation(id) }
 
 // conversation serves the three read operations. A history that cannot be read
 // is a result that says so, never an empty conversation.
@@ -321,6 +339,65 @@ type ItemResult struct {
 type TooLarge struct {
 	Bytes  int64 `json:"bytes"`
 	Budget int64 `json:"budget"`
+}
+
+// message serves the direct-message operations for the operator or the
+// coordinator the core resolved. The requester's member ID is the author.
+func (handler Handler) message(ctx context.Context, command teamup.Command) service.Outcome {
+	if handler.Messages == nil {
+		return failure("unsupported_operation", "the requested operation is not supported")
+	}
+	who := Requester{Role: command.RequesterRole, MemberID: command.RequesterMember}
+	var result MessageResult
+	var err error
+	switch command.OperationID {
+	case "worker.message":
+		input, _, decodeErr := operations.DecodeMessage(command.Arguments)
+		if decodeErr != nil {
+			return invalidArguments()
+		}
+		result, err = handler.Messages.SendMessage(ctx, who, input)
+	case "worker.message-cancel":
+		input, _, decodeErr := operations.DecodeMessageTurn(command.Arguments)
+		if decodeErr != nil {
+			return invalidArguments()
+		}
+		result, err = handler.Messages.CancelMessage(ctx, who, input)
+	case "worker.message-discard":
+		input, _, decodeErr := operations.DecodeMessageTurn(command.Arguments)
+		if decodeErr != nil {
+			return invalidArguments()
+		}
+		result, err = handler.Messages.DiscardMessage(ctx, who, input)
+	default:
+		input, _, decodeErr := operations.DecodeMessageResend(command.Arguments)
+		if decodeErr != nil {
+			return invalidArguments()
+		}
+		result, err = handler.Messages.ResendMessage(ctx, who, input)
+	}
+	switch {
+	case err == nil:
+		return service.Outcome{Terminal: "succeeded", Result: result}
+	case errors.Is(err, store.ErrNotFound):
+		return failure("not_found", "the binding or message does not exist")
+	case errors.Is(err, ErrMessageUnsupported):
+		return failure("unsupported_operation", "this harness takes no direct message")
+	case errors.Is(err, ErrMessageNotManaged), errors.Is(err, store.ErrUnsafeState):
+		return failure("conversation_unavailable", "the worker has no managed conversation to message")
+	case errors.Is(err, store.ErrWorkerRemoving):
+		return failure("worker_removing", "the worker is being removed")
+	case errors.Is(err, store.ErrCommandConflict):
+		return failure("idempotency_conflict", "the idempotency key was used for a different request")
+	case errors.Is(err, store.ErrNotAuthorized):
+		return failure("forbidden", "only the author or an operator may change this message")
+	case errors.Is(err, store.ErrDirectNotCancellable):
+		return failure("not_cancellable", "only a message that is still waiting can be cancelled")
+	case errors.Is(err, store.ErrPhase):
+		return failure("state_conflict", "the message is not in a state this operation applies to")
+	default:
+		return failure("internal_error", "the direct message could not be handled")
+	}
 }
 
 func conversationOutcome(result any, err error) service.Outcome {

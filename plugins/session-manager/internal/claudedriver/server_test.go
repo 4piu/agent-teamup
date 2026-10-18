@@ -130,3 +130,16 @@ func roundTrip(t *testing.T, path string, request Request) Response {
 	}
 	return response
 }
+
+// The in-process path runs the very driver the private socket serves: a replay
+// does not reach the controller twice.
+func TestInProcessExecuteIsTheSocketsDriver(t *testing.T) {
+	control := queuedController(t)
+	server := listenTestServer(t, newTestDriver(t, control))
+	request := testRequest(t)
+	first := server.Execute(context.Background(), request)
+	second := server.Execute(context.Background(), request)
+	if first.Outcome != "succeeded" || second != first || control.calls != 1 {
+		t.Fatalf("first=%+v second=%+v calls=%d", first, second, control.calls)
+	}
+}

@@ -3,9 +3,11 @@ package copilotbridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,12 +44,12 @@ func TestWakeRecordIsWrittenBeforeThePromptAndEndedByItsResult(t *testing.T) {
 		raw    string
 		calls  []string
 	}{
-		{"end_turn", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, turnlog.Completed, "end_turn", []string{"submit", "start", "end"}},
-		{"end_turn after a Teamup cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "explicit"}, turnlog.Cancelled, "end_turn", []string{"submit", "start", "controlturn:cancel", "end"}},
-		{"end_turn after the deadline cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "deadline"}, turnlog.TimedOut, "end_turn", []string{"submit", "start", "controlturn:deadline_cancel", "end"}},
-		{"cancelled", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled", CancellationReason: "explicit"}, turnlog.Cancelled, "cancelled", []string{"submit", "start", "end"}},
-		{"max_tokens is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "max_tokens"}, turnlog.Unmapped, "max_tokens", []string{"submit", "start", "end"}},
-		{"refusal is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "refusal"}, turnlog.Unmapped, "refusal", []string{"submit", "start", "end"}},
+		{"end_turn", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, turnlog.Completed, "end_turn", []string{"submit", "start", "admit", "end"}},
+		{"end_turn after a Teamup cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "explicit"}, turnlog.Cancelled, "end_turn", []string{"submit", "start", "controlturn:cancel", "admit", "end"}},
+		{"end_turn after the deadline cancel", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn", CancelRequested: "deadline"}, turnlog.TimedOut, "end_turn", []string{"submit", "start", "controlturn:deadline_cancel", "admit", "end"}},
+		{"cancelled", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled", CancellationReason: "explicit"}, turnlog.Cancelled, "cancelled", []string{"submit", "start", "admit", "end"}},
+		{"max_tokens is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "max_tokens"}, turnlog.Unmapped, "max_tokens", []string{"submit", "start", "admit", "end"}},
+		{"refusal is unmapped", acp.PromptResult{SessionID: bridgeSessionID, StopReason: "refusal"}, turnlog.Unmapped, "refusal", []string{"submit", "start", "admit", "end"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bridge, recorder := recordedBridge(&fixturePromptController{result: tc.result})
@@ -206,5 +208,123 @@ func TestRunningCopilotPromptIsTheActiveTurnForControls(t *testing.T) {
 	<-done
 	if ended, err := state.GetTurn(ctx, running.TurnID); err != nil || ended.State != turnlog.StateEnded {
 		t.Fatalf("ended = %+v %v", ended, err)
+	}
+}
+
+// A direct message is one prompt registered under the manager's own input ID:
+// it runs in the background through the same recording, and a repeat of the
+// same input starts nothing and a different text under it is refused.
+func TestSubmitDirectStartsOnePromptAndRefusesAConflict(t *testing.T) {
+	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
+	bridge, recorder := recordedBridge(controller)
+	const input = "inp_00000000000000000000000004"
+	if err := bridge.SubmitDirect(input, "[Teamup direct message chat_x from A]\nhello"); err != nil {
+		t.Fatal(err)
+	}
+	<-controller.started
+	if err := bridge.SubmitDirect(input, "[Teamup direct message chat_x from A]\nhello"); err != nil {
+		t.Fatalf("the same input again = %v", err)
+	}
+	var refusal *DirectRefusal
+	if err := bridge.SubmitDirect(input, "different"); !errors.As(err, &refusal) || refusal.Code != "delivery_conflict" {
+		t.Fatalf("a different text = %v", err)
+	}
+	close(controller.release)
+	if !recorder.WaitFor("end", 2*time.Second) {
+		t.Fatalf("calls = %v", recorder.Snapshot())
+	}
+	if calls := controller.calls.Load(); calls != 1 {
+		t.Fatalf("native prompts = %d", calls)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := bridge.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.SubmitDirect("inp_00000000000000000000000008", "late"); !errors.As(err, &refusal) || refusal.Code != "native_not_executed" {
+		t.Fatalf("after drain = %v", err)
+	}
+}
+
+// ACP runs one prompt at a time: a second one is a busy answer.
+func TestSecondPromptIsABusyAnswer(t *testing.T) {
+	bridge, _ := recordedBridge(&fixturePromptController{err: &acp.ControllerError{Operation: "session/prompt", Message: "session already has an unresolved prompt task", DefiniteNoEffect: true}})
+	response := bridge.executePrompt(context.Background(), "x")
+	if response.Outcome != "failed" || response.Code != "native_busy" {
+		t.Fatalf("%+v", response)
+	}
+}
+
+// A prompt answered busy sent nothing; the same input may be tried again, and
+// a prompt that ran is not started twice.
+func TestSubmitDirectRetriesABusyAnswerUnderTheSameInput(t *testing.T) {
+	controller := &sequencePromptController{results: []promptAnswer{
+		{err: &acp.ControllerError{Operation: "session/prompt", Message: "session already has an unresolved prompt task", DefiniteNoEffect: true}},
+		{result: acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}},
+	}}
+	bridge, recorder := recordedBridge(controller)
+	const input = "inp_00000000000000000000000004"
+	if err := bridge.SubmitDirect(input, "text"); err != nil {
+		t.Fatal(err)
+	}
+	if !recorder.WaitFor("reject", 2*time.Second) {
+		t.Fatalf("calls = %v", recorder.Snapshot())
+	}
+	waitForIdle(t, bridge)
+	if err := bridge.SubmitDirect(input, "text"); err != nil {
+		t.Fatal(err)
+	}
+	if !recorder.WaitFor("end", 2*time.Second) {
+		t.Fatalf("calls = %v", recorder.Snapshot())
+	}
+	waitForIdle(t, bridge)
+	if err := bridge.SubmitDirect(input, "text"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if controller.calls() != 2 {
+		t.Fatalf("native prompts = %d, want the busy one and the one that ran", controller.calls())
+	}
+}
+
+type promptAnswer struct {
+	result acp.PromptResult
+	err    error
+}
+
+type sequencePromptController struct {
+	mu      sync.Mutex
+	results []promptAnswer
+	n       int
+}
+
+func (c *sequencePromptController) Prompt(context.Context, string, string) (acp.PromptResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	answer := c.results[min(c.n, len(c.results)-1)]
+	c.n++
+	return answer.result, answer.err
+}
+
+func (c *sequencePromptController) calls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+func waitForIdle(t *testing.T, bridge *Bridge) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		bridge.deliveryMu.Lock()
+		idle := bridge.admitted == 0
+		bridge.deliveryMu.Unlock()
+		if idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delivery never finished")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

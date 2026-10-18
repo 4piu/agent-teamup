@@ -187,3 +187,31 @@ func TestRecordingFailureDoesNotChangeTheDelivery(t *testing.T) {
 		t.Fatalf("response = %+v starts=%d", response, inner.startCalls)
 	}
 }
+
+// A direct message is retried under one input ID until the thread is idle: a
+// busy answer is not its final answer. A room delivery's busy answer still is.
+func TestExecuteDirectDoesNotKeepABusyAnswer(t *testing.T) {
+	inner := &fakeController{thread: activeThread(testThread, testTurn), startTurn: codex.Turn{ID: testTurn, Status: "inProgress"}}
+	driver := newTestDriver(t, inner)
+	request := startRequest()
+	if response := driver.ExecuteDirect(context.Background(), request); response.Code != "native_busy" {
+		t.Fatalf("%+v", response)
+	}
+	inner.mu.Lock()
+	inner.thread = codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}
+	inner.mu.Unlock()
+	response := driver.ExecuteDirect(context.Background(), request)
+	if response.Outcome != "succeeded" || response.ReceiptState != "turn_started" || inner.startCalls != 1 {
+		t.Fatalf("%+v starts=%d", response, inner.startCalls)
+	}
+	// Once it ran, a repeat is a replay: the thread is not started twice.
+	if again := driver.ExecuteDirect(context.Background(), request); again != response || inner.startCalls != 1 {
+		t.Fatalf("%+v starts=%d", again, inner.startCalls)
+	}
+	// A room delivery keeps its busy answer.
+	room := newTestDriver(t, &fakeController{thread: activeThread(testThread, testTurn)})
+	first := room.Execute(context.Background(), request)
+	if first.Code != "native_busy" || room.Execute(context.Background(), request) != first {
+		t.Fatalf("%+v", first)
+	}
+}

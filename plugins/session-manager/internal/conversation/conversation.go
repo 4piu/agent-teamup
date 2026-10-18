@@ -77,6 +77,10 @@ type LogTurn struct {
 	EndedAt       *time.Time             `json:"ended_at,omitempty"`
 }
 
+// NewLogTurn shows a turn record the way the operations do. delivery is the
+// state of the kept direct-message payload, empty when none is kept.
+func NewLogTurn(t turnlog.Turn, delivery string) LogTurn { return logTurn(t, delivery) }
+
 func logTurn(t turnlog.Turn, delivery string) LogTurn {
 	events := t.ControlEvents
 	if events == nil {

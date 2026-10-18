@@ -239,7 +239,12 @@ type localCodexControl struct {
 }
 
 func (control *localCodexControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
-func (control *localCodexControl) DriverPath() string        { return control.driver.Path() }
+
+// Deliver runs one delivery request through the control plane's driver.
+func (control *localCodexControl) Deliver(ctx context.Context, request codexdriver.Request) codexdriver.Response {
+	return control.driver.ExecuteDirect(ctx, request)
+}
+func (control *localCodexControl) DriverPath() string { return control.driver.Path() }
 func (control *localCodexControl) SetManagedContext(managed teamup.ManagedContext) error {
 	return control.driver.SetManagedContext(managed)
 }

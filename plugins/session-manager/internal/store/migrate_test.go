@@ -122,7 +122,7 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 		truncate  bool
 	}{
 		{"older", `PRAGMA user_version=8`, false},
-		{"newer", `PRAGMA user_version=16`, false},
+		{"newer", `PRAGMA user_version=17`, false},
 		{"nonempty_zero", `PRAGMA user_version=0`, false},
 		{"nonempty_zero_near_reserved", `DROP TABLE native_processes; DROP TABLE journals; DROP TABLE bindings; DROP TABLE manager_meta; CREATE TABLE sqliteXhidden(x); PRAGMA user_version=0`, false},
 		{"wrong_project", `UPDATE manager_meta SET project_id='prj_another'`, false},
@@ -170,12 +170,12 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 	}
 }
 
-// legacyAt returns a store fixture at schema version (9..14), built from the
+// legacyAt returns a store fixture at schema version (9..15), built from the
 // released v9 schema and the released upgrade steps.
 func legacyAt(t *testing.T, version int) (string, *Store) {
 	t.Helper()
 	path, old := legacyManager(t)
-	steps := []string{releasedUpgradeV10, upgradeV11, upgradeV12, upgradeV13, upgradeV14}
+	steps := []string{releasedUpgradeV10, upgradeV11, upgradeV12, upgradeV13, upgradeV14, upgradeV15}
 	for v := 10; v <= version; v++ {
 		if _, err := old.db.Exec(steps[v-10] + fmt.Sprintf(" PRAGMA user_version=%d;", v)); err != nil {
 			t.Fatal(err)
@@ -187,7 +187,7 @@ func legacyAt(t *testing.T, version int) (string, *Store) {
 // D8: a store from before P3b is refused, read-only, and left byte for byte
 // unchanged; the owner migrates it by hand.
 func TestManagerRefusesPreV15StoresUnchanged(t *testing.T) {
-	for version := 9; version <= 14; version++ {
+	for version := 9; version <= 15; version++ {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			path, old := legacyAt(t, version)
 			legacyEnroll(t, old, "cmd_refused", "refused-native-thread")
@@ -231,7 +231,7 @@ func TestManualV14MigrationPreservesV13History(t *testing.T) {
 		binding.ID, stamp, partial, stamp, binding.ID, stamp, cleaned, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + ` PRAGMA user_version=15; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -344,7 +344,7 @@ func TestManualV15MigrationKeepsV14HistoryAndStartsAnEmptyTurnLog(t *testing.T) 
 	ctx := context.Background()
 	path, old := legacyAt(t, 14)
 	binding, journal := legacyEnroll(t, old, "cmd_v15", "v15-native-thread")
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + ` PRAGMA user_version=15; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -370,5 +370,39 @@ func TestManualV15MigrationKeepsV14HistoryAndStartsAnEmptyTurnLog(t *testing.T) 
 		NativeInputID: "inp_00000000000000000000000000", NativeKey: "inp_00000000000000000000000000", TextSHA256: digest("x"), TextBytes: 1})
 	if err != nil || id == "" {
 		t.Fatalf("first record: %q %v", id, err)
+	}
+}
+
+// The manual v15 to v16 procedure adds the direct-message submission text and
+// the key records to a v15 store: it validates as the canonical v16 schema,
+// keeps every binding and turn record, and starts with no key.
+func TestManualV16MigrationKeepsV15HistoryAndAddsTheKeyRecords(t *testing.T) {
+	ctx := context.Background()
+	path, old := legacyAt(t, 15)
+	binding, _ := legacyEnroll(t, old, "cmd_v16", "v16-native-thread")
+	if _, err := old.db.Exec(`INSERT INTO manager_turns(turn_id,binding_id,native_session_id,trigger,native_input_id,native_key,text_sha256,text_bytes,state,created_at,submitted_at)
+VALUES('trn_00000000000000000000000004',?,?, 'wake','inp_00000000000000000000000004','inp_00000000000000000000000004',?,1,'submitted','2026-10-18T00:00:00Z','2026-10-18T00:00:00Z')`,
+		binding.ID, binding.NativeLocator, digest("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatalf("a manually migrated store did not validate: %v", err)
+	}
+	defer migrated.Close()
+	if _, err := migrated.GetTurn(ctx, "trn_00000000000000000000000004"); err != nil {
+		t.Fatalf("turn record lost: %v", err)
+	}
+	if n := countRows(t, migrated, `SELECT count(*) FROM manager_direct_requests`); n != 0 {
+		t.Fatalf("keys = %d", n)
+	}
+	if _, _, err := migrated.SendDirect(ctx, DirectRequest{BindingID: binding.ID, AuthorMemberID: "mem_author", Text: "after"}, "first"); err != nil {
+		t.Fatal(err)
 	}
 }

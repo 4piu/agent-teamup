@@ -162,3 +162,19 @@ func TestRuntimeStatusPrivateSocketPreservesFacts(t *testing.T) {
 		t.Fatal("successor inherited old controller runtime")
 	}
 }
+
+// The in-process path runs the very driver the private socket serves: the same
+// request gets the same answer, a replay does not reach the controller twice,
+// and the recording driver writes its record once.
+func TestInProcessExecuteIsTheSocketsDriver(t *testing.T) {
+	control := successfulController()
+	server := listenTestServer(t, newTestDriver(t, control))
+	request := testRequest()
+	local := server.Execute(context.Background(), request)
+	remote := roundTrip(t, server.Path(), request)
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if local.Outcome != "succeeded" || remote != local || control.steerCalls != 1 {
+		t.Fatalf("local=%+v remote=%+v steers=%d", local, remote, control.steerCalls)
+	}
+}

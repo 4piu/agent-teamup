@@ -60,6 +60,10 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 		"worker.turns":             1,
 		"worker.conversation":      1,
 		"worker.conversation-item": 1,
+		"worker.message":           1,
+		"worker.message-cancel":    1,
+		"worker.message-discard":   1,
+		"worker.message-resend":    1,
 	}
 	got := catalog()
 	if len(got) != len(want) {
@@ -68,7 +72,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	for _, operation := range got {
 		version, exists := want[operation.ID]
 		wantCallers := []string{"operator"}
-		if strings.HasPrefix(operation.ID, "worker.turns") || strings.HasPrefix(operation.ID, "worker.conversation") {
+		if strings.HasPrefix(operation.ID, "worker.turns") || strings.HasPrefix(operation.ID, "worker.conversation") || strings.HasPrefix(operation.ID, "worker.message") {
 			wantCallers = []string{"operator", "coordinator"}
 		}
 		if !exists || operation.Version != version || strings.Join(operation.AllowedCallers, ",") != strings.Join(wantCallers, ",") {
@@ -85,7 +89,7 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 18 {
+	if !ready || len(operations) != 22 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

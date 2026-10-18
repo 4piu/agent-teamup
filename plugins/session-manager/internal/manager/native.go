@@ -274,6 +274,10 @@ type NativeManager struct {
 	candidateControls map[string]*managedCandidateACPControl
 	openCodeControls  map[string]*managedOpenCodeControl
 	pauseDrained      map[string]bool
+	// members names a direct message's author; directLocks serialize a worker's
+	// submissions.
+	members     MemberDirectory
+	directLocks map[string]*sync.Mutex
 	// turnReaders settle open turn records after a restart.
 	turnReaders turnlog.Reconciliation
 	// reportSender and reconcileSignal serve the P3b reconciler.

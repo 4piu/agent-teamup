@@ -65,6 +65,8 @@ func (disposition Disposition) Valid() bool {
 const (
 	ReasonCancelled     = "cancelled"
 	ReasonWorkerRemoved = "worker_removed"
+	// ReasonBusy is a harness's definite answer that it was running a turn.
+	ReasonBusy = "native_busy"
 )
 
 // DeliveryUncertain is the error recorded on a submission whose native

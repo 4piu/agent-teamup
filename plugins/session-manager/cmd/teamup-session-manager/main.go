@@ -304,6 +304,7 @@ func runService(ctx context.Context) error {
 	native.SetControlOwnerClient(client)
 	native.SetServiceContextClient(client)
 	native.SetControlCoreClient(client)
+	native.SetMemberDirectory(client)
 	// Archive/delete routes run only where an owner-approved probe verified
 	// their proof on the installed harness version (P3b B4). The versions are
 	// read once here, bounded, so admission never runs a subprocess.
@@ -346,15 +347,23 @@ func runService(ctx context.Context) error {
 		defer close(reconcileDone)
 		native.RunReconciler(reconcileCtx)
 	}()
-	handler := manager.Handler{Queries: state, Mutator: native, Conversations: native.NewConversationService(historyReaders)}
+	directCtx, stopDirect := context.WithCancel(ctx)
+	directDone := make(chan struct{})
+	go func() {
+		defer close(directDone)
+		native.RunDirectDispatcher(directCtx)
+	}()
+	handler := manager.Handler{Queries: state, Mutator: native, Conversations: native.NewConversationService(historyReaders), Messages: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
-		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
+		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile(); stopDirect() },
 	})
 	stopPause()
 	stopRecovery()
 	stopRemoval()
 	stopReconcile()
+	stopDirect()
+	<-directDone
 	<-pauseDone
 	<-recoveryDone
 	<-removalDone

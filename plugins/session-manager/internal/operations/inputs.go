@@ -687,3 +687,76 @@ func PageLimit(limit *int) int {
 	}
 	return *limit
 }
+
+// MaximumDirectMessageBytes bounds a direct message's text: the arguments limit
+// less the room for its other fields.
+const MaximumDirectMessageBytes = 48 << 10
+
+var (
+	turnIDPattern        = regexp.MustCompile(`^trn_[0-9a-hjkmnp-tv-z]{26}$`)
+	idempotencyKeyRegexp = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
+)
+
+// MessageInput sends a direct message to a managed worker.
+type MessageInput struct {
+	BindingID      string `json:"binding_id"`
+	Text           string `json:"text"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// MessageTurnInput names one direct message by its turn record: to cancel a
+// waiting one, or to discard the kept text of an uncertain one.
+type MessageTurnInput struct {
+	TurnID string `json:"turn_id"`
+}
+
+// MessageResendInput sends an uncertain message's kept text again as a new one.
+type MessageResendInput struct {
+	TurnID         string `json:"turn_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+func DecodeMessage(raw json.RawMessage) (MessageInput, string, error) {
+	var input MessageInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if input.Text == "" || len(input.Text) > MaximumDirectMessageBytes || !utf8.ValidString(input.Text) || strings.ContainsRune(input.Text, 0) {
+		return input, "", fmt.Errorf("text must be 1 to %d bytes of text without NUL", MaximumDirectMessageBytes)
+	}
+	if !idempotencyKeyRegexp.MatchString(input.IdempotencyKey) {
+		return input, "", errors.New("idempotency_key must be 1 to 128 URL-safe characters")
+	}
+	return input, digest, nil
+}
+
+func DecodeMessageTurn(raw json.RawMessage) (MessageTurnInput, string, error) {
+	var input MessageTurnInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !turnIDPattern.MatchString(input.TurnID) {
+		return input, "", errors.New("turn_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeMessageResend(raw json.RawMessage) (MessageResendInput, string, error) {
+	var input MessageResendInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !turnIDPattern.MatchString(input.TurnID) {
+		return input, "", errors.New("turn_id is invalid")
+	}
+	if !idempotencyKeyRegexp.MatchString(input.IdempotencyKey) {
+		return input, "", errors.New("idempotency_key must be 1 to 128 URL-safe characters")
+	}
+	return input, digest, nil
+}

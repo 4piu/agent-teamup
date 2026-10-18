@@ -114,6 +114,26 @@ func New(bindingID string, control Controller) (*Driver, error) {
 	}, nil
 }
 
+// ExecuteDirect is Execute for a message the manager retries under one input ID
+// until the thread is idle. A busy answer is a definite no-effect and is not
+// kept as the input's final answer, so the retry reaches the controller; every
+// other answer is replayed as usual.
+func (driver *Driver) ExecuteDirect(ctx context.Context, request Request) Response {
+	key := request.InputID + "/" + request.MethodID
+	driver.mu.Lock()
+	if existing := driver.executions[key]; existing != nil {
+		select {
+		case <-existing.done:
+			if existing.response.Outcome == "failed" && existing.response.Code == "native_busy" {
+				delete(driver.executions, key)
+			}
+		default:
+		}
+	}
+	driver.mu.Unlock()
+	return driver.Execute(ctx, request)
+}
+
 func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	if err := driver.validate(request); err != nil {
 		return failure(request, "invalid_request", "the private Codex delivery request was rejected before native execution")

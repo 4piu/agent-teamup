@@ -646,3 +646,19 @@ func (client *Client) reportRecoveryResult(ctx context.Context, commandID string
 	}
 	return receipt.Report.Application, nil
 }
+
+// MemberDisplayName reads a room member's current display name. The core
+// answers any enabled service, so the manager can name the author of a direct
+// message in its header.
+func (client *Client) MemberDisplayName(ctx context.Context, memberID string) (string, error) {
+	var member struct {
+		DisplayName string `json:"display_name"`
+	}
+	if err := client.request(ctx, http.MethodGet, memberFencePath(memberID, ""), nil, http.StatusOK, &member); err != nil {
+		return "", err
+	}
+	if member.DisplayName == "" {
+		return "", errors.New("the member has no display name")
+	}
+	return member.DisplayName, nil
+}

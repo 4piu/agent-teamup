@@ -465,6 +465,71 @@ func (bridge *Bridge) startDelivery(ctx context.Context, frame streamFrame) {
 	}()
 }
 
+// retryable reports whether an execution ended in a busy answer: nothing was
+// sent, so the same input may be tried again.
+func retryable(execution *deliveryExecution) bool {
+	select {
+	case <-execution.done:
+		return execution.response.Outcome == "failed" && execution.response.Code == "native_busy"
+	default:
+		return false
+	}
+}
+
+// DirectRefusal says why SubmitDirect did not start a prompt.
+type DirectRefusal struct{ Code, Summary string }
+
+func (r *DirectRefusal) Error() string { return r.Code + ": " + r.Summary }
+
+// SubmitDirect starts one prompt for the manager (a direct message) under its
+// own input ID, through the same single-prompt path and drain accounting as a
+// room delivery. It returns once the prompt is registered; the prompt runs to
+// its result in the background and is recorded like any other. A repeat of an
+// input already registered with the same text starts nothing.
+func (bridge *Bridge) SubmitDirect(inputID, text string) error {
+	digest := sha256.Sum256([]byte(text))
+	bridge.deliveryMu.Lock()
+	execution := bridge.deliveries[inputID]
+	if execution != nil && retryable(execution) {
+		// The earlier attempt was answered busy and sent nothing: this one is a
+		// new attempt under the same input ID.
+		delete(bridge.deliveries, inputID)
+		execution = nil
+	}
+	switch {
+	case execution != nil && execution.digest != digest:
+		bridge.deliveryMu.Unlock()
+		return &DirectRefusal{Code: "delivery_conflict", Summary: "the input ID was already used for different prompt content"}
+	case execution != nil:
+		bridge.deliveryMu.Unlock()
+		return nil
+	case bridge.draining:
+		bridge.deliveryMu.Unlock()
+		return &DirectRefusal{Code: "native_not_executed", Summary: "the native controller is draining"}
+	}
+	execution = &deliveryExecution{digest: digest, done: make(chan struct{})}
+	bridge.deliveries[inputID] = execution
+	if bridge.admitted == 0 {
+		bridge.admissionsIdle = make(chan struct{})
+	}
+	bridge.admitted++
+	bridge.deliveryMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-bridge.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	go func() {
+		defer cancel()
+		defer bridge.finishDelivery()
+		bridge.settleDelivery(ctx, streamFrame{InputID: inputID, Text: text}, execution, true)
+	}()
+	return nil
+}
+
 func (bridge *Bridge) observeNativeActivity() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -736,6 +801,8 @@ func (bridge *Bridge) recordOutcome(ctx context.Context, turnID string, response
 		case native.DefiniteNoEffect && !native.OutcomeUnknown:
 			_ = recorder.Reject(persist, turnID, response.Code)
 		case native.Kind == acp.ErrorRemote:
+			// Copilot answered the prompt: it was taken, and refused by the agent.
+			_ = recorder.Admit(persist, turnID, "", time.Time{})
 			_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.Failed, NativeTerminal: "jsonrpc_error", Error: native.Message, At: now})
 		case native.Kind == acp.ErrorTimeout:
 			_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.TimedOut, Error: native.Message, At: now})
@@ -761,6 +828,8 @@ func (bridge *Bridge) recordOutcome(ctx context.Context, turnID string, response
 	case teamupCancel:
 		_ = recorder.ControlTurn(persist, turnID, turnlog.ControlCancel, "requested")
 	}
+	// A result is the harness taking the prompt: the definite admission.
+	_ = recorder.Admit(persist, turnID, "", time.Time{})
 	disposition, native := turnlog.FromACP(result.StopReason, teamupCancel, deadline)
 	_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: disposition, NativeTerminal: native, At: now})
 }
@@ -779,6 +848,11 @@ func (bridge *Bridge) runPrompt(ctx context.Context, text string) (streamFrame, 
 	if err != nil {
 		if native, ok := acp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
 			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", bridge.displayName+" rejected the prompt before native execution."
+			// ACP runs one prompt at a time: a second one is refused before it is
+			// sent, which is a busy answer, not a failure.
+			if strings.Contains(native.Message, "unresolved prompt task") {
+				response.Code = "native_busy"
+			}
 		} else {
 			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", bridge.displayName+" may have accepted the prompt, but its terminal result was not observed."
 		}

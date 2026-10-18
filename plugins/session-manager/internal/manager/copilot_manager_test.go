@@ -100,6 +100,9 @@ func (controller *fakeCopilotController) Close(context.Context) error {
 }
 
 type fakeCopilotBridge struct {
+	// direct are the direct messages submitted; refuse makes SubmitDirect fail.
+	direct    []fakeDirect
+	refuse    error
 	managed   *teamup.ManagedContext
 	sessionID string
 	memberID  string
@@ -410,3 +413,13 @@ func TestCopilotDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing
 }
 
 var _ CopilotRuntime = (*fakeCopilotRuntime)(nil)
+
+type fakeDirect struct{ input, text string }
+
+func (bridge *fakeCopilotBridge) SubmitDirect(input, text string) error {
+	if bridge.refuse != nil {
+		return bridge.refuse
+	}
+	bridge.direct = append(bridge.direct, fakeDirect{input, text})
+	return nil
+}
