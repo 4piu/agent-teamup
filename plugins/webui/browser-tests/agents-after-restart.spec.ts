@@ -1,0 +1,30 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect,test,type Page} from "@playwright/test";
+import {openPaired} from "./auth-helpers";
+
+const mock="http://127.0.0.1:4179";
+async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
+test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
+
+test("the restart setting saves and reloads with accessible responsive states",async({page},info)=>{
+ let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});
+ await expect(group.getByRole("radio",{name:/Last state/})).toBeChecked();await group.getByRole("radio",{name:/On/}).click();await expect(group.getByRole("radio",{name:/On/})).toBeChecked();
+ await panel.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});group=panel.getByRole("group",{name:"After the server restarts"});await expect(group.getByRole("radio",{name:/On/})).toBeChecked();
+ for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.screenshot({path:info.outputPath(`agents-after-restart-${theme}-${page.viewportSize()!.width}.png`)});}
+ expect((await new AxeBuilder({page}).include(".settings-panel").analyze()).violations).toEqual([]);
+});
+
+test("changed elsewhere and an older server are explicit",async({page,request})=>{
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"changed",current:{state:"valid",value:"off",source:"config"}}}});let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});await group.getByRole("radio",{name:/On/}).click();await expect(panel.getByText("Changed elsewhere; showing the current setting.",{exact:true})).toBeVisible();await expect(group.getByRole("radio",{name:/Off/})).toBeChecked();
+ await panel.getByRole("button",{name:"Close",exact:true}).click();await request.post(`${mock}/test/at12`,{data:{setting:{mode:"404"}}});await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByText(/Needs a newer Teamup server/)).toBeVisible();await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+});
+
+test("manager update and stop reason copy use the managed-agent restart dialog",async({page,request})=>{
+ await request.post(`${mock}/test/at12`,{data:{plugin:{restart_needed:true,runtime_state:"stopping",runtime_reason:"stop_unconfirmed"},impact:true}});const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();
+ await expect(panel.getByText("Update installed — Restart to apply",{exact:true})).toBeVisible();await expect(panel.getByText(/old process isn't confirmed gone/)).toBeVisible();await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart to apply the update?"});
+ await expect(dialog.getByText(/Work in progress is interrupted/)).toBeVisible();await expect(dialog.locator("p").filter({hasText:"Working now:"})).toContainText("opencode-worker a1b2c3");await expect(dialog.locator("p").filter({hasText:"Activity unknown:"})).toContainText("claude-live 6b4ffc41");await expect(dialog.locator("p").filter({hasText:"Idle:"})).toContainText("1");await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
+});
+
+test("a failed live member feed is never presented as zero working agents",async({page,request})=>{
+ const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();await request.post(`${mock}/test/core-down`);await expect(page.locator(".connection")).not.toHaveAttribute("data-state","connected");await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart the session manager?"});await expect(dialog.getByText("Couldn't check which agents are working",{exact:true})).toBeVisible();await expect(dialog.getByText("No managed agents.",{exact:true})).toHaveCount(0);
+});

@@ -7,6 +7,7 @@ import {AvatarStore} from "./avatar";
 import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
+import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
@@ -128,11 +129,12 @@ export class RoomController {
   readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
   readonly roomInstructions: RoomInstructionsStore;
+  readonly agentsAfterRestart: AgentsAfterRestartStore;
   /** The newest turn of each managed worker, for the member rows (AT-77). */
   readonly lastTurns: LastTurnStore;
   private readonly managerPort: RuntimePort;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport); }
 
   /** A managed worker's conversation (AT-77), read and written through the manager lane. */
   openConversation(bindingID: string, memberID: string, clock: Clock): ConversationController {

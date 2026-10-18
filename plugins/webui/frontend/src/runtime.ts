@@ -53,10 +53,10 @@ export function managerUnavailable(plugins: PluginStatus[], service: ServiceView
  * from different builds. One line (spec09 rule 5) with its explanation as
  * the tooltip. Undefined when every operation is offered.
  */
-export function managerOutdated(plugins: PluginStatus[], service: ServiceView | undefined, ids: readonly ManagerOperationID[]): {line: string; detail: string} | undefined {
+export function managerOutdated(plugins: PluginStatus[], service: ServiceView | undefined, ids: readonly ManagerOperationID[]): {line: string; detail: string; restart?:true} | undefined {
   if (!service || ids.every((id) => managerOperation(service, id))) return undefined;
   return plugins.find((value) => value.plugin_id === managerPluginID)?.restart_needed
-    ? {line: "Restart Teamup to update.", detail: "An update to managed agents is installed; it runs after the Teamup server restarts."}
+    ? {line: "Update installed — Restart to apply", detail: "An update to managed agents is installed and applies when the session manager restarts.",restart:true}
     : {line: "Update agents and Web UI.", detail: "Managed agents and this Web UI are different versions. Install both from the same Teamup build."};
 }
 

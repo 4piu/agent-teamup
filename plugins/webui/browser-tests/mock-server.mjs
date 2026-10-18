@@ -66,6 +66,7 @@ let rejectNextChannelCreate = false;
 let avatarChoices = {revision: 0, members: {}};
 let sidebarOrder = {revision: 0, channels: [], members: []}; let sidebarOrderPuts = []; let sidebarOrderFailNext;
 let projectName = {revision: 0, alias: null};
+let agentsAfterRestart = {mode:"valid",value:"last_state",source:"default"};
 const roomStreams = new Set();
 
 const securityHeaders = {
@@ -285,10 +286,16 @@ createServer(async (request, response) => {
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
-    resetConversation(); processGeneration = 1; processPageMode = "normal";
+    resetConversation(); processGeneration = 1; processPageMode = "normal"; agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/at12" && request.method === "POST") {
+    const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
+    if(input.plugin&&services){services.plugins=services.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
+    if(input.impact){const value=structuredClone(snapshot),live=value.live.members;const worker=live.find(member=>member.id==="mem_worker2");Object.assign(worker,{presence:"online",activity:{status:"busy",reason:null,observed_at:now,historical:true}});const base=structuredClone(live.find(member=>member.id==="mem_worker1"));Object.assign(base,{id:"mem_idle",display_name:"Idle managed",activity:{status:"idle",reason:null,observed_at:now,historical:false}});live.push(base);value.members=value.members.filter(member=>member.id!=="mem_worker2").concat(structuredClone(worker),structuredClone(base));publishSnapshot(value);}
+    return json(response,{ok:true});
+  }
   if (url.pathname === "/test/attachments" && request.method === "POST") {
     const input = await body(request);
     if (input.limits) attachmentLimits = input.limits;
@@ -402,6 +409,20 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/project") return json(response, snapshot.project);
   if (request.method === "GET" && path === "/api/v1/project/limits") return json(response, attachmentLimits);
+  if (path === "/api/v1/project/agents-after-server-restart") {
+    if(request.method==="GET"){
+      if(agentsAfterRestart.mode==="404")return json(response,{error:{code:"not_found"}},404);
+      if(agentsAfterRestart.mode==="unavailable")return json(response,{error:{code:"config_unavailable"}},503,{"X-Teamup-Proxy-Admission":"not-sent"});
+      if(agentsAfterRestart.mode==="invalid")return json(response,{error:{code:"setting_invalid"},stored:agentsAfterRestart.stored},409);
+      return json(response,{value:agentsAfterRestart.value,source:agentsAfterRestart.source,applies_from:"next_server_stop"});
+    }
+    if(request.method==="PUT"){
+      const input=await body(request);
+      if(agentsAfterRestart.mode==="changed")return json(response,{error:{code:"setting_changed"},current:agentsAfterRestart.current},409);
+      if(agentsAfterRestart.mode==="unavailable")return json(response,{error:{code:"config_unavailable"}},503,{"X-Teamup-Proxy-Admission":"not-sent"});
+      agentsAfterRestart={mode:"valid",value:input.value,source:"config"};return json(response,{value:input.value,source:"config",applies_from:"next_server_stop"});
+    }
+  }
   if (request.method === "GET" && path === "/api/v1/attachments") {
     const order = url.searchParams.get("order"), channel = url.searchParams.get("channel_id") ?? "";
     const limit = Number(url.searchParams.get("limit") ?? 50);

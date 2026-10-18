@@ -1,6 +1,7 @@
 import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
+import {AgentsAfterRestartControl, type AgentsAfterRestartStore} from "./agents-after-restart";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -11,13 +12,15 @@ interface Props {
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
   roomInstructions?: React.ReactNode;
+  agentsAfterRestart?: AgentsAfterRestartStore;
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, projectAction, roomInstructions}: Props) {
+export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, projectAction, roomInstructions, agentsAfterRestart}: Props) {
   return <div className="webui-settings">
     {projectAction}
     {roomInstructions}
+    {agentsAfterRestart&&<AgentsAfterRestartControl store={agentsAfterRestart}/>}
     <fieldset className="appearance"><legend>Appearance</legend>
       <div role="radiogroup" aria-labelledby="theme-label" className="appearance-group"><span id="theme-label" className="appearance-label">Theme</span>
         {(["system", "light", "dark"] as const).map((value) => <label key={value}>

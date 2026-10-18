@@ -58,7 +58,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
       target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
     });
   };
-  return <aside ref={panelRef} className="details-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
+  return <div ref={panelRef as RefObject<HTMLDivElement|null>} className="details-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
     <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
     {tabs.length > 1 && <div className="settings-tabs-wrap"><div ref={tabStrip} onScroll={measureTabs} className="settings-tabs" role="tablist" aria-label="Settings sections"
       onKeyDown={(event) => {
@@ -71,7 +71,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? webui : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
-  </aside>;
+  </div>;
 }
 
 export function RuntimeSections({controller, part}: {controller: RoomController; part: "plugins" | "diagnostics"}) {
@@ -92,7 +92,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   const disabled = runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand);
   if (part === "plugins") return <>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
-    <PluginList runtime={runtime} controller={controller} />
+    <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
   // Everything an operator needs to troubleshoot (owner, 2026-10-13): worker
   // records, launch forms, plugin versions and the command log, unchanged.
@@ -114,7 +114,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
         : <p>Managed provenance is unknown because worker.list has not answered successfully. No member is guessed to be BYOC or managed.</p>}
     </> : <p>The session manager is absent, stale, unavailable, not ready, or does not advertise operator worker.list v1. Worker controls are hidden.</p>}</section>
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
-    <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} />)}</section>
+    <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />)}</section>
     <CommandHistory commands={runtime.commands} plugins={runtime.plugins} />
   </div>;
 }
@@ -130,7 +130,7 @@ const pluginNames: Record<string, [string, string]> = {
  * and the actions that apply. Versions, manifests and services are in
  * Diagnostics.
  */
-function PluginList({runtime, controller}: {runtime: RuntimeView; controller: RoomController}) {
+function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
   const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
@@ -140,17 +140,16 @@ function PluginList({runtime, controller}: {runtime: RuntimeView; controller: Ro
       const [name, purpose] = pluginNames[plugin.plugin_id] ?? [plugin.plugin_id, ""];
       const pending = runtime.pluginPending[plugin.plugin_id];
       const client = plugin.component_kind === "client";
-      const state = client ? "Started from the terminal" : !plugin.enabled ? "Off"
-        : plugin.runtime_state === "running" ? plugin.service_availability && plugin.service_availability !== "ready" ? `On, ${plugin.service_availability}` : "On"
-        : `On, not running${plugin.last_failure ? ` (${plugin.last_failure})` : ""}`;
+      const state = pluginStateText(plugin);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
         <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{pending ? `${pending}…` : state}</span>
-        {plugin.restart_needed && <p className="hint">An update is installed; restart the Teamup server to use it.</p>}
+        {plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
+        {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
         {!client && <div className="plugin-actions">
           {!plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</button>}
           {plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => setConfirmOff(plugin)}>Turn off</button>}
-          {plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</button>}
+          {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} membersAvailable={membersAvailable}/>:<button type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</button>)}
         </div>}
       </li>;
     })}</ul>}
@@ -163,7 +162,15 @@ function PluginList({runtime, controller}: {runtime: RuntimeView; controller: Ro
   </section>;
 }
 
-function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController}) {
+export function pluginStateText(plugin:PluginStatus):string {
+  if(plugin.runtime_reason==="stop_unconfirmed")return "Stopping — the old process isn't confirmed gone, so nothing was started";
+  if(plugin.component_kind==="client")return "Started from the terminal";
+  if(!plugin.enabled)return "Off";
+  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?`On, ${plugin.service_availability}`:"On";
+  return `On, not running${plugin.last_failure?` (${plugin.last_failure})`:""}${plugin.runtime_reason?` — ${plugin.runtime_reason}`:""}`;
+}
+
+function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
@@ -172,18 +179,47 @@ function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtim
   };
   const running = plugin.runtime_state === "running";
   return <details className="runtime-card"><summary>{plugin.plugin_id} · {plugin.state}{plugin.enabled ? " · enabled" : ""}</summary>
-    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Pinned version</dt><dd>{plugin.pinned_version ?? "not pinned for this server run"}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{running ? plugin.running_version ?? "unknown" : "not running"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{plugin.runtime_state ?? "not started"}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
+    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{running ? plugin.running_version ?? "unknown" : plugin.pinned_version ?? "not running"}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{plugin.runtime_reason==="stop_unconfirmed"?"Stopping — the old process isn't confirmed gone, so nothing was started":`${plugin.runtime_state ?? "not started"}${plugin.runtime_reason?` — ${plugin.runtime_reason}`:""}`}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
-    {plugin.restart_needed && <p className="notice warning">The selected bundle differs from this server run's pinned bundle. Restart the Teamup server to use the selected bundle; restarting this plugin process will still use the pinned bundle.</p>}
+    {plugin.restart_needed && <p className="notice warning">An update is installed. Restarting this plugin applies it.</p>}
+    {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
     {plugin.registration_changed && !plugin.restart_needed && <p className="notice warning">The selected bundle changed since this plugin was enabled.</p>}
     {plugin.resource_disclosures && <details><summary>Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
     {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <p className="validation-error" role="alert">{error}</p>}{pending && <p role="status">Pending: {pending}</p>}
     <div className="message-actions">{!plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</button>}
-      {plugin.enabled && <><button type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</button><button type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</button><button type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</button></>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
+      {plugin.enabled && <><button type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</button><button type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<button type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
+}
+
+export interface RestartImpact {loaded:boolean;working:string[];unknown:string[];idle:number;offline:number;managed:number}
+export function restartImpact(members:Member[]|undefined):RestartImpact {
+  if(!members)return {loaded:false,working:[],unknown:[],idle:0,offline:0,managed:0};
+  const managed=members.filter(member=>member.kind==="agent"&&member.membership==="active"&&member.control_mode==="managed");
+  const impact:RestartImpact={loaded:true,working:[],unknown:[],idle:0,offline:0,managed:managed.length};
+  for(const member of managed){if(member.presence==="offline"){impact.offline++;continue;}const activity=member.activity;
+    if(!activity||activity.historical||activity.status==="unknown"||activity.status==="unavailable"||!(activity.status==="busy"||activity.status==="waiting"||activity.status==="idle")){impact.unknown.push(member.display_name);continue;}
+    if(activity.status==="idle")impact.idle++;else impact.working.push(member.display_name);
+  }return impact;
+}
+
+export function ManagerRestartButton({plugin,controller,disabled,label="Restart",membersAvailable}:{plugin:PluginStatus;controller:RoomController;disabled?:boolean;label?:string;membersAvailable?:boolean}){
+  const [open,setOpen]=useState(false),[room,setRoom]=useState(()=>controller.current()),[error,setError]=useState<string>();
+  useEffect(()=>open?controller.subscribe(setRoom):undefined,[controller,open]);
+  const available=membersAvailable??(room.connection==="connected"&&!room.error);
+  const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
+  const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
+  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<button type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</button>{open&&<ActionDialog title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+    <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
+    {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
+      {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
+      {impact.unknown.length>0&&<p><strong>Activity unknown:</strong> {impact.unknown.join(", ")}</p>}
+      {impact.idle>0&&<p><strong>Idle:</strong> {impact.idle}</p>}
+      {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They have no running controller now; agents set to run may start after the restart.</p>}
+    </>}
+  </ActionDialog>}</>;
 }
 
 function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }

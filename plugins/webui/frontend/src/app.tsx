@@ -765,7 +765,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
+          webui={<WebUISettings agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {conversationMemberID && (() => {
     const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);

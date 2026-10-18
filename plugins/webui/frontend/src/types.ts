@@ -160,6 +160,7 @@ export interface PluginStatus {
   registration_changed?: boolean;
   resource_disclosures?: Record<string, unknown>;
   runtime_state?: string;
+  runtime_reason?: string;
   runtime_generation?: number;
   runtime_started_at?: string;
   runtime_exited_at?: string;

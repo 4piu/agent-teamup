@@ -1,0 +1,14 @@
+import {describe,expect,it,vi} from "vitest";
+import {AgentsAfterRestartStore} from "./agents-after-restart";
+import {HTTPError,TransportResponseLostError,type RoomTransport} from "./transport";
+
+const transport=(answers:Array<unknown>)=>({fetchJSON:vi.fn(async()=>{const answer=answers.shift();if(answer instanceof Error)throw answer;return answer;})}) as unknown as RoomTransport;
+const invalid=(stored:unknown)=>new HTTPError(409,{error:{code:"setting_invalid"},stored});
+
+describe("agents after server restart setting",()=>{
+  it.each([["sometimes"],[null],[3]])("keeps the exact invalid JSON value %j for repair",async(stored)=>{const wire=transport([invalid(stored),{value:"on",source:"config"}]);const store=new AgentsAfterRestartStore(wire);await store.load();expect(store.current()).toEqual({kind:"invalid",stored});await store.save("on");expect((wire.fetchJSON as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toBe(JSON.stringify({value:"on",expected_value:stored}));});
+  it("adopts valid and invalid changed-elsewhere answers without resending",async()=>{const wire=transport([{value:"off",source:"config"},new HTTPError(409,{error:{code:"setting_changed"},current:{state:"valid",value:"on",source:"config"}}),new HTTPError(409,{error:{code:"setting_changed"},current:{state:"invalid",stored:3}})]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current()).toMatchObject({kind:"valid",value:"on",notice:"Changed elsewhere; showing the current setting."});await store.save("off");expect(store.current()).toMatchObject({kind:"invalid",stored:3});expect(wire.fetchJSON).toHaveBeenCalledTimes(3);});
+  it("distinguishes unavailable, older core and retryable failures",async()=>{for(const [error,kind] of [[new HTTPError(503,{error:{code:"config_unavailable"}}),"unavailable"],[new HTTPError(404,{}),"older"],[new Error("network failed"),"error"]] as const){const store=new AgentsAfterRestartStore(transport([error]));await store.load();expect(store.current().kind).toBe(kind);}});
+  it("recognizes a definitive config response wrapped by mutation transport",async()=>{const wire=transport([{value:"off",source:"default"},new TransportResponseLostError(new HTTPError(503,{error:{code:"config_unavailable"}}))]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current().kind).toBe("unavailable");});
+  it("keeps the last read value after another save error so Retry can reload",async()=>{const wire=transport([{value:"off",source:"config"},new HTTPError(400,{error:{code:"invalid_request"}}),{value:"on",source:"config"}]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current()).toMatchObject({kind:"error",prior:{state:"valid",value:"off"}});await store.load();expect(store.current()).toMatchObject({kind:"valid",value:"on"});});
+});

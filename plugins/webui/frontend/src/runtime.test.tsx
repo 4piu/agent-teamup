@@ -593,20 +593,19 @@ describe("plugin administration", () => {
     expect(enabledMarkup).toContain("Stop owned process");
     expect(enabledMarkup).toContain("Restart explicitly");
     expect(enabledMarkup).toContain("Selected version</dt><dd>2.0.0");
-    expect(enabledMarkup).toContain("Pinned version</dt><dd>1.0.0");
     expect(enabledMarkup).toContain("Running version</dt><dd>1.0.0");
-    expect(enabledMarkup).toContain("Restart the Teamup server to use the selected bundle");
-    expect(enabledMarkup).toContain("restarting this plugin process will still use the pinned bundle");
+    expect(enabledMarkup).toContain("Update installed — Restart to apply");
+    expect(enabledMarkup).toContain("An update is installed. Restarting this plugin applies it.");
+    expect(enabledMarkup).not.toContain("Pinned version");
     expect(enabledMarkup).not.toContain("Run foreground");
   });
 
-  it("keeps a disabled pin visible without claiming a process is running", () => {
+  it("labels the server-run pinned bundle as the running version", () => {
     const disabled = {...plugin(false), observed_version: "2.0.0", pinned_version: "1.0.0", pinned_manifest_path: "/pinned/manifest.json", runtime_state: "exited", running_version: undefined, restart_needed: true};
     const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [disabled], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
     const markup = ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
-    expect(markup).toContain("Pinned version</dt><dd>1.0.0");
-    expect(markup).toContain("Running version</dt><dd>not running");
+    expect(markup).toContain("Running version</dt><dd>1.0.0");
     expect(markup).toContain("Service availability</dt><dd>not applicable");
     expect(markup).toContain("Runtime</dt><dd>exited");
     expect(markup).not.toContain("Running version</dt><dd>2.0.0");
@@ -617,7 +616,7 @@ describe("plugin administration", () => {
     const runtime = {current: () => ({open: true, loading: false, loaded: true, plugins: [unhealthy], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
     const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
     const markup = ((renderToStaticMarkup(<RuntimeSections controller={room} part="plugins" />) + renderToStaticMarkup(<RuntimeSections controller={room} part="diagnostics" />)));
-    expect(markup).toContain("Running version</dt><dd>not running");
+    expect(markup).toContain("Running version</dt><dd>1.0.0");
     expect(markup).toContain("Service availability</dt><dd>offline");
     expect(markup).toContain("Last service failure: exit_nonzero");
   });
@@ -651,7 +650,7 @@ describe("a running manager without this Web UI's operations", () => {
   const plugin = (restart_needed: boolean) => [{plugin_id: "teamup.session-manager", restart_needed}] as unknown as PluginStatus[];
   it("names a pending server restart, else a version mismatch, and nothing when offered", () => {
     const old = service([operation("worker.spawn-options", 1), operation("worker.spawn", 2)]);
-    expect(managerOutdated(plugin(true), old, ["worker.spawn-options", "worker.spawn"])).toEqual({line: "Restart Teamup to update.", detail: "An update to managed agents is installed; it runs after the Teamup server restarts."});
+    expect(managerOutdated(plugin(true), old, ["worker.spawn-options", "worker.spawn"])).toEqual({line: "Update installed — Restart to apply", detail: "An update to managed agents is installed and applies when the session manager restarts.",restart:true});
     expect(managerOutdated(plugin(false), old, ["worker.spawn"])).toEqual({line: "Update agents and Web UI.", detail: "Managed agents and this Web UI are different versions. Install both from the same Teamup build."});
     expect(managerOutdated(plugin(true), service([operation("worker.spawn-options", 1), operation("worker.spawn", 3)]), ["worker.spawn-options", "worker.spawn"])).toBeUndefined();
     expect(managerOutdated(plugin(true), undefined, ["worker.spawn"])).toBeUndefined();

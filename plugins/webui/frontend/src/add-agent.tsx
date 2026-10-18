@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {ActionDialog, useHeldRuntime} from "./member-menu";
 import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {ManagerRestartButton} from "./runtime-ui";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
 import {AdoptList} from "./adopt-list";
 import {IconButton} from "./icons";
@@ -186,7 +187,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         never jumps from a loading line to the form. */}
     {closed ? <>
       <p title={closed.detail}>{closed.line}</p>
-      <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button></div>
+      <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button>{"restart" in closed&&closed.restart&&runtime&&<ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/>}</div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add" data-locked={entry.locked}>
       <button type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
