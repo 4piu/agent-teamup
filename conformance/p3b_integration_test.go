@@ -282,19 +282,26 @@ func TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup(t *testing.T) {
 	if obligation != controlID || obligationRevision != 1 || hold != "ctl:"+controlID {
 		t.Fatalf("handover = %s/%d %s", obligation, obligationRevision, hold)
 	}
-	// The rest of the row is not yet possible on the real core: its
-	// service-controls report-result route knows only dismissal controls
-	// (control_outbox) and the P3a summary, so the manager's abandon cleanup
-	// result is answered 404 and the control's hold stays held.
-	defer func() {
-		if !t.Failed() {
-			t.Skip("core gap: report-result for operation-scope controls and the P3b cleanup summary is not served; the abandon hold is released only after that report")
-		}
-	}()
 	var state string
 	if err := database.QueryRow(`SELECT state FROM plugin_service_commands WHERE command_id=?`, commandID).Scan(&state); err != nil || state != "forced" {
 		t.Fatalf("abandoned command state=%q err=%v", state, err)
 	}
+	room.waitCore(t, "the abandon cleanup result applied", `SELECT count(*)=1 FROM service_control_results WHERE control_id=? AND revision=1 AND kind='abandon' AND outcome='cleaned'`, controlID)
+	var application, outcome, resource, resourceID, action, disposition string
+	if err := database.QueryRow(`SELECT l.application,r.outcome,
+ json_extract(r.result_json,'$.links[0].resource'),json_extract(r.result_json,'$.links[0].resource_id'),
+ json_extract(r.result_json,'$.links[0].action'),json_extract(r.result_json,'$.links[0].disposition')
+FROM service_control_report_ledger l
+JOIN service_control_results r ON r.control_id=l.control_id AND r.revision=l.revision
+WHERE l.control_id=? AND l.revision=1`, controlID).
+		Scan(&application, &outcome, &resource, &resourceID, &action, &disposition); err != nil {
+		t.Fatal(err)
+	}
+	if application != "applied" || outcome != "cleaned" || resource != "creator" || !strings.HasPrefix(resourceID, "res_") || action != "settle" || disposition != "satisfied" {
+		t.Fatalf("cleanup result = application=%q outcome=%q link=%s/%s/%s/%s", application, outcome, resource, resourceID, action, disposition)
+	}
+	room.waitCore(t, "the abandon's exact hold released", `SELECT released_at_us IS NOT NULL FROM service_work_holds WHERE service_id=? AND hold_id=?`, room.serviceID, hold)
+	room.waitCore(t, "no open work hold", `SELECT count(*)=0 FROM service_work_holds WHERE service_id=? AND released_at_us IS NULL`, room.serviceID)
 }
 
 // Core wire §4 (recovery creator): after a server crash the manager recovers a

@@ -39,8 +39,6 @@ cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistent
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
-cgo	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
 cgo	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
@@ -175,8 +173,6 @@ plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersiste
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
-plain	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
 plain	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
@@ -311,8 +307,6 @@ race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersisten
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: known operation-scope cleanup-report gap is retained by the conformance oracle; authority: AT-23/P5 product scope; owner: core integration owner
-race	root	github.com/4piu/agent-teamup/conformance	TestP3BAbandonForcesTheSpawnAndTheManagerHandsOverCleanup
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
 race	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
 # reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner

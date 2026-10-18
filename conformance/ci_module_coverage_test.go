@@ -66,6 +66,27 @@ func TestCICoversEveryFirstPartyNestedGoModule(t *testing.T) {
 	}
 }
 
+func TestCIPinsBunForPiExtensionTests(t *testing.T) {
+	repository := gitOutput(t, "rev-parse", "--show-toplevel")
+	workflowData, err := os.ReadFile(filepath.Join(repository, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(workflowData)
+	setup := ciWorkflowStep(t, workflow, "Set up Bun")
+	if !strings.Contains(setup, "uses: oven-sh/setup-bun@v2") || !strings.Contains(setup, `bun-version: "1.4.2"`) {
+		t.Fatalf("Bun setup must use oven-sh/setup-bun@v2 with exact version 1.4.2:\n%s", setup)
+	}
+	verify := ciWorkflowStep(t, workflow, "Verify Bun toolchain")
+	if !strings.Contains(verify, `test "$(bun --version)" = "1.4.2"`) {
+		t.Fatalf("Bun version verification drifted:\n%s", verify)
+	}
+	testStep := strings.Index(workflow, "      - name: Test\n")
+	if setupStep := strings.Index(workflow, "      - name: Set up Bun\n"); setupStep < 0 || testStep < 0 || setupStep >= testStep {
+		t.Fatal("Bun must be installed before the Go test stage")
+	}
+}
+
 func ciWorkflowStep(t *testing.T, workflow, name string) string {
 	t.Helper()
 	marker := "      - name: " + name
