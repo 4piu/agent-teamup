@@ -27,12 +27,16 @@ function components(value: string): string[] {
   return parts;
 }
 
+/** The CSS viewport-relative units: plain, small, large and dynamic, in width, height, min, max and logical axes. */
+export const viewportUnits = ["", "s", "l", "d"].flatMap((prefix) => ["w", "h", "min", "max", "i", "b"].map((axis) => prefix + "v" + axis)).join("|");
+const relativeLength = new RegExp(`^-?\\d+(\\.\\d+)?(%|${viewportUnits})$`);
+
 /** A spacing part is fine when it is zero, auto, a hairline, relative to something else, or a token. */
 function spaceOK(part: string): boolean {
-  if (part === "0" || part === "auto" || keyword.test(part) || /^-?1px$/.test(part) || /^-?\d+(\.\d+)?(%|vw|vh|dvh|svh|dvw)$/.test(part)) return true;
+  if (part === "0" || part === "auto" || keyword.test(part) || /^-?1px$/.test(part) || relativeLength.test(part)) return true;
   if (/^var\(--[a-z0-9_-]+\)$/.test(part)) return true;
   if (!/^(calc|min|max|clamp)\(/.test(part)) return false;
-  const rest = part.replace(/var\(--[a-z0-9_-]+(,[^)]*)?\)|env\([^)]*\)|\d+(\.\d+)?(%|vw|vh|dvh|svh|dvw)?/g, "").replace(/(calc|min|max|clamp)\(|[)\s,*+/-]/g, "");
+  const rest = part.replace(new RegExp(`var\\(--[a-z0-9_-]+(,[^)]*)?\\)|env\\([^)]*\\)|\\d+(\\.\\d+)?(%|${viewportUnits})?`, "g"), "").replace(/(calc|min|max|clamp)\(|[)\s,*+/-]/g, "");
   return rest === "";
 }
 

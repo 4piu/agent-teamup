@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {channels, contrast, parseColor, type RGB} from "./color";
-import {declarations, namedColours, tokenFiles, violations} from "./token-rules";
+import {declarations, namedColours, tokenFiles, viewportUnits, violations} from "./token-rules";
 import {stylesheets as named, tokenBlock} from "./tokens-fixtures";
 
 const tokens = named["tokens.css"];
@@ -42,6 +42,18 @@ describe("the static token check", () => {
   it("flags raw padding, margin and gap, and accepts tokens and relative values", () => {
     expect(violations(".a { padding: 0.5rem 12px; margin-top: -8px; gap: 4px; scroll-padding-top: 1rem; row-gap: 2px; }")).toHaveLength(5);
     expect(violations(".a { padding: 0 var(--space-2); margin: auto -1px; gap: calc(var(--space-2) * 2); padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); margin-left: 10%; width: 12px; }")).toEqual([]);
+  });
+  it("accepts every viewport unit, standalone and inside math functions, but still rejects absolute lengths", () => {
+    const units = ["vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "vi", "vb", "svi", "svb", "lvi", "lvb", "dvi", "dvb"];
+    expect(viewportUnits.split("|").sort()).toEqual([...units].sort());
+    for (const unit of units) {
+      for (const value of [`2${unit}`, `-1.5${unit}`, `calc(100${unit} - var(--space-4))`, `min(4${unit}, var(--space-8))`, `max(2${unit}, 1%)`, `clamp(1${unit}, 2${unit}, 3${unit})`]) {
+        expect(violations(`.a { padding: ${value}; }`), `padding: ${value}`).toEqual([]);
+        expect(violations(`.a { margin-left: ${value}; gap: ${value}; }`), `margin/gap: ${value}`).toEqual([]);
+      }
+      for (const value of [`calc(100${unit} - 4px)`, `min(4${unit}, 2rem)`, `clamp(1${unit}, 2em, 3${unit})`, `calc(1${unit} + 3pt)`]) expect(violations(`.a { padding: ${value}; }`), value).toHaveLength(1);
+    }
+    for (const value of ["4px", "0.5rem", "2em", "3pt", "1ch", "2cqw", "5vx", "4dvz", "10svq"]) expect(violations(`.a { gap: ${value}; }`), value).toHaveLength(1);
   });
   it("flags raw transition and animation durations and easings", () => {
     expect(violations(".a { transition: opacity 0.2s; }")).toHaveLength(1);
