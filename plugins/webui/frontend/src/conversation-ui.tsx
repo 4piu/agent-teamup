@@ -6,6 +6,7 @@ import {useHeldRuntime} from "./member-menu";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
 import "./conversation.css";
+import {ProcessesSection} from "./process-ui";
 
 /** Opens a managed worker's Conversation panel; absent where there is no panel to open (a test, a closed room). */
 export const ConversationOpener = createContext<((member: Member) => void) | undefined>(undefined);
@@ -112,6 +113,7 @@ function ConversationBody({conversation, state, member, nameOf, canSend, control
   const notice = historyNotice(state.history);
   return <>
     <div className="conversation-scroll" tabIndex={0} role="region" aria-label="Turns, newest first">
+      <ProcessesSection bindingID={conversation.bindingID} controller={controller}/>
       {notice && <p className="conversation-note" data-kind="history" role="status">{notice}</p>}
       {state.refreshError && <p className="conversation-note" data-kind="warn" role="status">Could not refresh: {state.refreshError}</p>}
       {state.status === "loading" && <p role="status" className="conversation-note">Loading the conversation…</p>}

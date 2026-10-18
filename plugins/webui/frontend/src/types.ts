@@ -239,7 +239,13 @@ export interface WorkerBindingSummary {
   last_released_at: string | null;
   last_online_at: string | null;
   last_failure_at: string | null;
+  process_summary?: ProcessSummary;
 }
+
+export interface ProcessSummary {processes:number;unclassified:number;helpers:number;scanned_at:string;scan_age_seconds:number;stale_after_seconds:number;oldest_non_helper?:{argv0:string;elapsed_seconds:number}}
+export interface ProcessPreview {text:string;truncated:boolean;full_bytes:number}
+export interface WorkerProcess {pid:number;start_time:string;elapsed_seconds:number;argv:ProcessPreview;cwd:ProcessPreview;relation:"descendant"|"escaped";class:"process"|"unclassified"|"helper"}
+export interface WorkerProcessPage {scan_id:string;scanned_at:string;os:string;baseline_version:string|null;rows:WorkerProcess[];unreadable:number;totals:{processes:number;unclassified:number;helpers:number};next_cursor:string|null;has_more:boolean;classification_summary?:string;too_large?:{bytes:number;budget:number}}
 
 export interface Message {
   id: string;

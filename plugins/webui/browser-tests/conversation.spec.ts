@@ -52,6 +52,47 @@ test("managed conversation pages, expands full items, sends, cancels and settles
 
 test("an uncertain direct-message payload can be discarded",async({page})=>{const panel=await open(page);await panel.getByRole("button",{name:"Discard",exact:true}).click();await expect(panel.getByRole("button",{name:"Discard",exact:true})).toHaveCount(0);});
 
+test("process facts page, collapse helpers, refresh, and report macOS unavailability",async({page,request})=>{
+ const panel=await open(page);const processes=panel.getByRole("region",{name:"Processes"});
+ await expect(processes.getByText("go test ./...",{exact:true})).toBeVisible();await expect(processes.getByText("2 unreadable",{exact:false})).toBeVisible();
+ await expect(processes.getByText("opencode helper",{exact:true})).toBeHidden();await processes.getByText("1 helper process",{exact:true}).click();await expect(processes.getByText("opencode helper",{exact:true})).toBeVisible();
+ await processes.getByRole("button",{name:"Load more processes"}).click();await expect(processes.getByText("vite --host",{exact:true})).toBeVisible();
+ await processes.getByRole("button",{name:"Refresh",exact:true}).click();
+ const posts=await (await request.get(`${mock}/test/manager-posts`)).json();expect(posts.posts.some((post:any)=>post.operation_id==="worker.processes"&&post.arguments?.fresh===true)).toBeTruthy();
+});
+
+test("a changed scan while paging replaces rows from the latest first page",async({page,request})=>{
+ const panel=await open(page);const processes=panel.getByRole("region",{name:"Processes"});
+ await expect(processes.getByText("go test ./...",{exact:true})).toBeVisible();
+ await request.post(`${mock}/test/process-scan`,{data:{generation:2}});
+ await request.post(`${mock}/test/manager-script`,{data:[{operation_id:"worker.processes",state:"failed",terminal_code:"scan_changed",terminal_summary:"the process snapshot changed; restart paging"}]});
+ await processes.getByRole("button",{name:"Load more processes"}).click();
+ await expect(processes.getByText("python latest.py",{exact:true})).toBeVisible();
+ await expect(processes.getByText("go test ./...",{exact:true})).toHaveCount(0);
+ await expect(processes.getByRole("alert")).toHaveCount(0);
+ const posts=await (await request.get(`${mock}/test/manager-posts`)).json();
+ expect(posts.posts.map((post:any)=>post.arguments?.cursor??null)).toEqual(["process-page-2",null]);
+});
+
+test("an oversized process row is explicit and paging can advance past it",async({page,request})=>{
+ await request.post(`${mock}/test/process-page`,{data:{mode:"oversized"}});
+ const panel=await open(page);const processes=panel.getByRole("region",{name:"Processes"});
+ await expect(processes.getByRole("alert")).toHaveText("A process row is too large to show here (262144 bytes; limit 196608 bytes).");
+ await expect(processes.getByText("No non-helper processes found.",{exact:true})).toHaveCount(0);
+ await processes.getByRole("button",{name:"Load more processes"}).click();
+ await expect(processes.getByText("vite --host",{exact:true})).toBeVisible();
+ await expect(processes.getByRole("alert")).toHaveCount(0);
+});
+
+test("the stopped card has a stale escaped process fact and macOS is explicit",async({page,request},info)=>{
+ await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Members",exact:true}).click();
+ const row=personRow(page,"claude-live 6b4ffc41");await expect(row.locator(".process-fact")).toContainText("Stopped · 2 processes still running · escaped · last seen 2 min ago");
+ for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.screenshot({path:info.outputPath(`process-card-${theme}-${page.viewportSize()!.width}.png`)});}
+ await request.post(`${mock}/test/manager-script`,{data:[{operation_id:"worker.processes",state:"failed",terminal_code:"os_unsupported",terminal_summary:"process facts are unavailable on this operating system"}]});
+ const card=await openMemberCard(page,row);await card.getByRole("button",{name:"Conversation",exact:true}).click();const panel=page.getByRole("dialog",{name:/Conversation with claude-live/});
+ await expect(panel.getByText("Process facts unavailable on macOS (not verified)",{exact:true})).toBeVisible();
+});
+
 test("an idle open conversation and its member fact advance on a room event with paged action links", async ({page, request}) => {
   const panel = await open(page);
   await expect(panel.getByRole("button", {name:"sent message 1", exact:true})).toBeVisible();

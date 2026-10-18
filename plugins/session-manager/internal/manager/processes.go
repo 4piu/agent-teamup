@@ -16,21 +16,18 @@ var ErrProcessSnapshotUnavailable = errors.New("process snapshot unavailable")
 
 // ProcessService owns the latest process snapshot for each retained binding.
 type ProcessService struct {
-	store     *store.Store
-	scanner   processfacts.Scanner
-	cache     *processfacts.Cache
-	workspace string
+	store             *store.Store
+	scanner           processfacts.Scanner
+	cache             *processfacts.Cache
+	workspace         string
+	staleAfterSeconds int64
 }
 
-func NewProcessService(state *store.Store, workspace string, baselines processfacts.Baselines, previews ...int) *ProcessService {
-	argv, cwd := 0, 0
-	if len(previews) > 0 {
-		argv = previews[0]
+func NewProcessService(state *store.Store, workspace string, baselines processfacts.Baselines, interval time.Duration, argv, cwd int) *ProcessService {
+	if interval <= 0 {
+		interval = 30 * time.Second
 	}
-	if len(previews) > 1 {
-		cwd = previews[1]
-	}
-	return &ProcessService{store: state, workspace: workspace, cache: processfacts.NewCache(), scanner: processfacts.Scanner{Reader: processfacts.LinuxReader{}, Baselines: baselines, ArgvBytes: argv, CWDBytes: cwd}}
+	return &ProcessService{store: state, workspace: workspace, staleAfterSeconds: int64(2 * interval / time.Second), cache: processfacts.NewCache(), scanner: processfacts.Scanner{Reader: processfacts.LinuxReader{}, Baselines: baselines, ArgvBytes: argv, CWDBytes: cwd}}
 }
 
 func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh bool, limit int, cursor string) (processfacts.Page, error) {
@@ -102,7 +99,10 @@ func (s *ProcessService) Scan(ctx context.Context) error {
 }
 
 func processScanEligible(binding store.Binding) bool {
-	return binding.BindingState != "removed" && binding.BindingState != "removing" && binding.TurnState != "working"
+	if binding.BindingState != "managed" || binding.TurnState != "idle" {
+		return false
+	}
+	return binding.ControllerState == "ready" || binding.ControllerState == "none"
 }
 func (s *ProcessService) cachedEligible(binding store.Binding) bool {
 	if processScanEligible(binding) {
@@ -115,7 +115,11 @@ func (s *ProcessService) Summary(binding store.Binding) (processfacts.Summary, b
 	if !s.cachedEligible(binding) {
 		return processfacts.Summary{}, false
 	}
-	return s.cache.Summary(binding.ID)
+	summary, ok := s.cache.Summary(binding.ID)
+	if ok {
+		summary.StaleAfterSeconds = s.staleAfterSeconds
+	}
+	return summary, ok
 }
 func (s *ProcessService) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {

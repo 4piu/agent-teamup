@@ -54,6 +54,12 @@ it("decodes optional effective settings and drops malformed observations", () =>
   }
 });
 
+it("decodes only bounded process summaries from worker.list",()=>{
+ const worker=binding("bnd_1","mem_a"),summary={processes:2,unclassified:1,helpers:3,scanned_at:now,scan_age_seconds:31,stale_after_seconds:90,oldest_non_helper:{argv0:"node",elapsed_seconds:50}};
+ expect(decodeBindingSummary({...worker,process_summary:summary})?.process_summary).toEqual(summary);
+ expect(decodeBindingSummary({...worker,process_summary:{...summary,processes:-1}})?.process_summary).toBeUndefined();
+});
+
 describe("manager catalog and exact operation shapes", () => {
   it("requires enabled fresh ready operator worker.list and exact operation versions", () => {
     expect(managerService([plugin()], [service()])?.service_id).toBe("svc_manager");
@@ -71,6 +77,7 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerArguments("worker.spawn", {harness_id: "codex", model: "luna"})).toEqual({harness_id: "codex", model: "luna"});
     expect(managerArguments("worker.enroll", {harness_id: "codex", profile_id: "default", native_conversation_id: "00000000-0000-7000-8000-000000000002"})).toEqual({harness_id: "codex", profile_id: "default", native_conversation_id: "00000000-0000-7000-8000-000000000002"});
     expect(managerArguments("worker.list", {limit: 100, cursor: "next"})).toEqual({limit: 100, cursor: "next"});
+    expect(managerArguments("worker.processes", {binding_id:"bnd_x",fresh:true,limit:50,cursor:"scan-next"})).toEqual({binding_id:"bnd_x",fresh:true,limit:50,cursor:"scan-next"});
     expect(managerArguments("worker.inspect", {origin_command_id: "cmd_x"})).toEqual({origin_command_id: "cmd_x"});
     expect(() => managerArguments("worker.inspect", {binding_id: "bnd_x", origin_command_id: "cmd_x"})).toThrow("exactly one");
     expect(managerArguments("worker.configure-options", {binding_id: "bnd_x"})).toEqual({binding_id: "bnd_x"});

@@ -98,6 +98,7 @@ export function demoRuntime() {
       operation("worker.turns", "Read the newest Teamup turn facts for a managed conversation.", false),
       operation("worker.conversation", "Read merged native history and Teamup turn facts.", false),
       operation("worker.conversation-item", "Read one complete native-history item.", false),
+      operation("worker.processes", "Read one bounded process snapshot.", false),
       operation("worker.message", "Send a direct message to a managed conversation.", true),
       operation("worker.message-cancel", "Cancel a direct message that is still waiting.", true),
       operation("worker.message-resend", "Send an uncertain direct message again with new IDs.", true),
@@ -108,7 +109,8 @@ export function demoRuntime() {
       operation("controller.stop-task", "Codex only: while Pausing with the exact delivery fence, request interruption of the sole active turn and report success only after its matching interrupted terminal notification.", true)]}],
     bindings: [
       binding("bnd_01JWORKER1OPENCODE000000000", "mem_worker1", {}),
-      binding("bnd_01JWORKER2CLAUDE00000000000", "mem_worker2", {pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline", revision: 4})],
+      binding("bnd_01JWORKER2CLAUDE00000000000", "mem_worker2", {pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline", revision: 4,
+        process_summary:{processes:2,unclassified:0,helpers:1,scanned_at:"2026-10-12T11:58:00Z",scan_age_seconds:120,stale_after_seconds:90,oldest_non_helper:{argv0:"go",elapsed_seconds:600}}})],
     adapters: {mem_worker1: "opencode-service", mem_worker2: "claude-stream-json"},
     spawnOptions: {observed_at: now, harnesses: harnesses.map((harness_id) => ({harness_id, availability_code: "ready", reason: null, model_selection: harness_id === "opencode" ? "explicit" : "catalog",
       default_model: harness_id === "claude" ? "claude-opus-5-5" : harness_id === "codex" ? "gpt-5.6" : null, default_reasoning_effort: "medium",

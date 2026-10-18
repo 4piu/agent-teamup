@@ -68,7 +68,7 @@ export class ManagerFailure extends Error {
 
 /** What the controllers need of the manager: one operation at a time, its terminal command back. */
 export interface ManagerPort {
-  call(operation: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand>;
+  call(operation: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Promise<ServiceCommand>;
   /** Retries the exact request whose reply was lost (same idempotency key). */
   retryUncertain(): Promise<ServiceCommand>;
   /** Drops a lost-reply read; a read is repeated from scratch, never retried. */
@@ -93,7 +93,7 @@ export class RuntimePort implements ManagerPort {
       });
     });
   }
-  async call(operation: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand> {
+  async call(operation: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Promise<ServiceCommand> {
     for (let attempt = 0; ; attempt++) {
       await this.settled();
       try { return await this.terminal(await this.runtime.submitManager(operation, fields)); }
@@ -331,7 +331,7 @@ export class ConversationController {
   private again = false;
   private generation = 0;
 
-  constructor(private readonly port: ManagerPort, private readonly bindingID: string, private readonly clock: Clock,
+  constructor(private readonly port: ManagerPort, readonly bindingID: string, private readonly clock: Clock,
     private readonly newKey: () => string, private readonly memberID?: string, private readonly transport?: RoomTransport) {}
 
   current(): ConversationState { return this.state; }

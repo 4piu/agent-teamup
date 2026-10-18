@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.message", "worker.message-cancel", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -65,7 +65,7 @@ export function managerOperation(service: ServiceView | undefined, id: ManagerOp
   return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));
 }
 
-export function managerArguments(id: ManagerOperationID, fields: Record<string, string | number | undefined>): Record<string, unknown> {
+export function managerArguments(id: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Record<string, unknown> {
   switch (id) {
     case "worker.spawn-options": return fields.harness_id ? {harness_id: String(fields.harness_id)} : {};
     case "worker.spawn":
@@ -84,6 +84,7 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
     case "worker.turns":
     case "worker.conversation": return {binding_id: requiredString(fields.binding_id, "binding ID"), ...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
+    case "worker.processes": return {binding_id: requiredString(fields.binding_id, "binding ID"), ...(fields.fresh ? {fresh:true} : {}), ...(fields.limit ? {limit:Number(fields.limit)} : {}), ...(fields.cursor ? {cursor:String(fields.cursor)} : {})};
     case "worker.conversation-item": return {binding_id: requiredString(fields.binding_id, "binding ID"), turn_key: requiredString(fields.turn_key, "turn key"), item_id: requiredString(fields.item_id, "item ID")};
     case "worker.message": return {binding_id: requiredString(fields.binding_id, "binding ID"), text: requiredString(fields.text, "message"), idempotency_key: requiredString(fields.idempotency_key, "idempotency key")};
     // These three name the message's turn, not the binding (the turn record knows its worker).
@@ -164,11 +165,11 @@ export function inspectedPauseAdapter(binding: WorkerBindingSummary, commands: S
   return typeof adapterID === "string" ? adapterID : undefined;
 }
 
-function requiredString(value: string | number | undefined, name: string): string {
+function requiredString(value: string | number | boolean | undefined, name: string): string {
   if (typeof value !== "string" || value.length === 0) throw new Error(`${name} is required.`);
   return value;
 }
-function requiredRevision(value: string | number | undefined): number {
+function requiredRevision(value: string | number | boolean | undefined): number {
   const revision = Number(value);
   if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("A positive binding revision is required.");
   return revision;
@@ -341,7 +342,7 @@ export class RuntimeController {
     finally { this.clearPluginPending(pluginID, action); }
   }
 
-  async submitManager(operationID: ManagerOperationID, fields: Record<string, string | number | undefined>): Promise<ServiceCommand> {
+  async submitManager(operationID: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Promise<ServiceCommand> {
     if (this.state.waitingForList) throw new Error("A worker action is already waiting for the current refresh.");
     if (this.state.admissionBusy || this.pendingCommand) throw new Error("Another command admission or exact-request retry is still in progress.");
     if (this.state.listRefreshing && operationID !== "worker.list") throw new Error("Worker provenance refresh must finish before another manager command is admitted.");
@@ -630,6 +631,10 @@ export function decodeBindingSummary(value: unknown): WorkerBindingSummary | und
       !setting(effective.model, 256) || !setting(effective.reasoning_effort, 128) ||
       typeof effective.observed_at !== "string" || !Number.isFinite(Date.parse(effective.observed_at))) delete decoded.effective_settings;
   else decoded.effective_settings = {model: effective.model, reasoning_effort: effective.reasoning_effort, observed_at: effective.observed_at};
+  const process=binding.process_summary;
+  const oldest=process&&typeof process==="object"?process.oldest_non_helper:undefined;
+  if(typeof process!=="object"||process===null||![process.processes,process.unclassified,process.helpers,process.scan_age_seconds,process.stale_after_seconds].every(value=>Number.isSafeInteger(value)&&value>=0)||typeof process.scanned_at!=="string"||!Number.isFinite(Date.parse(process.scanned_at))||(oldest!==undefined&&(typeof oldest!=="object"||oldest===null||typeof oldest.argv0!=="string"||!oldest.argv0||!Number.isSafeInteger(oldest.elapsed_seconds)||oldest.elapsed_seconds<0))) delete decoded.process_summary;
+  else decoded.process_summary={processes:process.processes,unclassified:process.unclassified,helpers:process.helpers,scanned_at:process.scanned_at,scan_age_seconds:process.scan_age_seconds,stale_after_seconds:process.stale_after_seconds,...(oldest?{oldest_non_helper:{argv0:oldest.argv0,elapsed_seconds:oldest.elapsed_seconds}}:{})};
   return decoded;
 }
 function describe(error: unknown): string { return error instanceof Error ? error.message : "Runtime request failed."; }

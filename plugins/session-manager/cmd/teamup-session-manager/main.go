@@ -330,7 +330,7 @@ func runService(ctx context.Context) error {
 		return fmt.Errorf("load process baselines: %w", err)
 	}
 	processInterval, argvPreview, cwdPreview := document.ProcessObservationSettings()
-	processes := manager.NewProcessService(state, document.Workspace, baselines, argvPreview, cwdPreview)
+	processes := manager.NewProcessService(state, document.Workspace, baselines, processInterval, argvPreview, cwdPreview)
 	pauseCtx, stopPause := context.WithCancel(ctx)
 	pauseDone := make(chan struct{})
 	go func() {

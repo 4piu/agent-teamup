@@ -364,13 +364,22 @@
                 "last_failure_at": {"type": ["string", "null"]},
                 "process_summary": {
                   "type": "object", "additionalProperties": false,
-                  "required": ["processes", "unclassified", "helpers", "scanned_at", "scan_age_seconds"],
+                  "required": ["processes", "unclassified", "helpers", "scanned_at", "scan_age_seconds", "stale_after_seconds"],
                   "properties": {
                     "processes": {"type": "integer", "minimum": 0},
                     "unclassified": {"type": "integer", "minimum": 0},
                     "helpers": {"type": "integer", "minimum": 0},
                     "scanned_at": {"type": "string", "format": "date-time"},
-                    "scan_age_seconds": {"type": "integer", "minimum": 0}
+                    "scan_age_seconds": {"type": "integer", "minimum": 0},
+                    "stale_after_seconds": {"type": "integer", "minimum": 0},
+                    "oldest_non_helper": {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["argv0", "elapsed_seconds"],
+                      "properties": {
+                        "argv0": {"type": "string", "minLength": 1},
+                        "elapsed_seconds": {"type": "integer", "minimum": 0}
+                      }
+                    }
                   }
                 }
               }

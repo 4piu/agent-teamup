@@ -87,11 +87,17 @@ type TooLarge struct {
 	Budget int `json:"budget"`
 }
 type Summary struct {
-	Processes      int    `json:"processes"`
-	Unclassified   int    `json:"unclassified"`
-	Helpers        int    `json:"helpers"`
-	ScannedAt      string `json:"scanned_at"`
-	ScanAgeSeconds int64  `json:"scan_age_seconds"`
+	Processes         int             `json:"processes"`
+	Unclassified      int             `json:"unclassified"`
+	Helpers           int             `json:"helpers"`
+	ScannedAt         string          `json:"scanned_at"`
+	ScanAgeSeconds    int64           `json:"scan_age_seconds"`
+	StaleAfterSeconds int64           `json:"stale_after_seconds"`
+	OldestNonHelper   *ProcessPreview `json:"oldest_non_helper,omitempty"`
+}
+type ProcessPreview struct {
+	Argv0          string `json:"argv0"`
+	ElapsedSeconds int64  `json:"elapsed_seconds"`
 }
 
 type rawProcess struct {
@@ -617,7 +623,23 @@ func (c *Cache) Summary(id string) (Summary, bool) {
 	if e != nil {
 		return Summary{}, false
 	}
-	return Summary{Processes: s.Totals.Processes, Unclassified: s.Totals.Unclassified, Helpers: s.Totals.Helpers, ScannedAt: s.ScannedAt, ScanAgeSeconds: max64(0, int64(c.now().Sub(at)/time.Second))}, true
+	var oldest *Row
+	for i := range s.Rows {
+		row := &s.Rows[i]
+		if row.Class == "helper" || (oldest != nil && (row.StartTicks > oldest.StartTicks || row.StartTicks == oldest.StartTicks && row.PID >= oldest.PID)) {
+			continue
+		}
+		oldest = row
+	}
+	var preview *ProcessPreview
+	if oldest != nil {
+		argv0 := "process"
+		if fields := strings.Fields(oldest.Argv.Text); len(fields) > 0 {
+			argv0 = fields[0]
+		}
+		preview = &ProcessPreview{Argv0: argv0, ElapsedSeconds: oldest.ElapsedSeconds}
+	}
+	return Summary{Processes: s.Totals.Processes, Unclassified: s.Totals.Unclassified, Helpers: s.Totals.Helpers, ScannedAt: s.ScannedAt, ScanAgeSeconds: max64(0, int64(c.now().Sub(at)/time.Second)), OldestNonHelper: preview}, true
 }
 
 type cursor struct {

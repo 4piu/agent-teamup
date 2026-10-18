@@ -8,6 +8,7 @@ import {DragHandle, OrderMenu, OrderNotice, useReorder, useSidebarOrder} from ".
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {ConversationOpener, ConversationPanel, LastTurnLine} from "./conversation-ui";
+import {ProcessFactLine} from "./process-ui";
 import {ActivityLine, MemberAvatar} from "./member-card";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
@@ -747,6 +748,7 @@ export function App({controller, browserAccess}: AppProps) {
               <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible} order={memberOrder.menuOrder(member.id)}
                 onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
             <ActivityLine member={condition} />
+            <ProcessFactLine member={condition} controller={controller} />
             <LastTurnLine member={condition} controller={controller} />
 
           </div>

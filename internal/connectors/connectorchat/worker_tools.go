@@ -35,7 +35,7 @@ const (
 var WorkerTools = []string{ToolWorkerConversation, ToolWorkerMessage}
 
 var workerDescriptions = map[string]string{
-	ToolWorkerConversation: "For coordinators: read a managed worker's turns. view \"conversation\" (the default) reads native history joined to Teamup's turn log; \"turns\" reads the turn log alone; \"item\" reads one item named by turn_key and item_id. Pages are newest first, hold at most 50 turns, and continue with next_cursor. A single entry or item that cannot fit reports too_large instead of overflowing the tool result. Non-coordinators are refused.",
+	ToolWorkerConversation: "For coordinators: read a managed worker's conversation or processes. view \"conversation\" (the default) reads native history joined to Teamup's turn log; \"turns\" reads the turn log alone; \"item\" reads one item; \"processes\" reads a separate bounded process snapshot. Conversation pages hold at most 50 turns; process pages at most 200 rows. Continue either with next_cursor. Non-coordinators are refused.",
 	ToolWorkerMessage:      "For coordinators: send a managed worker a direct message (not a room message). It waits behind a running turn and never interrupts one. action \"send\" (the default) takes binding_id, text and idempotency_key; \"cancel\" takes a pending turn_id; \"resend\" takes an uncertain turn_id plus a new idempotency_key; \"discard\" takes an uncertain turn_id. Non-coordinators are refused.",
 }
 
@@ -57,9 +57,9 @@ func WorkerToolDescription(name string) string { return workerDescriptions[name]
 // WorkerConversationInput reads a managed worker's conversation.
 type WorkerConversationInput struct {
 	BindingID string `json:"binding_id" jsonschema:"the worker's binding ID"`
-	View      string `json:"view,omitempty" jsonschema:"conversation (default), turns, or item"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"turns per page, 1 to 50; omit for the default"`
-	Cursor    string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page; conversation and turns only"`
+	View      string `json:"view,omitempty" jsonschema:"conversation (default), turns, item, or processes"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"records per page; 1 to 50 for turns, 1 to 200 for processes"`
+	Cursor    string `json:"cursor,omitempty" jsonschema:"next_cursor from a conversation, turns, or processes page"`
 	TurnKey   string `json:"turn_key,omitempty" jsonschema:"the turn's key from a page; item only"`
 	ItemID    string `json:"item_id,omitempty" jsonschema:"the item's ID from a page; item only"`
 }
@@ -132,16 +132,22 @@ func encodeWorkerConversation(input WorkerConversationInput) (WorkerCall, error)
 	arguments := map[string]any{"binding_id": input.BindingID}
 	var operation string
 	switch view {
-	case "conversation", "turns":
+	case "conversation", "turns", "processes":
 		operation = "worker.conversation"
 		if view == "turns" {
 			operation = "worker.turns"
+		} else if view == "processes" {
+			operation = "worker.processes"
 		}
 		if input.TurnKey != "" || input.ItemID != "" {
 			return WorkerCall{}, errors.New("turn_key and item_id are for view item")
 		}
-		if input.Limit < 0 || input.Limit > 50 {
-			return WorkerCall{}, errors.New("limit must be 1 to 50")
+		maximum := 50
+		if view == "processes" {
+			maximum = 200
+		}
+		if input.Limit < 0 || input.Limit > maximum {
+			return WorkerCall{}, fmt.Errorf("limit must be 1 to %d", maximum)
 		}
 		if input.Limit > 0 {
 			arguments["limit"] = input.Limit
@@ -162,7 +168,7 @@ func encodeWorkerConversation(input WorkerConversationInput) (WorkerCall, error)
 		}
 		arguments["turn_key"], arguments["item_id"] = input.TurnKey, input.ItemID
 	default:
-		return WorkerCall{}, errors.New("view must be conversation, turns or item")
+		return WorkerCall{}, errors.New("view must be conversation, turns, item or processes")
 	}
 	body, err := json.Marshal(arguments)
 	if err != nil {
@@ -198,7 +204,10 @@ func ExecuteWorkerConversationTool(ctx context.Context, room RoomAdminRoom, raw 
 	}
 	limit := input.Limit
 	if view != "item" && limit == 0 {
-		limit = 20 // session-manager's frozen default page size
+		limit = 20
+		if view == "processes" {
+			limit = 50
+		}
 	}
 	for {
 		attempt := input
@@ -278,6 +287,11 @@ func compactWorkerTooLarge(value map[string]any, view string, encodedBytes, budg
 				result["omitted_turn"] = map[string]any{"turn_id": row["turn_id"], "state": row["state"]}
 			}
 		}
+		return result
+	}
+	if view == "processes" {
+		result["rows"] = []any{}
+		result["scan_id"], result["scanned_at"], result["os"] = value["scan_id"], value["scanned_at"], value["os"]
 		return result
 	}
 	result["entries"] = []any{}

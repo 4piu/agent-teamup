@@ -1,6 +1,7 @@
 import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
-import {ConversationController, LastTurnStore, RuntimePort, type Clock} from "./conversation";
+import {ConversationController, LastTurnStore, RuntimePort, resultOf, type Clock} from "./conversation";
+import type {WorkerProcessPage} from "./types";
 import {RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {SidebarOrderStore} from "./sidebar-order";
@@ -136,6 +137,10 @@ export class RoomController {
   /** A managed worker's conversation (AT-77), read and written through the manager lane. */
   openConversation(bindingID: string, memberID: string, clock: Clock): ConversationController {
     return new ConversationController(this.managerPort, bindingID, clock, () => crypto.randomUUID(), memberID, this.transport);
+  }
+
+  async workerProcesses(bindingID:string, options:{fresh?:boolean;limit?:number;cursor?:string}={}):Promise<WorkerProcessPage> {
+    return resultOf(await this.managerPort.call("worker.processes", {binding_id:bindingID,...options})) as unknown as WorkerProcessPage;
   }
 
   subscribe(listener: (state: RoomView) => void): () => void {

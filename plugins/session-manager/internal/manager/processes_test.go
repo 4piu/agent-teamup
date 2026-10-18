@@ -17,11 +17,18 @@ func TestProcessScanLifecycleEligibility(t *testing.T) {
 		want    bool
 	}{
 		{"idle", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "ready"}, true},
-		{"root gone", store.Binding{BindingState: "managed", TurnState: "unknown", ControllerState: "none"}, true},
+		{"root gone", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "none"}, true},
 		{"paused root gone", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "none", PauseState: "paused"}, true},
-		{"busy", store.Binding{BindingState: "managed", TurnState: "working"}, false},
-		{"removing", store.Binding{BindingState: "removing", TurnState: "idle"}, false},
-		{"removed", store.Binding{BindingState: "removed", TurnState: "idle"}, false},
+		{"busy", store.Binding{BindingState: "managed", TurnState: "working", ControllerState: "ready"}, false},
+		{"unknown turn with ready controller", store.Binding{BindingState: "managed", TurnState: "unknown", ControllerState: "ready"}, false},
+		{"unknown turn with no controller", store.Binding{BindingState: "managed", TurnState: "unknown", ControllerState: "none"}, false},
+		{"controller starting", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "starting"}, false},
+		{"controller stopping", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "stopping"}, false},
+		{"controller unknown", store.Binding{BindingState: "managed", TurnState: "idle", ControllerState: "unknown"}, false},
+		{"creating", store.Binding{BindingState: "creating", TurnState: "idle", ControllerState: "none"}, false},
+		{"failed", store.Binding{BindingState: "failed", TurnState: "idle", ControllerState: "none"}, false},
+		{"removing", store.Binding{BindingState: "removing", TurnState: "idle", ControllerState: "none"}, false},
+		{"removed", store.Binding{BindingState: "removed", TurnState: "idle", ControllerState: "none"}, false},
 	} {
 		if got := processScanEligible(tc.binding); got != tc.want {
 			t.Errorf("%s eligible=%v", tc.name, got)
@@ -30,7 +37,7 @@ func TestProcessScanLifecycleEligibility(t *testing.T) {
 }
 
 func TestProcessSnapshotsAreEvictedAcrossIneligibleTransitions(t *testing.T) {
-	transitions := []store.Binding{{ID: "b", BindingState: "managed", TurnState: "working"}, {ID: "b", BindingState: "removing", TurnState: "idle"}, {ID: "b", BindingState: "removed", TurnState: "idle"}}
+	transitions := []store.Binding{{ID: "b", BindingState: "managed", TurnState: "working", ControllerState: "ready"}, {ID: "b", BindingState: "managed", TurnState: "unknown", ControllerState: "ready"}, {ID: "b", BindingState: "managed", TurnState: "idle", ControllerState: "stopping"}, {ID: "b", BindingState: "removing", TurnState: "idle", ControllerState: "none"}, {ID: "b", BindingState: "removed", TurnState: "idle", ControllerState: "none"}}
 	for _, transition := range transitions {
 		service := &ProcessService{cache: processfacts.NewCache()}
 		service.cache.Put(map[string]processfacts.Snapshot{"b": {ScanID: "stale", ScannedAt: time.Now().Format(time.RFC3339Nano)}})
@@ -90,5 +97,12 @@ func TestProcessTargetUsesSnapshotVersionForNamedAndDirectProfiles(t *testing.T)
 				t.Fatalf("target=%+v", target)
 			}
 		})
+	}
+}
+
+func TestProcessServicePublishesConfiguredStaleThreshold(t *testing.T) {
+	service := NewProcessService(nil, "/workspace", processfacts.Baselines{}, 47*time.Second, 0, 0)
+	if service.staleAfterSeconds != 94 {
+		t.Fatalf("stale threshold=%d, want 94", service.staleAfterSeconds)
 	}
 }

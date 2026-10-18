@@ -204,7 +204,10 @@ func TestFreshThrottleAndSummaryAge(t *testing.T) {
 	c := NewCache()
 	now := time.Now().UTC()
 	c.now = func() time.Time { return now }
-	c.Put(map[string]Snapshot{"b": {ScanID: "s", ScannedAt: now.Add(-7 * time.Second).Format(time.RFC3339Nano), Totals: Totals{Processes: 1}}})
+	c.Put(map[string]Snapshot{"b": {ScanID: "s", ScannedAt: now.Add(-7 * time.Second).Format(time.RFC3339Nano), Totals: Totals{Processes: 1, Unclassified: 1}, Rows: []Row{
+		{PID: 10, StartTicks: 20, ElapsedSeconds: 5, Class: "process", Argv: Preview{Text: "newer-process --flag"}},
+		{PID: 11, StartTicks: 10, ElapsedSeconds: 15, Class: "unclassified", Argv: Preview{Text: "older-unclassified --flag"}},
+	}}})
 	if c.FreshAllowed("b") {
 		t.Fatal("fresh was not throttled")
 	}
@@ -213,7 +216,7 @@ func TestFreshThrottleAndSummaryAge(t *testing.T) {
 		t.Fatal("fresh remained throttled")
 	}
 	sum, ok := c.Summary("b")
-	if !ok || sum.Processes != 1 || sum.ScanAgeSeconds != 12 {
+	if !ok || sum.Processes != 1 || sum.ScanAgeSeconds != 12 || sum.OldestNonHelper == nil || sum.OldestNonHelper.Argv0 != "older-unclassified" || sum.OldestNonHelper.ElapsedSeconds != 15 {
 		t.Fatalf("summary=%+v %v", sum, ok)
 	}
 }

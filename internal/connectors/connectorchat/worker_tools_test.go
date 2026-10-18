@@ -82,6 +82,22 @@ func TestWorkerConversationRunsThroughTheCurrentAgentSession(t *testing.T) {
 	}
 }
 
+func TestWorkerConversationProcessesUsesIndependentPaging(t *testing.T) {
+	result := map[string]any{"scan_id": "scan_1", "rows": []any{map[string]any{"pid": 7}}, "next_cursor": "next", "has_more": true}
+	room := &workerRoomScript{t: t, steps: []workerRoomStep{{method: "GET", path: "/v1/services", body: readyWorkerService("worker.processes")}, {method: "POST", path: "/v1/services/svc_manager/commands", status: 201, body: terminalWorkerCommand(result)}}}
+	got, err := ExecuteRoomAdmin(Passive(context.Background()), room, ToolWorkerConversation, []byte(`{"binding_id":"bnd_worker","view":"processes","limit":200,"cursor":"process-next"}`))
+	if err != nil || got["scan_id"] != "scan_1" {
+		t.Fatalf("result=%#v err=%v", got, err)
+	}
+	if room.workerBody["operation_id"] != "worker.processes" {
+		t.Fatalf("command=%#v", room.workerBody)
+	}
+	arguments := room.workerBody["arguments"].(map[string]any)
+	if arguments["limit"] != float64(200) || arguments["cursor"] != "process-next" {
+		t.Fatalf("arguments=%#v", arguments)
+	}
+}
+
 func TestWorkerMessageUsesTheCallerKeyAndKeepsCoreRefusals(t *testing.T) {
 	forbidden := codedError{"forbidden"}
 	room := &workerRoomScript{t: t, steps: []workerRoomStep{
@@ -166,7 +182,7 @@ func TestWorkerToolsValidateBeforeLookingUpTheManager(t *testing.T) {
 }
 
 func TestWorkerToolDescriptionsUseTheFrozenCoordinatorWording(t *testing.T) {
-	if !strings.HasPrefix(WorkerToolDescription(ToolWorkerConversation), "For coordinators: read a managed worker's turns.") {
+	if !strings.HasPrefix(WorkerToolDescription(ToolWorkerConversation), "For coordinators: read a managed worker's conversation or processes.") {
 		t.Fatal(WorkerToolDescription(ToolWorkerConversation))
 	}
 	if !strings.HasPrefix(WorkerToolDescription(ToolWorkerMessage), "For coordinators: send a managed worker a direct message (not a room message).") {

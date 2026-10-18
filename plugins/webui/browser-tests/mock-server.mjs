@@ -285,7 +285,7 @@ createServer(async (request, response) => {
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
-    resetConversation();
+    resetConversation(); processGeneration = 1; processPageMode = "normal";
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
@@ -320,6 +320,8 @@ createServer(async (request, response) => {
   // the next command for its operation once. Setting a script releases any
   // held admissions. Finish moves a dispatched command to a terminal state.
   if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); managerPosts = []; return json(response, {ok: true}); }
+  if (url.pathname === "/test/process-scan" && request.method === "POST") { processGeneration = Number((await body(request)).generation) || 1; return json(response, {ok:true}); }
+  if (url.pathname === "/test/process-page" && request.method === "POST") { processPageMode = String((await body(request)).mode ?? "normal"); return json(response, {ok:true}); }
   if (url.pathname === "/test/manager-posts") return json(response, {posts: managerPosts});
   if (url.pathname === "/test/managed-conversation" && request.method === "POST") {
     const input = await body(request);
@@ -649,7 +651,7 @@ createServer(async (request, response) => {
   // as before.
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
     const input = await body(request);
-    const entry = {operation_id: input.operation_id, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
+    const entry = {operation_id: input.operation_id, arguments: input.arguments, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
     managerPosts.push(entry);
     const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
     if (index < 0) { const command = serviceCommand(input); entry.command_id = command.command_id; entry.reply = "complete"; return json(response, {command}, 201); }
@@ -819,6 +821,13 @@ function serviceCommand(input) {
     }
     case "worker.conversation-item": result = {binding_id: args.binding_id, turn_key: args.turn_key,
       item:{id:args.item_id,kind:"assistant",text:{text:"The checklist is complete and every required gate passed.",truncated:false,bytes:58}},too_large:null,unavailable:null}; break;
+    case "worker.processes": {
+      const row=(pid,argv,relation="descendant",klass="process")=>({pid,start_time:"2026-10-12T11:50:00Z",elapsed_seconds:600,argv:{text:argv,truncated:false,full_bytes:argv.length},cwd:{text:"/work/agent-teamup",truncated:false,full_bytes:18},relation,class:klass});
+      const second=args.cursor==="process-page-2";
+      const oversized=processPageMode==="oversized"&&!second;
+      result={scan_id:`scan-demo-${processGeneration}`,scanned_at:new Date().toISOString(),os:"linux",baseline_version:"opencode-1",rows:oversized?[]:second?[row(303,"vite --host")]:[row(301,processGeneration===1?"go test ./...":"python latest.py"),row(302,"opencode helper","descendant","helper")],unreadable:2,
+        totals:{processes:2,unclassified:0,helpers:1},next_cursor:second?null:"process-page-2",has_more:!second,...(oversized?{too_large:{bytes:262144,budget:196608}}:{})};break;
+    }
     case "worker.message": {
       const id = `trn_direct_${++directCounter}`;
       const turn = logTurn(id,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,text_bytes:Buffer.byteLength(args.text ?? "")});
@@ -856,6 +865,8 @@ function serviceCommand(input) {
   return command;
 }
 let managerScript = [];
+let processGeneration = 1;
+let processPageMode = "normal";
 let qaScript = [];
 let qaLedger = [];
 let qaOperations = new Map();
