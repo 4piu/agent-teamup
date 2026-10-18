@@ -490,7 +490,7 @@
                   "properties": {
                     "text": {
                       "type": "string",
-                      "maxLength": 1024
+                      "maxLength": 16384
                     },
                     "truncated": {
                       "type": "boolean"
@@ -512,7 +512,7 @@
                   "properties": {
                     "text": {
                       "type": "string",
-                      "maxLength": 1024
+                      "maxLength": 16384
                     },
                     "truncated": {
                       "type": "boolean"

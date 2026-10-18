@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,14 +96,14 @@ type rawProcess struct {
 	environ   []byte
 }
 type Reader interface {
-	Read() ([]rawProcess, int, time.Time, error)
+	Read() ([]rawProcess, int, time.Time, uint64, error)
 }
 type LinuxReader struct {
 	Proc string
 	UID  int
 }
 
-func (r LinuxReader) Read() ([]rawProcess, int, time.Time, error) {
+func (r LinuxReader) Read() ([]rawProcess, int, time.Time, uint64, error) {
 	root := r.Proc
 	if root == "" {
 		root = "/proc"
@@ -113,11 +114,15 @@ func (r LinuxReader) Read() ([]rawProcess, int, time.Time, error) {
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, 0, time.Time{}, err
+		return nil, 0, time.Time{}, 0, err
 	}
 	boot, err := bootTime(root)
 	if err != nil {
-		return nil, 0, time.Time{}, err
+		return nil, 0, time.Time{}, 0, err
+	}
+	clockTicks, err := clockTicksPerSecond(root)
+	if err != nil {
+		return nil, 0, time.Time{}, 0, err
 	}
 	rows := make([]rawProcess, 0, len(entries))
 	unreadable := 0
@@ -162,7 +167,39 @@ func (r LinuxReader) Read() ([]rawProcess, int, time.Time, error) {
 		}
 		rows = append(rows, rawProcess{pid: pid, ppid: ppid, start: start, argv: strings.TrimSuffix(strings.ReplaceAll(string(cmd), "\x00", " "), " "), cwd: cwd, environ: env})
 	}
-	return rows, unreadable, boot, nil
+	return rows, unreadable, boot, clockTicks, nil
+}
+
+func clockTicksPerSecond(proc string) (uint64, error) {
+	data, err := os.ReadFile(filepath.Join(proc, "self", "auxv"))
+	if err != nil {
+		return 0, err
+	}
+	word := 8
+	if strconv.IntSize == 32 {
+		word = 4
+	}
+	step := word * 2
+	for offset := 0; offset+step <= len(data); offset += step {
+		var tag, value uint64
+		if word == 8 {
+			tag = binary.NativeEndian.Uint64(data[offset:])
+			value = binary.NativeEndian.Uint64(data[offset+word:])
+		} else {
+			tag = uint64(binary.NativeEndian.Uint32(data[offset:]))
+			value = uint64(binary.NativeEndian.Uint32(data[offset+word:]))
+		}
+		if tag == 17 {
+			if value == 0 {
+				return 0, errors.New("invalid AT_CLKTCK")
+			}
+			return value, nil
+		}
+		if tag == 0 {
+			break
+		}
+	}
+	return 0, errors.New("AT_CLKTCK unavailable")
 }
 
 func sameUID(status []byte, uid int) bool {
@@ -323,9 +360,12 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 	if s.Reader == nil {
 		return nil, errors.New("process reader required")
 	}
-	ps, unreadable, boot, err := s.Reader.Read()
+	ps, unreadable, boot, clockTicks, err := s.Reader.Read()
 	if err != nil {
 		return nil, err
+	}
+	if clockTicks == 0 {
+		return nil, errors.New("clock ticks unavailable")
 	}
 	now := time.Now().UTC()
 	out := make(map[string]Snapshot, len(targets))
@@ -379,7 +419,9 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 					class = "helper"
 				}
 			}
-			row := Row{PID: p.pid, StartTicks: p.start, StartTime: boot.Add(time.Duration(p.start) * 10 * time.Millisecond).Format(time.RFC3339Nano), ElapsedSeconds: max64(0, int64(now.Sub(boot.Add(time.Duration(p.start)*10*time.Millisecond))/time.Second)), Argv: preview(p.argv, choose(s.ArgvBytes)), CWD: preview(p.cwd, choose(s.CWDBytes)), Relation: rel, Class: class}
+			started := boot.Add(time.Duration(p.start) * time.Second / time.Duration(clockTicks))
+			redactedArgv := RedactArgv(p.argv)
+			row := Row{PID: p.pid, StartTicks: p.start, StartTime: started.Format(time.RFC3339Nano), ElapsedSeconds: max64(0, int64(now.Sub(started)/time.Second)), Argv: preview(redactedArgv, choose(s.ArgvBytes)), CWD: preview(p.cwd, choose(s.CWDBytes)), Relation: rel, Class: class}
 			snap.Rows = append(snap.Rows, row)
 			switch class {
 			case "process":
@@ -452,6 +494,40 @@ func preview(v string, n int) Preview {
 	}
 	return Preview{Text: string(b), Truncated: true, FullBytes: full}
 }
+
+// RedactArgv removes recognized credential values before any sizing or output.
+func RedactArgv(value string) string {
+	fields := strings.Fields(value)
+	redactNext := 0
+	for i, field := range fields {
+		lower := strings.ToLower(field)
+		if redactNext > 0 {
+			fields[i] = "<secret>"
+			redactNext--
+			continue
+		}
+		if secretArgument(field) {
+			if strings.Contains(field, "=") {
+				fields[i] = strings.SplitN(field, "=", 2)[0] + "=<secret>"
+			} else {
+				redactNext = 1
+			}
+			continue
+		}
+		if strings.HasSuffix(lower, "authorization:") || lower == "authorization" {
+			fields[i] = "Authorization:<secret>"
+			redactNext = 2
+			continue
+		}
+		for _, prefix := range []string{"token=", "password=", "secret=", "api_key=", "apikey=", "authorization="} {
+			if strings.HasPrefix(lower, prefix) {
+				fields[i] = strings.SplitN(field, "=", 2)[0] + "=<secret>"
+				break
+			}
+		}
+	}
+	return strings.Join(fields, " ")
+}
 func helperMatch(p rawProcess, all map[int]rawProcess, b Baseline, home string) bool {
 	a := NormalizeArgv(p.argv, home)
 	parent := NormalizeArgv(all[p.ppid].argv, home)
@@ -484,6 +560,22 @@ func (c *Cache) Put(all map[string]Snapshot) {
 		c.latest[k] = v
 		c.lastFresh[k] = c.now()
 	}
+}
+
+func (c *Cache) Replace(all map[string]Snapshot) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.latest = make(map[string]Snapshot, len(all))
+	for k, v := range all {
+		c.latest[k] = v
+		c.lastFresh[k] = c.now()
+	}
+}
+func (c *Cache) Delete(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.latest, id)
+	delete(c.lastFresh, id)
 }
 func (c *Cache) Get(id string) (Snapshot, bool) {
 	c.mu.RLock()

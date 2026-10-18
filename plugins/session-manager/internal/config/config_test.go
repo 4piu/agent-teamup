@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadValidPinnedProfile(t *testing.T) {
@@ -541,5 +542,17 @@ func TestTurnLogRetentionIsReadFromThePluginPrivateJSON(t *testing.T) {
 	}
 	if got, err := document.TurnLogRetention(); err != nil || got != 7 {
 		t.Fatalf("loaded = %d %v", got, err)
+	}
+}
+
+func TestProcessObservationMaximumPreviewSettings(t *testing.T) {
+	document := Document{ProcessScanIntervalSeconds: 3600, ProcessArgvPreviewBytes: 16 << 10, ProcessCWDPreviewBytes: 16 << 10}
+	interval, argv, cwd := document.ProcessObservationSettings()
+	if interval != time.Hour || argv != 16<<10 || cwd != 16<<10 {
+		t.Fatalf("settings=%v,%d,%d", interval, argv, cwd)
+	}
+	document.ProcessArgvPreviewBytes++
+	if err := document.Validate(); err == nil {
+		t.Fatal("oversized argv preview accepted")
 	}
 }

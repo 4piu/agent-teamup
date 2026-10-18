@@ -33,8 +33,12 @@ func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh 
 	if runtime.GOOS != "linux" {
 		return processfacts.Page{}, errors.New("os_unsupported")
 	}
-	if _, err := s.store.Get(ctx, bindingID); err != nil {
+	binding, err := s.store.Get(ctx, bindingID)
+	if err != nil {
 		return processfacts.Page{}, err
+	}
+	if !s.cachedEligible(binding) {
+		return processfacts.Page{}, errors.New("process_snapshot_unavailable")
 	}
 	if fresh && s.cache.FreshAllowed(bindingID) {
 		if err := s.Scan(ctx); err != nil {
@@ -89,15 +93,22 @@ func (s *ProcessService) Scan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.cache.Put(all)
+	s.cache.Replace(all)
 	return nil
 }
 
 func processScanEligible(binding store.Binding) bool {
 	return binding.BindingState != "removed" && binding.BindingState != "removing" && binding.TurnState != "working"
 }
+func (s *ProcessService) cachedEligible(binding store.Binding) bool {
+	if processScanEligible(binding) {
+		return true
+	}
+	s.cache.Delete(binding.ID)
+	return false
+}
 func (s *ProcessService) Summary(binding store.Binding) (processfacts.Summary, bool) {
-	if !processScanEligible(binding) {
+	if !s.cachedEligible(binding) {
 		return processfacts.Summary{}, false
 	}
 	return s.cache.Summary(binding.ID)

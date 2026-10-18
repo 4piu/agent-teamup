@@ -99,3 +99,20 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessPreviewSchemaMatchesConfiguredByteMaximum(t *testing.T) {
+	data, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, `"id": "worker.processes"`)
+	end := strings.Index(text[start+1:], `"id": "worker.inspect"`)
+	if start < 0 || end < 0 {
+		t.Fatal("worker.processes manifest section missing")
+	}
+	section := text[start : start+1+end]
+	if strings.Count(section, `"maxLength": 16384`) != 2 || strings.Contains(section, `"maxLength": 1024`) {
+		t.Fatalf("process preview bounds do not match 16 KiB runtime maximum")
+	}
+}

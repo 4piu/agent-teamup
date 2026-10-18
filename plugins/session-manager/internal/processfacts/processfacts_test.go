@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
@@ -12,10 +13,15 @@ type fixtureReader struct {
 	rows       []rawProcess
 	unreadable int
 	boot       time.Time
+	clockTicks uint64
 }
 
-func (f fixtureReader) Read() ([]rawProcess, int, time.Time, error) {
-	return f.rows, f.unreadable, f.boot, nil
+func (f fixtureReader) Read() ([]rawProcess, int, time.Time, uint64, error) {
+	ticks := f.clockTicks
+	if ticks == 0 {
+		ticks = 100
+	}
+	return f.rows, f.unreadable, f.boot, ticks, nil
 }
 func env(id string) []byte { return []byte("A=1\x00" + BindingEnvironment + "=" + id + "\x00") }
 func TestScannerAncestryEscapeIsolationReuseAndBounds(t *testing.T) {
@@ -48,6 +54,38 @@ func TestScannerAncestryEscapeIsolationReuseAndBounds(t *testing.T) {
 	s = got[binding]
 	if len(s.Rows) != 2 || s.Rows[0].PID != 10 || s.Rows[0].Relation != "escaped" || s.Rows[1].PID != 12 {
 		t.Fatalf("reused root rows=%+v", s.Rows)
+	}
+}
+
+func TestScannerUsesReportedClockTicksAndRedactsBeforeSizing(t *testing.T) {
+	boot := time.Now().UTC().Add(-20 * time.Second)
+	binding := "bnd_clock_redaction_0123456789abcd"
+	reader := fixtureReader{boot: boot, clockTicks: 250, rows: []rawProcess{
+		{pid: 1, start: 250, argv: "root", cwd: "/w"},
+		{pid: 2, ppid: 1, start: 500, argv: "tool --token topsecret --password=hunter2 Authorization: Bearer secret-auth-value", cwd: "/w"},
+	}}
+	got, err := (Scanner{Reader: reader, ArgvBytes: 80}).Scan([]Target{{BindingID: binding, Workspace: "/w", Adapter: "x", Version: "1", Root: nativeprocess.Identity{PID: 1, StartTicks: 250}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got[binding].Rows[0]
+	wantStart := boot.Add(2 * time.Second).Format(time.RFC3339Nano)
+	if row.StartTime != wantStart {
+		t.Fatalf("start_time=%s want %s", row.StartTime, wantStart)
+	}
+	if strings.Contains(row.Argv.Text, "topsecret") || strings.Contains(row.Argv.Text, "hunter2") || strings.Contains(row.Argv.Text, "secret-auth-value") || strings.Contains(row.Argv.Text, "Bearer") || row.Argv.FullBytes != len(RedactArgv(reader.rows[1].argv)) {
+		t.Fatalf("unsafe argv preview=%+v", row.Argv)
+	}
+}
+
+func TestPreviewMaximumBytesIsUTF8Safe(t *testing.T) {
+	value := strings.Repeat("界", 6000)
+	got := preview(value, 16<<10)
+	if len(got.Text) > 16<<10 || !got.Truncated || got.FullBytes != len(value) {
+		t.Fatalf("preview bytes=%d full=%d truncated=%v", len(got.Text), got.FullBytes, got.Truncated)
+	}
+	if !utf8.ValidString(got.Text) {
+		t.Fatal("preview split UTF-8")
 	}
 }
 func TestBaselineClassificationNormalizationAndSecrets(t *testing.T) {

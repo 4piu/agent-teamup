@@ -3,6 +3,7 @@ package manager
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/processfacts"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -23,6 +24,20 @@ func TestProcessScanLifecycleEligibility(t *testing.T) {
 	} {
 		if got := processScanEligible(tc.binding); got != tc.want {
 			t.Errorf("%s eligible=%v", tc.name, got)
+		}
+	}
+}
+
+func TestProcessSnapshotsAreEvictedAcrossIneligibleTransitions(t *testing.T) {
+	transitions := []store.Binding{{ID: "b", BindingState: "managed", TurnState: "working"}, {ID: "b", BindingState: "removing", TurnState: "idle"}, {ID: "b", BindingState: "removed", TurnState: "idle"}}
+	for _, transition := range transitions {
+		service := &ProcessService{cache: processfacts.NewCache()}
+		service.cache.Put(map[string]processfacts.Snapshot{"b": {ScanID: "stale", ScannedAt: time.Now().Format(time.RFC3339Nano)}})
+		if service.cachedEligible(transition) {
+			t.Fatalf("transition remained eligible: %+v", transition)
+		}
+		if _, ok := service.cache.Get("b"); ok {
+			t.Fatalf("stale snapshot survived: %+v", transition)
 		}
 	}
 }
