@@ -2,7 +2,7 @@ import type {Page} from "@playwright/test";
 
 /** Give a test that asserts the initial audience an explicit browser preference. */
 export async function defaultEveryone(page: Page) {
-  await page.addInitScript(() => localStorage.setItem("teamup.webui.recipient-default", "everyone"));
+  await page.addInitScript(() => localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","recipient-default"]', '"everyone"'));
 }
 
 // Explicit addressing tests clear the initial draft's recipients first;

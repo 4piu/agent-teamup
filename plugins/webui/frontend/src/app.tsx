@@ -35,7 +35,7 @@ import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, At
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications, bellView} from "./notifications";
-import {lastRecipients, rememberRecipients, sendKeyAction, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
+import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
 import {accentNotice, useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
@@ -58,6 +58,7 @@ export function recipientPillIDs(recipients: string[], activeRecipientIDs: Reado
 }
 
 export function App({controller, browserAccess}: AppProps) {
+  const browserStorage = useBrowserStorage();
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   // Pictures chosen in Edit details; reread when the tab regains focus, so a
   // choice made in another browser shows up.
@@ -405,7 +406,7 @@ export function App({controller, browserAccess}: AppProps) {
   const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs, recipientsAggregate ? channelAudience : []);
   const defaultRecipients = (channelID: string | undefined): {ids: string[]; aggregate: boolean} => {
     if (!channelID) return {ids: [], aggregate: false};
-    const last = recipientDefault.choice === "last" ? lastRecipients(channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
+    const last = recipientDefault.choice === "last" ? lastRecipients(browserStorage, channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
     return last && last.length > 0 ? {ids: last, aggregate: false} : {ids: channelAudience, aggregate: true};
   };
   // A new draft in a channel starts addressed by the default (owner,
@@ -473,7 +474,7 @@ export function App({controller, browserAccess}: AppProps) {
     setComposeError(undefined);
     try {
       await controller.submitMessage(request, files);
-      rememberRecipients(request.channel_id, request.recipient_member_ids);
+      rememberRecipients(browserStorage, request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
       setPriority((current) => priorityAfterSend(current, true, unchanged));
       if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }

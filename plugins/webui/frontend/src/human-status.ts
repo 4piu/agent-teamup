@@ -1,9 +1,8 @@
 import {useEffect, useRef, useState} from "react";
 import type {HumanStatus, HumanStatusState} from "./types";
 import type {RoomController} from "./state";
+import {preferenceKey, useBrowserStorage, usePreference} from "./browser-storage";
 
-export const autoAwayKey = "teamup.webui.auto-away-minutes";
-export const activityKey = "teamup.webui.last-human-activity";
 export const awayChoices = [0, 5, 10, 15, 30, 60] as const;
 export interface AwayClock {now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
 
@@ -76,12 +75,9 @@ export class AutoAway {
   }
 }
 
-function readMinutes(): number {
-  try { const stored = localStorage.getItem(autoAwayKey); const value = stored === null ? 10 : Number(stored); return awayChoices.some((n) => n === value) ? value : 10; } catch { return 10; }
-}
-
 export function useHumanStatus(controller: RoomController, memberID: string | undefined, status?: HumanStatus | null) {
-  const [minutes, setMinutes] = useState(readMinutes);
+  const store = useBrowserStorage();
+  const [minutes, setMinutes] = usePreference("auto-away-minutes");
   const [error, setError] = useState<string>();
   const [changing, setChanging] = useState(false);
   const machine = useRef<AutoAway>(undefined);
@@ -92,18 +88,22 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
     // Native browser methods need their Window receiver. The fake-clock
     // equivalents don't, so the real-room gate also exercises native time.
     const clock: AwayClock = {now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
-      readActivity: () => { try { return Number(localStorage.getItem(activityKey)) || 0; } catch { return 0; } },
-      writeActivity: (time) => { try { localStorage.setItem(activityKey, String(time)); } catch { /* local tab still works */ } }};
+      readActivity: () => store.read("last-human-activity", memberID),
+      writeActivity: (time) => store.write("last-human-activity", time, memberID)};
     const auto = new AutoAway(clock, (state, signal) => controller.setHumanStatus(state, true, signal));
-    machine.current = auto; auto.observe(statusRef.current); auto.configure(readMinutes());
+    machine.current = auto; auto.observe(statusRef.current); auto.configure(store.read("auto-away-minutes"));
     const activity = () => auto.activity();
-    const storage = (event: StorageEvent) => { if (event.key === activityKey) auto.sharedActivity(); if (event.key === autoAwayKey) { const value = readMinutes(); setMinutes(value); auto.configure(value); } };
+    const storage = (event: StorageEvent) => {
+      if (!store.storageEvent(event)) return;
+      if (event.key === preferenceKey(store.entry, "last-human-activity", memberID)) auto.sharedActivity();
+      if (event.key === preferenceKey(store.entry, "auto-away-minutes")) auto.configure(store.read("auto-away-minutes"));
+    };
     window.addEventListener("keydown", activity); window.addEventListener("pointerdown", activity); window.addEventListener("pointermove", activity); window.addEventListener("focus", activity); window.addEventListener("storage", storage);
     return () => { auto.stop(); manual.current?.abort(); machine.current = undefined;
       window.removeEventListener("keydown", activity); window.removeEventListener("pointerdown", activity); window.removeEventListener("pointermove", activity); window.removeEventListener("focus", activity); window.removeEventListener("storage", storage); };
-  }, [controller, memberID]);
+  }, [controller, memberID, store]);
   useEffect(() => machine.current?.observe(status), [status]);
-  const set = (value: number) => { setMinutes(value); try { localStorage.setItem(autoAwayKey, String(value)); } catch { /* tab-local */ } machine.current?.configure(value); };
+  const set = (value: number) => { setMinutes(value); machine.current?.configure(value); };
   const choose = async (state: HumanStatusState) => {
     manual.current?.abort(); const request = new AbortController(); manual.current = request; setChanging(true); setError(undefined);
     try { await controller.setHumanStatus(state, false, request.signal); }

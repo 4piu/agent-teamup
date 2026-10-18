@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
 const mock = "http://127.0.0.1:4179";
-const key = "teamup.webui.show-read-receipts";
+const key = 'teamup.webui.v1:["prj_browser_test","/test-launch/","show-read-receipts"]';
 const at = "2026-10-13T20:00:00Z";
 const id = "msg_receipt_preference";
 const row = (page: Page) => page.locator(`[data-message-id="${id}"]`);

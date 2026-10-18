@@ -1,8 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import type {Member, RoomView} from "./types";
-
-const storageKey = "teamup.webui.notifications";
-const soundKey = "teamup.webui.notification-sound";
+import {useBrowserStorage, usePreference} from "./browser-storage";
 
 export type NotificationSupport = "unsupported" | "insecure" | "denied" | "available";
 
@@ -144,14 +142,6 @@ export class NotificationBell {
   }
 }
 
-function readPreference(): boolean {
-  try { return window.localStorage.getItem(storageKey) === "on"; } catch { return false; }
-}
-function writePreference(on: boolean): void {
-  try { window.localStorage.setItem(storageKey, on ? "on" : "off"); } catch { /* the choice lasts for this tab only */ }
-}
-let soundOn = typeof window === "undefined" ? true : (() => { try { return window.localStorage.getItem(soundKey) !== "off"; } catch { return true; } })();
-
 /**
  * Browser notifications for messages to this member while the tab is not
  * visible (owner, 2026-10-13: "a bell icon allow me to enable/disable
@@ -161,14 +151,23 @@ let soundOn = typeof window === "undefined" ? true : (() => { try { return windo
  * new unread messages elsewhere; clicking one brings the tab forward.
  */
 export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void} {
-  const [sound, setSound] = useState(soundOn);
+  const store = useBrowserStorage();
+  const selfID = room.snapshot?.caller.member_id;
+  const self = useRef(selfID); self.current = selfID;
+  const [sound, setSound] = usePreference("notification-sound");
+  soundEnabled = sound;
   const toggleSound = useCallback(() => {
-    soundOn = !soundOn; setSound(soundOn);
-    try { window.localStorage.setItem(soundKey, soundOn ? "on" : "off"); } catch { /* this tab only */ }
-    if (soundOn) { prepareChime(); chime(); }
-  }, []);
+    setSound(!sound);
+    if (!sound) { prepareChime(); chime(); }
+  }, [sound, setSound]);
   const controller = useRef<NotificationBell>(undefined);
-  controller.current ??= new NotificationBell(browserEnv);
+  controller.current ??= new NotificationBell({
+    api: () => typeof Notification === "undefined" ? undefined : Notification,
+    secure: () => typeof window !== "undefined" && window.isSecureContext,
+    readPreference: () => store.read("notifications"), writePreference: on => store.write("notifications", on),
+    prepare: prepareChime,
+    announce: () => show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", scopedTag(store.entry.projectID, store.entry.publicPrefix, self.current, "teamup-test")),
+  });
   const [{enabled, support, requestFailed}, setPermission] = useState(() => controller.current!.current());
   useEffect(() => {
     const bell = controller.current!;
@@ -182,7 +181,6 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   }, []);
   const seen = useRef(new Set<string>());
   const unreadByChannel = useRef<Record<string, number>>(undefined);
-  const selfID = room.snapshot?.caller.member_id;
   // Browsers allow sound only after a gesture on the page: the first click
   // or key press after loading prepares it.
   useEffect(() => {
@@ -209,7 +207,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     for (const message of toMe.slice(-3)) {
       const sender = memberByID.get(message.sender_member_id)?.display_name ?? "Someone";
       const text = message.content.text.replace(/\s+/g, " ").trim();
-      show(sender, text.length > 140 ? `${text.slice(0, 140)}…` : text, message.id);
+      show(sender, text.length > 140 ? `${text.slice(0, 140)}…` : text, scopedTag(store.entry.projectID, store.entry.publicPrefix, selfID, message.id));
     }
   }, [room.messages, room.messageChange, enabled, selfID, memberByID]);
 
@@ -225,23 +223,16 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     if (!enabled || document.visibilityState === "visible") return;
     for (const [channelID, count] of grown) {
       const name = room.snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? "a channel";
-      show(`New message in # ${name}`, count === 1 ? "1 unread message" : `${count} unread messages`, `channel-${channelID}`);
+      show(`New message in # ${name}`, count === 1 ? "1 unread message" : `${count} unread messages`, scopedTag(store.entry.projectID, store.entry.publicPrefix, selfID, `channel-${channelID}`));
     }
   }, [room.inbox, room.selectedChannelID, room.snapshot, enabled]);
 
   return {enabled, support, requestFailed, toggle, sound, toggleSound};
 }
 
-const browserEnv: PermissionEnv = {
-  api: () => typeof Notification === "undefined" ? undefined : Notification,
-  secure: () => typeof window !== "undefined" && window.isSecureContext,
-  readPreference,
-  writePreference,
-  prepare: prepareChime,
-  // A test notification right away shows whether the browser and the system
-  // actually let them through (owner, 2026-10-13: Safari showed nothing).
-  announce: () => show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", "teamup-test")
-};
+export function scopedTag(projectID: string, publicPrefix: string, memberID: string | undefined, tag: string): string {
+  return `teamup.webui.v1:${JSON.stringify([projectID, publicPrefix, memberID ?? "", tag])}`;
+}
 
 function show(title: string, body: string, tag: string): void {
   try {
@@ -251,12 +242,13 @@ function show(title: string, body: string, tag: string): void {
 }
 
 let audio: AudioContext | undefined;
+let soundEnabled = true;
 function prepareChime(): void {
   try { audio ??= new AudioContext(); void audio.resume(); } catch { audio = undefined; }
 }
 /** A short two-tone chime for a new message to this member, when sound is on. */
 function chime(): void {
-  if (!audio || !soundOn) return;
+  if (!audio || !soundEnabled) return;
   try {
     const start = audio.currentTime;
     for (const [offset, frequency] of [[0, 880], [0.12, 1320]] as const) {

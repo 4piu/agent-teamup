@@ -23,7 +23,7 @@ async function stand(page: Page, permission: NotificationPermission, preference?
       close() {}
     }
     Object.defineProperty(window, "Notification", {value: FakeNotification, configurable: true});
-    if (stored) window.localStorage.setItem("teamup.webui.notifications", stored);
+    if (stored) window.localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notifications"]', String(stored === "on"));
   }, [permission, preference ?? ""] as const);
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
@@ -52,7 +52,7 @@ test("a denial outside the page turns a stored-on bell off on a visibility retur
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(bell(page)).toHaveAttribute("aria-pressed", "false");
   await expect(bell(page)).toHaveAttribute("data-tooltip", "Notifications are blocked in browser site settings");
-  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notifications"))).toBe("on");
+  expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notifications"]'))).toBe("true");
   expect(await requests(page)).toBe(0);
   // The grant comes back: it returns on by itself.
   await setPermission(page, "granted");

@@ -2,14 +2,16 @@ import {describe, expect, it} from "vitest";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {sendKeyAction, useHistoryOnScroll} from "./preferences";
+import {BrowserPreferenceStore, BrowserStorageProvider, preferenceKey} from "./browser-storage";
 
 it("defaults history scrolling on, remembers off, and tolerates unavailable storage", () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const read = () => renderToStaticMarkup(createElement(() => createElement("span", null, String(useHistoryOnScroll().enabled))));
+  const entry = {projectID:"prj_test", publicPrefix:"/test/"};
+  const read = () => renderToStaticMarkup(createElement(BrowserStorageProvider, {store:new BrowserPreferenceStore(entry), children:createElement(() => createElement("span", null, String(useHistoryOnScroll().enabled)))}));
   try {
     Object.defineProperty(globalThis, "window", {configurable: true, value: {localStorage: {getItem: () => null}}});
     expect(read()).toContain("true");
-    Object.defineProperty(globalThis, "window", {configurable: true, value: {localStorage: {getItem: () => "false"}}});
+    Object.defineProperty(globalThis, "window", {configurable: true, value: {localStorage: {getItem: (key: string) => key === preferenceKey(entry, "history-on-scroll") ? "false" : null}}});
     expect(read()).toContain("false");
     Object.defineProperty(globalThis, "window", {configurable: true, value: {get localStorage() { throw new Error("unavailable"); }}});
     expect(read()).toContain("true");

@@ -2,7 +2,7 @@ import {test, expect, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 async function openSettings(page:Page,theme:string) {
-  await page.addInitScript(value=>localStorage.setItem("teamup.webui.theme",value),theme);
+  await page.addInitScript(value=>localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","theme"]',JSON.stringify(value)),theme);
   const auth=await(await page.request.get(origin()+"/test/auth")).json();
   const paired=await page.request.post(origin()+auth.public_prefix+"pair",{headers:{Origin:origin()},data:{name:"Policy test",code:auth.code}});expect(paired.ok()).toBe(true);
   await page.goto(origin()+(await paired.json()).authenticated_path);

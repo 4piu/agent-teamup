@@ -6,6 +6,10 @@ import {App, disconnectedNotice, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
+import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
+
+const testStore = () => new BrowserPreferenceStore({projectID:"prj_test",publicPrefix:"/test/"}, () => ({getItem:()=>null,setItem:()=>undefined} as unknown as Storage));
+const TestApp = ({controller}: {controller: RoomController}) => <BrowserStorageProvider store={testStore()}><App controller={controller}/></BrowserStorageProvider>;
 
 // What the member rows read from the controller beyond the room itself: the manager's view, and each worker's newest turn.
 const rowStubs = {
@@ -31,7 +35,7 @@ describe("room shell", () => {
         cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}}};
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
     const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<App controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
+    const markup = renderToStaticMarkup(<TestApp controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
     expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
     expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));
     const positions = (ids: string[]) => ids.map((id) => picker.indexOf(`data-recipient-id="${id}"`));
@@ -81,7 +85,7 @@ describe("room shell", () => {
         body: {message_id: "msg_y", channel_id: "chn_gone", channel_name: hostile, recipient_member_id: "mem_x", recipient_label: hostile, closed_reason: "channel_deleted", excerpt: hostile, excerpt_of_bytes: 60}}]}
     };
     const controller = {current: () => state, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<App controller={controller} />);
+    const markup = renderToStaticMarkup(<TestApp controller={controller} />);
     expect(markup).toContain("&lt;script&gt;");
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
@@ -109,7 +113,7 @@ describe("room shell", () => {
         {...message("msg_unread", 3, [{member_id: "mem_owner", state: "unread"}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
-    const markup = renderToStaticMarkup(<App controller={controller} />);
+    const markup = renderToStaticMarkup(<TestApp controller={controller} />);
     expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
     expect(markup).toContain('aria-label="Read by Ada"');
     expect(markup).toContain('aria-label="Read by Dee"');
@@ -142,7 +146,7 @@ describe("room shell", () => {
         caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
         const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     // The row no longer carries the note; the profile card does, for a differing build only.
-    expect(renderToStaticMarkup(<App controller={controller} />)).not.toContain("connector-skew");
+    expect(renderToStaticMarkup(<TestApp controller={controller} />)).not.toContain("connector-skew");
     const note = (member: typeof members[number]) => memberFacts(member as never, undefined, String).some((fact) => fact.label === "Connector" && fact.value === connectorBuildNote);
     expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
   });

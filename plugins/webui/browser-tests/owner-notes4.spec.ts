@@ -512,18 +512,18 @@ test("enabling notifications shows a test notification and remembers the sound t
   await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => page.evaluate(() => (window as unknown as {shown: Array<{title: string; tag?: string}>}).shown))
-    .toEqual([{title: "Teamup notifications are on", tag: "teamup-test"}]);
+    .toEqual([{title: "Teamup notifications are on", tag: 'teamup.webui.v1:["prj_browser_test","/test-launch/","human_self","teamup-test"]'}]);
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   await togglePreference(page, "sound");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
-  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notification-sound"))).toBe("off");
+  expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notification-sound"]'))).toBe("false");
   await page.reload();
   // Permission is intentionally re-granted by the stub on each document.
   await togglePreference(page, "notifications");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   await togglePreference(page, "sound");
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.notification-sound"))).toBe("on");
+  expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notification-sound"]'))).toBe("true");
   await togglePreference(page, "notifications");
   await expect(sound).toHaveAttribute("aria-pressed", "true");
 });

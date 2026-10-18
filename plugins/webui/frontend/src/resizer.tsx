@@ -1,27 +1,16 @@
-import {useEffect, useState} from "react";
+import {usePreference} from "./browser-storage";
 
 const bounds = {channels: [160, 480, 256], roster: [200, 560, 304]} as const;
 type Panel = keyof typeof bounds;
-const storageKey = (panel: Panel) => `teamup.webui.width.${panel}`;
-
-function readWidth(panel: Panel): number {
-  const [min, max, initial] = bounds[panel];
-  try {
-    const value = Number(window.localStorage.getItem(storageKey(panel)));
-    return Number.isFinite(value) && value >= min && value <= max ? value : initial;
-  } catch { return initial; }
-}
 
 /** The side panels' widths, as CSS variables for the app grid, remembered per browser. */
 export function usePanelWidths(): {style: React.CSSProperties; widths: Record<Panel, number>; set: (panel: Panel, width: number) => void} {
-  const [widths, setWidths] = useState<Record<Panel, number>>(() => typeof window === "undefined"
-    ? {channels: bounds.channels[2], roster: bounds.roster[2]} : {channels: readWidth("channels"), roster: readWidth("roster")});
-  useEffect(() => {
-    try { for (const panel of ["channels", "roster"] as const) window.localStorage.setItem(storageKey(panel), String(widths[panel])); } catch { /* this tab only */ }
-  }, [widths]);
+  const [channels, setChannels] = usePreference("width.channels");
+  const [roster, setRoster] = usePreference("width.roster");
+  const widths = {channels, roster};
   const set = (panel: Panel, width: number) => {
     const [min, max] = bounds[panel];
-    setWidths((current) => ({...current, [panel]: Math.round(Math.min(max, Math.max(min, width)))}));
+    (panel === "channels" ? setChannels : setRoster)(Math.round(Math.min(max, Math.max(min, width))));
   };
   return {widths, set, style: {"--channels-w": `${widths.channels}px`, "--roster-w": `${widths.roster}px`} as React.CSSProperties};
 }

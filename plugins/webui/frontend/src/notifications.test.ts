@@ -1,5 +1,10 @@
 import {afterEach, describe, expect, it} from "vitest";
-import {bellView, NotificationBell, type NotificationApi, type PermissionEnv} from "./notifications";
+import {bellView, NotificationBell, scopedTag, type NotificationApi, type PermissionEnv} from "./notifications";
+
+it("scopes notification tags by application, project, prefix, and person", () => {
+  expect(scopedTag("p1", "/same/", "h1", "message")).not.toBe(scopedTag("p2", "/same/", "h1", "message"));
+  expect(scopedTag("p1", "/same/", "h1", "message")).not.toBe(scopedTag("p1", "/same/", "h2", "message"));
+});
 
 // The bell's state is the app's own preference plus the browser's permission,
 // which can change outside the page (owner's Safari report, AT-16).

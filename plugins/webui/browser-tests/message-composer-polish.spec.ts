@@ -168,7 +168,7 @@ test("touch opens and dismisses the styled plus without resizing the composer", 
 for (const theme of ["light", "dark"] as const) {
   test(`320px ${theme}: long and many name pills, plus and code controls stay bounded`, async ({page, request}, info) => {
     await page.setViewportSize({width:320,height:700});
-    await page.addInitScript(value => localStorage.setItem("teamup.webui.theme", value), theme);
+    await page.addInitScript(value => localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","theme"]', JSON.stringify(value)), theme);
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const longName = "LongRecipient".repeat(12);
     for (const members of [snapshot.members, snapshot.live.members]) members.find(member => member.id === "mem_codex").display_name = longName;

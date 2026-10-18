@@ -1,11 +1,12 @@
 import {HTTPError, TransportResponseLostError} from "./transport";
+import {locatorStorageKey} from "./browser-storage";
 
 export interface ProjectEntry {projectID: string; publicPrefix: string}
 export interface EntryRoute {entry: ProjectEntry; authenticatedPath?: string}
 export const uncertainPairing = "Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.";
 export type Fetcher = typeof fetch;
 export function locatorKey(entry: ProjectEntry): string {
-  return `teamup:browser-locator:${JSON.stringify([entry.projectID, entry.publicPrefix])}`;
+  return locatorStorageKey(entry);
 }
 export function validPrefix(value: unknown): value is string {
   return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && value.endsWith("/") &&

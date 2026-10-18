@@ -103,8 +103,8 @@ test("last-used recipients are per channel, remembered after reload and restored
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect(input).toHaveValue("");
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.channel_id).toBe("chn_webui");
-  expect(await page.evaluate(() => localStorage.getItem("teamup.webui.recipient-default"))).toBe("last");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("teamup.webui.last-recipients")!))).toEqual({chn_global: ["mem_codex"], chn_webui: ["human_peer"]});
+  expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","recipient-default"]'))).toBe('"last"');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","last-recipients"]')!))).toEqual({chn_global: ["mem_codex"], chn_webui: ["human_peer"]});
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await selectChannel(page, "global");
@@ -115,8 +115,8 @@ test("last-used recipients are per channel, remembered after reload and restored
 
 test("last-used defaults exclude dismissed recipients without changing an active draft", async ({page, request}) => {
   await page.addInitScript(() => {
-    localStorage.setItem("teamup.webui.recipient-default", "last");
-    localStorage.setItem("teamup.webui.last-recipients", JSON.stringify({chn_global: ["mem_codex", "mem_gone"]}));
+    localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","recipient-default"]', '"last"');
+    localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","last-recipients"]', JSON.stringify({chn_global: ["mem_codex", "mem_gone"]}));
   });
   await load(page);
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);

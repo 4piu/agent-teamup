@@ -8,6 +8,7 @@ import {BrowserAccess} from "./browser-session";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
+import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider} from "./browser-storage";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
   const [, update] = useState(0);
@@ -26,7 +27,7 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
-  return <div className="authenticated-frame">{notice && <p role="status" className="authenticated-notice">{notice}</p>}<div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
+  return <div className="authenticated-frame"><BrowserStorageNotice locatorNotice={notice}/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
       <p role={access.state === "activating" ? "status" : "alert"}>{access.state === "activating" ? "Connecting…" : access.error}</p>
       {access.state === "network" && <button onClick={() => access.retry()}>Try again</button>}
@@ -66,6 +67,9 @@ async function main() {
   boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"), notice);
 }
 function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
+  const preferences = new BrowserPreferenceStore(access.entry);
+  const storage = (event: StorageEvent) => preferences.storageEvent(event);
+  window.addEventListener("storage", storage);
   // Register before App effects; visibility dispatch closes the gate synchronously.
   const visibility = () => access.visibility(document.visibilityState === "visible");
   document.addEventListener("visibilitychange", visibility, true);
@@ -92,13 +96,13 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
     }
   };
   access.subscribe(changed);
-  react.render(<StrictMode><BrowserResources base={access.path}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></StrictMode>);
+  react.render(<StrictMode><BrowserStorageProvider store={preferences}><BrowserResources base={access.path}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></StrictMode>);
   if (access.state === "ready") changed();
   else void access.start().catch(() => {});
   window.addEventListener("pageshow", event => {if (event.persisted) visibility();});
   window.addEventListener("pagehide", event => {
     if (event.persisted) {access.visibility(false);return;}
-    access.dispose();document.removeEventListener("visibilitychange", visibility, true);document.removeEventListener("keydown", repairKeys, true);presence?.close();controller.stop();
+    access.dispose();document.removeEventListener("visibilitychange", visibility, true);document.removeEventListener("keydown", repairKeys, true);window.removeEventListener("storage", storage);presence?.close();controller.stop();
   });
 }
 void main().catch((error: unknown) => {

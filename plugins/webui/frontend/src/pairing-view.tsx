@@ -4,12 +4,10 @@ import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./transport";
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
-import {useTheme} from "./theme";
 
 type Props = {entry: ProjectEntry; initialError?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
 export function PairingView({entry, initialError = "", retryLocator, fetcher = fetch, onComplete}: Props) {
-  useTheme();
   const [defaultName] = useState(() => normalizedBrowserName(defaultBrowserName(navigator)));
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
