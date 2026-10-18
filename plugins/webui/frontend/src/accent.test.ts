@@ -1,97 +1,18 @@
-import {describe, expect, it} from "vitest";
-import {AccentStore, accentNotice, scopedKey} from "./accent";
+import {describe,expect,it} from "vitest";
+import {parseAccent} from "./accent";
+import {BrowserPreferenceStore,preferenceKey} from "./browser-storage";
 import type {ProjectEntry} from "./browser-entry";
 
-class MemoryStorage {
-  data = new Map<string, string>();
-  writes = 0;
-  failWrites = false;
-  getItem(key: string) { return this.data.get(key) ?? null; }
-  setItem(key: string, value: string) { if (this.failWrites) throw new Error("quota"); this.writes++; this.data.set(key, value); }
-}
-const storageOf = (memory: MemoryStorage) => () => memory as unknown as Storage;
-const one: ProjectEntry = {projectID: "prj_one", publicPrefix: "/p/one/"};
-const two: ProjectEntry = {projectID: "prj_two", publicPrefix: "/p/two/"};
+class MemoryStorage {data=new Map<string,string>();writes=0;failWrites=false;getItem(key:string){return this.data.get(key)??null;}setItem(key:string,value:string){if(this.failWrites)throw new Error("quota");this.writes++;this.data.set(key,value);}}
+const storageOf=(memory:MemoryStorage)=>()=>memory as unknown as Storage;
+const one:ProjectEntry={projectID:"prj_one",publicPrefix:"/p/one/"},two:ProjectEntry={projectID:"prj_two",publicPrefix:"/p/two/"};
 
-describe("the scoped accent preference", () => {
-  it("keys on project ID, public prefix and name", () => {
-    expect(scopedKey(one, "accent")).toBe('teamup.webui.v1:["prj_one","/p/one/","accent"]');
-    expect(scopedKey(one, "accent")).not.toBe(scopedKey(two, "accent"));
-  });
-  it("never lets adversarial prefixes collide", () => {
-    const keys = new Set([
-      scopedKey({projectID: "a", publicPrefix: "/b/"}, "accent"),
-      scopedKey({projectID: "a\",\"/b/", publicPrefix: "/"}, "accent"),
-      scopedKey({projectID: "a", publicPrefix: "/b/\",\"accent"}, "accent"),
-      scopedKey({projectID: "a", publicPrefix: "/b/"}, "accent\",\"x"),
-    ]);
-    expect(keys.size).toBe(4);
-  });
-  it("keeps two projects' choices apart in one browser", () => {
-    const memory = new MemoryStorage();
-    const first = new AccentStore(storageOf(memory), one), second = new AccentStore(storageOf(memory), two);
-    first.set("violet");
-    expect(second.snapshot()).toEqual({accent: "teal"});
-    second.set("rose");
-    expect(new AccentStore(storageOf(memory), one).snapshot()).toEqual({accent: "violet"});
-    expect(new AccentStore(storageOf(memory), two).snapshot()).toEqual({accent: "rose"});
-    expect(memory.data.has("teamup.webui.accent")).toBe(false);
-  });
-  it("does not read the old global key", () => {
-    const memory = new MemoryStorage();
-    memory.data.set("teamup.webui.accent", "violet");
-    expect(new AccentStore(storageOf(memory), one).snapshot()).toEqual({accent: "teal"});
-  });
-  it("keeps invalid bytes, reports them, and replaces them only on an explicit choice", () => {
-    const memory = new MemoryStorage();
-    const key = scopedKey(one, "accent");
-    memory.data.set(key, "pink<script>");
-    const store = new AccentStore(storageOf(memory), one);
-    expect(store.snapshot()).toEqual({accent: "teal", problem: "invalid"});
-    expect(memory.data.get(key)).toBe("pink<script>");
-    expect(memory.writes).toBe(0);
-    const notice = accentNotice("invalid")!;
-    expect(notice).toMatch(/Accent colour/);
-    expect(notice).not.toMatch(/pink|script/);
-    store.set("blue");
-    expect(store.snapshot()).toEqual({accent: "blue"});
-    expect(memory.data.get(key)).toBe("blue");
-    expect(accentNotice(store.snapshot().problem)).toBeUndefined();
-  });
-  it("is tab-local with one notice when storage is blocked or full", () => {
-    const blocked = new AccentStore(() => { throw new Error("denied"); }, one);
-    expect(blocked.snapshot()).toEqual({accent: "teal", problem: "unavailable"});
-    blocked.set("amber");
-    expect(blocked.snapshot()).toEqual({accent: "amber", problem: "unavailable"});
-    const memory = new MemoryStorage();
-    memory.failWrites = true;
-    const full = new AccentStore(storageOf(memory), one);
-    expect(full.snapshot()).toEqual({accent: "teal"});
-    full.set("slate");
-    expect(full.snapshot()).toEqual({accent: "slate", problem: "unavailable"});
-    expect(accentNotice("unavailable")).toMatch(/Accent colour/);
-  });
-  it("accepts storage events only for its exact scope", () => {
-    const memory = new MemoryStorage();
-    const store = new AccentStore(storageOf(memory), one);
-    let calls = 0;
-    store.subscribe(() => { calls++; });
-    store.storageChanged(scopedKey(two, "accent"), "rose");
-    store.storageChanged("teamup.webui.accent", "rose");
-    store.storageChanged(null, null);
-    expect(calls).toBe(0);
-    store.storageChanged(scopedKey(one, "accent"), "rose");
-    expect(store.snapshot()).toEqual({accent: "rose"});
-    store.storageChanged(scopedKey(one, "accent"), "nope");
-    expect(store.snapshot()).toEqual({accent: "teal", problem: "invalid"});
-    store.storageChanged(scopedKey(one, "accent"), null);
-    expect(store.snapshot()).toEqual({accent: "teal"});
-  });
-  it("is tab-local without a project scope", () => {
-    const memory = new MemoryStorage();
-    const store = new AccentStore(storageOf(memory), undefined);
-    store.set("violet");
-    expect(store.snapshot()).toEqual({accent: "violet"});
-    expect(memory.data.size).toBe(0);
-  });
+describe("the centralized accent preference",()=>{
+ it("uses the one collision-free preference key builder",()=>{expect(preferenceKey(one,"accent")).toBe('teamup.webui.v1:["prj_one","/p/one/","accent"]');expect(preferenceKey(one,"accent")).not.toBe(preferenceKey(two,"accent"));expect(new Set([preferenceKey({projectID:"a",publicPrefix:"/b/"},"accent"),preferenceKey({projectID:'a\",\"/b/',publicPrefix:"/"},"accent"),preferenceKey({projectID:"a",publicPrefix:'/b/\",\"accent'},"accent")]).size).toBe(3);});
+ it("keeps projects independent",()=>{const memory=new MemoryStorage(),first=new BrowserPreferenceStore(one,storageOf(memory)),second=new BrowserPreferenceStore(two,storageOf(memory));first.write("accent","violet");expect(second.read("accent")).toBe("teal");second.write("accent","rose");expect(new BrowserPreferenceStore(one,storageOf(memory)).read("accent")).toBe("violet");expect(new BrowserPreferenceStore(two,storageOf(memory)).read("accent")).toBe("rose");});
+ it("does not read or rewrite the old global key",()=>{const memory=new MemoryStorage();memory.data.set("teamup.webui.accent","violet");expect(new BrowserPreferenceStore(one,storageOf(memory)).read("accent")).toBe("teal");expect(memory.data.get("teamup.webui.accent")).toBe("violet");});
+ it("keeps invalid bytes until an explicit choice replaces them",()=>{const memory=new MemoryStorage(),key=preferenceKey(one,"accent");memory.data.set(key,"pink<script>");const store=new BrowserPreferenceStore(one,storageOf(memory));expect(store.read("accent")).toBe("teal");expect(memory.data.get(key)).toBe("pink<script>");expect(store.notices()[0]).toMatch(/Accent colour/);expect(store.notices()[0]).not.toMatch(/pink|script/);store.write("accent","blue");expect(store.read("accent")).toBe("blue");expect(memory.data.get(key)).toBe('"blue"');expect(store.notices()).toEqual([]);});
+ it("keeps a blocked or quota-failed choice in the tab",()=>{const blocked=new BrowserPreferenceStore(one,()=>{throw new Error("denied");});expect(blocked.read("accent")).toBe("teal");blocked.write("accent","amber");expect(blocked.read("accent")).toBe("amber");expect(blocked.notices()[0]).toMatch(/Accent colour/);const memory=new MemoryStorage(),full=new BrowserPreferenceStore(one,storageOf(memory));memory.failWrites=true;full.write("accent","slate");expect(full.read("accent")).toBe("slate");});
+ it("accepts only its exact scoped storage event",()=>{const memory=new MemoryStorage(),store=new BrowserPreferenceStore(one,storageOf(memory)),key=preferenceKey(one,"accent");expect(store.storageEvent({key:preferenceKey(two,"accent"),newValue:'"rose"'})).toBe(false);expect(store.storageEvent({key:"teamup.webui.accent",newValue:'"rose"'})).toBe(false);expect(store.storageEvent({key,newValue:'"rose"'})).toBe(true);expect(store.read("accent")).toBe("rose");expect(store.storageEvent({key,newValue:'"nope"'})).toBe(true);expect(store.notices()[0]).toMatch(/Accent colour/);expect(store.storageEvent({key,newValue:null})).toBe(true);expect(store.read("accent")).toBe("teal");});
+ it("keeps the preset parser used by generated colour assets",()=>{expect(parseAccent("violet")).toBe("violet");expect(parseAccent("future")).toBe("teal");});
 });

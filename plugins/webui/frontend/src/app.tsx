@@ -36,7 +36,7 @@ import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications, bellView} from "./notifications";
 import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
-import {accentNotice, useAccent} from "./accent";
+import {useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
@@ -320,7 +320,7 @@ export function App({controller, browserAccess}: AppProps) {
   useQuestionCount(controller, snapshot, room.questionRevision);
   const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
-  const accent = useAccent(browserAccess?.entry);
+  const accent = useAccent();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
@@ -487,7 +487,6 @@ export function App({controller, browserAccess}: AppProps) {
 
   return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
-    {accentNotice(accent.problem) && <p className="preference-notice notice warning" role="status">{accentNotice(accent.problem)}</p>}
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
       <a href="#composer-text">Skip to composer</a>

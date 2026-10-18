@@ -63,7 +63,7 @@ test("a chosen preset applies at once, without a reload, and is remembered by th
   await expect(page.locator("html")).toHaveAttribute("data-accent", "violet");
   expect(await token(page, "--primary")).not.toBe(before);
   expect(navigations).toBe(0);
-  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("violet");
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe('\"violet\"');
   expect(await page.evaluate(() => localStorage.getItem("teamup.webui.accent"))).toBeNull();
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
@@ -89,12 +89,12 @@ test("an invalid stored accent is kept, reported until replaced, and never overw
   await expect(panel.getByRole("radio", {name: "Teal"})).toBeChecked();
   await panel.getByRole("radio", {name: "Blue"}).check();
   await expect(notice).toHaveCount(0);
-  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("blue");
+  expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe('\"blue\"');
 });
 
 test("another project's or the old global accent does not apply here", async ({page}) => {
   await page.addInitScript(([other, otherPrefix]) => {
-    localStorage.setItem(other, "violet"); localStorage.setItem(otherPrefix, "rose"); localStorage.setItem("teamup.webui.accent", "amber");
+    localStorage.setItem(other, '"violet"'); localStorage.setItem(otherPrefix, '"rose"'); localStorage.setItem("teamup.webui.accent", "amber");
   }, [scoped("prj_other", "/test-launch/"), scoped("prj_browser_test", "/elsewhere/")]);
   await load(page);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
@@ -106,11 +106,11 @@ test("another project's or the old global accent does not apply here", async ({p
 test("a storage event for this project's key updates the accent; other keys are ignored", async ({page}) => {
   await load(page);
   await page.evaluate(([, other]) => {
-    window.dispatchEvent(new StorageEvent("storage", {key: other, newValue: "rose"}));
-    window.dispatchEvent(new StorageEvent("storage", {key: "teamup.webui.accent", newValue: "rose"}));
+    window.dispatchEvent(new StorageEvent("storage", {key: other, newValue: '"rose"'}));
+    window.dispatchEvent(new StorageEvent("storage", {key: "teamup.webui.accent", newValue: '"rose"'}));
   }, [thisProject, scoped("prj_other", "/test-launch/")]);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
-  await page.evaluate(([mine]) => window.dispatchEvent(new StorageEvent("storage", {key: mine, newValue: "amber"})), [thisProject]);
+  await page.evaluate(([mine]) => window.dispatchEvent(new StorageEvent("storage", {key: mine, newValue: '"amber"'})), [thisProject]);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "amber");
 });
 
@@ -124,7 +124,7 @@ test("blocked storage keeps the choice for this tab and shows one notice", async
   await panel.getByRole("radio", {name: "Rose"}).check();
   await expect(page.locator("html")).toHaveAttribute("data-accent", "rose");
   await expect(page.locator(".preference-notice")).toHaveCount(1);
-  await expect(page.locator(".preference-notice")).toContainText("this tab only");
+  await expect(page.locator(".preference-notice")).toContainText("lasts for this tab");
   await panel.getByRole("radio", {name: "Blue"}).check();
   await expect(page.locator(".preference-notice")).toHaveCount(1);
   expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBeNull();

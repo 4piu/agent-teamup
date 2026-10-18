@@ -3,8 +3,9 @@ import {BrowserPreferenceStore, preferenceKey} from "./browser-storage";
 
 class MemoryStorage {
   values = new Map<string,string>();
+  failWrites = false;
   getItem(key:string) { return this.values.get(key) ?? null; }
-  setItem(key:string,value:string) { this.values.set(key,value); }
+  setItem(key:string,value:string) { if(this.failWrites)throw new Error("quota");this.values.set(key,value); }
 }
 const entry = {projectID:"prj_one",publicPrefix:"/a:\"\\]%2F/"};
 
@@ -36,4 +37,9 @@ describe("scoped browser storage", () => {
     expect(store.storageEvent({key:preferenceKey({...entry,projectID:"other"},"theme"),newValue:'"dark"'})).toBe(false);
     expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"future"'})).toBe(true); expect(store.notices()).toHaveLength(1);
   });
+  it("keeps a loaded dark theme after a different preference hits quota",()=>{const storage=new MemoryStorage(),theme=preferenceKey(entry,"theme");storage.values.set(theme,'"dark"');const store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.read("theme")).toBe("dark");storage.failWrites=true;store.write("send-key","enter");expect(store.read("theme")).toBe("dark");});
+  it("caches accepted storage-event values before later persistence failure",()=>{const storage=new MemoryStorage(),store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"dark"'})).toBe(true);storage.failWrites=true;store.write("send-key","enter");expect(store.read("theme")).toBe("dark");});
+  it("rejects and safely reports an ordinary preference key with extra components",()=>{const storage=new MemoryStorage(),store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage),malformed=`teamup.webui.v1:${JSON.stringify([entry.projectID,entry.publicPrefix,"theme",123])}`;expect(store.storageEvent({key:malformed,newValue:'"dark"'})).toBe(false);expect(store.notices()).toEqual(["Theme has an invalid saved value and is using its default."]);expect(storage.values.has(malformed)).toBe(false);});
+  it("reports malformed same-application event keys without exposing them",()=>{const store=new BrowserPreferenceStore(entry,()=>new MemoryStorage() as unknown as Storage),raw='teamup.webui.v1:{secret';expect(store.storageEvent({key:raw,newValue:'"dark"'})).toBe(false);expect(store.notices()).toEqual(["A browser preference storage event was malformed and was ignored."]);expect(store.notices()[0]).not.toContain("secret");});
+  it("replaces an invalid notice with unsaved when explicit replacement hits quota",()=>{const storage=new MemoryStorage(),key=preferenceKey(entry,"theme");storage.values.set(key,'"future"');const store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.read("theme")).toBe("system");expect(store.notices()[0]).toContain("invalid");storage.failWrites=true;store.write("theme","dark");expect(store.read("theme")).toBe("dark");expect(store.notices()).toEqual(["Theme is not saved in this browser; the change lasts for this tab."]);expect(storage.values.get(key)).toBe('"future"');});
 });
