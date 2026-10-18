@@ -29,6 +29,9 @@ var publishedOperations = []teamup.PublishedOperation{
 	{ID: "worker.close-unresolved", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.pause", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.stop-task", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "worker.turns", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.conversation", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.conversation-item", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
 }
 
 type Client interface {

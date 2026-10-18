@@ -18,6 +18,7 @@ func (manager *NativeManager) retainControl(bindingID string, control *managedCo
 	if observer, ok := control.controller.(codexNotificationObserver); ok {
 		go manager.observeCodexExternalMutations(bindingID, control, observer)
 	}
+	manager.settleTurnLogAfterAcquire()
 }
 
 func (manager *NativeManager) observeCodexExternalMutations(bindingID string, control *managedControl, observer codexNotificationObserver) {
@@ -565,6 +566,7 @@ func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *m
 	manager.mu.Unlock()
 	go manager.observeOpenCodeControlExit(bindingID, control)
 	manager.watchOpenCodeTurns(bindingID, control.controller)
+	manager.settleTurnLogAfterAcquire()
 }
 
 func (manager *NativeManager) observeOpenCodeControlExit(bindingID string, control *managedOpenCodeControl) {

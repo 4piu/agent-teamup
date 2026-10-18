@@ -593,3 +593,97 @@ func DecodeRemove(raw json.RawMessage) (RemoveInput, string, error) {
 	}
 	return input, digest, nil
 }
+
+// TurnsInput asks for one page of a worker's turn log, newest first.
+type TurnsInput struct {
+	BindingID string  `json:"binding_id"`
+	Limit     *int    `json:"limit,omitempty"`
+	Cursor    *string `json:"cursor,omitempty"`
+}
+
+// ConversationInput asks for one page of a worker's merged conversation, newest
+// first.
+type ConversationInput struct {
+	BindingID string  `json:"binding_id"`
+	Limit     *int    `json:"limit,omitempty"`
+	Cursor    *string `json:"cursor,omitempty"`
+}
+
+// ConversationItemInput names one item of one native turn, to read it whole.
+type ConversationItemInput struct {
+	BindingID string `json:"binding_id"`
+	TurnKey   string `json:"turn_key"`
+	ItemID    string `json:"item_id"`
+}
+
+const (
+	// DefaultConversationLimit and MaximumConversationLimit bound a page of
+	// turns (the measured read cost bound).
+	DefaultConversationLimit = 20
+	MaximumConversationLimit = 50
+)
+
+func decodePaged(raw json.RawMessage, target any, bindingID func() string, limit func() *int, cursor func() *string) error {
+	if err := rejectNullFields(raw, "limit", "cursor"); err != nil {
+		return err
+	}
+	if _, err := decode(raw, target); err != nil {
+		return err
+	}
+	if !bindingIDPattern.MatchString(bindingID()) {
+		return errors.New("binding_id is invalid")
+	}
+	if l := limit(); l != nil && (*l < 1 || *l > MaximumConversationLimit) {
+		return fmt.Errorf("limit must be 1 to %d", MaximumConversationLimit)
+	}
+	if c := cursor(); c != nil && (*c == "" || len(*c) > MaximumCursorBytes) {
+		return errors.New("cursor is invalid")
+	}
+	return nil
+}
+
+func DecodeTurns(raw json.RawMessage) (TurnsInput, string, error) {
+	var input TurnsInput
+	if err := decodePaged(raw, &input, func() string { return input.BindingID }, func() *int { return input.Limit }, func() *string { return input.Cursor }); err != nil {
+		return input, "", err
+	}
+	return input, rawDigest(raw), nil
+}
+
+func DecodeConversation(raw json.RawMessage) (ConversationInput, string, error) {
+	var input ConversationInput
+	if err := decodePaged(raw, &input, func() string { return input.BindingID }, func() *int { return input.Limit }, func() *string { return input.Cursor }); err != nil {
+		return input, "", err
+	}
+	return input, rawDigest(raw), nil
+}
+
+func DecodeConversationItem(raw json.RawMessage) (ConversationItemInput, string, error) {
+	var input ConversationItemInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	for name, value := range map[string]string{"turn_key": input.TurnKey, "item_id": input.ItemID} {
+		if value == "" || len(value) > 512 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+			return input, "", fmt.Errorf("%s is invalid", name)
+		}
+	}
+	return input, digest, nil
+}
+
+func rawDigest(raw json.RawMessage) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// PageLimit is the limit a paged read asked for, or zero for the default.
+func PageLimit(limit *int) int {
+	if limit == nil {
+		return 0
+	}
+	return *limit
+}

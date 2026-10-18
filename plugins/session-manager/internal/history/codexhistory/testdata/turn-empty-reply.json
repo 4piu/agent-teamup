@@ -1,0 +1,37 @@
+{
+ "id": "01a10a6d-4f35-7102-bf14-3db1db6409f8",
+ "status": "completed",
+ "error": null,
+ "startedAt": 1791176298,
+ "completedAt": 1791176302,
+ "itemsView": "summary",
+ "items": [
+  {
+   "type": "userMessage",
+   "id": "01a10a6d-4f51-7d71-92e3-5e2cd30466cd",
+   "clientId": "01a10a5b-2b5e-7ba0-bb5e-ad0e7a13bc0f",
+   "content": [
+    {
+     "type": "text",
+     "text": "[Teamup input inp_bnznrq3ch6z0dd9ad1p1stg314: 1 messages]\n\n[Teamup message msg_fjgjkv98jranpvf359hdwjjgkg]\nAccepted at: 2026-10-05T04:38:29.210526Z\nChannel: global (chn_tm8skjznctcq195k43bh1sx6ec)\nFrom: Claude 98d7fe32 (mem_n2tbhj8710z8mttd...[truncated 928 chars]",
+     "text_elements": []
+    }
+   ]
+  },
+  {
+   "type": "reasoning",
+   "id": "rs_0994b8166ac65dd6016ac32e6c573487d19b034f63d3e64d64",
+   "summary": [],
+   "content": []
+  },
+  {
+   "type": "agentMessage",
+   "id": "msg_0994b8166ac65dd6016ac32e6db41487d1a350022915083754",
+   "text": "",
+   "phase": "final_answer",
+   "memoryCitation": null,
+   "delivery": null,
+   "questions": null
+  }
+ ]
+}

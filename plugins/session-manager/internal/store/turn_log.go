@@ -1032,3 +1032,80 @@ func (s *Store) StartOpenForSession(ctx context.Context, bindingID, nativeSessio
 	}
 	return nil
 }
+
+// TurnsByKeys returns the worker's turn records that carry any of the keys: a
+// native key, an input ID, a direct-message ID, a native turn ID or an
+// onboarding correlation. It is how a native turn finds its records.
+func (s *Store) TurnsByKeys(ctx context.Context, bindingID string, keys []string) ([]turnlog.Turn, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	args := make([]any, 0, 1+4*len(keys))
+	args = append(args, bindingID)
+	for i := 0; i < 5; i++ {
+		for _, key := range keys {
+			args = append(args, key)
+		}
+	}
+	query := turnSelect + ` WHERE t.binding_id=? AND (t.native_key IN (` + placeholders + `) OR t.native_input_id IN (` + placeholders + `)
+OR t.direct_message_id IN (` + placeholders + `) OR t.native_turn_id IN (` + placeholders + `) OR t.onboarding_correlation IN (` + placeholders + `)) ORDER BY t.seq DESC`
+	return s.queryTurns(ctx, query, args...)
+}
+
+// LogOnlyCandidates returns the worker's records with a sequence strictly
+// between after and before (zero before means no upper bound), newest first,
+// that may have no native turn: every record the harness never took, and every
+// record that did not name a native turn. A record that names its native turn
+// belongs to that turn, wherever the history shows it.
+func (s *Store) LogOnlyCandidates(ctx context.Context, bindingID string, after, before int64, limit int) ([]turnlog.Turn, error) {
+	if limit < 1 {
+		return nil, errors.New("limit must be positive")
+	}
+	query := turnSelect + ` WHERE t.binding_id=?1 AND t.seq>?2 AND (?3=0 OR t.seq<?3)
+AND (t.native_turn_id IS NULL OR t.state IN ('rejected','cancelled_before_submit','pending')) ORDER BY t.seq DESC LIMIT ?4`
+	return s.queryTurns(ctx, query, bindingID, after, before, limit)
+}
+
+func (s *Store) queryTurns(ctx context.Context, query string, args ...any) ([]turnlog.Turn, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []turnlog.Turn
+	for rows.Next() {
+		t, err := scanTurn(rows)
+		if err != nil {
+			return nil, err
+		}
+		turns = append(turns, t)
+	}
+	return turns, rows.Err()
+}
+
+// AttemptStates returns the kept-payload state of direct messages by turn ID
+// (queued, attempting, uncertain); a message with no kept payload is absent.
+func (s *Store) AttemptStates(ctx context.Context, turnIDs []string) (map[string]string, error) {
+	states := map[string]string{}
+	if len(turnIDs) == 0 {
+		return states, nil
+	}
+	args := make([]any, len(turnIDs))
+	for i, id := range turnIDs {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT turn_id,attempt_state FROM manager_direct_messages WHERE turn_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(turnIDs)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, err
+		}
+		states[id] = state
+	}
+	return states, rows.Err()
+}

@@ -312,6 +312,10 @@ func runService(ctx context.Context) error {
 		return manager.VerifiedDisposition(adapterID, conversation, func(adapter string) string { return installed[adapter] })
 	})
 	native.SetReportSender(client)
+	// The harnesses' own histories: read for the conversation operations, and
+	// used by the restart to settle open turn records by their native key.
+	historyReaders := native.HistoryReaders(manager.HistoryLocations{ClaudeConfigDir: claudeConfigDir, CopilotHome: copilotHome})
+	native.UseHistoryReaders(historyReaders)
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
 	}
@@ -342,7 +346,7 @@ func runService(ctx context.Context) error {
 		defer close(reconcileDone)
 		native.RunReconciler(reconcileCtx)
 	}()
-	handler := manager.Handler{Queries: state, Mutator: native}
+	handler := manager.Handler{Queries: state, Mutator: native, Conversations: native.NewConversationService(historyReaders)}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
 		OnStopping:        func() { stopPause(); stopRecovery(); stopRemoval(); stopReconcile() },
@@ -389,4 +393,30 @@ func installedHarnessVersions(ctx context.Context) map[string]string {
 		}
 	}
 	return versions
+}
+
+// claudeConfigDir is the directory the manager launches Claude with: its
+// CLAUDE_CONFIG_DIR, else ~/.claude.
+func claudeConfigDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// copilotHome is the directory Copilot keeps its sessions in under the
+// manager's environment: its COPILOT_HOME, else ~/.copilot.
+func copilotHome() string {
+	if dir := os.Getenv("COPILOT_HOME"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".copilot")
 }

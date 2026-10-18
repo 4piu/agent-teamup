@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,6 +56,10 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 		"worker.remove":            2,
 		"worker.cancel":            1,
 		"worker.close-unresolved":  1,
+		// The conversation reads also admit the coordinator the core resolves.
+		"worker.turns":             1,
+		"worker.conversation":      1,
+		"worker.conversation-item": 1,
 	}
 	got := catalog()
 	if len(got) != len(want) {
@@ -62,7 +67,11 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	}
 	for _, operation := range got {
 		version, exists := want[operation.ID]
-		if !exists || operation.Version != version || len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != "operator" {
+		wantCallers := []string{"operator"}
+		if strings.HasPrefix(operation.ID, "worker.turns") || strings.HasPrefix(operation.ID, "worker.conversation") {
+			wantCallers = []string{"operator", "coordinator"}
+		}
+		if !exists || operation.Version != version || strings.Join(operation.AllowedCallers, ",") != strings.Join(wantCallers, ",") {
 			t.Fatalf("unexpected operation: %+v", operation)
 		}
 		delete(want, operation.ID)
@@ -76,7 +85,7 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 15 {
+	if !ready || len(operations) != 18 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

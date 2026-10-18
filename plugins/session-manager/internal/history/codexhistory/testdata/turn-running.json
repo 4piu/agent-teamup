@@ -1,0 +1,24 @@
+{
+ "id": "01a14c2a-71fa-7f62-a002-b2a969350cb2",
+ "rootTurnId": "01a14c2a-71fa-7f62-a002-b2a969350cb2",
+ "items": [
+  {
+   "type": "userMessage",
+   "id": "01a14c2a-7bac-7912-bb1c-3f8b2e1a6f32",
+   "clientId": "inp_spike000000000000000000a0",
+   "content": [
+    {
+     "type": "text",
+     "text": "Run the shell command: sleep 20  . When it finishes, reply with exactly: done",
+     "text_elements": []
+    }
+   ]
+  }
+ ],
+ "itemsView": "summary",
+ "status": "inProgress",
+ "error": null,
+ "startedAt": 1792279212,
+ "completedAt": null,
+ "durationMs": null
+}

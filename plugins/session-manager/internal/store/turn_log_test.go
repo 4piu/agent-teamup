@@ -940,3 +940,57 @@ func TestStartedMakesATurnActiveWithoutAdmittingIt(t *testing.T) {
 		t.Fatal("Started deleted the payload or cleared the fault")
 	}
 }
+
+// The merged view finds a native turn's records by any key the history
+// carries, and the records the harness never took by sequence.
+func TestTurnsByKeysAndLogOnlyCandidates(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_view_queries")
+	other := managed(t, s, "cmd_view_queries_other")
+	wake1, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
+	if err := s.Admit(ctx, wake1, "native-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rejected, _ := s.Submit(ctx, wakeSubmission(b, newInput(t)))
+	if err := s.Reject(ctx, rejected, "native_busy"); err != nil {
+		t.Fatal(err)
+	}
+	direct := attempting(t, s, b, "kept text")
+	pending, err := s.EnqueueDirect(ctx, DirectRequest{BindingID: b.ID, AuthorMemberID: "mem_author", Text: "waiting"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTurn, _ := s.Submit(ctx, wakeSubmission(other, newInput(t)))
+	first := turnOf(t, s, wake1)
+	for _, key := range []string{first.NativeKey, first.NativeInputID, "native-1", direct.Turn.DirectMessageID} {
+		got, err := s.TurnsByKeys(ctx, b.ID, []string{key})
+		if err != nil || len(got) != 1 {
+			t.Fatalf("key %q: %+v %v", key, got, err)
+		}
+	}
+	got, err := s.TurnsByKeys(ctx, b.ID, []string{first.NativeKey, direct.Turn.DirectMessageID, "unknown"})
+	if err != nil || len(got) != 2 || got[0].Seq < got[1].Seq {
+		t.Fatalf("by keys = %+v %v", got, err)
+	}
+	if got, _ := s.TurnsByKeys(ctx, b.ID, []string{turnOf(t, s, otherTurn).NativeKey}); len(got) != 0 {
+		t.Fatal("a key reached another worker's record")
+	}
+	if got, err := s.TurnsByKeys(ctx, b.ID, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no keys = %+v %v", got, err)
+	}
+	// A record that names its native turn is not a log-only candidate; the
+	// rejected, the waiting and the unnamed ones are, newest first.
+	candidates, err := s.LogOnlyCandidates(ctx, b.ID, 0, 0, 10)
+	if err != nil || len(candidates) != 3 || candidates[0].TurnID != pending.Turn.TurnID || candidates[1].TurnID != direct.Turn.TurnID || candidates[2].TurnID != rejected {
+		t.Fatalf("candidates = %+v %v", candidates, err)
+	}
+	between, err := s.LogOnlyCandidates(ctx, b.ID, turnOf(t, s, rejected).Seq, pending.Turn.Seq, 10)
+	if err != nil || len(between) != 1 || between[0].TurnID != direct.Turn.TurnID {
+		t.Fatalf("between = %+v %v", between, err)
+	}
+	states, err := s.AttemptStates(ctx, []string{direct.Turn.TurnID, pending.Turn.TurnID, wake1})
+	if err != nil || states[direct.Turn.TurnID] != "attempting" || states[pending.Turn.TurnID] != "queued" || len(states) != 2 {
+		t.Fatalf("states = %v %v", states, err)
+	}
+}

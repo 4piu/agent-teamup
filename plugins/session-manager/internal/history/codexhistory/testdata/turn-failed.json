@@ -1,0 +1,14 @@
+{
+ "id": "01a0c417-d0ed-7023-b0e0-c6b92e8cc7a6",
+ "status": "failed",
+ "error": {
+  "message": "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Sep 27th, 2026 6:56 PM.",
+  "codexErrorInfo": "usageLimitExceeded",
+  "additionalDetails": null,
+  "misalignment": null
+ },
+ "startedAt": 1789996290,
+ "completedAt": 1789996839,
+ "itemsView": "summary",
+ "items": []
+}

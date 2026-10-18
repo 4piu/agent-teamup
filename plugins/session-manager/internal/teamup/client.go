@@ -361,7 +361,7 @@ func (client *Client) Claim(ctx context.Context) (*Command, error) {
 		return nil, nil
 	}
 	if status != http.StatusOK || envelope.Command.ID == "" || envelope.Command.ServiceID != client.document.ServiceID ||
-		envelope.Command.RequesterRole != "operator" || envelope.Command.State != "dispatched" {
+		(envelope.Command.RequesterRole != "operator" && envelope.Command.RequesterRole != "coordinator") || envelope.Command.State != "dispatched" {
 		return nil, fmt.Errorf("claim command returned invalid status or document")
 	}
 	return &envelope.Command, nil

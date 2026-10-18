@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -86,16 +88,30 @@ type CloseUnresolvedRequest struct {
 	Input                  operations.CloseUnresolvedInput
 }
 
+// ConversationReader answers the read operations over a worker's turn log and
+// native history.
+type ConversationReader interface {
+	Turns(ctx context.Context, bindingID string, limit int, cursor string) (conversation.TurnsPage, error)
+	Conversation(ctx context.Context, bindingID string, limit int, cursor string) (conversation.ConversationPage, error)
+	Item(ctx context.Context, bindingID, turnKey, itemID string) (history.Item, error)
+}
+
 type Handler struct {
 	Queries operations.QueryStore
 	Mutator Mutator
+	// Conversations serves worker.turns, worker.conversation and
+	// worker.conversation-item; without it they are unsupported.
+	Conversations ConversationReader
 }
 
 func (handler Handler) Handle(ctx context.Context, command teamup.Command) service.Outcome {
 	if handler.Queries == nil || handler.Mutator == nil {
 		return failure("internal_error", "session manager is not initialized")
 	}
-	if command.RequesterRole != "operator" {
+	// The conversation reads admit a coordinator the core resolved; every other
+	// operation is the operator's alone. The role is the core's resolution and
+	// is not re-derived here.
+	if command.RequesterRole != "operator" && !(command.RequesterRole == "coordinator" && conversationOperation(command.OperationID)) {
 		return failure("forbidden", "the operation requires an operator")
 	}
 	if !operations.ValidCommandID(command.ID) {
@@ -207,6 +223,8 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.Remove(ctx, RemoveRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "worker.turns", "worker.conversation", "worker.conversation-item":
+		return handler.conversation(ctx, command)
 	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
@@ -223,10 +241,100 @@ func destructiveOperation(operation string) (bool, bool) {
 	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove",
 		"worker.cancel", "worker.close-unresolved":
 		return true, true
-	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates":
+	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
+		"worker.turns", "worker.conversation", "worker.conversation-item":
 		return false, true
 	default:
 		return false, false
+	}
+}
+
+func conversationOperation(id string) bool {
+	return id == "worker.turns" || id == "worker.conversation" || id == "worker.conversation-item"
+}
+
+// conversation serves the three read operations. A history that cannot be read
+// is a result that says so, never an empty conversation.
+func (handler Handler) conversation(ctx context.Context, command teamup.Command) service.Outcome {
+	if handler.Conversations == nil {
+		return failure("unsupported_operation", "the requested operation is not supported")
+	}
+	switch command.OperationID {
+	case "worker.turns":
+		input, _, err := operations.DecodeTurns(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		cursor := ""
+		if input.Cursor != nil {
+			cursor = *input.Cursor
+		}
+		result, err := handler.Conversations.Turns(ctx, input.BindingID, operations.PageLimit(input.Limit), cursor)
+		return conversationOutcome(result, err)
+	case "worker.conversation":
+		input, _, err := operations.DecodeConversation(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		cursor := ""
+		if input.Cursor != nil {
+			cursor = *input.Cursor
+		}
+		result, err := handler.Conversations.Conversation(ctx, input.BindingID, operations.PageLimit(input.Limit), cursor)
+		return conversationOutcome(result, err)
+	default:
+		input, _, err := operations.DecodeConversationItem(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		item, err := handler.Conversations.Item(ctx, input.BindingID, input.TurnKey, input.ItemID)
+		result := ItemResult{BindingID: input.BindingID, TurnKey: input.TurnKey}
+		var tooLarge history.ItemTooLarge
+		var unavailable history.UnavailableError
+		switch {
+		case err == nil:
+			result.Item = &item
+		case errors.As(err, &tooLarge):
+			result.TooLarge = &TooLarge{Bytes: tooLarge.Bytes, Budget: tooLarge.Budget}
+		case errors.As(err, &unavailable):
+			result.Unavailable = &unavailable.Unavailable
+		case errors.Is(err, history.ErrItemNotFound):
+			return failure("item_not_found", "the item is not in the native history")
+		default:
+			return conversationOutcome(nil, err)
+		}
+		return service.Outcome{Terminal: "succeeded", Result: result}
+	}
+}
+
+// ItemResult is one item read whole; exactly one of Item, TooLarge and
+// Unavailable is set.
+type ItemResult struct {
+	BindingID   string               `json:"binding_id"`
+	TurnKey     string               `json:"turn_key"`
+	Item        *history.Item        `json:"item"`
+	TooLarge    *TooLarge            `json:"too_large"`
+	Unavailable *history.Unavailable `json:"unavailable"`
+}
+
+// TooLarge says an item exceeds the response budget, and by how much.
+type TooLarge struct {
+	Bytes  int64 `json:"bytes"`
+	Budget int64 `json:"budget"`
+}
+
+func conversationOutcome(result any, err error) service.Outcome {
+	switch {
+	case err == nil:
+		return service.Outcome{Terminal: "succeeded", Result: result}
+	case errors.Is(err, store.ErrNotFound):
+		return failure("binding_not_found", "the requested binding does not exist")
+	case errors.Is(err, conversation.ErrInvalidCursor):
+		return invalidArguments()
+	case errors.Is(err, conversation.ErrNoReader):
+		return failure("unsupported_operation", "this harness has no readable history")
+	default:
+		return failure("internal_error", "the conversation could not be read")
 	}
 }
 

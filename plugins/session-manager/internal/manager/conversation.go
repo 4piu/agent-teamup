@@ -1,0 +1,166 @@
+package manager
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history/claudehistory"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history/codexhistory"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history/copilothistory"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history/opencodehist"
+	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
+)
+
+// HistoryLocations names where the harnesses keep history files the manager
+// reads directly. Both are the directories the manager launched the harness
+// with.
+type HistoryLocations struct {
+	ClaudeConfigDir func() string
+	CopilotHome     func() string
+}
+
+// HistoryReaders returns the four native-history readers by adapter ID. Codex
+// and OpenCode are read through the worker's live server only: the manager
+// never starts a server to read.
+func (manager *NativeManager) HistoryReaders(locations HistoryLocations) map[string]history.Reader {
+	return map[string]history.Reader{
+		claude.AdapterID:          claudehistory.New(locations.ClaudeConfigDir),
+		acp.AdapterID:             copilothistory.New(locations.CopilotHome),
+		codex.AdapterID:           codexhistory.New(manager.codexHistorySource),
+		managedopencode.AdapterID: opencodehist.New(manager.openCodeHistorySource),
+	}
+}
+
+func (manager *NativeManager) codexHistorySource(bindingID string) (codexhistory.Source, bool) {
+	control := manager.currentControl(bindingID)
+	if control == nil {
+		return nil, false
+	}
+	source, ok := control.controller.(codexhistory.Source)
+	return source, ok
+}
+
+func (manager *NativeManager) openCodeHistorySource(bindingID string) (opencodehist.Source, bool) {
+	manager.mu.Lock()
+	control := manager.openCodeControls[bindingID]
+	manager.mu.Unlock()
+	if control == nil || channelClosed(control.controller.Done()) {
+		return nil, false
+	}
+	source, ok := control.controller.(opencodehist.Source)
+	return source, ok
+}
+
+// NewConversationService builds the read operations over the turn log and the
+// native histories.
+func (manager *NativeManager) NewConversationService(readers map[string]history.Reader) *conversation.Service {
+	return &conversation.Service{Store: manager.store, Readers: readers}
+}
+
+// UseHistoryReaders also lets a restart, and every later acquire of a Codex or
+// OpenCode worker, settle open turn records by looking their native key up in
+// the history.
+func (manager *NativeManager) UseHistoryReaders(readers map[string]history.Reader) {
+	finders := map[string]turnlog.Finder{}
+	for adapter, reader := range readers {
+		finders[adapter] = readerFinder{manager: manager, adapter: adapter, reader: reader}
+	}
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: finders})
+}
+
+// readerFinder answers a turn record's native-key lookup from a history
+// reader. It reports "cannot tell" (an error) for anything the reader could
+// not read, so nothing is settled on a guess.
+type readerFinder struct {
+	manager *NativeManager
+	adapter string
+	reader  history.Reader
+}
+
+func (finder readerFinder) Find(ctx context.Context, turn turnlog.Turn) (turnlog.Finding, error) {
+	key := firstNonEmpty(turn.NativeKey, turn.NativeInputID, turn.DirectMessageID, turn.OnboardingCorrelation)
+	if key == "" {
+		return turnlog.Finding{}, history.UnavailableError{Unavailable: history.Unavailable{Code: history.ReadFailed, Summary: "the record has no native key"}}
+	}
+	target := history.Target{BindingID: turn.BindingID, AdapterID: finder.adapter, NativeSessionID: turn.NativeSessionID}
+	var since time.Time
+	if turn.SubmittedAt != nil {
+		since = turn.SubmittedAt.Add(-time.Minute)
+	}
+	found, err := finder.reader.Find(ctx, target, key, since)
+	if err != nil {
+		return turnlog.Finding{}, err
+	}
+	if found.Unavailable != nil {
+		return turnlog.Finding{}, history.UnavailableError{Unavailable: *found.Unavailable}
+	}
+	result := turnlog.Finding{Found: found.Found, NativeTurnID: found.NativeTurnID, Session: turnlog.SessionPresent}
+	switch {
+	case found.Found && found.Ended:
+		if terminal, ok := terminalFromHistory(finder.adapter, found); ok {
+			result.Terminal = &terminal
+		}
+	case !found.Found && found.Gone:
+		result.Session = turnlog.SessionGone
+	case !found.Found:
+		// The key is absent from the session that was recorded. If the worker
+		// has since moved to another native session, that session was replaced.
+		ctx, cancel := persistenceContext(ctx)
+		binding, getErr := finder.manager.store.Get(ctx, turn.BindingID)
+		cancel()
+		if getErr == nil && binding.NativeLocator != turn.NativeSessionID {
+			result.Session = turnlog.SessionReplaced
+		}
+	}
+	return result, nil
+}
+
+// terminalFromHistory maps the end a history keeps. Claude and Copilot keep
+// none, so a turn found there stays open until the live capture or a lost
+// connection settles it.
+func terminalFromHistory(adapter string, found history.Finding) (turnlog.Terminal, bool) {
+	if found.NativeTerminal == "" {
+		return turnlog.Terminal{}, false
+	}
+	at := time.Now()
+	if found.EndedAt != nil {
+		at = *found.EndedAt
+	}
+	switch adapter {
+	case codex.AdapterID:
+		status, kind, _ := strings.Cut(found.NativeTerminal, "/")
+		disposition, native := turnlog.FromCodex(status, kind)
+		return turnlog.Terminal{Disposition: disposition, NativeTerminal: native, At: at}, true
+	case managedopencode.AdapterID:
+		outcome, _, _ := strings.Cut(found.NativeTerminal, "/")
+		disposition, native := turnlog.FromOpenCode(outcome)
+		return turnlog.Terminal{Disposition: disposition, NativeTerminal: found.NativeTerminal, At: at}, native != ""
+	}
+	return turnlog.Terminal{}, false
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// settleTurnLogAfterAcquire looks open records up again once a Codex or OpenCode
+// worker is live: their histories can be read only then.
+func (manager *NativeManager) settleTurnLogAfterAcquire() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		defer cancel()
+		_ = manager.reconcileTurnLog(ctx)
+	}()
+}
