@@ -127,7 +127,7 @@ func TestPagingOrderCursorChangeProgressAndTooLarge(t *testing.T) {
 	}
 	huge := Snapshot{ScanID: "huge", Rows: []Row{{PID: 1, Argv: Preview{Text: strings.Repeat("x", ResponseBudget)}}}}
 	ph, err := Paginate(huge, 1, "")
-	if err != nil || ph.TooLarge == nil || len(ph.Rows) != 0 || ph.NextCursor == nil || ph.HasMore {
+	if err != nil || ph.TooLarge == nil || len(ph.Rows) != 0 || ph.NextCursor != nil || ph.HasMore {
 		t.Fatalf("too large=%+v err=%v", ph, err)
 	}
 }

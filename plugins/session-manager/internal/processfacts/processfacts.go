@@ -358,12 +358,17 @@ func looksID(v string) bool { return len(v) >= 20 && !strings.ContainsRune(v, '/
 type Scanner struct {
 	Reader              Reader
 	Baselines           Baselines
+	Home                string
 	ArgvBytes, CWDBytes int
 }
 
 func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 	if s.Reader == nil {
 		return nil, errors.New("process reader required")
+	}
+	home := s.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
 	}
 	ps, unreadable, boot, clockTicks, err := s.Reader.Read()
 	if err != nil {
@@ -420,7 +425,7 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 			class := "unclassified"
 			if hasBaseline {
 				class = "process"
-				if helperMatch(p, byPID, baseline, t.Workspace) {
+				if helperMatch(p, byPID, baseline, home) {
 					class = "helper"
 				}
 			}
@@ -669,8 +674,10 @@ func Paginate(s Snapshot, limit int, encoded string) (Page, error) {
 				p.TooLarge = &TooLarge{Bytes: len(b), Budget: ResponseBudget}
 				next := pos + 1
 				p.HasMore = next < len(s.Rows)
-				value := EncodeCursor(s.ScanID, next)
-				p.NextCursor = &value
+				if p.HasMore {
+					value := EncodeCursor(s.ScanID, next)
+					p.NextCursor = &value
+				}
 				return p, nil
 			}
 			break

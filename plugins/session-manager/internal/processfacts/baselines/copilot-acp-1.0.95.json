@@ -1,1 +1,11 @@
-{"adapter":"copilot-acp","version":"1.0.95","model_free":true,"helpers":[{"argv":"/home/foo/.bun/install/global/node_modules/@github/copilot-linux-x64/copilot --acp --allow-all --disable-builtin-mcps --no-experimental --no-custom-instructions --no-auto-update --no-color -C <tmp>","parent_argv":"/home/foo/.bun/bin/copilot --acp --allow-all --disable-builtin-mcps --no-experimental --no-custom-instructions --no-auto-update --no-color -C <tmp>"}],"measurement":{"command":["copilot","--acp","--allow-all","--disable-builtin-mcps","--no-experimental","--no-custom-instructions","--no-auto-update","--no-color","-C","/tmp"],"disposable_home":true,"idle_observation_ms":1500,"root_alive":true}}
+{
+  "adapter": "copilot-acp",
+  "version": "1.0.95",
+  "model_free": true,
+  "helpers": [
+    {
+      "argv": "<home>/.bun/install/global/node_modules/@github/copilot-linux-x64/copilot --acp --allow-all --disable-builtin-mcps --no-experimental --no-custom-instructions --no-auto-update --no-color -C <tmp>",
+      "parent_argv": "<home>/.bun/bin/copilot --acp --allow-all --disable-builtin-mcps --no-experimental --no-custom-instructions --no-auto-update --no-color -C <tmp>"
+    }
+  ]
+}
