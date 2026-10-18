@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 const (
@@ -273,6 +274,8 @@ type NativeManager struct {
 	candidateControls map[string]*managedCandidateACPControl
 	openCodeControls  map[string]*managedOpenCodeControl
 	pauseDrained      map[string]bool
+	// turnReaders settle open turn records after a restart.
+	turnReaders turnlog.Reconciliation
 	// reportSender and reconcileSignal serve the P3b reconciler.
 	reportSender    ReportSender
 	reconcileSignal reconcileSignal
@@ -721,10 +724,14 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 		evidenceChannel <- evidenceResult{value: value, err: acceptErr}
 	}()
 
+	record := manager.beginOnboardingRecord(ctx, commandID, threadID, correlation, onboardingText)
 	turn, err := controller.StartOnboarding(ctx, threadID, correlation, onboardingText)
 	if err != nil {
+		native, isNative := codex.AsControllerError(err)
+		record.fault(ctx, isNative && native.DefiniteNoEffect, "native_not_executed", err.Error())
 		return "", codex.Turn{}, classifyOnboardingNative(err)
 	}
+	record.admitted(ctx, turn.ID, true)
 	type terminalResult struct {
 		value codex.Turn
 		err   error
@@ -734,6 +741,11 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 	go func() {
 		defer waiters.Done()
 		value, waitErr := controller.WaitTurnTerminal(evidenceCtx, threadID, turn.ID)
+		if waitErr == nil {
+			record.endedCodex(context.Background(), value)
+		} else if native, isNative := codex.AsControllerError(waitErr); isNative && native.Kind == codex.ErrorTransport {
+			record.ended(context.Background(), turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message})
+		}
 		terminalChannel <- terminalResult{value: value, err: waitErr}
 	}()
 	var terminal codex.Turn

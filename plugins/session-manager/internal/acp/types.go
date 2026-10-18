@@ -109,6 +109,11 @@ type PromptResult struct {
 	SessionID          string
 	StopReason         string
 	CancellationReason string
+	// CancelRequested is why the manager asked for this prompt to be
+	// cancelled ("explicit" or "deadline"), set whatever stop reason came
+	// back: Copilot answers a cancel with end_turn, so the stop reason alone
+	// cannot tell a cancelled turn from a finished one.
+	CancelRequested string
 }
 
 type PromptOptions struct {

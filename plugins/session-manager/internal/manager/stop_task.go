@@ -7,6 +7,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 // codexTaskStopper is intentionally adapter-local. Other managed harnesses
@@ -100,6 +101,7 @@ func (manager *NativeManager) stopTask(ctx context.Context, request MutationRequ
 		return manager.finishStopTask(ctx, request.CommandID, "failed", "internal_error", "the native Stop task submission boundary could not be recorded")
 	}
 	interruptCtx, cancelInterrupt := boundedContext(ctx, controllerStartupTimeout)
+	manager.recordControl(ctx, binding.ID, turnlog.ControlStopTask, "requested")
 	receipt, interruptErr := stopper.Interrupt(interruptCtx, binding.NativeLocator, turnID)
 	cancelInterrupt()
 	if interruptErr != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/google/uuid"
 )
 
@@ -39,6 +40,11 @@ type Controller interface {
 	Read(context.Context, string, bool) (codex.Thread, error)
 	Steer(context.Context, string, string, string, string) (codex.SteerReceipt, error)
 	StartTurn(context.Context, string, string, string) (codex.Turn, error)
+}
+
+// terminalWaiter is the optional end-of-turn observation of the controller.
+type terminalWaiter interface {
+	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
 }
 
 type Request struct {
@@ -84,6 +90,17 @@ type Driver struct {
 
 	mu         sync.Mutex
 	executions map[string]*execution
+
+	recorder turnlog.Recorder
+	lifetime context.Context
+}
+
+// SetRecorder makes the driver write one turn record per native submission.
+// Lifetime bounds the goroutines that wait for each turn's native end.
+func (driver *Driver) SetRecorder(recorder turnlog.Recorder, lifetime context.Context) {
+	driver.mu.Lock()
+	driver.recorder, driver.lifetime = recorder, lifetime
+	driver.mu.Unlock()
 }
 
 func New(bindingID string, control Controller) (*Driver, error) {
@@ -148,12 +165,72 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	driver.executions[key] = entry
 	driver.mu.Unlock()
 
-	response := driver.execute(ctx, request)
+	response := driver.executeRecorded(ctx, request)
 	driver.mu.Lock()
 	entry.response = response
 	close(entry.done)
 	driver.mu.Unlock()
 	return response
+}
+
+// executeRecorded writes the turn record around the native call: the record
+// exists before the call, so a crash leaves a submission to reconcile, and
+// the native answer settles it. Recording never changes the answer.
+func (driver *Driver) executeRecorded(ctx context.Context, request Request) Response {
+	driver.mu.Lock()
+	recorder, lifetime := driver.recorder, driver.lifetime
+	driver.mu.Unlock()
+	if recorder == nil {
+		return driver.execute(ctx, request)
+	}
+	digest, size := turnlog.Digest(request.Text)
+	turnID, recordErr := recorder.Submit(ctx, turnlog.Submission{
+		BindingID: driver.bindingID, NativeSessionID: request.NativeThreadID, Trigger: turnlog.TriggerWake,
+		NativeInputID: request.InputID, NativeKey: request.InputID, TextSHA256: digest, TextBytes: size,
+	})
+	response := driver.execute(ctx, request)
+	if recordErr != nil || turnID == "" {
+		return response
+	}
+	persist := context.WithoutCancel(ctx)
+	switch response.Outcome {
+	case "succeeded":
+		started := time.Time{}
+		if response.ReceiptState == "turn_started" {
+			started = time.Now()
+		}
+		_ = recorder.Admit(persist, turnID, response.ActiveTurnID, started)
+		driver.watchTerminal(lifetime, recorder, turnID, request.NativeThreadID, response.ActiveTurnID)
+	case "failed":
+		_ = recorder.Reject(persist, turnID, response.Code)
+	default:
+		_ = recorder.Uncertain(persist, turnID, response.Code+": "+response.Summary)
+	}
+	return response
+}
+
+// watchTerminal waits for the native end of the turn the submission joined
+// and records it. A controller whose transport ends first is a lost
+// connection; a lifetime that ends first records nothing, so the restart
+// reconciliation decides.
+func (driver *Driver) watchTerminal(lifetime context.Context, recorder turnlog.Recorder, turnID, threadID, nativeTurnID string) {
+	waiter, ok := driver.control.(terminalWaiter)
+	if !ok || lifetime == nil || nativeTurnID == "" {
+		return
+	}
+	go func() {
+		turn, err := waiter.WaitTurnTerminal(lifetime, threadID, nativeTurnID)
+		persist := context.WithoutCancel(lifetime)
+		if err != nil {
+			if native, ok := codex.AsControllerError(err); ok && native.Kind == codex.ErrorTransport {
+				_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message, At: time.Now()})
+			}
+			return
+		}
+		message, kind := turn.FailureInfo()
+		disposition, native := turnlog.FromCodex(turn.Status, kind)
+		_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: disposition, NativeTerminal: native, Error: message, At: time.Now()})
+	}()
 }
 
 func (driver *Driver) observeStatus(ctx context.Context, request Request) Response {

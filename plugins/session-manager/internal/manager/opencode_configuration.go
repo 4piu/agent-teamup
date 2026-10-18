@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 func (manager *NativeManager) configureOpenCodeOptions(ctx context.Context, binding store.Binding) service.Outcome {
@@ -147,6 +148,7 @@ func (manager *NativeManager) configureOpenCode(ctx context.Context, request Con
 			return manager.finishFailure(ctx, request.CommandID, "failed", "controller_not_acquired", "the manager-owned OpenCode service exited before configuration")
 		}
 		stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+		manager.recordControl(ctx, binding.ID, turnlog.ControlModelChange, "requested")
 		observed, err = control.controller.SwitchModel(stepCtx, binding.NativeLocator, targetRef)
 		cancelStep()
 		if err != nil {

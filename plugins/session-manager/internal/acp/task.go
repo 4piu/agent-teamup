@@ -225,7 +225,7 @@ func (task *PromptTask) complete(outcome response) {
 		task.finishLocked(PromptResult{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "invalid terminal prompt response", OutcomeUnknown: true, Cause: err}, true)
 		return
 	}
-	resultValue := PromptResult{SessionID: task.sessionID, StopReason: result.StopReason}
+	resultValue := PromptResult{SessionID: task.sessionID, StopReason: result.StopReason, CancelRequested: task.cancellationReason}
 	if result.StopReason == "cancelled" {
 		resultValue.CancellationReason = task.cancellationReason
 	}

@@ -55,6 +55,9 @@ type Document struct {
 	// reports, as Go durations ("5s", "10m"). Empty means the default.
 	ReconciliationInitialBackoff string `json:"reconciliation_initial_backoff,omitempty"`
 	ReconciliationMaxBackoff     string `json:"reconciliation_max_backoff,omitempty"`
+	// TurnLogMaxTurnsPerWorker bounds the finished turn records kept for each
+	// worker; zero means the default. Open records are never pruned.
+	TurnLogMaxTurnsPerWorker int `json:"turn_log_max_turns_per_worker,omitempty"`
 	// Workspace is derived from the canonical service config directory. It is
 	// never accepted from plugin-private JSON.
 	Workspace string `json:"-"`
@@ -204,6 +207,9 @@ func (document Document) Validate() error {
 	}
 	if document.Workspace != "" && (!filepath.IsAbs(document.Workspace) || filepath.Clean(document.Workspace) != document.Workspace) {
 		return errors.New("workspace must be canonical and absolute")
+	}
+	if _, err := document.TurnLogRetention(); err != nil {
+		return err
 	}
 	if _, _, err := document.ReconciliationBackoff(); err != nil {
 		return err
@@ -447,4 +453,19 @@ func (document Document) ReconciliationBackoff() (time.Duration, time.Duration, 
 		return 0, 0, errors.New("reconciliation_max_backoff must be at least reconciliation_initial_backoff")
 	}
 	return initial, maximum, nil
+}
+
+// DefaultTurnLogMaxTurnsPerWorker keeps about a week of busy-worker history
+// without making the manager's private store grow without limit.
+const DefaultTurnLogMaxTurnsPerWorker = 2000
+
+// TurnLogRetention returns the finished turn records kept per worker.
+func (document Document) TurnLogRetention() (int, error) {
+	if document.TurnLogMaxTurnsPerWorker < 0 {
+		return 0, errors.New("turn_log_max_turns_per_worker must be positive")
+	}
+	if document.TurnLogMaxTurnsPerWorker == 0 {
+		return DefaultTurnLogMaxTurnsPerWorker, nil
+	}
+	return document.TurnLogMaxTurnsPerWorker, nil
 }

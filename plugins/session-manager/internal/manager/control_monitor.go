@@ -564,6 +564,7 @@ func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *m
 	manager.openCodeControls[bindingID] = control
 	manager.mu.Unlock()
 	go manager.observeOpenCodeControlExit(bindingID, control)
+	manager.watchOpenCodeTurns(bindingID, control.controller)
 }
 
 func (manager *NativeManager) observeOpenCodeControlExit(bindingID string, control *managedOpenCodeControl) {

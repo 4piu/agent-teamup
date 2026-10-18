@@ -28,6 +28,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -102,6 +103,9 @@ type Bridge struct {
 	connectorName string
 	displayName   string
 	mcpServer     mcp.Implementation
+
+	recorder      turnlog.Recorder
+	recordBinding string
 
 	mu             sync.RWMutex
 	sessionID      string
@@ -287,6 +291,14 @@ func (bridge *Bridge) SetManagedContext(value teamup.ManagedContext) error {
 	}
 	bridge.managedContext = &value
 	return nil
+}
+
+// SetRecorder makes the bridge write one turn record per native prompt, for
+// the worker binding it serves.
+func (bridge *Bridge) SetRecorder(recorder turnlog.Recorder, bindingID string) {
+	bridge.mu.Lock()
+	bridge.recorder, bridge.recordBinding = recorder, bindingID
+	bridge.mu.Unlock()
 }
 
 func (bridge *Bridge) Bind(sessionID string, controller PromptController) error {
@@ -658,7 +670,9 @@ func (bridge *Bridge) settleDelivery(ctx context.Context, request streamFrame, e
 		}
 	}
 
-	response := bridge.executePrompt(ctx, request.Text)
+	turnID := bridge.recordSubmission(ctx, request)
+	response, result, promptErr := bridge.runPrompt(ctx, request.Text)
+	bridge.recordOutcome(ctx, turnID, response, result, promptErr)
 	bridge.deliveryMu.Lock()
 	execution.response = response
 	close(execution.done)
@@ -667,13 +681,86 @@ func (bridge *Bridge) settleDelivery(ctx context.Context, request streamFrame, e
 }
 
 func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFrame {
+	response, _, _ := bridge.runPrompt(ctx, text)
+	return response
+}
+
+// recordSubmission writes the turn record before the native call. Recording
+// never changes the delivery.
+func (bridge *Bridge) recordSubmission(ctx context.Context, request streamFrame) string {
+	bridge.mu.RLock()
+	recorder, binding, sessionID := bridge.recorder, bridge.recordBinding, bridge.sessionID
+	bridge.mu.RUnlock()
+	if recorder == nil || binding == "" || sessionID == "" {
+		return ""
+	}
+	digest, size := turnlog.Digest(request.Text)
+	turnID, err := recorder.Submit(ctx, turnlog.Submission{
+		BindingID: binding, NativeSessionID: sessionID, Trigger: turnlog.TriggerWake,
+		NativeInputID: request.InputID, NativeKey: request.InputID, TextSHA256: digest, TextBytes: size,
+	})
+	if err != nil {
+		return ""
+	}
+	return turnID
+}
+
+// recordOutcome settles the turn record from the prompt's own answer. Copilot
+// returns the terminal result in-line, so a result ends the turn at once.
+func (bridge *Bridge) recordOutcome(ctx context.Context, turnID string, response streamFrame, result acp.PromptResult, promptErr error) {
+	bridge.mu.RLock()
+	recorder, binding := bridge.recorder, bridge.recordBinding
+	bridge.mu.RUnlock()
+	if recorder == nil || turnID == "" {
+		return
+	}
+	persist := context.WithoutCancel(ctx)
+	now := time.Now()
+	if promptErr != nil {
+		native, ok := acp.AsControllerError(promptErr)
+		switch {
+		case !ok:
+			_ = recorder.Uncertain(persist, turnID, promptErr.Error())
+		case native.DefiniteNoEffect && !native.OutcomeUnknown:
+			_ = recorder.Reject(persist, turnID, response.Code)
+		case native.Kind == acp.ErrorRemote:
+			_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.Failed, NativeTerminal: "jsonrpc_error", Error: native.Message, At: now})
+		case native.Kind == acp.ErrorTimeout:
+			_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.TimedOut, Error: native.Message, At: now})
+		case native.Kind == acp.ErrorTransport:
+			_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message, At: now})
+		default:
+			_ = recorder.Uncertain(persist, turnID, native.Message)
+		}
+		return
+	}
+	if response.Outcome == "failed" {
+		_ = recorder.Reject(persist, turnID, response.Code)
+		return
+	}
+	if result.StopReason == "" {
+		_ = recorder.Uncertain(persist, turnID, response.Code)
+		return
+	}
+	teamupCancel, deadline := result.CancelRequested == "explicit", result.CancelRequested == "deadline"
+	switch {
+	case deadline:
+		_ = recorder.Control(persist, binding, turnlog.ControlDeadlineCancel, "requested")
+	case teamupCancel:
+		_ = recorder.Control(persist, binding, turnlog.ControlCancel, "requested")
+	}
+	disposition, native := turnlog.FromACP(result.StopReason, teamupCancel, deadline)
+	_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: disposition, NativeTerminal: native, At: now})
+}
+
+func (bridge *Bridge) runPrompt(ctx context.Context, text string) (streamFrame, acp.PromptResult, error) {
 	bridge.mu.RLock()
 	controller, sessionID := bridge.controller, bridge.sessionID
 	bridge.mu.RUnlock()
 	response := streamFrame{}
 	if controller == nil || sessionID == "" {
 		response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "The "+bridge.displayName+" controller was unavailable before prompt execution."
-		return response
+		return response, acp.PromptResult{}, nil
 	}
 	result, err := controller.Prompt(ctx, sessionID, text)
 	_ = bridge.publishNativeStatus()
@@ -690,7 +777,7 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 	} else {
 		response.Outcome, response.StopReason = "succeeded", result.StopReason
 	}
-	return response
+	return response, result, err
 }
 
 func (bridge *Bridge) writeFrame(frame streamFrame) error {

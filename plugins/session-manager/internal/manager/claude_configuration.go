@@ -11,6 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 // claudeConfigurationController is the native model switch a managed Claude
@@ -170,6 +171,7 @@ func (manager *NativeManager) configureClaude(ctx context.Context, request Confi
 			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native settings boundary could not be recorded")
 		}
 		stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+		manager.recordControl(ctx, binding.ID, turnlog.ControlModelChange, "requested")
 		applied, err = configurator.SetModel(stepCtx, model)
 		cancelStep()
 		// A controller replaced or ended once set_model may have been written

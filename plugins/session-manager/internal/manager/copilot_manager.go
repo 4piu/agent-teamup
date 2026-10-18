@@ -93,6 +93,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
+	manager.recordBridgeTurns(bridge, binding.ID)
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Copilot resume boundary could not be recorded")
@@ -233,6 +234,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
+	manager.recordBridgeTurns(bridge, binding.ID)
 	if err = bridge.Bind(session.ID, controller); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the created conversation")
@@ -317,6 +319,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
+	manager.recordBridgeTurns(bridge, binding.ID)
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot resume boundary could not be recorded")
@@ -507,8 +510,10 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 		err   error
 	}
 	prompt := make(chan promptResult, 1)
+	record := manager.beginOnboardingRecord(ctx, commandID, sessionID, correlation, text)
 	go func() {
 		value, promptErr := controller.Prompt(ctx, sessionID, text)
+		record.finishCopilot(value, promptErr)
 		prompt <- promptResult{value: value, err: promptErr}
 	}()
 	type evidenceResult struct {

@@ -123,6 +123,10 @@ func (s *Store) AdmitRemoval(ctx context.Context, controlID, bindingID, source s
 		if err := linkConversationTx(ctx, tx, b, controlID, 1, RequestedConversation(options), nil, s.dispositionSupported, now); err != nil {
 			return BindingControl{}, false, err
 		}
+		// A direct message still waiting for this worker will never be sent.
+		if err := s.cancelPendingForBindingTx(ctx, tx, bindingID); err != nil {
+			return BindingControl{}, false, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO binding_tombstones(binding_id,removed_at) VALUES(?,?)`, bindingID, now); err != nil {
 		return BindingControl{}, false, err
@@ -239,6 +243,10 @@ func (s *Store) FinishRemoval(ctx context.Context, controlID string, result json
 	}
 	if known {
 		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET binding_state='removed',desired_running=0,desired_source_acquisition_id=NULL,revision=revision+1,updated_at=? WHERE id=?`, now, control.BindingID); err != nil {
+			return BindingControl{}, err
+		}
+		// A removed worker's turn records go with it.
+		if err := deleteWorkerTurnsTx(ctx, tx, control.BindingID); err != nil {
 			return BindingControl{}, err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,13 @@ type LocalCodexRuntime struct {
 	launchStdio       func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
 	launchUnix        func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
 	attachRegistry    *codex.AttachRegistry
+	recorder          turnlog.Recorder
+}
+
+// SetTurnRecorder makes every control plane this runtime opens write one turn
+// record per native submission.
+func (runtime *LocalCodexRuntime) SetTurnRecorder(recorder turnlog.Recorder) {
+	runtime.recorder = recorder
 }
 
 func NewLocalCodexRuntime(managerExecutable string, environment []string, statePaths ...string) (*LocalCodexRuntime, error) {
@@ -206,6 +214,7 @@ func (runtime *LocalCodexRuntime) OpenControl(bindingID string) (CodexControlPla
 		return nil, err
 	}
 	controlContext, cancel := context.WithCancel(context.Background())
+	driver.SetRecorder(runtime.recorder, controlContext)
 	server, err := codexdriver.Listen(controlContext, directory, driver)
 	if err != nil {
 		cancel()
@@ -333,6 +342,14 @@ func (deferred *deferredCodexController) StartTurn(ctx context.Context, threadID
 		return codex.Turn{}, err
 	}
 	return controller.StartOnboarding(ctx, threadID, correlation, text)
+}
+
+func (deferred *deferredCodexController) WaitTurnTerminal(ctx context.Context, threadID, turnID string) (codex.Turn, error) {
+	controller, err := deferred.controller(ctx, threadID, "turn/completed")
+	if err != nil {
+		return codex.Turn{}, err
+	}
+	return controller.WaitTurnTerminal(ctx, threadID, turnID)
 }
 
 func canonicalNativeID(value string) bool {

@@ -47,6 +47,7 @@ type Store struct {
 	workMu             sync.Mutex
 	workNotifier       func()
 	dispositionSupport func(adapterID, conversation string) bool
+	turnRetention      int
 }
 
 // SetWorkNotifier registers the reconciler's wake for new due work.

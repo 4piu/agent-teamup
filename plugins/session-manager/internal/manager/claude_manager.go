@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/google/uuid"
 )
 
@@ -146,10 +147,15 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		evidenceChannel <- evidenceResult{value: value, err: err}
 	}()
 
-	receipt, err := controller.Submit(ctx, correlation, claudeOnboardingText(sessionID))
+	onboardingText := claudeOnboardingText(sessionID)
+	record := manager.beginOnboardingRecord(ctx, commandID, sessionID, correlation, onboardingText)
+	receipt, err := controller.Submit(ctx, correlation, onboardingText)
 	if err != nil {
+		native, isNative := claude.AsControllerError(err)
+		record.fault(ctx, isNative && native.DefiniteNoEffect, "native_not_executed", err.Error())
 		return "", classifyClaudeOnboardingError(err)
 	}
+	record.admitted(ctx, "", false)
 	if receipt.MessageID != correlation || receipt.SessionID != sessionID || receipt.State != "queued" {
 		return "", &onboardingError{code: "state_unknown", summary: "Claude returned mismatched onboarding acceptance", outcomeUnknown: true}
 	}
@@ -160,6 +166,12 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 	terminalChannel := make(chan terminalResult, 1)
 	go func() {
 		value, waitErr := controller.WaitResult(ctx, correlation)
+		if waitErr == nil {
+			disposition, native := turnlog.FromClaude(value.Subtype, value.TerminalReason, value.IsError, value.LifecycleState)
+			record.ended(context.Background(), turnlog.Terminal{Disposition: disposition, NativeTerminal: native})
+		} else if native, isNative := claude.AsControllerError(waitErr); isNative && native.Kind == claude.ErrorTransport {
+			record.ended(context.Background(), turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message})
+		}
 		terminalChannel <- terminalResult{value: value, err: waitErr}
 	}()
 

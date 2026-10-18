@@ -270,6 +270,11 @@ func runService(ctx context.Context) error {
 		return err
 	}
 	defer state.Close()
+	retention, err := document.TurnLogRetention()
+	if err != nil {
+		return err
+	}
+	state.SetTurnLogRetention(retention)
 	executable, err := os.Executable()
 	if err != nil {
 		return errors.New("resolve session manager executable")
@@ -282,6 +287,8 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	runtime.SetTurnRecorder(state)
+	claudeRuntime.SetTurnRecorder(state)
 	copilotRuntime := manager.NewLocalCopilotRuntime(nil)
 	openCodeRuntime := manager.NewLocalOpenCodeRuntime(nil)
 	native, err := manager.NewAllHarnessManager(state, document, runtime, claudeRuntime, copilotRuntime, openCodeRuntime)

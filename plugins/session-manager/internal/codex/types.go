@@ -75,6 +75,35 @@ type Turn struct {
 	ID     string          `json:"id"`
 	Status string          `json:"status"`
 	Items  json.RawMessage `json:"items"`
+	// Error is the harness-reported failure of a failed turn, as sent.
+	Error json.RawMessage `json:"error,omitempty"`
+}
+
+// FailureInfo returns the message and the error kind of a failed turn. The
+// kind is Codex's codexErrorInfo: a plain name, or the name of the single
+// key of an object. Both are empty when the turn carries no error.
+func (turn Turn) FailureInfo() (message, kind string) {
+	if len(turn.Error) == 0 || string(turn.Error) == "null" {
+		return "", ""
+	}
+	var value struct {
+		Message        string          `json:"message"`
+		CodexErrorInfo json.RawMessage `json:"codexErrorInfo"`
+	}
+	if json.Unmarshal(turn.Error, &value) != nil {
+		return "", ""
+	}
+	var name string
+	if json.Unmarshal(value.CodexErrorInfo, &name) == nil {
+		return value.Message, name
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(value.CodexErrorInfo, &object) == nil && len(object) == 1 {
+		for key := range object {
+			return value.Message, key
+		}
+	}
+	return value.Message, ""
 }
 
 func (turn Turn) Terminal() bool {

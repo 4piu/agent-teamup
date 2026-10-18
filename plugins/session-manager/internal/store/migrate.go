@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 14
+const managerSchemaVersion = 15
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -307,6 +307,54 @@ INSERT INTO operation_reconciliations(command_id,route,target_json,state,reason,
  SELECT j.command_id,b.adapter_id,'{}','blocked','target_not_recorded_before_p3b',j.updated_at,j.updated_at
  FROM journals j JOIN bindings b ON b.id=j.binding_id WHERE j.origin='core_command' AND j.terminal='outcome_unknown';`
 
+// upgradeV15 adds the turn log: one metadata record per native prompt
+// submission (never the prompt or reply text), and the payload of a direct
+// message while its delivery is pending or uncertain. The payload row is the
+// only place text is kept, and it is deleted at the boundaries the manager
+// defines. A v14 store is migrated by hand like the earlier ones; fresh
+// stores are created directly.
+const upgradeV15 = `CREATE TABLE manager_turns (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ turn_id TEXT NOT NULL UNIQUE CHECK(length(turn_id)=30 AND substr(turn_id,1,4)='trn_'),
+ binding_id TEXT NOT NULL REFERENCES bindings(id),
+ member_id TEXT,
+ native_session_id TEXT NOT NULL CHECK(native_session_id<>''),
+ trigger TEXT NOT NULL CHECK(trigger IN ('wake','direct','onboarding')),
+ direct_message_id TEXT, native_input_id TEXT, onboarding_correlation TEXT, author_member_id TEXT,
+ text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64), text_bytes INTEGER NOT NULL CHECK(text_bytes>=0),
+ native_key TEXT, native_turn_id TEXT,
+ control_events TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(control_events) AND json_type(control_events)='array'),
+ state TEXT NOT NULL CHECK(state IN ('pending','submitted','ended','rejected','cancelled_before_submit')),
+ disposition TEXT CHECK(disposition IS NULL OR disposition IN ('completed','failed','cancelled','timed_out','connection_lost','unmapped')),
+ native_terminal TEXT, error TEXT, reject_reason TEXT,
+ created_at TEXT NOT NULL, submitted_at TEXT, started_at TEXT, ended_at TEXT,
+ CHECK((state='ended') = (disposition IS NOT NULL)),
+ CHECK((state IN ('rejected','cancelled_before_submit')) = (reject_reason IS NOT NULL)),
+ CHECK(state IN ('pending','cancelled_before_submit') OR submitted_at IS NOT NULL),
+ CHECK((state='ended') = (ended_at IS NOT NULL)),
+ CHECK((trigger='direct') = (direct_message_id IS NOT NULL)),
+ CHECK((trigger='direct') = (author_member_id IS NOT NULL)),
+ CHECK((trigger='onboarding') = (onboarding_correlation IS NOT NULL)),
+ CHECK(trigger<>'onboarding' OR native_input_id IS NULL),
+ CHECK(trigger='direct' OR state NOT IN ('pending','cancelled_before_submit')));
+CREATE UNIQUE INDEX manager_turns_input ON manager_turns(binding_id,native_input_id) WHERE native_input_id IS NOT NULL AND state<>'rejected';
+CREATE UNIQUE INDEX manager_turns_key ON manager_turns(binding_id,native_key) WHERE native_key IS NOT NULL AND state<>'rejected';
+CREATE UNIQUE INDEX manager_turns_onboarding ON manager_turns(binding_id,onboarding_correlation) WHERE onboarding_correlation IS NOT NULL;
+CREATE INDEX manager_turns_binding ON manager_turns(binding_id,seq);
+CREATE INDEX manager_turns_open ON manager_turns(binding_id) WHERE state IN ('pending','submitted');
+CREATE TABLE manager_direct_messages (
+ direct_message_id TEXT PRIMARY KEY CHECK(length(direct_message_id)=31 AND substr(direct_message_id,1,5)='chat_'),
+ turn_id TEXT NOT NULL UNIQUE REFERENCES manager_turns(turn_id),
+ binding_id TEXT NOT NULL REFERENCES bindings(id),
+ author_member_id TEXT NOT NULL,
+ native_input_id TEXT NOT NULL,
+ text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+ text TEXT NOT NULL CHECK(text<>''),
+ attempt_state TEXT NOT NULL CHECK(attempt_state IN ('queued','attempting','uncertain')),
+ attempted_at TEXT, created_at TEXT NOT NULL,
+ CHECK((attempt_state='queued') = (attempted_at IS NULL)));
+CREATE INDEX manager_direct_messages_queue ON manager_direct_messages(binding_id,created_at) WHERE attempt_state='queued';`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -372,7 +420,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v14, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV15); err != nil {
+		return nil, err
+	}
+	v15, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -536,6 +591,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {13, 14, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV14)
+		return err
+	}}, {14, 15, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV15)
 		return err
 	}}}
 }

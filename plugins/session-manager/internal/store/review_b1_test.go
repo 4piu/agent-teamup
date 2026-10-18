@@ -115,7 +115,7 @@ func TestReviewB1MigratedJournalCannotBypassBindingCutoff(t *testing.T) {
 	ctx := context.Background()
 	_, s := legacyAt(t, 13)
 	b, j := legacyEnroll(t, s, "cmd_legacy", "legacy-thread")
-	if _, err := s.db.Exec(upgradeV14); err != nil {
+	if _, err := s.db.Exec(upgradeV14 + upgradeV15); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.AdmitRemoval(ctx, "ctl_legacy_cutoff", b.ID, "dismissal", json.RawMessage(`{}`), nil); err != nil {

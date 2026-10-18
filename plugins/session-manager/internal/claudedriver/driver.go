@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/google/uuid"
 )
 
@@ -37,6 +38,13 @@ type Controller interface {
 	Activity() string
 	// Runtime is what the native stream reported, for room status.
 	Runtime() claude.Runtime
+}
+
+// resultWaiter is the optional per-command observation of the controller:
+// when a queued command starts and its terminal result and lifecycle.
+type resultWaiter interface {
+	WaitStarted(context.Context, string) (claude.Receipt, error)
+	WaitResult(context.Context, string) (claude.Result, error)
 }
 
 type Request struct {
@@ -81,6 +89,17 @@ type Driver struct {
 
 	mu         sync.Mutex
 	executions map[string]*execution
+
+	recorder turnlog.Recorder
+	lifetime context.Context
+}
+
+// SetRecorder makes the driver write one turn record per native submission.
+// Lifetime bounds the consumer that waits for each command's native result.
+func (driver *Driver) SetRecorder(recorder turnlog.Recorder, lifetime context.Context) {
+	driver.mu.Lock()
+	driver.recorder, driver.lifetime = recorder, lifetime
+	driver.mu.Unlock()
 }
 
 func New(bindingID, sessionID string, control Controller) (*Driver, error) {
@@ -133,8 +152,13 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	driver.executions[request.InputID] = entry
 	driver.mu.Unlock()
 
+	driver.mu.Lock()
+	recorder, lifetime := driver.recorder, driver.lifetime
+	driver.mu.Unlock()
+	turnID := driver.recordSubmission(ctx, recorder, request)
 	receipt, err := driver.control.Submit(ctx, request.CommandUUID, request.Text)
 	response := classify(request, receipt, err)
+	driver.recordAnswer(ctx, recorder, lifetime, turnID, request, response)
 	stage := "driver_admitted"
 	switch response.Outcome {
 	case "failed":
@@ -149,6 +173,72 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	close(entry.done)
 	driver.mu.Unlock()
 	return response
+}
+
+// recordSubmission writes the turn record before the native call, so a crash
+// leaves a submission to reconcile. Recording never changes the delivery.
+func (driver *Driver) recordSubmission(ctx context.Context, recorder turnlog.Recorder, request Request) string {
+	if recorder == nil {
+		return ""
+	}
+	digest, size := turnlog.Digest(request.Text)
+	turnID, err := recorder.Submit(ctx, turnlog.Submission{
+		BindingID: driver.bindingID, NativeSessionID: request.NativeSessionID, Trigger: turnlog.TriggerWake,
+		NativeInputID: request.InputID, NativeKey: request.CommandUUID, TextSHA256: digest, TextBytes: size,
+	})
+	if err != nil {
+		return ""
+	}
+	return turnID
+}
+
+func (driver *Driver) recordAnswer(ctx context.Context, recorder turnlog.Recorder, lifetime context.Context, turnID string, request Request, response Response) {
+	if recorder == nil || turnID == "" {
+		return
+	}
+	persist := context.WithoutCancel(ctx)
+	switch response.Outcome {
+	case "succeeded":
+		_ = recorder.Admit(persist, turnID, "", time.Time{})
+		driver.consumeResult(lifetime, recorder, turnID, request.CommandUUID)
+	case "failed":
+		_ = recorder.Reject(persist, turnID, response.Code)
+	default:
+		_ = recorder.Uncertain(persist, turnID, response.Code+": "+response.Summary)
+	}
+}
+
+// consumeResult follows one admitted command to its terminal result and
+// lifecycle (the stream's steady-state result consumer). A command Claude
+// opened itself is never submitted here and is not recorded. A transport that
+// ends first is a lost connection; a lifetime that ends first records
+// nothing, so the restart reconciliation decides.
+func (driver *Driver) consumeResult(lifetime context.Context, recorder turnlog.Recorder, turnID, commandUUID string) {
+	waiter, ok := driver.control.(resultWaiter)
+	if !ok || lifetime == nil {
+		return
+	}
+	go func() {
+		persist := context.WithoutCancel(lifetime)
+		// The start is watched beside the result: a command cancelled while
+		// still queued never starts, but it still has a result.
+		watchCtx, stopWatching := context.WithCancel(lifetime)
+		defer stopWatching()
+		go func() {
+			if _, err := waiter.WaitStarted(watchCtx, commandUUID); err == nil {
+				_ = recorder.Admit(persist, turnID, "", time.Now())
+			}
+		}()
+		result, err := waiter.WaitResult(lifetime, commandUUID)
+		if err != nil {
+			if native, ok := claude.AsControllerError(err); ok && native.Kind == claude.ErrorTransport {
+				_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, Error: native.Message, At: time.Now()})
+			}
+			return
+		}
+		disposition, native := turnlog.FromClaude(result.Subtype, result.TerminalReason, result.IsError, result.LifecycleState)
+		_ = recorder.End(persist, turnID, turnlog.Terminal{Disposition: disposition, NativeTerminal: native, At: time.Now()})
+	}()
 }
 
 func (driver *Driver) validate(request Request) error {

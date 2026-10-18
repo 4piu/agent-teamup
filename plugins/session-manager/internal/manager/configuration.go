@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 const maximumConfigurationResult = 128 << 10
@@ -208,6 +209,7 @@ func (manager *NativeManager) configure(ctx context.Context, request ConfigureRe
 			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native settings boundary could not be recorded")
 		}
 		stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+		manager.recordControl(ctx, binding.ID, turnlog.ControlModelChange, "requested")
 		observation, updateErr := control.controller.UpdateSettings(stepCtx, binding.NativeLocator, *target.Model, *target.ReasoningEffort)
 		cancelStep()
 		if updateErr != nil {

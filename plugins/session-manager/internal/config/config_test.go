@@ -511,3 +511,35 @@ func TestValidateRejectsExternalClientsForNonCodexAdapters(t *testing.T) {
 func quote(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 }
+
+func TestTurnLogRetentionDefaultsAndRejectsNonPositiveValues(t *testing.T) {
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{}}
+	if got, err := document.TurnLogRetention(); err != nil || got != 2000 {
+		t.Fatalf("default = %d %v", got, err)
+	}
+	document.TurnLogMaxTurnsPerWorker = 50
+	if got, err := document.TurnLogRetention(); err != nil || got != 50 {
+		t.Fatalf("configured = %d %v", got, err)
+	}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	document.TurnLogMaxTurnsPerWorker = -1
+	if err := document.Validate(); err == nil {
+		t.Fatal("a negative turn_log_max_turns_per_worker was accepted")
+	}
+}
+
+func TestTurnLogRetentionIsReadFromThePluginPrivateJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"state_path":"state.sqlite3","turn_log_max_turns_per_worker":7,"profiles":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	document, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := document.TurnLogRetention(); err != nil || got != 7 {
+		t.Fatalf("loaded = %d %v", got, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"os"
 	"sync"
 	"time"
@@ -23,6 +24,13 @@ type LocalClaudeRuntime struct {
 	managerExecutable string
 	environment       []string
 	closeGrace        time.Duration
+	recorder          turnlog.Recorder
+}
+
+// SetTurnRecorder makes every control plane this runtime opens write one turn
+// record per native submission.
+func (runtime *LocalClaudeRuntime) SetTurnRecorder(recorder turnlog.Recorder) {
+	runtime.recorder = recorder
 }
 
 func NewLocalClaudeRuntime(environment []string) *LocalClaudeRuntime {
@@ -125,6 +133,7 @@ func (runtime *LocalClaudeRuntime) OpenControl(bindingID, sessionID string) (Cla
 		return nil, err
 	}
 	controlContext, cancel := context.WithCancel(context.Background())
+	driver.SetRecorder(runtime.recorder, controlContext)
 	server, err := claudedriver.Listen(controlContext, directory, driver)
 	if err != nil {
 		cancel()
@@ -210,6 +219,45 @@ func (deferred *deferredClaudeController) Close() {
 	if !deferred.bound {
 		close(deferred.ready)
 	}
+}
+
+func (deferred *deferredClaudeController) waitBound(ctx context.Context) (ClaudeController, error) {
+	select {
+	case <-deferred.ready:
+	case <-ctx.Done():
+		return nil, &claude.ControllerError{Kind: claude.ErrorTimeout, Operation: "driver-bind", Message: ctx.Err().Error(), Cause: ctx.Err()}
+	}
+	deferred.mu.Lock()
+	controller, closed := deferred.control, deferred.closed
+	deferred.mu.Unlock()
+	if closed || controller == nil {
+		return nil, &claude.ControllerError{Kind: claude.ErrorTransport, Operation: "driver-bind", Message: "controller is unavailable"}
+	}
+	return controller, nil
+}
+
+// WaitStarted and WaitResult follow one submitted command; they wait for the
+// bound controller like Submit does.
+func (deferred *deferredClaudeController) WaitStarted(ctx context.Context, commandID string) (claude.Receipt, error) {
+	controller, err := deferred.waitBound(ctx)
+	if err != nil {
+		return claude.Receipt{}, err
+	}
+	starter, ok := controller.(interface {
+		WaitStarted(context.Context, string) (claude.Receipt, error)
+	})
+	if !ok {
+		return claude.Receipt{}, errors.New("controller cannot report a command start")
+	}
+	return starter.WaitStarted(ctx, commandID)
+}
+
+func (deferred *deferredClaudeController) WaitResult(ctx context.Context, commandID string) (claude.Result, error) {
+	controller, err := deferred.waitBound(ctx)
+	if err != nil {
+		return claude.Result{}, err
+	}
+	return controller.WaitResult(ctx, commandID)
 }
 
 func (deferred *deferredClaudeController) Submit(ctx context.Context, commandID, text string) (claude.Receipt, error) {

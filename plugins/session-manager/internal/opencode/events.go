@@ -1,0 +1,171 @@
+package opencode
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Execution event kinds the watcher reports.
+const (
+	EventEnqueued    = "enqueued"
+	EventStarted     = "started"
+	EventSucceeded   = "succeeded"
+	EventFailed      = "failed"
+	EventInterrupted = "interrupted"
+)
+
+const maximumEventLine = 4 << 20
+
+// ExecutionEvent is one prompt or run event of a session, from the owned
+// server's event stream. Text is present only on EventEnqueued.
+type ExecutionEvent struct {
+	Kind      string
+	SessionID string
+	InboxID   string
+	Text      string
+	Delivery  string
+	// Error is the failure's message, Reason an interrupt's reason.
+	Error  string
+	Reason string
+	At     time.Time
+}
+
+// WatchExecutions follows the owned server's event stream (`/api/event`) and
+// reports prompt and run events until ctx ends or the stream breaks. The
+// returned error is nil only when ctx ended; a stream that ended or broke is
+// an error, so the caller can tell a lost connection from a stopped watch.
+func (controller *Controller) WatchExecutions(ctx context.Context, handle func(ExecutionEvent)) error {
+	endpoint := *controller.baseURL
+	endpoint.Path = "/api/event"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return err
+	}
+	request.SetBasicAuth("opencode", controller.password)
+	request.Header.Set("Accept", "text/event-stream")
+	// The shared client has a request timeout that would cut a long stream.
+	client := &http.Client{Transport: controller.client.Transport, CheckRedirect: controller.client.CheckRedirect}
+	response, err := client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return errors.New("OpenCode event stream request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return &httpStatusError{status: response.StatusCode}
+	}
+	return readEvents(ctx, response.Body, handle)
+}
+
+func readEvents(ctx context.Context, body io.Reader, handle func(ExecutionEvent)) error {
+	reader := bufio.NewReaderSize(body, 64<<10)
+	var data bytes.Buffer
+	for {
+		line, err := readBoundedLine(reader)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if errors.Is(err, io.EOF) {
+				return errors.New("OpenCode event stream ended")
+			}
+			return errors.New("OpenCode event stream broke")
+		}
+		switch {
+		case line == "":
+			if data.Len() > 0 {
+				if event, ok := parseExecutionEvent(data.Bytes()); ok {
+					handle(event)
+				}
+				data.Reset()
+			}
+		case strings.HasPrefix(line, "data:"):
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			if data.Len() > maximumEventLine {
+				return errors.New("OpenCode event exceeded its bound")
+			}
+		}
+	}
+}
+
+func readBoundedLine(reader *bufio.Reader) (string, error) {
+	var line []byte
+	for {
+		fragment, isPrefix, err := reader.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		line = append(line, fragment...)
+		if len(line) > maximumEventLine {
+			return "", errors.New("line exceeded its bound")
+		}
+		if !isPrefix {
+			return string(line), nil
+		}
+	}
+}
+
+func parseExecutionEvent(raw []byte) (ExecutionEvent, bool) {
+	var envelope struct {
+		Type    string `json:"type"`
+		Created int64  `json:"created"`
+		Data    struct {
+			SessionID string          `json:"sessionID"`
+			InboxID   string          `json:"inboxID"`
+			Reason    string          `json:"reason"`
+			Error     json.RawMessage `json:"error"`
+			Item      struct {
+				Type     string `json:"type"`
+				Delivery string `json:"delivery"`
+				Payload  struct {
+					Text string `json:"text"`
+				} `json:"payload"`
+			} `json:"item"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || envelope.Data.SessionID == "" {
+		return ExecutionEvent{}, false
+	}
+	event := ExecutionEvent{SessionID: envelope.Data.SessionID, At: time.Now()}
+	if envelope.Created > 0 {
+		event.At = time.UnixMilli(envelope.Created)
+	}
+	switch envelope.Type {
+	case "session.inbox.enqueued":
+		if envelope.Data.Item.Type != "user" || envelope.Data.InboxID == "" {
+			return ExecutionEvent{}, false
+		}
+		event.Kind, event.InboxID = EventEnqueued, envelope.Data.InboxID
+		event.Text, event.Delivery = envelope.Data.Item.Payload.Text, envelope.Data.Item.Delivery
+	case "session.execution.started":
+		event.Kind = EventStarted
+	case "session.execution.succeeded":
+		event.Kind = EventSucceeded
+	case "session.execution.failed":
+		event.Kind = EventFailed
+		var failure struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(envelope.Data.Error, &failure) == nil {
+			event.Error = strings.TrimSpace(failure.Type + ": " + failure.Message)
+		}
+	case "session.execution.interrupted":
+		event.Kind, event.Reason = EventInterrupted, envelope.Data.Reason
+	default:
+		return ExecutionEvent{}, false
+	}
+	return event, true
+}

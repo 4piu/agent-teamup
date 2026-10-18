@@ -37,6 +37,9 @@ func (manager *NativeManager) reconcileRestart(ctx context.Context) error {
 		return fmt.Errorf("reconcile work holds: %w", err)
 	}
 	manager.reconcileControlCleanup(ctx)
+	if err := manager.reconcileTurnLog(ctx); err != nil {
+		return fmt.Errorf("reconcile turn log: %w", err)
+	}
 	affected, err := manager.store.BeginRestartReconciliation(ctx)
 	if err != nil {
 		return err

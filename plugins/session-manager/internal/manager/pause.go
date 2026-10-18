@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 // PauseFenceClient is the current manager service session's narrow core
@@ -182,6 +183,7 @@ func (manager *NativeManager) pause(ctx context.Context, request MutationRequest
 	if replay {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	manager.recordControl(ctx, binding.ID, turnlog.ControlPause, "requested")
 	fenced, err := manager.ensurePauseFence(ctx, binding)
 	if err != nil {
 		persistCtx, cancel := persistenceContext(ctx)
