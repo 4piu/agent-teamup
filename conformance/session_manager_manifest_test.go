@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -39,13 +40,23 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 15 {
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 22 {
 		t.Fatalf("session-manager manifest = %#v", manifest)
 	}
 	foundEnroll, foundCandidates, foundSpawnOptions, foundPause, foundStop := false, false, false, false, false
+	foundConversation, foundMessage := false, false
 	for _, operation := range manifest.Operations {
-		if len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != plugins.CallerOperator {
+		wantCallers := []plugins.CallerRole{plugins.CallerOperator}
+		if operation.ID == "worker.turns" || operation.ID == "worker.conversation" || operation.ID == "worker.conversation-item" || strings.HasPrefix(operation.ID, "worker.message") {
+			wantCallers = []plugins.CallerRole{plugins.CallerOperator, plugins.CallerCoordinator}
+		}
+		if len(operation.AllowedCallers) != len(wantCallers) {
 			t.Fatalf("operation authority = %#v", operation)
+		}
+		for index := range wantCallers {
+			if operation.AllowedCallers[index] != wantCallers[index] {
+				t.Fatalf("operation authority = %#v", operation)
+			}
 		}
 		if operation.ID == "worker.enroll" {
 			foundEnroll = operation.Version == 4
@@ -62,8 +73,14 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 		if operation.ID == "controller.stop-task" {
 			foundStop = operation.Version == 1 && operation.Destructive
 		}
+		if operation.ID == "worker.conversation" {
+			foundConversation = operation.Version == 1 && !operation.Destructive
+		}
+		if operation.ID == "worker.message" {
+			foundMessage = operation.Version == 1 && operation.Destructive
+		}
 	}
-	if !foundEnroll || !foundCandidates || !foundSpawnOptions || !foundPause || !foundStop {
-		t.Fatal("session-manager manifest lacks the current worker enrollment/options/Pause contract")
+	if !foundEnroll || !foundCandidates || !foundSpawnOptions || !foundPause || !foundStop || !foundConversation || !foundMessage {
+		t.Fatal("session-manager manifest lacks the current worker enrollment/options/Pause/conversation contract")
 	}
 }

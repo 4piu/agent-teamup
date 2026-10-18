@@ -250,7 +250,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := "acknowledge archive_channel create_channel history inbox join leave message question_batch_submit question_batch_withdraw question_batches react_add react_remove reactions read_instructions room_snapshot send session_check session_event set_channel_agents set_instruction status update_channel"
+	want := "acknowledge archive_channel create_channel history inbox join leave message question_batch_submit question_batch_withdraw question_batches react_add react_remove reactions read_instructions room_snapshot send session_check session_event set_channel_agents set_instruction status update_channel worker_conversation worker_message"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}

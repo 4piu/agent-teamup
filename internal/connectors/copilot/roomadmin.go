@@ -2,7 +2,7 @@ package copilot
 
 import "github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 
-// Decision: expose the same five mutations on the extension as on MCP.
+// Decision: expose the shared coordinator tools on the extension as on MCP.
 // Serves: coordinators administer their room without a separate CLI session.
 // Evidence: the bridge already carries model tool calls to the bound member.
 // Alternative: CLI-only administration loses that identity. Cost: five schemas;
@@ -24,6 +24,25 @@ func roomAdminSchema(tool string) map[string]any {
 	case connectorchat.ToolSetChannelAgents:
 		properties["member_ids"] = map[string]any{"type": "array", "items": text, "uniqueItems": true}
 		required = append(required, "member_ids")
+	case connectorchat.ToolWorkerConversation:
+		properties = map[string]any{
+			"binding_id": text,
+			"view":       map[string]any{"type": "string", "enum": []string{"conversation", "turns", "item"}},
+			"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+			"cursor":     text,
+			"turn_key":   text,
+			"item_id":    text,
+		}
+		required = []string{"binding_id"}
+	case connectorchat.ToolWorkerMessage:
+		properties = map[string]any{
+			"action":          map[string]any{"type": "string", "enum": []string{"send", "cancel", "resend", "discard"}},
+			"binding_id":      text,
+			"text":            text,
+			"turn_id":         text,
+			"idempotency_key": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"},
+		}
+		required = nil
 	}
 	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 }

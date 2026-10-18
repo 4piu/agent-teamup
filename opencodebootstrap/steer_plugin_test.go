@@ -252,6 +252,8 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		"set_instruction":         "channel_id,expected_revision,text",
 		"set_channel_agents":      "channel_id,expected_revision,member_ids",
 		"archive_channel":         "channel_id,expected_revision",
+		"worker_conversation":     "binding_id,cursor,item_id,limit,turn_key,view",
+		"worker_message":          "action,binding_id,idempotency_key,text,turn_id",
 		"react_add":               "emoji,idempotency_key,message_id",
 		"react_remove":            "emoji,idempotency_key,message_id",
 		"reactions":               "cursor,emoji,message_id",
@@ -266,8 +268,8 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 			t.Errorf("%s accepts unknown properties", tool)
 		}
 	}
-	if len(result.Schemas) != 21 {
-		t.Errorf("tools = %d, want 21", len(result.Schemas))
+	if len(result.Schemas) != 23 {
+		t.Errorf("tools = %d, want 23", len(result.Schemas))
 	}
 	if property("set_instruction", "properties", "expected_revision", "minimum") != float64(0) || property("archive_channel", "properties", "expected_revision", "minimum") != float64(1) || property("set_channel_agents", "properties", "member_ids", "minItems") != nil {
 		t.Fatal("room administration must allow absent instructions and empty cohorts, with positive channel revisions")

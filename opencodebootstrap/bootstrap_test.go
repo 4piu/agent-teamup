@@ -322,7 +322,7 @@ if (!changedOwnerRejected) throw new Error("changed acquisition was accepted");
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
 const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
-if (tools.size !== 20 || tools.has("reply") || tools.has("join")) throw new Error("unexpected tool surface");
+if (tools.size !== 22 || tools.has("reply") || tools.has("join")) throw new Error("unexpected tool surface");
 for (const name of ["status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
 const instructions = tools.get("read_instructions").input;
 if (instructions.not.properties.room.const !== true || instructions.not.anyOf.map(item => item.required[0]).sort().join(",") !== "after_channel_id,channel_id,revision") throw new Error("room selector exclusions missing");

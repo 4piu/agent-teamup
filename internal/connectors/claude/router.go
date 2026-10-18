@@ -427,6 +427,14 @@ type sessionArchiveChannelInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.ArchiveChannelInput
 }
+type sessionWorkerConversationInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.WorkerConversationInput
+}
+type sessionWorkerMessageInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.WorkerMessageInput
+}
 
 // addSessionRoomAdminTool routes one room-administration tool to the
 // conversation named by session_id, without passing session_id on.
@@ -629,6 +637,12 @@ func (router *Router) NewServer() *mcp.Server {
 	})
 	addSessionRoomAdminTool(server, router, connectorchat.ToolArchiveChannel, func(input sessionArchiveChannelInput) (string, any) {
 		return input.SessionID, input.ArchiveChannelInput
+	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerConversation, func(input sessionWorkerConversationInput) (string, any) {
+		return input.SessionID, input.WorkerConversationInput
+	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerMessage, func(input sessionWorkerMessageInput) (string, any) {
+		return input.SessionID, input.WorkerMessageInput
 	})
 	return server
 }

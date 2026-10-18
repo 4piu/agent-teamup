@@ -54,10 +54,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 20 {
+	if err != nil || len(listed.Tools) != 22 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel",
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel", "worker_conversation", "worker_message",
 		"react_add", "react_remove", "reactions", "question_batch_submit", "question_batch_withdraw", "question_batches")
 	for _, tool := range listed.Tools {
 		if tool.Name == "read_instructions" {
@@ -165,11 +165,13 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		}
 	}
 	adminInputs := map[string]map[string]any{
-		"create_channel":     {"idempotency_key": "create-once", "name": "Work <&>"},
-		"update_channel":     {"channel_id": "chn_test", "expected_revision": 1, "description": "purpose"},
-		"set_instruction":    {"channel_id": "chn_test", "expected_revision": 0, "text": ""},
-		"set_channel_agents": {"channel_id": "chn_test", "expected_revision": 1, "member_ids": []string{}},
-		"archive_channel":    {"channel_id": "chn_test", "expected_revision": 1},
+		"create_channel":      {"idempotency_key": "create-once", "name": "Work <&>"},
+		"update_channel":      {"channel_id": "chn_test", "expected_revision": 1, "description": "purpose"},
+		"set_instruction":     {"channel_id": "chn_test", "expected_revision": 0, "text": ""},
+		"set_channel_agents":  {"channel_id": "chn_test", "expected_revision": 1, "member_ids": []string{}},
+		"archive_channel":     {"channel_id": "chn_test", "expected_revision": 1},
+		"worker_conversation": {"binding_id": "bnd_test"},
+		"worker_message":      {"binding_id": "bnd_test", "text": "hello", "idempotency_key": "worker-once"},
 		// The Q&A tools forward like the admin tools.
 		"question_batch_submit":   {"message_id": "msg_source", "answers": []any{map[string]any{"question_id": "q1", "choice_ids": []any{"a"}}}, "idempotency_key": "answer-once"},
 		"question_batch_withdraw": {"message_id": "msg_source", "idempotency_key": "withdraw-once"},

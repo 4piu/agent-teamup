@@ -62,7 +62,7 @@ func TestFourHarnessCoordinatorRoomAdministrationBlackBox(t *testing.T) {
 				"set_channel_agents": {"channel_id": roster.globalID, "expected_revision": 1, "member_ids": []string{}},
 				"archive_channel":    {"channel_id": roster.globalID, "expected_revision": 1},
 			}
-			for _, tool := range connectorchat.RoomAdminTools {
+			for _, tool := range connectorchat.ChannelAdminTools {
 				if _, failure := call(tool, workerInputs[tool]); !strings.Contains(failure, "forbidden") {
 					t.Fatalf("worker %s must be forbidden: %s", tool, failure)
 				}

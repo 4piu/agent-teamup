@@ -15,7 +15,8 @@ import (
 )
 
 // Room administration for coordinators (owner, 2026-10-13). Each tool is one core request that the core already authorizes for a
-// coordinator; the core refuses everyone else. Every adapter shares this
+// coordinator; the core refuses everyone else. The two worker tools (worker_tools.go) travel the same
+// way: one core-authorized call on the agent session, though it takes several requests to follow. Every adapter shares this
 // encoding, receipt and refusal, so the tools behave alike on each harness.
 
 const (
@@ -26,8 +27,12 @@ const (
 	ToolArchiveChannel   = "archive_channel"
 )
 
-// RoomAdminTools lists the tools in registration order.
-var RoomAdminTools = []string{ToolCreateChannel, ToolUpdateChannel, ToolSetInstruction, ToolSetChannelAgents, ToolArchiveChannel}
+// ChannelAdminTools lists the channel mutations in registration order.
+var ChannelAdminTools = []string{ToolCreateChannel, ToolUpdateChannel, ToolSetInstruction, ToolSetChannelAgents, ToolArchiveChannel}
+
+// RoomAdminTools lists every coordinator-only tool in registration order.
+// The historical name is kept because adapters already share this surface.
+var RoomAdminTools = append(append([]string{}, ChannelAdminTools...), WorkerTools...)
 
 var roomAdminDescriptions = map[string]string{
 	ToolCreateChannel:    "Create a Teamup channel (coordinators only). Reuse the exact idempotency_key and fields after an uncertain response. Set its instruction afterwards with set_instruction at expected_revision 0, and its agents with set_channel_agents.",
@@ -39,7 +44,12 @@ var roomAdminDescriptions = map[string]string{
 
 // RoomAdminToolDescription returns the model-facing description of one
 // room-administration tool, shared by every adapter.
-func RoomAdminToolDescription(name string) string { return roomAdminDescriptions[name] }
+func RoomAdminToolDescription(name string) string {
+	if description, ok := roomAdminDescriptions[name]; ok {
+		return description
+	}
+	return workerDescriptions[name]
+}
 
 type CreateChannelInput struct {
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value and the same fields when retrying an uncertain call"`
@@ -79,6 +89,9 @@ type RoomAdminCall struct {
 	Body           []byte
 	IdempotencyKey string
 	ChannelID      string
+	// Worker is set for a worker tool, which is a service command rather than
+	// one request; Method and Path are then empty.
+	Worker *WorkerCall
 }
 
 // Headers are the request headers the call needs beyond the session's.
@@ -181,6 +194,8 @@ func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 			return RoomAdminCall{}, err
 		}
 		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: channelPath(input.ChannelID, "/cohort"), Body: body, ChannelID: input.ChannelID}, nil
+	case ToolWorkerConversation, ToolWorkerMessage:
+		return encodeWorker(tool, raw)
 	case ToolArchiveChannel:
 		var input ArchiveChannelInput
 		if err := decodeRoomAdmin(raw, &input); err != nil {
@@ -307,7 +322,7 @@ type RoomAdminRoom interface {
 	RoomAdmin(context.Context, RoomAdminCall) (RoomAdminResponse, error)
 }
 
-// RoomAdminTool reports whether method is one of the five tools.
+// RoomAdminTool reports whether method is one of the room-administration or worker tools.
 func RoomAdminTool(method string) bool {
 	for _, tool := range RoomAdminTools {
 		if tool == method {
@@ -323,6 +338,9 @@ func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw 
 	call, err := EncodeRoomAdmin(tool, raw)
 	if err != nil {
 		return nil, err
+	}
+	if call.Worker != nil {
+		return executeWorker(ctx, room, call)
 	}
 	response, err := room.RoomAdmin(Use(ctx), call)
 	if err != nil {
@@ -361,17 +379,20 @@ func roomAdminNextRead(call RoomAdminCall) string {
 // so validation, room acquisition and rendering follow their own paths.
 type RoomAdminHandler func(ctx context.Context, request *mcp.CallToolRequest, tool string, raw []byte) (*mcp.CallToolResult, any, error)
 
-// AddRoomAdminTools registers the five tools on an MCP server.
+// AddRoomAdminTools registers the room-administration and worker tools on an
+// MCP server.
 func AddRoomAdminTools(server *mcp.Server, handler RoomAdminHandler) {
 	addRoomAdminTool[CreateChannelInput](server, ToolCreateChannel, handler)
 	addRoomAdminTool[UpdateChannelInput](server, ToolUpdateChannel, handler)
 	addRoomAdminTool[SetInstructionInput](server, ToolSetInstruction, handler)
 	addRoomAdminTool[SetChannelAgentsInput](server, ToolSetChannelAgents, handler)
 	addRoomAdminTool[ArchiveChannelInput](server, ToolArchiveChannel, handler)
+	addRoomAdminTool[WorkerConversationInput](server, ToolWorkerConversation, handler)
+	addRoomAdminTool[WorkerMessageInput](server, ToolWorkerMessage, handler)
 }
 
 func addRoomAdminTool[Input any](server *mcp.Server, name string, handler RoomAdminHandler) {
-	mcp.AddTool(server, &mcp.Tool{Name: name, Description: roomAdminDescriptions[name]},
+	mcp.AddTool(server, &mcp.Tool{Name: name, Description: RoomAdminToolDescription(name)},
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			raw, err := json.Marshal(input)
 			if err != nil {

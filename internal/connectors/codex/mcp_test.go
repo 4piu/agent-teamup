@@ -159,7 +159,7 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 21 {
+	if listErr != nil || len(listed.Tools) != 23 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)
@@ -192,6 +192,9 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 		// Room administration needs the same bound thread as every chat tool.
 		"create_channel":  {"idempotency_key": "test-create", "name": "ops"},
 		"archive_channel": {"channel_id": "chn_ops", "expected_revision": 1},
+		// The worker tools need it too.
+		"worker_conversation": {"binding_id": "bnd_test"},
+		"worker_message":      {"binding_id": "bnd_test", "text": "hello", "idempotency_key": "test-worker"},
 	}
 	for tool, values := range arguments {
 		for _, meta := range []mcp.Meta{nil, {"threadId": "223e4567-e89b-12d3-a456-426614174000"}} {
