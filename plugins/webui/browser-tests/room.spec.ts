@@ -227,7 +227,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await send.focus(); await page.keyboard.press("Enter");
 	await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Browser keyboard proof")).toBeVisible();
   const recorded = await (await request.get("http://127.0.0.1:4179/test/last-message")).json();
-  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/markdown",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null});
+  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/markdown",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null,mentions:[]});
 
   const admin = page.getByRole("button", {name: "Settings"});
   await admin.focus(); await page.keyboard.press("Enter");
@@ -326,7 +326,7 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   const channels = page.getByRole("button", {name: "Channels"});
 	const people = page.getByRole("button", {name: "Members"});
   await channels.focus(); await page.keyboard.press("Enter");
-  const channelDialog = page.getByRole("dialog", {name: "Channels"});
+  const channelDialog = page.getByRole("dialog", {name: "Room navigation"});
   await expect(channelDialog.getByRole("button", {name: "Close"})).toBeFocused();
   expect(await page.locator("main").evaluate((element) => (element as HTMLElement).inert)).toBe(true);
   await people.evaluate((element) => element.focus());
@@ -410,7 +410,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
   const body=await(await request.get("http://127.0.0.1:4179/test/last-message")).json();
   expect(body.priority).toBe("urgent");
-  expect(Object.keys(body).sort()).toEqual(["channel_id","content","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
+  expect(Object.keys(body).sort()).toEqual(["channel_id","content","mentions","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
 
 test("read avatars, unread badge, presentation acknowledgment and an explicit notice dismiss",async({page,request},testInfo)=>{

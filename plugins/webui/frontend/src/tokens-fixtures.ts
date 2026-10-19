@@ -2,7 +2,8 @@ import {readdirSync, readFileSync} from "node:fs";
 
 // The stylesheets read from disk: vitest stubs a stylesheet import, even with ?raw, to an empty string.
 const dir = new URL("./", import.meta.url);
-export const stylesheets: Record<string, string> = Object.fromEntries(readdirSync(dir).filter((name) => name.endsWith(".css")).map((name) => [name, readFileSync(new URL(name, dir), "utf8")]));
+const read = (folder: string) => readdirSync(new URL(folder, dir)).filter((name) => name.endsWith(".css")).map((name) => [folder === "./" ? name : `${folder.slice(2)}${name}`, readFileSync(new URL(`${folder}${name}`, dir), "utf8")] as const);
+export const stylesheets: Record<string, string> = Object.fromEntries([...read("./"), ...read("./ui/")]);
 
 /** The custom properties declared in the nth block of a stylesheet that starts with the selector text. */
 export function tokenBlock(css: string, selectorStart: string, nth = 0): Record<string, string> {

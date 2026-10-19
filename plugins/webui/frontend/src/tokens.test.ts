@@ -64,12 +64,12 @@ describe("the static token check", () => {
   });
   it("finds no raw value in any stylesheet outside the token files", () => {
     const scanned = Object.entries(named).filter(([name]) => !tokenFiles.includes(name));
-    expect(scanned.length).toBeGreaterThanOrEqual(7);
+    expect(scanned.length).toBeGreaterThanOrEqual(8);
     expect(scanned.reduce((total, [, css]) => total + declarations(css).length, 0)).toBeGreaterThan(900);
     expect(scanned.flatMap(([name, css]) => violations(css, name))).toEqual([]);
   });
   it("covers every stylesheet in the source tree", () => {
-    expect(Object.keys(named).sort()).toEqual(["accent-presets.css", "conversation.css", "dialog-controls.css", "dialog-results.css", "member-card.css", "questions.css", "room-instructions.css", "sidebar-order.css", "styles.css", "tokens.css"]);
+    expect(Object.keys(named).sort()).toEqual(["accent-presets.css", "conversation.css", "dialog-controls.css", "dialog-results.css", "member-card.css", "questions.css", "room-instructions.css", "sidebar-order.css", "styles.css", "tokens.css", "ui/ui.css"]);
   });
 });
 

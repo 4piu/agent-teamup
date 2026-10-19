@@ -28,7 +28,6 @@
 .member-facts .fact { grid-template-columns: 6rem minmax(0, 1fr); }
 .member-facts .fact[role="note"] dd { color: var(--foreground); }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }
-.fact-sub { display: block; color: var(--muted-foreground); }
 .fact-note { color: var(--muted-foreground); font-style: italic; }
 .member-facts .activity-reason { display: block; color: var(--foreground); }
 

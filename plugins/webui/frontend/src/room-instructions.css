@@ -9,11 +9,6 @@
 .room-policy-attribution { color: var(--muted-foreground); overflow-wrap: anywhere; }
 .room-policy-author { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .room-policy-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; margin: var(--space-1_5) 0; }
-.room-policy-dialog { width: min(42rem, calc(100vw - 2rem)); }
-.room-policy-dialog textarea { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; max-height: 35dvh; resize: vertical; }
-.room-policy-dialog .dialog-actions { flex-wrap: wrap; }
-.room-policy-dialog .validation-error { display: flex; align-items: center; gap: var(--space-1_5); }
-.room-policy-dialog .validation-error span { min-width: 0; overflow-wrap: anywhere; }
 .room-policy-review { margin-top: var(--space-2); border-top: 1px solid var(--border); }
 .room-policy-review p { margin: var(--space-1_5) 0; }
 

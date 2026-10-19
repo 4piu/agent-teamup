@@ -158,7 +158,7 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     expect((await new AxeBuilder({page}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
-    await expect(page.locator(".channel-button[data-current=\"true\"]")).toBeVisible();
+    await expect(page.locator(".channel-row[data-current=\"true\"]")).toBeVisible();
     await page.waitForTimeout(250);
     await page.screenshot({path: info.outputPath(`channels-${id}-${colorScheme}-${info.project.name}.png`)});
     if (info.project.name === "phone") {
