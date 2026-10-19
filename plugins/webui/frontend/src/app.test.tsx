@@ -36,6 +36,13 @@ describe("room shell", () => {
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
     const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
+    const navigation = markup.slice(markup.indexOf('aria-label="Room navigation"'), markup.indexOf('aria-label="Your profile"'));
+    expect(navigation.indexOf(">For you</button>")).toBeLessThan(navigation.indexOf('<h2 id="channels-heading">Channels</h2>'));
+    expect(navigation.indexOf(">Mentions</button>")).toBeLessThan(navigation.indexOf('<h2 id="channels-heading">Channels</h2>'));
+    expect(navigation.indexOf(">Questions</button>")).toBeLessThan(navigation.indexOf('<h2 id="channels-heading">Channels</h2>'));
+    expect(navigation).not.toContain('aria-label="Reorder #');
+    const channelRow = navigation.slice(navigation.indexOf('data-order-id="chn_ops"'));
+    expect(channelRow).toContain('aria-label="Edit # ops"');
     expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
     expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));
     const positions = (ids: string[]) => ids.map((id) => picker.indexOf(`data-recipient-id="${id}"`));

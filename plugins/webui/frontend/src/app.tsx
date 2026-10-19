@@ -4,7 +4,7 @@ import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField} from "./priority-field";
-import {DragHandle, OrderMenu, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
+import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {ConversationOpener, ConversationPanel, LastTurnLine} from "./conversation-ui";
@@ -526,23 +526,26 @@ export function App({controller, browserAccess}: AppProps) {
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
-	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label="Room navigation" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
+      {snapshot?.caller.member_id && <ul className="personal-views">
+        <li><button type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>
+        </li><li><button type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</button></li>
+        <li><button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
+          {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button></li>
+      </ul>}
+      <section className="channels-section" aria-labelledby="channels-heading">
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
-	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}
-	    <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} /></div>
-      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
-        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>}
-      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
-        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</button>}
-      {snapshot?.caller.member_id && <button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
-        onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
-        {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button>}
+	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}</div>
       <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
-      {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
-        {channelOrder.sorted(channels).map((channel) => <li key={channel.id} className="orderable" {...channelOrder.rowProps(channel.id)}>
+      {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul aria-labelledby="channels-heading">
+        {channelOrder.sorted(channels).map((channel) => <li key={channel.id} className="orderable channel-row" data-current={view === "channel" && channel.id === selected?.id} {...channelOrder.rowProps(channel.id)}>
           <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
-          <button className="channel-button" data-current={view === "channel" && channel.id === selected?.id} aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
+          <button className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
@@ -556,11 +559,11 @@ export function App({controller, browserAccess}: AppProps) {
             aria-label={`Jump to first unread in # ${channel.name}: ${room.inbox?.byChannel[channel.id]} unread messages`}
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
-          <OrderMenu label={channelLabel(channel.id)} order={channelOrder.menuOrder(channel.id)} />
           <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
+      </section>
       </div>
       {self && <div className="self-profile" aria-label="Your profile">
         {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
@@ -797,7 +800,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
-	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
+	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}

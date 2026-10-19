@@ -7,6 +7,8 @@ import {AttachmentList} from "./attachments";
 import type {AttachmentEntry} from "./types";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
+import type {MenuOrder} from "./member-menu";
+import {PositionInSidebar} from "./sidebar-order-ui";
 
 type Perform = (action: () => Promise<void>) => Promise<boolean>;
 
@@ -49,7 +51,7 @@ export function NewChannelPanel({room, controller, close, panelRef}: {room: Room
  * one form with one Save; anyone else reads the same facts. "Agents in this
  * channel" is the channel's cohort.
  */
-export function ChannelPanel({room, controller, channelID, close, panelRef, showAttachmentMessage}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; panelRef?: RefObject<HTMLElement | null>; showAttachmentMessage: (item: AttachmentEntry) => Promise<boolean | undefined>}) {
+export function ChannelPanel({room, controller, channelID, close, order, panelRef, showAttachmentMessage}: {room: RoomView; controller: RoomController; channelID: string; close: () => void; order?: MenuOrder; panelRef?: RefObject<HTMLElement | null>; showAttachmentMessage: (item: AttachmentEntry) => Promise<boolean | undefined>}) {
   const snapshot = room.snapshot;
   const channel = snapshot?.channels.find((value) => value.id === channelID);
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
@@ -59,6 +61,7 @@ export function ChannelPanel({room, controller, channelID, close, panelRef, show
   const archived = Boolean(channel && (channel.status === "archived" || channel.archived_at));
   return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="channel-panel-heading">
     <div className="region-heading"><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+    {channel && order && <PositionInSidebar order={order} />}
     {!channel ? <p role="status">This channel no longer exists.</p>
       : permissions?.roomAdministration && !archived
         ? <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} controller={controller} />

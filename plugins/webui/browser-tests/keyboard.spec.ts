@@ -416,7 +416,7 @@ test("landmarks and headings give screen-reader users a map of the page", async 
   await expect(page.getByRole("navigation", {name: "Skip links"})).toHaveCount(1);
   // On a phone the channel and people drawers join the tree when opened.
   const drawers = page.viewportSize()!.width >= 600 ? 1 : 0;
-  await expect(page.getByRole("navigation", {name: "Channels"})).toHaveCount(drawers);
+  await expect(page.getByRole("navigation", {name: "Room navigation"})).toHaveCount(drawers);
   await expect(page.getByRole("complementary", {name: "Members"})).toHaveCount(drawers);
   await expect(page.getByRole("region", {name: "Messages in # global"})).toHaveCount(1);
   await expect(page.getByRole("form", {name: "Compose in # global"})).toHaveCount(1);

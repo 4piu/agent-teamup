@@ -10,19 +10,18 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("the member menu, the channel order menu and the status popover retain no nodes or listeners after 50 cycles", async ({page, browserName}, info) => {
+test("the member menu and status popover retain no nodes or listeners after 50 cycles", async ({page, browserName}, info) => {
   test.skip(browserName !== "chromium" || info.project.name !== "desktop", "Chromium exposes the DOM/listener retention counters");
-  // 450 open and close cycles plus forced collections; the default 30 s cut the run short before it compared the counters.
+  // Repeated open and close cycles plus forced collections; the default 30 s
+  // cut the run short before it compared the counters.
   test.setTimeout(300_000);
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const cdp = await page.context().newCDPSession(page);
   const counters = async () => { await cdp.send("HeapProfiler.collectGarbage"); await cdp.send("HeapProfiler.collectGarbage"); return cdp.send("Memory.getDOMCounters"); };
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
-  const channel = page.locator("#channel-panel li").filter({hasText: "# webui"});
   const cases = [
     {open: () => person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click(), role: "menu"},
-    {open: async () => { await channel.hover(); await channel.getByRole("button", {name: "Reorder # webui"}).click(); }, role: "menu"},
     {open: () => page.getByRole("button", {name: "Your status", exact: true}).click(), role: "dialog"}
   ] as const;
   const cycle = async (item: typeof cases[number]) => {
@@ -47,7 +46,7 @@ test("the member menu, the channel order menu and the status popover retain no n
   expect({retainedNodes: Math.max(0, after.nodes - before.nodes), retainedListeners: Math.max(0, after.jsEventListeners - before.jsEventListeners)}).toEqual({retainedNodes: 0, retainedListeners: 0});
 });
 
-test("opening the member menu, the order menu and the status popover raises no CSP violation", async ({page}) => {
+test("opening the member menu, channel details and status popover raises no CSP violation", async ({page}) => {
   await page.addInitScript(() => {
     (window as unknown as {__csp: string[]}).__csp = [];
     document.addEventListener("securitypolicyviolation", (event) => (window as unknown as {__csp: string[]}).__csp.push(`${event.violatedDirective} ${event.blockedURI}`));
@@ -65,10 +64,12 @@ test("opening the member menu, the order menu and the status popover raises no C
   if (phone) { await page.getByRole("button", {name: "Close", exact: true}).click(); await page.getByRole("button", {name: "Channels", exact: true}).click(); }
   const channel = page.locator("#channel-panel li").filter({hasText: "# webui"});
   await channel.hover();
-  await channel.getByRole("button", {name: "Reorder # webui"}).click();
-  await expect(page.getByRole("menu")).toBeVisible();
+  await channel.getByRole("button", {name: "Edit # webui", exact: true}).click();
+  const details = page.getByRole("dialog", {name: "# webui", exact: true});
+  await expect(details.getByRole("group", {name: "Position in sidebar"})).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(details).toHaveCount(0);
+  if (phone) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "Your status", exact: true}).click();
   await expect(page.getByRole("dialog", {name: "Choose your status"})).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as {__csp: string[]}).__csp)).toEqual([]);

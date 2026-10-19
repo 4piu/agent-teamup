@@ -39,9 +39,11 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .region-heading h2 { margin: 0; font-size: var(--text-base); }
 .channels ul, .roster ul, .message-list { list-style: none; padding: 0; margin: var(--space-4) 0; }
 .channels ul { margin-block: var(--space-1_5); }
+.channels .personal-views { display: grid; gap: var(--space-0_5); margin: 0; padding: 0 var(--space-0_5) var(--space-3); border-bottom: 1px solid var(--border); }
+.channels-section { padding-top: var(--space-3); }
 .channel-button { width: 100%; padding: var(--space-1_5) var(--space-2); text-align: left; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; cursor: pointer; font-size: var(--text-sm); line-height: 1.3; }
-.channel-button:hover { background: var(--accent); }
-.channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
+.personal-views .channel-button:hover { background: var(--accent); }
+.personal-views .channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
 .channel-button > span { display: flex; align-items: center; gap: var(--space-1_5); }
 .channel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-button .unread-badge { flex: none; margin-left: 0; }
@@ -268,7 +270,8 @@ button.danger:disabled { opacity: .6; }
 .binding-list > li, .command-list > li { border-top: 1px solid var(--border); padding-block: var(--space-3); }
 .configuration-choices { border-left: .2rem solid var(--primary); padding-left: var(--space-3); }
 .details-panel pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.person { display: grid; grid-template-columns: 2.25rem 1fr; gap: var(--space-2_5); padding: var(--space-2_5) 0; border-bottom: 1px solid var(--border); }
+.roster ul { display: grid; gap: var(--space-2); }
+.person { display: grid; grid-template-columns: 2.25rem 1fr; gap: var(--space-2_5); padding: var(--space-2_5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
 .person-body { min-width: 0; display: grid; gap: var(--space-1); }
 .person-body > span, .person-body > small { color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .person-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1_5); }
@@ -474,8 +477,10 @@ button.danger:disabled { opacity: .6; }
    hover or keyboard focus, inside the row on the right (like Slack). */
 .conversation-heading { padding-inline: var(--space-3_5); }
 .channels li { position: relative; }
-.channel-scroller > ul > li { display: flex; align-items: center; padding-right: var(--space-8); }
-.channel-scroller > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--space-2); }
+.channel-scroller .channels-section > ul > li { display: flex; align-items: center; border-radius: var(--radius-md); }
+.channel-row:hover { background: var(--accent); }
+.channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
+.channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--space-2); background: transparent; }
 .channel-unread-action { flex: none; border: 0; margin: 0 var(--space-1); min-width: 1.5rem; min-height: 1.5rem; cursor: pointer; }
 .unread-floating { position: absolute; z-index: calc(var(--z-base) + 4); top: .5rem; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-1); max-width: calc(100% - 1rem); border: 1px solid var(--border); border-radius: 999px; padding: var(--space-1) var(--space-2_5); background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); white-space: nowrap; }
 .unread-navigation-banner > .icon { transform: rotate(180deg); }
@@ -484,11 +489,10 @@ button.danger:disabled { opacity: .6; }
 .unread-navigation-error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: var(--space-0_5); }
 .unread-divider { display: flex; align-items: center; gap: var(--space-2); color: var(--primary-ink); font-size: var(--text-xs); font-weight: 650; margin-block: var(--space-2); }
 .unread-divider::before, .unread-divider::after { content: ""; height: 1px; background: var(--primary); flex: 1; }
-.channel-edit { position: absolute; top: 50%; right: .15rem; transform: translateY(-50%); opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
+.channel-edit { flex: none; opacity: 0; background: transparent; min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
 .channel-edit .icon { width: .9rem; height: .9rem; }
-.channels li:hover .channel-edit, .channel-edit:focus-visible, .channel-edit[aria-expanded="true"] { opacity: 1; }
+.channel-row:hover .channel-edit, .channel-row:focus-within .channel-edit, .channel-row[data-current="true"] .channel-edit { opacity: 1; }
 @media (hover: none) { .channel-edit { opacity: 1; } }
-.channel-button { padding-right: var(--space-8); }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }
 .danger-zone { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); }

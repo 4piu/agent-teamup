@@ -1,7 +1,6 @@
-import {useCallback, useEffect, useRef, useState} from "react";
-import {IconButton} from "./icons";
+import {useCallback, useEffect, useId, useRef, useState} from "react";
+import {Icon, IconButton} from "./icons";
 import type {MenuOrder} from "./member-menu";
-import {Menu} from "./ui";
 import "./sidebar-order.css";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
 
@@ -163,17 +162,21 @@ export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean
     data-tooltip="Drag to reorder, or press Alt+↑ / Alt+↓" {...rest} />;
 }
 
-/** A channel row's Move up / Move down, in a small menu like a member's. */
-export function OrderMenu({label, order}: {label: string; order: MenuOrder}) {
+/**
+ * "Position in sidebar" in a channel's details: Move up and Move down, the single-pointer alternative to dragging a row
+ * (WCAG 2.5.7). A move that cannot be made stays visible and says why when chosen.
+ */
+export function PositionInSidebar({order}: {order: MenuOrder}) {
   const [explain, setExplain] = useState<string>();
-  const items = [{id: "up", label: "Move up", icon: "up" as const, unavailable: Boolean(order.upUnavailable)}, {id: "down", label: "Move down", icon: "down" as const, unavailable: Boolean(order.downUnavailable)}];
-  const choose = (id: string) => {
-    const unavailable = id === "up" ? order.upUnavailable : order.downUnavailable;
-    if (unavailable) setExplain(unavailable); else (id === "up" ? order.up : order.down)();
-  };
-  return <div className="order-menu">
-    <Menu className="member-menu" items={items} onSelect={choose} trigger={<IconButton className="order-menu-button" icon="more" label={`Reorder ${label}`} tabIndex={-1} />} />
-    {explain && <p role="alert" className="order-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
+  const labelID = useId();
+  const choose = (run: () => void, unavailable?: string) => { if (unavailable) setExplain(unavailable); else { setExplain(undefined); run(); } };
+  return <div className="position-control" role="group" aria-labelledby={labelID}>
+    <span id={labelID} className="position-label">Position in sidebar</span>
+    <div className="position-buttons">
+      <button type="button" className="secondary" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)}><Icon name="up" />Move up</button>
+      <button type="button" className="secondary" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)}><Icon name="down" />Move down</button>
+    </div>
+    {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
   </div>;
 }
 

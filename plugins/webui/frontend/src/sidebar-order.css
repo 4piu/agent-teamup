@@ -1,8 +1,7 @@
 /* The owner's order for the channel and member lists (AT-29): a drag handle
-   in the panel's left margin that shows on hover or focus, a small menu on
-   each channel row, and notices for a failed or conflicting move. Colours come
-   from the theme variables. The handle is for a pointer; touch and keyboard use
-   Move up / Move down and Alt+↑ / Alt+↓. */
+   in the panel's left margin that shows on hover or focus, plus notices for a
+   failed or conflicting move. Channel details owns the single-pointer buttons;
+   rows retain drag and Alt+↑ / Alt+↓. */
 
 .orderable { position: relative; }
 /* The handle sits in the panel margin, out of the row's flow; the member row's grid
@@ -24,13 +23,12 @@
    is its own padding, which is already inside its scrolling box. */
 @media (hover: hover) { .channel-scroller { padding-left: var(--space-5); } }
 
-.order-menu { position: absolute; top: 50%; right: 2.1rem; transform: translateY(-50%); }
-.channels .channel-unread-action { margin-right: calc(var(--space-14) + var(--space-3)); }
-.order-menu-button { opacity: 0; background: var(--card); min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
-.order-menu-button .icon { width: .9rem; height: .9rem; }
-.channels li:hover .order-menu-button, .order-menu-button:focus-visible, .order-menu-button[aria-expanded="true"] { opacity: 1; }
-@media (hover: none) { .order-menu-button { opacity: 1; } }
-.order-explain { position: absolute; z-index: calc(var(--z-base) + 3); top: 100%; right: 0; width: max-content; max-width: 12rem; margin: var(--space-1) 0 0; padding: var(--space-1) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.position-control { display: grid; gap: var(--space-2); margin-block: var(--space-4); }
+.position-label { font-weight: 750; }
+.position-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.position-buttons button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; }
+.position-buttons button[aria-disabled="true"] { opacity: .6; }
+.position-explain { display: flex; align-items: center; gap: var(--space-1); margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
 .order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }
