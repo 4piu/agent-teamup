@@ -106,6 +106,7 @@ type Turn struct {
 	TextBytes             int64
 	NativeKey             string
 	NativeTurnID          string
+	SteeredInto           string
 	ControlEvents         []ControlEvent
 	State                 State
 	Disposition           Disposition

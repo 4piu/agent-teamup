@@ -17,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
@@ -172,6 +173,310 @@ func TestCodexDirectMessageWaitsForIdleAndNeverSteers(t *testing.T) {
 	}
 	if digest, size := turnlog.Digest(last.Text); mustTurn(t, manager, second.Turn.TurnID).TextSHA256 != digest || mustTurn(t, manager, second.Turn.TurnID).TextBytes != size {
 		t.Fatal("the recorded digest is not that of the submitted text")
+	}
+}
+
+func TestSteerPromotesFIFOHeadIntoRunningCodexTurnAndReplays(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		}
+		return busy(request)
+	}
+	first := send(t, manager, bindingID, "first", "send-1")
+	second := send(t, manager, bindingID, "second", "send-2")
+	if first.Turn.State != string(turnlog.StatePending) || second.Turn.State != string(turnlog.StatePending) {
+		t.Fatalf("queued = %+v %+v", first.Turn, second.Turn)
+	}
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		switch request.MethodID {
+		case codexdriver.StatusMethodID:
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		case codexdriver.SteerMethodID:
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, InputID: request.InputID, NativeThreadID: request.NativeThreadID,
+				ActiveTurnID: nativeTurn, Outcome: "succeeded", ReceiptState: "steered"}
+		default:
+			return busy(request)
+		}
+	}
+	input := operations.MessageSteerInput{TurnID: first.Turn.TurnID, IdempotencyKey: "steer-1"}
+	result, err := manager.SteerMessage(authorizedContext(), alice(), input)
+	if err != nil || result.Turn.SteeredInto != nativeTurn || result.Turn.State != string(turnlog.StateSubmitted) {
+		t.Fatalf("steer = %+v, %v", result, err)
+	}
+	if got := plane.sent(); got[len(got)-1].MethodID != codexdriver.SteerMethodID || got[len(got)-1].InputID != first.Turn.NativeInputID || got[len(got)-1].ExpectedTurnID != nativeTurn {
+		t.Fatalf("requests = %+v", got)
+	}
+	replayed, err := manager.SteerMessage(authorizedContext(), alice(), input)
+	if err != nil || !replayed.Replayed || replayed.Turn.SteeredInto != nativeTurn {
+		t.Fatalf("replay = %+v, %v", replayed, err)
+	}
+	if _, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: second.Turn.TurnID, IdempotencyKey: "steer-1"}); !errors.Is(err, store.ErrCommandConflict) {
+		t.Fatalf("conflicting replay = %v", err)
+	}
+	if _, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: first.Turn.TurnID, IdempotencyKey: "new-key"}); err == nil {
+		t.Fatal("a submitted row accepted a new steer key")
+	} else {
+		var notSteerable NotSteerableError
+		if !errors.As(err, &notSteerable) || notSteerable.Reason != "not_pending" {
+			t.Fatalf("submitted row = %v", err)
+		}
+	}
+}
+
+func TestSteerStartsHeadIfTurnEndedAndRefusesNonHead(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		}
+		return busy(request)
+	}
+	first := send(t, manager, bindingID, "first", "send-1")
+	second := send(t, manager, bindingID, "second", "send-2")
+	_, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: second.Turn.TurnID, IdempotencyKey: "non-head"})
+	var target NotSteerableError
+	if !errors.As(err, &target) || target.Reason != "not_head" {
+		t.Fatalf("non-head = %v", err)
+	}
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "idle"}
+		}
+		return started(request)
+	}
+	result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: first.Turn.TurnID, IdempotencyKey: "idle-start"})
+	if err != nil || result.Turn.State != string(turnlog.StateSubmitted) || result.Turn.SteeredInto != "" {
+		t.Fatalf("idle start = %+v, %v", result, err)
+	}
+	if got := plane.sent(); got[len(got)-1].MethodID != codexdriver.StartTurnMethodID {
+		t.Fatalf("requests = %+v", got)
+	}
+}
+
+func TestSteerMissRollsBackAndUnknownRemainsUncertain(t *testing.T) {
+	for _, test := range []struct{ name, outcome, code string }{{"miss", "failed", "native_not_active"}, {"unknown", "outcome_unknown", "native_outcome_unknown"}} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, bindingID, plane := codexMessaging(t)
+			plane.answer = func(request codexdriver.Request) codexdriver.Response {
+				if request.MethodID == codexdriver.StatusMethodID {
+					return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+				}
+				return busy(request)
+			}
+			message := send(t, manager, bindingID, "first", "send")
+			plane.answer = func(request codexdriver.Request) codexdriver.Response {
+				if request.MethodID == codexdriver.StatusMethodID {
+					return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+				}
+				return codexdriver.Response{Version: codexdriver.ProtocolVersion, Outcome: test.outcome, Code: test.code, Summary: "fixture"}
+			}
+			result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer"})
+			if test.outcome == "failed" {
+				var missed SteerMissedError
+				if !errors.As(err, &missed) || mustTurn(t, manager, message.Turn.TurnID).State != turnlog.StatePending {
+					t.Fatalf("miss = %+v, %v", result, err)
+				}
+			} else if err != nil || result.Turn.Delivery != turnlog.AttemptUncertain || result.Turn.Error == "" {
+				t.Fatalf("unknown = %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+func queueDirect(t *testing.T, manager *NativeManager, bindingID, text, key string) store.DirectMessage {
+	t.Helper()
+	message, replayed, err := manager.store.SendDirect(authorizedContext(), store.DirectRequest{BindingID: bindingID, AuthorMemberID: author, Text: text}, key)
+	if err != nil || replayed {
+		t.Fatalf("queue direct: replayed=%v err=%v", replayed, err)
+	}
+	return message
+}
+
+type steerCall struct {
+	result MessageResult
+	err    error
+}
+
+// The queue pump and an explicit steer serialize on the binding dispatch lock.
+// The barrier holds the pump inside the control plane so the steer is known to
+// be contending while the pump owns the lock; exactly one native effect follows.
+func TestSteerRacePumpOwnsSharedDispatchLock(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	message := queueDirect(t, manager, bindingID, "one", "send-race-lock")
+	statusEntered := make(chan struct{})
+	releaseStatus := make(chan struct{})
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			close(statusEntered)
+			<-releaseStatus
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "idle"}
+		}
+		return started(request)
+	}
+	pumpDone := make(chan struct{})
+	go func() { manager.dispatchDirect(authorizedContext(), bindingID); close(pumpDone) }()
+	<-statusEntered
+	steerStarted := make(chan struct{})
+	steerDone := make(chan steerCall, 1)
+	go func() {
+		close(steerStarted)
+		result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer-race-lock"})
+		steerDone <- steerCall{result, err}
+	}()
+	<-steerStarted
+	select {
+	case got := <-steerDone:
+		t.Fatalf("steer passed the pump lock: %+v", got)
+	default:
+	}
+	close(releaseStatus)
+	<-pumpDone
+	got := <-steerDone
+	var notSteerable NotSteerableError
+	if !errors.As(got.err, &notSteerable) || notSteerable.Reason != "not_pending" {
+		t.Fatalf("losing steer = %+v", got)
+	}
+	if effects := plane.sent(); len(effects) != 1 || effects[0].MethodID != codexdriver.StartTurnMethodID || effects[0].InputID != message.Turn.NativeInputID {
+		t.Fatalf("native effects = %+v", effects)
+	}
+}
+
+// A turn may end after the steer operation begins but before it claims the
+// queued row for native submission. The status barrier makes that ordering
+// explicit and the operation must choose start, not steer.
+func TestSteerRaceTurnEndsBeforeSubmissionClaimStartsHead(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	message := queueDirect(t, manager, bindingID, "one", "send-race-idle")
+	statusEntered := make(chan struct{})
+	turnEnded := make(chan struct{})
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			close(statusEntered)
+			<-turnEnded
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "idle"}
+		}
+		return started(request)
+	}
+	done := make(chan steerCall, 1)
+	go func() {
+		result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer-race-idle"})
+		done <- steerCall{result, err}
+	}()
+	<-statusEntered
+	close(turnEnded)
+	got := <-done
+	if got.err != nil || got.result.Turn.SteeredInto != "" || got.result.Turn.State != string(turnlog.StateSubmitted) {
+		t.Fatalf("start result = %+v", got)
+	}
+	if effects := plane.sent(); len(effects) != 1 || effects[0].MethodID != codexdriver.StartTurnMethodID {
+		t.Fatalf("native effects = %+v", effects)
+	}
+}
+
+func TestSteerRaceReplacementTurnFenceRollsBackThenPumpStartsSameHead(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	message := queueDirect(t, manager, bindingID, "one", "send-race-replace")
+	effectEntered := make(chan codexdriver.Request, 1)
+	releaseEffect := make(chan struct{})
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		switch request.MethodID {
+		case codexdriver.StatusMethodID:
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		case codexdriver.SteerMethodID:
+			effectEntered <- request
+			<-releaseEffect
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Outcome: "failed", Code: "native_not_active"}
+		default:
+			return started(request)
+		}
+	}
+	done := make(chan steerCall, 1)
+	go func() {
+		result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer-race-replace"})
+		done <- steerCall{result, err}
+	}()
+	request := <-effectEntered
+	if request.ExpectedTurnID != nativeTurn {
+		t.Fatalf("expected-turn fence = %q", request.ExpectedTurnID)
+	}
+	close(releaseEffect) // the native side now observes a replacement turn
+	got := <-done
+	var missed SteerMissedError
+	if !errors.As(got.err, &missed) {
+		t.Fatalf("fenced steer = %+v", got)
+	}
+	head, found, err := manager.store.NextDirect(authorizedContext(), bindingID)
+	if err != nil || !found || head.Turn.TurnID != message.Turn.TurnID || head.AttemptState != turnlog.AttemptQueued {
+		t.Fatalf("rolled-back head = %+v found=%v err=%v", head, found, err)
+	}
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "idle"}
+		}
+		return started(request)
+	}
+	manager.dispatchDirect(authorizedContext(), bindingID)
+	turn := mustTurn(t, manager, message.Turn.TurnID)
+	if turn.State != turnlog.StateSubmitted || turn.NativeInputID != message.Turn.NativeInputID {
+		t.Fatalf("pumped head = %+v", turn)
+	}
+}
+
+func TestSteerRaceTurnEndsAfterAcceptanceKeepsCorrelation(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	message := queueDirect(t, manager, bindingID, "one", "send-race-ended")
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		}
+		return codexdriver.Response{Version: codexdriver.ProtocolVersion, Outcome: "succeeded", ActiveTurnID: nativeTurn, ReceiptState: "steered"}
+	}
+	result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer-race-ended"})
+	if err != nil || result.Turn.SteeredInto != nativeTurn {
+		t.Fatalf("accepted steer = %+v err=%v", result, err)
+	}
+	if err := manager.store.End(authorizedContext(), message.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.Completed, NativeTerminal: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	ended := mustTurn(t, manager, message.Turn.TurnID)
+	if ended.State != turnlog.StateEnded || ended.NativeTurnID != nativeTurn || ended.SteeredInto != nativeTurn {
+		t.Fatalf("ended correlation = %+v", ended)
+	}
+}
+
+func TestSteerRaceRestartReconcilesAcceptedWithoutSecondNativeSend(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	message := queueDirect(t, manager, bindingID, "one", "send-race-restart")
+	ctx := authorizedContext()
+	if _, _, err := manager.store.ClaimDirectSteer(ctx, author, "steer-race-restart", message.Turn.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.store.SetDirectSteerMode(ctx, author, "steer-race-restart", "steer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.store.BeginDirectSubmission(ctx, message.Turn.TurnID, nativeThread, message.Turn.NativeInputID, directHeader(message.Turn.DirectMessageID, "Alice")+message.Text); err != nil {
+		t.Fatal(err)
+	}
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": foundFinder{}}})
+	if err := manager.reconcileTurnLog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, err := manager.SteerMessage(ctx, alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer-race-restart"})
+	if err != nil || !result.Replayed || result.Turn.SteeredInto != "native-late" {
+		t.Fatalf("restart replay = %+v err=%v", result, err)
+	}
+	if effects := plane.sent(); len(effects) != 0 {
+		t.Fatalf("restart duplicated native send: %+v", effects)
+	}
+}
+
+func TestSteerServerRefusesNonCodexBinding(t *testing.T) {
+	manager, bindingID, _, _ := copilotWorker(t, "copilot-no-steer")
+	message := send(t, manager, bindingID, "not steerable", "send")
+	if _, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: message.Turn.TurnID, IdempotencyKey: "steer"}); !errors.Is(err, ErrSteerNotOffered) {
+		t.Fatalf("steer = %v", err)
 	}
 }
 
@@ -772,6 +1077,36 @@ func TestDirectMessageOperationsThroughTheHandler(t *testing.T) {
 	}
 }
 
+func TestSteerOperationThroughHandler(t *testing.T) {
+	manager, bindingID, plane := codexMessaging(t)
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		}
+		return busy(request)
+	}
+	message := send(t, manager, bindingID, "steer through handler", "send")
+	handler := Handler{Queries: manager.store, Mutator: &mutationRecorder{}, Messages: manager}
+	args := `{"turn_id":"` + message.Turn.TurnID + `","idempotency_key":"steer"}`
+	commandFor := func(role string) teamup.Command {
+		value := command("worker.message-steer", true, args)
+		value.RequesterRole, value.RequesterMember = role, author
+		return value
+	}
+	if out := handler.Handle(authorizedContext(), commandFor("agent")); out.Code != "forbidden" {
+		t.Fatalf("agent = %+v", out)
+	}
+	plane.answer = func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "busy", ActiveTurnID: nativeTurn}
+		}
+		return codexdriver.Response{Version: codexdriver.ProtocolVersion, Outcome: "succeeded", ActiveTurnID: nativeTurn, ReceiptState: "steered"}
+	}
+	if out := handler.Handle(authorizedContext(), commandFor("coordinator")); out.Terminal != "succeeded" {
+		t.Fatalf("coordinator = %+v", out)
+	}
+}
+
 var _ = store.ErrNotFound
 
 // A paused worker keeps its messages waiting: nothing is submitted until the
@@ -867,6 +1202,9 @@ func TestDirectMessageResultsSatisfyThePublishedSchemas(t *testing.T) {
 	plane.answer = started
 	taken := send(t, manager, bindingID, "c", "k3")
 	validateAgainst(t, manifestResultSchema(t, "worker.message"), taken)
+	steered := taken
+	steered.Turn.SteeredInto = nativeTurn
+	validateAgainst(t, manifestResultSchema(t, "worker.message-steer"), steered)
 	plane.answer = busy
 	last := send(t, manager, bindingID, "d", "k4")
 	cancelled, err := manager.CancelMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: last.Turn.TurnID})

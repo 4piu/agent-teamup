@@ -37,6 +37,7 @@ var publishedOperations = []teamup.PublishedOperation{
 	{ID: "worker.message-cancel", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
 	{ID: "worker.message-discard", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
 	{ID: "worker.message-resend", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.message-steer", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
 }
 
 type Client interface {

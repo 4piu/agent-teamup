@@ -47,7 +47,7 @@ func (s *Store) turnLogRetention() int {
 
 const turnSelect = `SELECT t.seq,t.turn_id,t.binding_id,COALESCE(t.member_id,''),COALESCE(b.adapter_id,''),t.native_session_id,t.trigger,
 COALESCE(t.direct_message_id,''),COALESCE(t.native_input_id,''),COALESCE(t.onboarding_correlation,''),COALESCE(t.author_member_id,''),
-t.text_sha256,t.text_bytes,COALESCE(t.native_key,''),COALESCE(t.native_turn_id,''),t.control_events,t.state,COALESCE(t.disposition,''),
+t.text_sha256,t.text_bytes,COALESCE(t.native_key,''),COALESCE(t.native_turn_id,''),COALESCE(t.steered_into,''),t.control_events,t.state,COALESCE(t.disposition,''),
 COALESCE(t.native_terminal,''),COALESCE(t.error,''),COALESCE(t.reject_reason,''),t.created_at,t.submitted_at,t.started_at,t.ended_at
 FROM manager_turns t JOIN bindings b ON b.id=t.binding_id`
 
@@ -59,7 +59,7 @@ func scanTurn(row turnScanner) (turnlog.Turn, error) {
 	var submitted, started, ended sql.NullString
 	if err := row.Scan(&t.Seq, &t.TurnID, &t.BindingID, &t.MemberID, &t.AdapterID, &t.NativeSessionID, &trigger,
 		&t.DirectMessageID, &t.NativeInputID, &t.OnboardingCorrelation, &t.AuthorMemberID,
-		&t.TextSHA256, &t.TextBytes, &t.NativeKey, &t.NativeTurnID, &events, &state, &disposition,
+		&t.TextSHA256, &t.TextBytes, &t.NativeKey, &t.NativeTurnID, &t.SteeredInto, &events, &state, &disposition,
 		&t.NativeTerminal, &t.Error, &t.RejectReason, &created, &submitted, &started, &ended); err != nil {
 		return turnlog.Turn{}, err
 	}
@@ -265,6 +265,24 @@ started_at=COALESCE(started_at,?),error=CASE WHEN error=? OR state='submitted' T
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='admitted' WHERE turn_id=? AND attempt_state='attempting'`, turnID)
+		return err
+	})
+}
+
+// MarkSteeredInto records the running native turn that accepted this direct
+// input. It is idempotent for the same turn and rejects conflicting receipts.
+func (s *Store) MarkSteeredInto(ctx context.Context, turnID, nativeTurnID string) error {
+	if !validText(nativeTurnID, 256) {
+		return errors.New("a steer needs its native turn")
+	}
+	return s.inTurnTx(ctx, turnID, func(tx *sql.Tx, t turnlog.Turn) error {
+		if t.Trigger != turnlog.TriggerDirect || (t.State != turnlog.StateSubmitted && t.State != turnlog.StateEnded) {
+			return ErrPhase
+		}
+		if t.SteeredInto != "" && t.SteeredInto != nativeTurnID {
+			return ErrCommandConflict
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE manager_turns SET steered_into=? WHERE turn_id=?`, nativeTurnID, turnID)
 		return err
 	})
 }
@@ -521,7 +539,10 @@ func (s *Store) pruneTx(ctx context.Context, tx *sql.Tx, bindingID string) error
 		return err
 	}
 	// A key record outlives nothing it names.
-	_, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_requests WHERE binding_id=?1 AND turn_id NOT IN (SELECT turn_id FROM manager_turns WHERE binding_id=?1)`, bindingID)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_requests WHERE binding_id=?1 AND turn_id NOT IN (SELECT turn_id FROM manager_turns WHERE binding_id=?1)`, bindingID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_steers WHERE turn_id NOT IN (SELECT turn_id FROM manager_turns)`)
 	return err
 }
 
@@ -815,6 +836,9 @@ func deleteWorkerTurnsTx(ctx context.Context, tx *sql.Tx, bindingID string) erro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_requests WHERE binding_id=?`, bindingID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_steers WHERE turn_id IN (SELECT turn_id FROM manager_turns WHERE binding_id=?)`, bindingID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM manager_turns WHERE binding_id=?`, bindingID)
 	return err
 }
@@ -1032,6 +1056,14 @@ func (s *Store) settleFound(ctx context.Context, t turnlog.Turn, found turnlog.F
 		return err
 	}
 	if t.Trigger == turnlog.TriggerDirect {
+		if _, err := s.db.ExecContext(ctx, `UPDATE manager_turns SET steered_into=? WHERE turn_id=? AND EXISTS (
+ SELECT 1 FROM manager_direct_steers s WHERE s.turn_id=? AND s.outcome='claimed' AND s.mode='steer')`, found.NativeTurnID, t.TurnID, t.TurnID); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE manager_direct_steers SET outcome='accepted',steered_into=CASE WHEN mode='steer' THEN ? ELSE '' END
+ WHERE turn_id=? AND outcome='claimed'`, found.NativeTurnID, t.TurnID); err != nil {
+			return err
+		}
 		if err := s.CorrelateDirect(ctx, t.TurnID); err != nil {
 			return err
 		}
@@ -1091,6 +1123,9 @@ func (s *Store) markDeliveryUncertain(ctx context.Context, t turnlog.Turn, repor
 			return nil
 		}
 		if err := keepDirectUncertainTx(ctx, tx, t.TurnID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE manager_direct_steers SET outcome='uncertain',reason=? WHERE turn_id=? AND outcome='claimed'`, turnlog.DeliveryUncertain, t.TurnID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE manager_turns SET error=? WHERE turn_id=?`, turnlog.DeliveryUncertain, t.TurnID)

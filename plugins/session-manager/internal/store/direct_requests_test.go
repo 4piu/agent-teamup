@@ -257,3 +257,70 @@ func TestAdmittedUncorrelatedPayloadIsDeletedOnConnectionLost(t *testing.T) {
 		t.Fatalf("after end = %+v, %v", got, err)
 	}
 }
+
+func TestDirectSteerIdempotencyRecordsFirstOutcome(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_steer_keyed")
+	first, err := s.EnqueueDirect(ctx, DirectRequest{BindingID: b.ID, AuthorMemberID: "mem_author", Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.EnqueueDirect(ctx, DirectRequest{BindingID: b.ID, AuthorMemberID: "mem_author", Text: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, replayed, err := s.ClaimDirectSteer(ctx, "mem_author", "steer-key", first.Turn.TurnID)
+	if err != nil || replayed || record.Outcome != "claimed" {
+		t.Fatalf("claim = %+v %v %v", record, replayed, err)
+	}
+	if err := s.FinishDirectSteer(ctx, "mem_author", "steer-key", "accepted", "", "native-running"); err != nil {
+		t.Fatal(err)
+	}
+	record, replayed, err = s.ClaimDirectSteer(ctx, "mem_author", "steer-key", first.Turn.TurnID)
+	if err != nil || !replayed || record.Outcome != "accepted" || record.SteeredInto != "native-running" {
+		t.Fatalf("replay = %+v %v %v", record, replayed, err)
+	}
+	if _, _, err := s.ClaimDirectSteer(ctx, "mem_author", "steer-key", second.Turn.TurnID); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("conflict = %v", err)
+	}
+}
+
+func TestClaimedSteerRestartReconcilesFoundOrUncertainWithoutResend(t *testing.T) {
+	for _, found := range []bool{true, false} {
+		t.Run(map[bool]string{true: "found", false: "absent"}[found], func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t, testProjectID)
+			b := managed(t, s, "cmd_steer_restart")
+			message, err := s.EnqueueDirect(ctx, DirectRequest{BindingID: b.ID, AuthorMemberID: "mem_author", Text: "steer me"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.ClaimDirectSteer(ctx, "mem_author", "steer-key", message.Turn.TurnID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetDirectSteerMode(ctx, "mem_author", "steer-key", "steer"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.BeginDirectSubmission(ctx, message.Turn.TurnID, b.NativeLocator, message.Turn.NativeInputID, "header\n\nsteer me"); err != nil {
+				t.Fatal(err)
+			}
+			finder := &fakeFinder{finding: turnlog.Finding{Found: found, Session: turnlog.SessionPresent, NativeTurnID: "native-running"}}
+			if _, err := s.Reconcile(ctx, turnlog.Reconciliation{Finders: map[string]turnlog.Finder{b.AdapterID: finder}}); err != nil {
+				t.Fatal(err)
+			}
+			record, replayed, err := s.ClaimDirectSteer(ctx, "mem_author", "steer-key", message.Turn.TurnID)
+			if err != nil || !replayed {
+				t.Fatalf("record=%+v replayed=%v err=%v", record, replayed, err)
+			}
+			turn := turnOf(t, s, message.Turn.TurnID)
+			if found {
+				if record.Outcome != "accepted" || record.SteeredInto != "native-running" || turn.SteeredInto != "native-running" {
+					t.Fatalf("found record=%+v turn=%+v", record, turn)
+				}
+			} else if record.Outcome != "uncertain" || turn.Error != turnlog.DeliveryUncertain {
+				t.Fatalf("absent record=%+v turn=%+v", record, turn)
+			}
+		})
+	}
+}

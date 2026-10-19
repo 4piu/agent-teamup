@@ -271,7 +271,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		return validateMutationOutcome(handler.Mutator.Remove(ctx, RemoveRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "worker.turns", "worker.conversation", "worker.conversation-item":
 		return handler.conversation(ctx, command)
-	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer":
 		return handler.message(ctx, command)
 	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
@@ -292,7 +292,7 @@ func destructiveOperation(operation string) (bool, bool) {
 	case "worker.list", "worker.processes", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
 		"worker.turns", "worker.conversation", "worker.conversation-item":
 		return false, true
-	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer":
 		return true, true
 	default:
 		return false, false
@@ -305,7 +305,7 @@ func conversationOperation(id string) bool {
 
 func messageOperation(id string) bool {
 	switch id {
-	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend":
+	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer":
 		return true
 	}
 	return false
@@ -414,6 +414,12 @@ func (handler Handler) message(ctx context.Context, command teamup.Command) serv
 			return invalidArguments()
 		}
 		result, err = handler.Messages.DiscardMessage(ctx, who, input)
+	case "worker.message-steer":
+		input, _, decodeErr := operations.DecodeMessageSteer(command.Arguments)
+		if decodeErr != nil {
+			return invalidArguments()
+		}
+		result, err = handler.Messages.SteerMessage(ctx, who, input)
 	default:
 		input, _, decodeErr := operations.DecodeMessageResend(command.Arguments)
 		if decodeErr != nil {
@@ -434,6 +440,17 @@ func (handler Handler) message(ctx context.Context, command teamup.Command) serv
 		return failure("worker_removing", "the worker is being removed")
 	case errors.Is(err, store.ErrCommandConflict):
 		return failure("idempotency_conflict", "the idempotency key was used for a different request")
+	case errors.Is(err, ErrSteerNotOffered):
+		return failure("steer_not_offered", "steer is not offered for this worker")
+	case errors.Is(err, ErrSteerDelivering):
+		return failure("delivering", "the message is already being delivered")
+	case errors.As(err, new(NotSteerableError)):
+		var target NotSteerableError
+		_ = errors.As(err, &target)
+		return service.Outcome{Terminal: "failed", Code: "not_steerable", Summary: target.Reason, Result: map[string]any{"reason": target.Reason}}
+	case errors.As(err, new(SteerMissedError)):
+		return service.Outcome{Terminal: "failed", Code: "steer_missed", Summary: "The turn ended first; it will run next",
+			Result: map[string]any{"notice": "The turn ended first; it will run next"}}
 	case errors.Is(err, store.ErrNotAuthorized):
 		return failure("forbidden", "only the author or an operator may change this message")
 	case errors.Is(err, store.ErrDirectNotCancellable):

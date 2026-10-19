@@ -148,7 +148,7 @@ func TestNativeActivityEvidenceDoesNotSubmitInput(t *testing.T) {
 	request := testRequest()
 	request.MethodID, request.InputID, request.Text = StatusMethodID, "", ""
 	busy := driver.Execute(context.Background(), request)
-	if busy.Status != "busy" || busy.ObservedAt == "" {
+	if busy.Status != "busy" || busy.ActiveTurnID != testTurn || busy.ObservedAt == "" {
 		t.Fatalf("busy=%+v", busy)
 	}
 	control.thread = codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}
@@ -220,6 +220,16 @@ func TestExecuteRejectsAbsentOrAmbiguousActiveTurnBeforeSteer(t *testing.T) {
 				t.Fatalf("steer calls = %d", control.steerCalls)
 			}
 		})
+	}
+}
+
+func TestExecuteSteerRejectsAReplacementActiveTurn(t *testing.T) {
+	control := successfulController()
+	request := testRequest()
+	request.ExpectedTurnID = "323e4567-e89b-12d3-a456-426614174000"
+	response := newTestDriver(t, control).Execute(context.Background(), request)
+	if response.Outcome != "failed" || response.Code != "native_not_active" || control.steerCalls != 0 {
+		t.Fatalf("response=%+v steerCalls=%d", response, control.steerCalls)
 	}
 }
 

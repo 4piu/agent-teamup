@@ -33,6 +33,7 @@ type DirectMessenger interface {
 	CancelMessage(context.Context, Requester, operations.MessageTurnInput) (MessageResult, error)
 	DiscardMessage(context.Context, Requester, operations.MessageTurnInput) (MessageResult, error)
 	ResendMessage(context.Context, Requester, operations.MessageResendInput) (MessageResult, error)
+	SteerMessage(context.Context, Requester, operations.MessageSteerInput) (MessageResult, error)
 	// MessageLimit is the most text one message may carry, from the project's
 	// max_message_bytes; zero until it is known.
 	MessageLimit() int64
@@ -51,7 +52,17 @@ var (
 	ErrMessageUnsupported = errors.New("this harness takes no direct message")
 	// ErrMessageNotManaged: the worker is not a managed, running conversation.
 	ErrMessageNotManaged = errors.New("the worker has no managed conversation")
+	ErrSteerNotOffered   = errors.New("steer is not offered for this worker")
+	ErrSteerDelivering   = errors.New("the message is already being delivered")
 )
+
+type NotSteerableError struct{ Reason string }
+
+func (e NotSteerableError) Error() string { return "message is not steerable: " + e.Reason }
+
+type SteerMissedError struct{ Reason string }
+
+func (e SteerMissedError) Error() string { return "the active turn ended before steer: " + e.Reason }
 
 // MemberDirectory names a room member for a direct message's header.
 type MemberDirectory interface {
@@ -197,6 +208,181 @@ func (manager *NativeManager) ResendMessage(ctx context.Context, who Requester, 
 		manager.dispatchDirectNow(ctx, message.Turn.BindingID)
 	}
 	return manager.messageResult(ctx, message.Turn.BindingID, message.Turn.TurnID, replayed)
+}
+
+// SteerMessage promotes only the FIFO head into a running Codex turn. It uses
+// the dispatch lock and BeginDirectSubmission shared with the background pump,
+// so exactly one path owns the native effect.
+func (manager *NativeManager) SteerMessage(ctx context.Context, who Requester, input operations.MessageSteerInput) (MessageResult, error) {
+	message, err := manager.store.GetDirect(ctx, input.TurnID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	binding, err := manager.messageBinding(ctx, message.Turn.BindingID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	if binding.AdapterID != codex.AdapterID {
+		return MessageResult{}, ErrSteerNotOffered
+	}
+	if binding.PauseState != "none" || binding.ControllerState != "ready" {
+		return MessageResult{}, NotSteerableError{Reason: "worker_unavailable"}
+	}
+	author := authorOf(who)
+	lock := manager.dispatchLock(binding.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	record, replayed, err := manager.store.ClaimDirectSteer(ctx, author, input.IdempotencyKey, input.TurnID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	if replayed && record.Outcome != "claimed" {
+		return manager.replaySteer(ctx, binding.ID, record)
+	}
+	message, err = manager.store.GetDirect(ctx, input.TurnID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	if replayed && record.Outcome == "claimed" && (message.Turn.State == turnlog.StateSubmitted || message.Turn.State == turnlog.StateEnded) {
+		switch message.AttemptState {
+		case turnlog.AttemptAttempting:
+			return MessageResult{}, ErrSteerDelivering
+		case turnlog.AttemptUncertain:
+			if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "uncertain", turnlog.DeliveryUncertain, ""); err != nil {
+				return MessageResult{}, err
+			}
+			return manager.messageResult(ctx, binding.ID, input.TurnID, true)
+		case turnlog.AttemptAdmitted, "":
+			into := ""
+			if record.Mode == "steer" {
+				into = message.Turn.NativeTurnID
+				if into == "" {
+					return MessageResult{}, ErrSteerDelivering
+				}
+				if err := manager.store.MarkSteeredInto(ctx, input.TurnID, into); err != nil {
+					return MessageResult{}, err
+				}
+			}
+			if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "accepted", "", into); err != nil {
+				return MessageResult{}, err
+			}
+			return manager.messageResult(ctx, binding.ID, input.TurnID, true)
+		}
+	}
+	if message.Turn.State != turnlog.StatePending || message.AttemptState != turnlog.AttemptQueued {
+		if message.AttemptState == turnlog.AttemptAttempting {
+			if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", "delivering", ""); err != nil {
+				return MessageResult{}, err
+			}
+			return MessageResult{}, ErrSteerDelivering
+		}
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", "not_pending", ""); err != nil {
+			return MessageResult{}, err
+		}
+		return MessageResult{}, NotSteerableError{Reason: "not_pending"}
+	}
+	head, found, err := manager.store.NextDirect(ctx, binding.ID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	if !found || head.Turn.TurnID != input.TurnID {
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", "not_head", ""); err != nil {
+			return MessageResult{}, err
+		}
+		return MessageResult{}, NotSteerableError{Reason: "not_head"}
+	}
+	control := manager.currentControl(binding.ID)
+	var plane interface {
+		Deliver(context.Context, codexdriver.Request) codexdriver.Response
+	}
+	ok := false
+	if control != nil {
+		plane, ok = control.plane.(interface {
+			Deliver(context.Context, codexdriver.Request) codexdriver.Response
+		})
+	}
+	if !ok {
+		return MessageResult{}, ErrMessageNotManaged
+	}
+	status := plane.Deliver(ctx, codexdriver.Request{Version: codexdriver.ProtocolVersion, MethodID: codexdriver.StatusMethodID, BindingID: binding.ID, NativeThreadID: binding.NativeLocator})
+	method := codexdriver.StartTurnMethodID
+	if status.Status == "busy" && status.ActiveTurnID != "" {
+		method = codexdriver.SteerMethodID
+	} else if status.Status != "idle" {
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", "state_unknown", ""); err != nil {
+			return MessageResult{}, err
+		}
+		return MessageResult{}, NotSteerableError{Reason: "state_unknown"}
+	}
+	mode := "start"
+	if method == codexdriver.SteerMethodID {
+		mode = "steer"
+	}
+	if err := manager.store.SetDirectSteerMode(ctx, author, input.IdempotencyKey, mode); err != nil {
+		return MessageResult{}, err
+	}
+	name, err := manager.authorName(ctx, message.Turn.AuthorMemberID)
+	if err != nil {
+		return MessageResult{}, err
+	}
+	text := directHeader(message.Turn.DirectMessageID, headerName(name)) + message.Text
+	if _, err := manager.store.BeginDirectSubmission(ctx, message.Turn.TurnID, binding.NativeLocator, message.Turn.NativeInputID, text); err != nil {
+		if errors.Is(err, store.ErrDirectOrder) {
+			return MessageResult{}, NotSteerableError{Reason: "not_head"}
+		}
+		if errors.Is(err, store.ErrPhase) {
+			return MessageResult{}, ErrSteerDelivering
+		}
+		return MessageResult{}, err
+	}
+	response := plane.Deliver(ctx, codexdriver.Request{Version: codexdriver.ProtocolVersion, MethodID: method, BindingID: binding.ID,
+		NativeThreadID: binding.NativeLocator, ExpectedTurnID: status.ActiveTurnID, InputID: message.Turn.NativeInputID, Text: text})
+	switch response.Outcome {
+	case "succeeded":
+		manager.admitted(ctx, message, response.ActiveTurnID, method == codexdriver.StartTurnMethodID)
+		into := ""
+		if method == codexdriver.SteerMethodID {
+			into = response.ActiveTurnID
+			if err := manager.store.MarkSteeredInto(ctx, input.TurnID, into); err != nil {
+				return MessageResult{}, err
+			}
+		}
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "accepted", "", into); err != nil {
+			return MessageResult{}, err
+		}
+		return manager.messageResult(ctx, binding.ID, input.TurnID, replayed)
+	case "failed":
+		if err := manager.store.DeferDirect(ctx, input.TurnID); err != nil {
+			return MessageResult{}, err
+		}
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", response.Code, ""); err != nil {
+			return MessageResult{}, err
+		}
+		return MessageResult{}, SteerMissedError{Reason: response.Code}
+	default:
+		manager.uncertain(ctx, message, response.Code+": "+response.Summary)
+		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "uncertain", response.Code, ""); err != nil {
+			return MessageResult{}, err
+		}
+		return manager.messageResult(ctx, binding.ID, input.TurnID, replayed)
+	}
+}
+
+func (manager *NativeManager) replaySteer(ctx context.Context, bindingID string, record store.DirectSteer) (MessageResult, error) {
+	switch record.Outcome {
+	case "accepted", "uncertain":
+		return manager.messageResult(ctx, bindingID, record.TurnID, true)
+	case "missed":
+		if record.Reason == "delivering" {
+			return MessageResult{}, ErrSteerDelivering
+		}
+		if record.Reason == "not_head" || record.Reason == "not_pending" || record.Reason == "worker_unavailable" || record.Reason == "state_unknown" {
+			return MessageResult{}, NotSteerableError{Reason: record.Reason}
+		}
+		return MessageResult{}, SteerMissedError{Reason: record.Reason}
+	default:
+		return MessageResult{}, ErrSteerDelivering
+	}
 }
 
 // dispatchLock serializes submissions for one worker, so messages go out in

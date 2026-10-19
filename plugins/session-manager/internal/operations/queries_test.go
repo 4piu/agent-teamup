@@ -100,6 +100,25 @@ func TestListProjectsEffectiveSettingsOnlyWhenObserved(t *testing.T) {
 	}
 }
 
+func TestListOffersSteerOnlyForCodexBindings(t *testing.T) {
+	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
+	var bindings []store.Binding
+	for i, adapter := range []string{"codex-app-server", "claude-code", "opencode-service", "copilot-acp"} {
+		bindings = append(bindings, store.Binding{ID: testBinding + string(rune('a'+i)), OriginCommandID: testCommand, ProfileID: "default", AdapterID: adapter,
+			Revision: 1, BindingState: "managed", ConversationState: "available", ControllerState: "ready", TurnState: "idle",
+			AttachmentState: "online", AvailabilityCode: "ready", CreatedAt: now, UpdatedAt: now})
+	}
+	result, err := List(context.Background(), queryFixture{bindings: bindings}, ListInput{Limit: 4})
+	if err != nil || len(result.Bindings) != 4 {
+		t.Fatalf("list=%+v err=%v", result, err)
+	}
+	for i, binding := range result.Bindings {
+		if binding.ConversationCapabilities.Steer != (i == 0) {
+			t.Fatalf("binding %d capabilities=%+v", i, binding.ConversationCapabilities)
+		}
+	}
+}
+
 func (fixture queryFixture) BindingRemoval(context.Context, string) (*store.RemovalView, error) {
 	return nil, nil
 }

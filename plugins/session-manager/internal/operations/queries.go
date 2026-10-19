@@ -23,27 +23,32 @@ type InspectResult struct {
 }
 
 type BindingSummary struct {
-	BindingID              string                    `json:"binding_id"`
-	OriginCommandID        string                    `json:"origin_command_id"`
-	Revision               int64                     `json:"revision"`
-	BindingState           string                    `json:"binding_state"`
-	PauseState             string                    `json:"pause_state"`
-	ProfileID              string                    `json:"profile_id"`
-	MemberID               *string                   `json:"member_id"`
-	EffectiveSettings      *EffectiveSettingsSummary `json:"effective_settings,omitempty"`
-	ConversationState      string                    `json:"conversation_state"`
-	ControllerState        string                    `json:"controller_state"`
-	TurnState              string                    `json:"turn_state"`
-	AttachmentState        string                    `json:"attachment_state"`
-	AvailabilityCode       string                    `json:"availability_code"`
-	AvailabilityObservedAt *string                   `json:"availability_observed_at"`
-	CreatedAt              string                    `json:"created_at"`
-	UpdatedAt              string                    `json:"updated_at"`
-	LastAcquiredAt         *string                   `json:"last_acquired_at"`
-	LastReleasedAt         *string                   `json:"last_released_at"`
-	LastOnlineAt           *string                   `json:"last_online_at"`
-	LastFailureAt          *string                   `json:"last_failure_at"`
-	ProcessSummary         *processfacts.Summary     `json:"process_summary,omitempty"`
+	BindingID                string                    `json:"binding_id"`
+	OriginCommandID          string                    `json:"origin_command_id"`
+	Revision                 int64                     `json:"revision"`
+	BindingState             string                    `json:"binding_state"`
+	PauseState               string                    `json:"pause_state"`
+	ProfileID                string                    `json:"profile_id"`
+	MemberID                 *string                   `json:"member_id"`
+	EffectiveSettings        *EffectiveSettingsSummary `json:"effective_settings,omitempty"`
+	ConversationState        string                    `json:"conversation_state"`
+	ControllerState          string                    `json:"controller_state"`
+	TurnState                string                    `json:"turn_state"`
+	AttachmentState          string                    `json:"attachment_state"`
+	AvailabilityCode         string                    `json:"availability_code"`
+	AvailabilityObservedAt   *string                   `json:"availability_observed_at"`
+	CreatedAt                string                    `json:"created_at"`
+	UpdatedAt                string                    `json:"updated_at"`
+	LastAcquiredAt           *string                   `json:"last_acquired_at"`
+	LastReleasedAt           *string                   `json:"last_released_at"`
+	LastOnlineAt             *string                   `json:"last_online_at"`
+	LastFailureAt            *string                   `json:"last_failure_at"`
+	ProcessSummary           *processfacts.Summary     `json:"process_summary,omitempty"`
+	ConversationCapabilities ConversationCapabilities  `json:"conversation_capabilities"`
+}
+
+type ConversationCapabilities struct {
+	Steer bool `json:"steer"`
 }
 
 type EffectiveSettingsSummary struct {
@@ -135,6 +140,7 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 			CreatedAt:              binding.CreatedAt.Format(time.RFC3339Nano), UpdatedAt: binding.UpdatedAt.Format(time.RFC3339Nano),
 			LastAcquiredAt: formatTime(binding.LastAcquiredAt), LastReleasedAt: formatTime(binding.LastReleasedAt),
 			LastOnlineAt: formatTime(binding.LastOnlineAt), LastFailureAt: formatTime(binding.LastFailureAt),
+			ConversationCapabilities: ConversationCapabilities{Steer: binding.AdapterID == "codex-app-server"},
 		})
 	}
 	if next != "" {

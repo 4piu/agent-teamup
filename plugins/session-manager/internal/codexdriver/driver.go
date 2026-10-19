@@ -52,6 +52,7 @@ type Request struct {
 	MethodID       string `json:"method_id"`
 	BindingID      string `json:"binding_id"`
 	NativeThreadID string `json:"native_thread_id"`
+	ExpectedTurnID string `json:"expected_turn_id,omitempty"`
 	InputID        string `json:"input_id"`
 	Text           string `json:"text"`
 }
@@ -271,8 +272,9 @@ func (driver *Driver) observeStatus(ctx context.Context, request Request) Respon
 				response.Status = "unknown"
 			}
 		}
-	} else if _, active := exactActiveTurn(thread, request.NativeThreadID); active {
+	} else if activeTurnID, active := exactActiveTurn(thread, request.NativeThreadID); active {
 		response.Status = "busy"
+		response.ActiveTurnID = activeTurnID
 	}
 	if response.Status != "unknown" {
 		response.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -299,7 +301,7 @@ func (driver *Driver) executeSteer(ctx context.Context, request Request) Respons
 		return failure(request, "native_not_executed", "Codex state could not be read, so no steer was attempted")
 	}
 	turnID, ok := exactActiveTurn(thread, request.NativeThreadID)
-	if !ok {
+	if !ok || (request.ExpectedTurnID != "" && turnID != request.ExpectedTurnID) {
 		return failure(request, "native_not_active", "the bound Codex thread did not have exactly one active turn")
 	}
 
@@ -372,6 +374,7 @@ func (driver *Driver) validate(request Request) error {
 	if request.Version != ProtocolVersion || request.BindingID != driver.bindingID ||
 		(request.MethodID != SteerMethodID && request.MethodID != StartTurnMethodID) ||
 		!canonicalUUID(request.NativeThreadID) || !validInputID(request.InputID) ||
+		(request.ExpectedTurnID != "" && !canonicalUUID(request.ExpectedTurnID)) ||
 		len(request.Text) == 0 ||
 		!utf8.ValidString(request.Text) || strings.IndexByte(request.Text, 0) >= 0 {
 		return errors.New("invalid driver request")

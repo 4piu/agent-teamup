@@ -24,6 +24,88 @@ func requestDigest(parts ...string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// DirectSteer records one caller-keyed steer outcome. Claimed means the
+// native boundary may be in flight; the terminal values replay exactly.
+type DirectSteer struct {
+	TurnID, Mode, Outcome, Reason, SteeredInto string
+}
+
+// ClaimDirectSteer reserves one idempotency key for one turn. A repeat for
+// that turn returns the stored outcome; using the key for another turn is a
+// conflict.
+func (s *Store) ClaimDirectSteer(ctx context.Context, author, key, turnID string) (DirectSteer, bool, error) {
+	if !validText(author, 128) || !idempotencyKeyPattern.MatchString(key) {
+		return DirectSteer{}, false, errors.New("a steer needs an author and idempotency key")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return DirectSteer{}, false, err
+	}
+	defer tx.Rollback()
+	var stored DirectSteer
+	err = tx.QueryRowContext(ctx, `SELECT turn_id,mode,outcome,reason,steered_into FROM manager_direct_steers WHERE author_member_id=? AND idempotency_key=?`, author, key).
+		Scan(&stored.TurnID, &stored.Mode, &stored.Outcome, &stored.Reason, &stored.SteeredInto)
+	if err == nil {
+		if stored.TurnID != turnID {
+			return DirectSteer{}, false, ErrCommandConflict
+		}
+		return stored, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return DirectSteer{}, false, err
+	}
+	if _, err = getTurnTx(ctx, tx, turnID); err != nil {
+		return DirectSteer{}, false, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_direct_steers(author_member_id,idempotency_key,turn_id,outcome,created_at) VALUES(?,?,?,'claimed',?)`, author, key, turnID, stamp(time.Now())); err != nil {
+		return DirectSteer{}, false, err
+	}
+	return DirectSteer{TurnID: turnID, Outcome: "claimed"}, false, tx.Commit()
+}
+
+func (s *Store) SetDirectSteerMode(ctx context.Context, author, key, mode string) error {
+	if mode != "steer" && mode != "start" {
+		return errors.New("invalid steer mode")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE manager_direct_steers SET mode=? WHERE author_member_id=? AND idempotency_key=? AND outcome='claimed' AND mode=''`, mode, author, key)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 1 {
+		return nil
+	}
+	var stored string
+	if err := s.db.QueryRowContext(ctx, `SELECT mode FROM manager_direct_steers WHERE author_member_id=? AND idempotency_key=?`, author, key).Scan(&stored); err != nil {
+		return err
+	}
+	if stored != mode {
+		return ErrCommandConflict
+	}
+	return nil
+}
+
+// FinishDirectSteer stores the first terminal outcome for a claimed key.
+func (s *Store) FinishDirectSteer(ctx context.Context, author, key, outcome, reason, steeredInto string) error {
+	if outcome != "accepted" && outcome != "missed" && outcome != "uncertain" {
+		return errors.New("invalid steer outcome")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE manager_direct_steers SET outcome=?,reason=?,steered_into=? WHERE author_member_id=? AND idempotency_key=? AND outcome='claimed'`, outcome, reason, steeredInto, author, key)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 1 {
+		return nil
+	}
+	var storedOutcome, storedReason, storedInto string
+	if err := s.db.QueryRowContext(ctx, `SELECT outcome,reason,steered_into FROM manager_direct_steers WHERE author_member_id=? AND idempotency_key=?`, author, key).Scan(&storedOutcome, &storedReason, &storedInto); err != nil {
+		return err
+	}
+	if storedOutcome != outcome || storedReason != reason || storedInto != steeredInto {
+		return ErrCommandConflict
+	}
+	return nil
+}
+
 // SendDirect queues a direct message once per (author, idempotency key). The
 // same key with the same request returns the message it made (replayed true,
 // whatever state it is in now); the same key with a different request is a

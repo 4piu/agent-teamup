@@ -749,6 +749,13 @@ type MessageResendInput struct {
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
+// MessageSteerInput promotes the FIFO head into the active Codex turn, or
+// starts it normally if that turn ended before the claim.
+type MessageSteerInput struct {
+	TurnID         string `json:"turn_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
 // DecodeMessage reads a direct message whose text may be up to maxText bytes.
 func DecodeMessage(raw json.RawMessage, maxText int64) (MessageInput, string, error) {
 	var input MessageInput
@@ -782,6 +789,21 @@ func DecodeMessageTurn(raw json.RawMessage) (MessageTurnInput, string, error) {
 
 func DecodeMessageResend(raw json.RawMessage) (MessageResendInput, string, error) {
 	var input MessageResendInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !turnIDPattern.MatchString(input.TurnID) {
+		return input, "", errors.New("turn_id is invalid")
+	}
+	if !idempotencyKeyRegexp.MatchString(input.IdempotencyKey) {
+		return input, "", errors.New("idempotency_key must be 1 to 128 URL-safe characters")
+	}
+	return input, digest, nil
+}
+
+func DecodeMessageSteer(raw json.RawMessage) (MessageSteerInput, string, error) {
+	var input MessageSteerInput
 	digest, err := decode(raw, &input)
 	if err != nil {
 		return input, "", err

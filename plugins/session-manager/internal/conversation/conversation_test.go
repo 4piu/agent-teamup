@@ -407,14 +407,16 @@ func TestSteeredSubmissionsShareOneEntryAndControlsAreNotEntries(t *testing.T) {
 		t.Disposition, t.NativeTurnID = turnlog.Completed, "n1"
 		t.ControlEvents = []turnlog.ControlEvent{{Kind: turnlog.ControlStopTask, At: *at(1), Result: "requested"}}
 	})
-	second := record(2, turnlog.TriggerWake, turnlog.StateEnded, func(t *turnlog.Turn) { t.Disposition, t.NativeTurnID = turnlog.Completed, "n1" })
+	second := record(2, turnlog.TriggerWake, turnlog.StateEnded, func(t *turnlog.Turn) {
+		t.Disposition, t.NativeTurnID, t.SteeredInto = turnlog.Completed, "n1", "n1"
+	})
 	service, _, _ := newService([]turnlog.Turn{first, second}, []history.Turn{native("n1", 1, first.NativeKey, second.NativeKey)})
 	page, err := service.Conversation(context.Background(), "bnd_x", 0, "")
 	if err != nil || len(page.Entries) != 1 || len(page.Entries[0].Turns) != 2 {
 		t.Fatalf("page = %+v %v", page, err)
 	}
 	entry := page.Entries[0]
-	if !contains(entry.Notes, "reply_answers_inputs_together") || len(entry.Turns[0].ControlEvents) != 1 || entry.Turns[0].ControlEvents[0].Kind != "stop_task" {
+	if !contains(entry.Notes, "reply_answers_inputs_together") || len(entry.Turns[0].ControlEvents) != 1 || entry.Turns[0].ControlEvents[0].Kind != "stop_task" || entry.Turns[1].SteeredInto != "n1" {
 		t.Fatalf("entry = %+v", entry)
 	}
 	if len(page.Entries) != 1 {

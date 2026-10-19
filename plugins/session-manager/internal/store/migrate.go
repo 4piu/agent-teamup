@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 17
+const managerSchemaVersion = 18
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -385,6 +385,15 @@ INSERT INTO manager_direct_messages(direct_message_id,turn_id,binding_id,author_
 DROP TABLE manager_direct_messages_v16;
 CREATE INDEX manager_direct_messages_queue ON manager_direct_messages(binding_id,created_at) WHERE attempt_state='queued';`
 
+const upgradeV18 = `ALTER TABLE manager_turns ADD COLUMN steered_into TEXT;
+CREATE TABLE manager_direct_steers (
+ author_member_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, turn_id TEXT NOT NULL,
+ mode TEXT NOT NULL DEFAULT '' CHECK(mode IN ('','steer','start')),
+ outcome TEXT NOT NULL CHECK(outcome IN ('claimed','accepted','missed','uncertain')),
+ reason TEXT NOT NULL DEFAULT '', steered_into TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+ PRIMARY KEY(author_member_id,idempotency_key));
+CREATE INDEX manager_direct_steers_turn ON manager_direct_steers(turn_id);`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -471,7 +480,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v17, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV18); err != nil {
+		return nil, err
+	}
+	v18, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: v18}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -644,6 +660,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {16, 17, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV17)
+		return err
+	}}, {17, 18, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV18)
 		return err
 	}}}
 }

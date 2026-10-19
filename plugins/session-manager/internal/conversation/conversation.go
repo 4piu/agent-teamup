@@ -63,6 +63,7 @@ type LogTurn struct {
 	NativeSessionID       string `json:"native_session_id"`
 	NativeKey             string `json:"native_key,omitempty"`
 	NativeTurnID          string `json:"native_turn_id,omitempty"`
+	SteeredInto           string `json:"steered_into,omitempty"`
 	TextSHA256            string `json:"text_sha256"`
 	TextBytes             int64  `json:"text_bytes"`
 	State                 string `json:"state"`
@@ -93,7 +94,7 @@ func logTurn(t turnlog.Turn, delivery string) LogTurn {
 	return LogTurn{
 		TurnID: t.TurnID, Trigger: string(t.Trigger), DirectMessageID: t.DirectMessageID, NativeInputID: t.NativeInputID,
 		OnboardingCorrelation: t.OnboardingCorrelation, AuthorMemberID: t.AuthorMemberID, NativeSessionID: t.NativeSessionID,
-		NativeKey: t.NativeKey, NativeTurnID: t.NativeTurnID, TextSHA256: t.TextSHA256, TextBytes: t.TextBytes,
+		NativeKey: t.NativeKey, NativeTurnID: t.NativeTurnID, SteeredInto: t.SteeredInto, TextSHA256: t.TextSHA256, TextBytes: t.TextBytes,
 		State: string(t.State), Disposition: string(t.Disposition), NativeTerminal: t.NativeTerminal, Error: t.Error,
 		RejectReason: t.RejectReason, Delivery: delivery, ControlEvents: events, CreatedAt: t.CreatedAt,
 		SubmittedAt: t.SubmittedAt, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
