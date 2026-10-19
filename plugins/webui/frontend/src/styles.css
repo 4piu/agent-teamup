@@ -197,8 +197,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .attachment-error { display: flex; gap: var(--space-1); white-space: nowrap; margin: var(--space-0_5) 0 0; }
 .attachment-error > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .attachment-error > span:last-child { flex: none; }
-.image-viewer.action-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--viewer-foreground); overflow: hidden; }
-.image-viewer.action-dialog::backdrop { background: var(--scrim-strong); }
+.ui-dialog.image-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--viewer-foreground); overflow: hidden; }
+.ui-dialog.image-viewer::backdrop { background: var(--scrim-strong); }
 .image-viewer h2 { position: absolute; left: 1rem; top: .75rem; margin: 0; max-width: calc(100% - 20rem); font-size: var(--text-base); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--viewer-foreground); background: var(--viewer-bar); padding: var(--space-0_5) var(--space-1_5); border-radius: var(--radius-sm); }
 .image-viewer-toolbar { position: absolute; right: .5rem; top: .5rem; z-index: calc(var(--z-base) + 2); display: flex; align-items: center; gap: var(--space-1_5); background: var(--viewer-surface); border-radius: var(--radius-md); padding: var(--space-1); }
 .image-viewer-toolbar .icon-button, .image-viewer-toolbar button { color: var(--viewer-foreground); background: transparent; border: 1px solid var(--viewer-border); min-width: 32px; min-height: 32px; border-radius: var(--radius-sm); font: inherit; }
@@ -404,9 +404,6 @@ button.danger:disabled { opacity: .6; }
 
 
 .member-actions { display: grid; gap: var(--space-1); justify-items: start; }
-.action-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); background: var(--card); color: var(--foreground); }
-.action-dialog::backdrop { background: var(--scrim); }
-.action-dialog h2 { margin: 0 0 var(--space-2); font-size: var(--text-base); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 .dialog-actions .primary { background: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-3); }
 .secondary { background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-3); cursor: pointer; }
@@ -435,15 +432,15 @@ button.danger:disabled { opacity: .6; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }
 .diagnostics { margin-top: var(--space-5); border-top: 1px solid var(--border); padding-top: var(--space-2_5); }
 .diagnostics > summary { min-height: 1.5rem; line-height: 1.5rem; cursor: pointer; font-weight: 650; color: var(--muted-foreground); }
-.action-dialog .compact-form { margin: var(--space-1_5) 0 0; }
+.ui-dialog .compact-form { margin: var(--space-1_5) 0 0; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
-.add-agent.action-dialog { width: min(28rem, calc(100vw - 2rem)); }
-.add-agent.action-dialog > p { font-size: var(--text-sm); white-space: nowrap; }
-.action-dialog .compact-form, .action-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
-.action-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
-.action-dialog details { margin-top: var(--space-1); }
-.action-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); min-height: 1.5rem; line-height: 1.5rem; }
+.ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
+.ui-dialog.add-agent > p { font-size: var(--text-sm); white-space: nowrap; }
+.ui-dialog .compact-form, .ui-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
+.ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
+.ui-dialog details { margin-top: var(--space-1); }
+.ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); min-height: 1.5rem; line-height: 1.5rem; }
 .person-head { flex-wrap: nowrap; }
 .person-head > strong { min-width: 0; overflow-wrap: anywhere; }
 

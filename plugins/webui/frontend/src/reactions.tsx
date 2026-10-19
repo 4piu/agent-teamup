@@ -1,9 +1,8 @@
 import {useEffect, useRef, useState} from "react";
-import {ActionDialog} from "./dialog";
 import {EmojiPickerBody} from "./emoji-picker";
 import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
-import {Popover, PopoverClose} from "./ui";
+import {Popover, PopoverClose, Dialog} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
 
 
@@ -142,7 +141,7 @@ function ReactionDetail({messageID, summary, controller, close}: {messageID: str
     } finally { setBusy(false); }
   };
   useEffect(() => { if (!started.current) { started.current = true; void load(); } }, [messageID, summary.emoji]);
-  return <ActionDialog title={`${summary.emoji} reactions`} onClose={close} bare className="reaction-dialog">
+  return <Dialog open title={`${summary.emoji} reactions`} onClose={close} actions="none" className="reaction-dialog">
     <div aria-live="polite" aria-busy={busy}>{members.length > 0 && <ul className="reactor-list">{members.map((member) => <li key={member.member_id}>
       <strong>{member.display_name}</strong>{member.membership !== "active" && <span> ({member.membership})</span>}</li>)}</ul>}
       {loaded && members.length === 0 && <p>No reactions.</p>}
@@ -151,5 +150,5 @@ function ReactionDetail({messageID, summary, controller, close}: {messageID: str
       {cursor && !error && <button type="button" disabled={busy} onClick={() => void load(true)}>{busy ? "Loading…" : "More reactors"}</button>}
     </div>
     <div className="dialog-actions"><button type="button" onClick={close}>Close</button></div>
-  </ActionDialog>;
+  </Dialog>;
 }

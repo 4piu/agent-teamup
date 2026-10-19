@@ -1,10 +1,10 @@
 import {useEffect, useId, useReducer, useRef, useState} from "react";
-import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import "./questions.css";
+import {Dialog} from "./ui";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
@@ -121,8 +121,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       <button type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</button></>
       : <button type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</button>}
   </div>;
-  const confirm = confirmWithdraw && <ActionDialog title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
-    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></ActionDialog>;
+  const confirm = confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
+    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>;
 
   // Compact for everyone but the answerer of an open batch, inline (E4).
   if (variant === "inline" && !answering) {

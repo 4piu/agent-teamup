@@ -319,7 +319,7 @@ test("a dismissed local model-list error returns for the next identical failed a
       const dismiss = await alert.getByRole("button", {name: "Dismiss model list error", exact: true}).boundingBox();
       expect(retry && dismiss, `${colorScheme} ${width}px`).toBeTruthy();
       expect(Math.abs((retry!.y + retry!.height / 2) - (dismiss!.y + dismiss!.height / 2)), `${colorScheme} ${width}px`).toBeLessThan(4);
-      expect((await new AxeBuilder({page}).include(".action-dialog").analyze()).violations).toEqual([]);
+      expect((await new AxeBuilder({page}).include(".ui-dialog").analyze()).violations).toEqual([]);
       await dialog.screenshot({path: testInfo.outputPath(`model-local-error-${colorScheme}-${width}.png`)});
     }
   }
@@ -363,7 +363,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       if (width) await page.setViewportSize({width, height: 760});
       const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
       const shoot = async (dialog: Locator, name: string) => {
-        expect((await new AxeBuilder({page}).include(".action-dialog").withTags(tags).analyze()).violations, name).toEqual([]);
+        expect((await new AxeBuilder({page}).include(".ui-dialog").withTags(tags).analyze()).violations, name).toEqual([]);
         await dialog.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width ?? testInfo.project.name}.png`)});
         // The whole viewport too, so edge pixels around the dialog can be traced.
         await page.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width ?? testInfo.project.name}-full.png`)});

@@ -1,7 +1,6 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {adminBodies, channelDraftChanges, dismissalRequest, roomPermissions} from "./admin";
 import {AvatarImage, randomSeed, useAvatarChoice} from "./avatar";
-import {ActionDialog} from "./dialog";
 import {IconButton} from "./icons";
 import {AttachmentList} from "./attachments";
 import type {AttachmentEntry} from "./types";
@@ -9,6 +8,7 @@ import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {PositionInSidebar} from "./sidebar-order-ui";
+import {Dialog} from "./ui";
 
 type Perform = (action: () => Promise<void>) => Promise<boolean>;
 
@@ -189,12 +189,12 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
       <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</button>
       {owner && <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</button>}
     </div>}
-    {confirm === "archive" && <ActionDialog title={`Archive # ${channel.name}?`} confirmLabel="Archive" onClose={() => setConfirm(undefined)}
+    {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>
-      <p>It becomes read-only and can't be restored. Its history stays readable.</p></ActionDialog>}
-    {confirm === "delete" && <ActionDialog title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" onClose={() => setConfirm(undefined)}
+      <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}
+    {confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>
-      <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></ActionDialog>}
+      <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}
   </form>;
 }
 

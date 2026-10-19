@@ -1,11 +1,11 @@
 import {useEffect, useRef, useState, type RefObject} from "react";
-import {ActionDialog} from "./dialog";
 import {Icon, IconButton} from "./icons";
 import {useBrowserResource} from "./browser-resources";
 import {FileDownload, ImageViewer} from "./image-viewer";
 import {PagingError, ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
+import {Dialog} from "./ui";
 
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
   const media = item.media_type.split(";")[0].toLowerCase();
@@ -130,10 +130,10 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
       {actions}
       {owner && <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
       {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
-      {confirm && <ActionDialog title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
+      {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
-      }}><p>The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled.</p></ActionDialog>}
+      }}><p>The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled.</p></Dialog>}
     </>}
     {error && <p className="validation-error" role="alert">{error}</p>}
   </div>;

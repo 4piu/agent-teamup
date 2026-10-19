@@ -2,10 +2,10 @@ import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObj
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
-import {ActionDialog} from "./member-menu";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import {Dialog} from "./ui";
 
 /**
  * The owner's runtime and worker panel (plan D6). Workers come first, one card
@@ -153,12 +153,12 @@ function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeVie
         </div>}
       </li>;
     })}</ul>}
-    {confirmOff && <ActionDialog title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} confirmLabel="Turn off" onClose={() => setConfirmOff(undefined)}
+    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} confirmLabel="Turn off" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
-    </ActionDialog>}
+    </Dialog>}
   </section>;
 }
 
@@ -211,7 +211,7 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<button type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</button>{open&&<ActionDialog title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<button type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
     <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
     {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
       {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
@@ -219,7 +219,7 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
       {impact.idle>0&&<p><strong>Idle:</strong> {impact.idle}</p>}
       {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They have no running controller now; agents set to run may start after the restart.</p>}
     </>}
-  </ActionDialog>}</>;
+  </Dialog>}</>;
 }
 
 function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }

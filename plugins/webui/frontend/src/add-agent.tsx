@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {ActionDialog, useHeldRuntime} from "./member-menu";
+import {useHeldRuntime} from "./member-menu";
 import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID, type RuntimeView} from "./runtime";
 import {ManagerRestartButton} from "./runtime-ui";
 import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
@@ -9,6 +9,7 @@ import type {RoomController} from "./state";
 import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
 import "./dialog-results.css";
+import {Dialog} from "./ui";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -102,9 +103,9 @@ export function admissionAfterError(cause: unknown): AddAdmission {
 export function AddAgentDialog({controller, names, onClose}: {controller: RoomController; names: Map<string, string>; onClose: () => void}) {
   const runtime = useHeldRuntime(controller, true);
   const [admission, setAdmission] = useState<AddAdmission>({state: "idle"});
-  return <ActionDialog className="add-agent" title="Add agent" onClose={onClose} bare>
+  return <Dialog open className="add-agent" title="Add agent" onClose={onClose} actions="none">
     <AddAgentForm controller={controller} runtime={runtime} names={names} onClose={onClose} admission={admission} setAdmission={setAdmission} />
-  </ActionDialog>;
+  </Dialog>;
 }
 
 /** The dialog's content. The dialog owns where its one add stands. */

@@ -1,16 +1,15 @@
 import {useCallback, useContext, useEffect, useRef, useState} from "react";
 import {ConversationOpener} from "./conversation-ui";
-import {ActionDialog} from "./dialog";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {Menu, type MenuItem} from "./ui";
+import {Menu, type MenuItem, Dialog} from "./ui";
 import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, WorkerActionRefusal, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import "./dialog-results.css";
 import type {Member, RoomView, ServiceCommand, WorkerBindingSummary} from "./types";
 
-type Dialog =
+type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
   | {kind: "confirm"; title: string; text: string[]; confirmLabel: string; run: () => void}
   | {kind: "details"} | {kind: "remove"} | {kind: "model"};
@@ -50,7 +49,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   /** Prepare this listed worker while the Members pane is visible. */
   preload?: boolean}) {
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState<Dialog>();
+  const [dialog, setDialog] = useState<MenuDialog>();
   const [error, setError] = useState<ActionError>();
   const opener = useRef<HTMLButtonElement>(null);
   const snapshot = room.snapshot;
@@ -137,16 +136,16 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {pending?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</button>}
     {/* Dismissible (rule 23); the next action clears it too. */}
     {error && <p role="alert" className="member-action-error"><span title={error.detail}>{error.line}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
-    {dialog?.kind === "explain" && <ActionDialog returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
-      confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></ActionDialog>}
-    {dialog?.kind === "confirm" && <ActionDialog returnTo={opener} title={dialog.title} confirmLabel={dialog.confirmLabel} onClose={() => setDialog(undefined)}
-      onConfirm={() => { setDialog(undefined); dialog.run(); }}>{dialog.text.map((line) => <p key={line}>{line}</p>)}</ActionDialog>}
-    {dialog?.kind === "details" && <ActionDialog returnTo={opener} title={`Edit ${member.display_name}`} onClose={() => setDialog(undefined)} bare>
-      <MemberDetailsForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></ActionDialog>}
-    {dialog?.kind === "remove" && <ActionDialog returnTo={opener} title={`Remove ${member.display_name} from the room?`} onClose={() => setDialog(undefined)} bare>
-      <RemoveMemberForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></ActionDialog>}
-    {dialog?.kind === "model" && runtime && <ActionDialog returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={() => setDialog(undefined)} bare>
-      <ChangeModelForm member={member} runtime={runtime} controller={controller} onDone={() => setDialog(undefined)} /></ActionDialog>}
+    {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
+      confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></Dialog>}
+    {dialog?.kind === "confirm" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} confirmLabel={dialog.confirmLabel} onClose={() => setDialog(undefined)}
+      onConfirm={() => { setDialog(undefined); dialog.run(); }}>{dialog.text.map((line) => <p key={line}>{line}</p>)}</Dialog>}
+    {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={() => setDialog(undefined)} actions="none">
+      <MemberDetailsForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
+    {dialog?.kind === "remove" && <Dialog open returnTo={opener} title={`Remove ${member.display_name} from the room?`} onClose={() => setDialog(undefined)} actions="none">
+      <RemoveMemberForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
+    {dialog?.kind === "model" && runtime && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={() => setDialog(undefined)} actions="none">
+      <ChangeModelForm member={member} runtime={runtime} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
   </div>;
 }
 
@@ -193,7 +192,7 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
  * inspection tells; the menu asks for one (a read-only command) when needed.
  */
 export function managedActions(member: Member, runtime: RuntimeView | undefined, controller: RoomController,
-  setDialog: (dialog: Dialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>, openConversation?: (member: Member) => void): MenuAction[] {
+  setDialog: (dialog: MenuDialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>, openConversation?: (member: Member) => void): MenuAction[] {
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   // "loading" is true during every 2 s refresh; "loaded" is the first answer.
@@ -408,5 +407,3 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
   </form>;
 }
-
-export {ActionDialog};

@@ -52,18 +52,18 @@ for (const theme of ["light","dark"] as const) {
       const saved: Array<{sheet:CSSStyleSheet; original:string[]; owned:Array<{index:number;cssText:string}>}> = [];
       for (const sheet of [...document.styleSheets]) {
         const original=[...sheet.cssRules].map(rule=>rule.cssText);
-        const owned=[...sheet.cssRules].flatMap((rule,index)=>rule instanceof CSSStyleRule && rule.selectorText.includes(".action-dialog:not(.image-viewer)") ? [{index,cssText:rule.cssText}] : []);
+        const owned=[...sheet.cssRules].flatMap((rule,index)=>rule instanceof CSSStyleRule && rule.selectorText.includes(".ui-dialog:not(.image-viewer)") ? [{index,cssText:rule.cssText}] : []);
         if (!owned.length) continue;
         saved.push({sheet,original,owned});
       }
       if (saved.reduce((count,entry)=>count+entry.owned.length,0)!==3) throw new Error("Expected exactly three owned dialog-control rules before baseline deletion.");
       (window as any).at31SavedRules=saved;
       for (const entry of saved) for (const rule of [...entry.owned].reverse()) entry.sheet.deleteRule(rule.index);
-      const dialog=document.createElement("dialog");dialog.className="action-dialog";dialog.id="boundary-dialog";
+      const dialog=document.createElement("dialog");dialog.className="ui-dialog";dialog.id="boundary-dialog";
       dialog.innerHTML='<h2>Secondary controls</h2><div class="dialog-actions"><button id="secondary">Cancel</button><button id="primary" class="primary">Change model</button></div><div class="validation-error"><p>Could not load the model list: the configured service is temporarily unavailable.</p><button id="retry">Try again</button><button id="icon" class="icon-button" aria-label="Dismiss">×</button></div><div class="dialog-result-actions"><button id="result-retry">Try again</button></div><div class="dialog-actions"><button id="disabled" disabled>Cancel</button><button id="after-disabled">Close</button></div><div class="segmented"><button id="segment" aria-pressed="true">Start new</button></div><div class="dialog-actions"><button id="danger" class="danger">Remove from room</button></div>';
       document.body.append(dialog);dialog.showModal();
       const outside=document.createElement("div");outside.className="dialog-actions";outside.innerHTML='<button id="outside">Cancel</button>';document.body.append(outside);
-      const viewer=document.createElement("div");viewer.className="action-dialog image-viewer";viewer.hidden=true;viewer.innerHTML='<div class="image-viewer-toolbar"><button id="viewer-fit">Fit</button><button id="viewer-icon" class="icon-button">×</button></div>';document.body.append(viewer);
+      const viewer=document.createElement("div");viewer.className="ui-dialog image-viewer";viewer.hidden=true;viewer.innerHTML='<div class="image-viewer-toolbar"><button id="viewer-fit">Fit</button><button id="viewer-icon" class="icon-button">×</button></div>';document.body.append(viewer);
       (window as any).disabledClicks=0;dialog.querySelector("#disabled")!.addEventListener("click",()=>{(window as any).disabledClicks++;});
     });
     const excluded=["primary","danger","icon","segment","outside","viewer-fit","viewer-icon"];

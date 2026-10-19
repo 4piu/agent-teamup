@@ -2,6 +2,7 @@ import {createContext, useCallback, useContext, useEffect, useId, useMemo, useRe
 import {badgeOf, canCancel, canSettleUncertain, conversationAccess, controlEventLabel, entryKey, fullKey, historyNotice, itemLabel, lastTurn, lastTurnFact, noteLabel, roomActionText, triggerLabel,
   type Clock, type ConversationController, type ConversationItem, type ConversationState, type Entry, type Excerpt, type LogTurn} from "./conversation";
 import {IconButton} from "./icons";
+import {Dialog} from "./ui";
 import {useHeldRuntime} from "./member-menu";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
@@ -71,8 +72,6 @@ function useController(controller: RoomController, bindingID: string | undefined
  */
 export function ConversationPanel({member, controller, nameOf, onClose, onShowMessage}: {member: Member; controller: RoomController; nameOf: (memberID: string) => string | undefined; onClose: () => void;
   onShowMessage: (messageID: string, channelID?: string) => void}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleID = useId();
   const runtime = useHeldRuntime(controller, true);
   const access = runtime ? conversationAccess(runtime, member.id) : undefined;
   const bindingID = access?.binding.binding_id;
@@ -89,23 +88,13 @@ export function ConversationPanel({member, controller, nameOf, onClose, onShowMe
       if (binding && access?.canTurns) controller.lastTurns.nudge(binding);
     });
   }, [access?.canTurns, binding, controller, conversation]);
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element || element.open) return;
-    element.showModal();
-    return () => { if (element.open) element.close(); };
-  }, []);
   const unavailable = runtime?.loaded && runtime.provenanceKnown && !access
     ? "The session manager does not offer this worker's conversation to you, or it does not manage this worker." : undefined;
-  return <dialog ref={dialog} className="conversation-panel" aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header className="conversation-head">
-      <h2 id={titleID}>Conversation with {member.display_name}</h2>
-      <IconButton icon="close" label="Close" onClick={onClose} autoFocus />
-    </header>
+  return <Dialog actions="none" className="conversation-panel" title={`Conversation with ${member.display_name}`} onClose={onClose} headerActions={<IconButton icon="close" label="Close" onClick={onClose} autoFocus />}>
     {!runtime?.loaded && <p role="status" className="conversation-note">Loading…</p>}
     {unavailable && <p className="conversation-note" role="alert">{unavailable}</p>}
     {conversation && state && <ConversationBody conversation={conversation} state={state} member={member} nameOf={nameOf} canSend={access?.canSend ?? false} controller={controller} onShowMessage={onShowMessage} />}
-  </dialog>;
+  </Dialog>;
 }
 
 function ConversationBody({conversation, state, member, nameOf, canSend, controller, onShowMessage}: {conversation: ConversationController; state: ConversationState; member: Member;
