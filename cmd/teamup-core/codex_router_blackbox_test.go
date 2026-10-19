@@ -25,6 +25,11 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 		t.Skip("process fixture")
 	}
 	harness := newRuntimeHarness(t)
+	// This test owns connector selection and native queue routing, not the
+	// runtime harness's intentionally aggressive 200 ms idle-stop boundary.
+	// Keep the disposable server alive across its join/roster/channel calls so
+	// scheduler pressure cannot replace the routing oracle with a server restart.
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
 	projectPath := harness.newProject(t, "codex-latest-call")
 	harness.deferDown(t, projectPath)
 	const a = "123e4567-e89b-12d3-a456-426614174000"
@@ -97,10 +102,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	}
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", aID, "--text", "for offline A", "--json")
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", bID, "--text", "for selected B", "--json")
-	// The queue subprocess is reached through the server, SSE wake, and MCP
-	// bridge. Race instrumentation can make that chain exceed five seconds
-	// without changing its ordering or outcome.
-	const queueDeadline = 15 * time.Second
+	const queueDeadline = 5 * time.Second
 	deadline := time.Now().Add(queueDeadline)
 	for {
 		data, err := os.ReadFile(queueLog)
