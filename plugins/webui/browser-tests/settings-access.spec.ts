@@ -144,9 +144,16 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
   const paired = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}});
   expect(paired.ok()).toBe(true);
+  // The second pairing changed the trust document, so this browser's copy is stale: the save is refused, never forced.
+  // The owner sees the conflict notice, the list refreshed to the server's truth (the default is still 7, and the new
+  // browser is listed with the 7 it copied), and repeats the choice against the current revision.
+  await defaults.selectOption("never");
+  await expect(panel.getByRole("alert").filter({hasText: "Trusted browsers changed elsewhere. Review the list and try again."})).toBeVisible();
+  await expect(defaults).toHaveValue("7");
+  await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toHaveValue("7", {timeout: 15_000});
   await defaults.selectOption("never");
   await expect(defaults).toHaveValue("never");
-  await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toHaveValue("7", {timeout: 15_000});
+  await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toHaveValue("7");
   await expect(panel.getByRole("combobox", {name: "Expire My browser", exact: true})).toHaveValue("30");
   await panel.getByRole("combobox", {name: "Expire My browser", exact: true}).selectOption("never");
   await expect(panel.getByText("Never expires")).toBeVisible();
@@ -185,6 +192,43 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
   await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
+
+// The contract's pictures: two browsers at different expiries, the code unlocked and locked with its bar, and an instruction draft.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`Access with two browsers, the unlocked and locked code, and an instruction draft in ${colorScheme}`, async ({page, request}, info) => {
+    await page.emulateMedia({colorScheme});
+    await pair(page);
+    const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
+    const second = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}});
+    expect(second.ok()).toBe(true);
+    const panel = await openAccess(page);
+    const mine = panel.getByRole("combobox", {name: "Expire My browser", exact: true}), other = panel.getByRole("combobox", {name: "Expire Second browser", exact: true});
+    await expect(other).toBeVisible();
+    await mine.selectOption("30");
+    await expect(mine).toHaveValue("30");
+    await expect(other).toHaveValue("never");
+    await expect(panel.getByText(/^Expires \d{1,2} \w{3} \d{4}, \d\d:\d\d$/)).toHaveCount(1);
+    await expect(panel.getByText("Never expires")).toHaveCount(1);
+    const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
+    await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in \d+:\d\d$/);
+    await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
+    expect((await new AxeBuilder({page}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    await page.screenshot({path: info.outputPath(`at60-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
+    for (let attempt = 0; attempt < 10; attempt++) await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Probe", code: "0000-0000"}});
+    await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 185_000}});
+    await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+    const locked = await openAccess(page);
+    await expect(locked.locator(".pairing-code-expiry")).toHaveText(/^Reopens in 3:\d\d$/);
+    await expect(locked.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveAttribute("aria-valuetext", /^Reopens in 3:\d\d$/);
+    await page.screenshot({path: info.outputPath(`at60-locked-${colorScheme}-${info.project.name}.png`)});
+    await locked.getByRole("tab", {name: "General", exact: true}).click();
+    const draft = locked.getByRole("textbox", {name: "Room instructions", exact: true});
+    await draft.fill("A draft instruction that is not saved yet.");
+    await expect(locked.getByRole("button", {name: "Clear", exact: true})).toHaveCount(0);
+    await expect(locked.getByRole("button", {name: "Save", exact: true})).toBeVisible();
+    await page.screenshot({path: info.outputPath(`at60-instruction-draft-${colorScheme}-${info.project.name}.png`)});
+  });
+}
 
 for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"] as const) {
   test(`Settings → Access at ${width} px in ${colorScheme}`, async ({page}, info) => {

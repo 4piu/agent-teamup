@@ -96,8 +96,13 @@ function asset(response, name, type) {
 function events(request, response, event, value) {
   response.writeHead(200, {...securityHeaders, "Content-Type": "text/event-stream", "X-Accel-Buffering": "no"});
   response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
-  const heartbeat = setInterval(() => response.write(": heartbeat\n\n"), 1000);
-  request.on("close", () => clearInterval(heartbeat));
+  const heartbeat = setInterval(() => {
+    if (!response.destroyed && !response.writableEnded) response.write(": heartbeat\n\n");
+  }, 1000);
+  const close = () => { clearInterval(heartbeat); roomStreams.delete(response); };
+  request.on("close", close);
+  response.on("close", close);
+  response.on("error", close);
 }
 // Like the real core, a member whose live state changed is sent on the open
 // streams as a live.member event, besides the durable invalidation.
@@ -106,6 +111,7 @@ function publishSnapshot(value) {
   snapshot = value;
   const changed = (snapshot.live?.members ?? []).filter((member) => before.get(member.id) !== JSON.stringify(member));
   for (const response of roomStreams) {
+    if (response.destroyed || response.writableEnded) { roomStreams.delete(response); continue; }
     for (const member of changed) response.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
     response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence})}\n\n`);
   }
@@ -671,7 +677,6 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/events") {
     events(request, response, "live.snapshot", snapshot.live);
     roomStreams.add(response);
-    request.on("close", () => roomStreams.delete(response));
     return;
   }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: services?.plugins ?? []});

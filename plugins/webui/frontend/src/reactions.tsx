@@ -98,7 +98,7 @@ function ReactionPicker({message, controller, archived, pending, anchor, choose,
     if ((message.reactions?.sequence ?? 0) <= summarySequence) return;
     setSummarySequence(message.reactions!.sequence); setSummaries(message.reactions!.items); setSummaryCursor(message.reactions!.next_cursor ?? undefined);
   }, [message.reactions?.sequence]);
-  return <Popover label="Reactions" modal open anchor={anchor} side="bottom" align="end" className="reaction-popover" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
+  return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" className="reaction-popover" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
     <PopoverClose render={<IconButton icon="close" label="Close" className="reaction-popover-close" />} />
     {summaries.length > 0 && <section><h3>On this message</h3><div className="reaction-dialog-current">
       {summaries.map((item) => <button type="button" key={item.emoji} onClick={() => showDetail(item)}>{item.emoji} {item.count}</button>)}
