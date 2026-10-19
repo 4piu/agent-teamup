@@ -97,7 +97,11 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	}
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", aID, "--text", "for offline A", "--json")
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", bID, "--text", "for selected B", "--json")
-	deadline := time.Now().Add(5 * time.Second)
+	// The queue subprocess is reached through the server, SSE wake, and MCP
+	// bridge. Race instrumentation can make that chain exceed five seconds
+	// without changing its ordering or outcome.
+	const queueDeadline = 15 * time.Second
+	deadline := time.Now().Add(queueDeadline)
 	for {
 		data, err := os.ReadFile(queueLog)
 		if err == nil && strings.TrimSpace(string(data)) == b {
@@ -115,7 +119,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("A resume: %+v %v", result, err)
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(queueDeadline)
 	for {
 		data, err := os.ReadFile(queueLog)
 		if err == nil && strings.TrimSpace(string(data)) == b+"\n"+a {
