@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {codeCopied, codeCopyFailed, copyPairingCode, inactivityOptions, inactivityPresets, PairingCodeBlock, saveInactivity} from "./trusted-clients-settings";
+import {codeCopied, codeCopyFailed, copyPairingCode, defaultExpiryHelp, expiryHelp, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {ProjectRenameAction} from "./project-name";
@@ -10,48 +10,83 @@ import type {RoomInstructionsStore} from "./room-instructions";
 import type {ProjectStore} from "./project";
 import type {Member, RoomInstructions, RoomSnapshot} from "./types";
 
-describe("the inactivity presets", () => {
-  it("offers Off, 1, 7, 30 and 90 days", () => {
-    expect(inactivityPresets.map((preset) => preset.label)).toEqual(["Off", "1 day", "7 days", "30 days", "90 days"]);
-    expect(inactivityOptions(null)).toEqual({options: inactivityPresets, selected: "off"});
-    expect(inactivityOptions("30")).toEqual({options: inactivityPresets, selected: "30"});
+describe("the expiry presets", () => {
+  it("offers Never, After 1 day, 7, 30 and 90 days", () => {
+    expect(expiryPresets.map((preset) => preset.label)).toEqual(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
+    expect(expiryOptions(null)).toEqual({options: expiryPresets, selected: "never"});
+    expect(expiryOptions("30")).toEqual({options: expiryPresets, selected: "30"});
   });
   it("shows a stored non-preset value as an extra current option until a preset is chosen", () => {
-    const {options, selected} = inactivityOptions("14");
+    const {options, selected} = expiryOptions("14");
     expect(selected).toBe("current");
     expect(options.at(-1)).toEqual({value: "current", label: "14 days (current)"});
-    expect(options.slice(0, -1)).toEqual(inactivityPresets);
-    expect(inactivityOptions("14").options.map((option) => option.label)).not.toContain("1 day (current)");
+    expect(options.slice(0, -1)).toEqual(expiryPresets);
+    expect(expiryOptions("14").options.map((option) => option.label)).not.toContain("1 day (current)");
   });
-  it("saves a chosen preset at once, Off as null, and does nothing for the current value", async () => {
-    const policy = vi.fn(async () => {});
-    expect(await saveInactivity({policy}, "7")).toBeUndefined();
-    expect(policy).toHaveBeenLastCalledWith("7");
-    expect(await saveInactivity({policy}, "off")).toBeUndefined();
-    expect(policy).toHaveBeenLastCalledWith(null);
-    expect(await saveInactivity({policy}, "current")).toBeUndefined();
-    expect(policy).toHaveBeenCalledTimes(2);
+  it("saves a chosen preset at once, Never as null, and does nothing for the current value", async () => {
+    const save = vi.fn(async (_days: string | null) => {});
+    expect(await saveExpiry(save, "7")).toBeUndefined();
+    expect(save).toHaveBeenLastCalledWith("7");
+    expect(await saveExpiry(save, "never")).toBeUndefined();
+    expect(save).toHaveBeenLastCalledWith(null);
+    expect(await saveExpiry(save, "current")).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(2);
   });
   it("reports a failed save with its message", async () => {
-    expect(await saveInactivity({policy: async () => { throw new Error("Trusted browsers changed elsewhere. Review the list and try again."); }}, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
-    expect(await saveInactivity({policy: async () => { throw "odd"; }}, "30")).toBe("Could not save inactivity days.");
+    expect(await saveExpiry(async () => { throw new Error("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
+    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("Could not save the expiry.");
+  });
+});
+
+describe("the expiry shown for a browser", () => {
+  it("is the date and time it expires, or Never expires", () => {
+    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, "UTC")).toBe("Expires 24 Oct 2026, 18:20");
+    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, "Asia/Tokyo")).toBe("Expires 25 Oct 2026, 03:20");
+    expect(expiryText({expire_after_days: null, expires_at: null})).toBe("Never expires");
+  });
+  it("says so when a duration is too far ahead to show a date", () => {
+    expect(expiryText({expire_after_days: "9223372036854775807", expires_at: null})).toBe("Expiry too far ahead to show");
+  });
+  it("carries the help text that says what the days count from", () => {
+    expect(expiryHelp).toBe("Counts from when this browser last opened the Web UI");
+    expect(defaultExpiryHelp).toBe("Applies to browsers paired from now on");
   });
 });
 
 describe("the pairing code", () => {
-  const code = {code: "ABCD-1234", expires_at: "2026-10-17T12:00:00Z", reset_at: "2026-10-17T12:05:00Z", locked: false};
-  it("shows in a monospace, selectable style with an accessible copy button, a live region and the expiry below", () => {
-    const markup = renderToStaticMarkup(<PairingCodeBlock code={code} />);
+  const code = {code: "ABCD-1234", expires_at: "2026-10-17T12:00:00Z", reset_at: "2026-10-17T12:05:00Z", window_ms: 600_000, remaining_ms: 252_000, locked: false};
+  it("puts the label on its own line, then the code with its copy button, in a monospace selectable style, with a live region for the copy result", () => {
+    const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
     expect(markup).toMatch(/<output class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
+    expect(markup).toMatch(/<strong class="pairing-code-label">Pairing code<\/strong><div class="pairing-code-row"><output/);
     expect(markup).toContain('aria-label="Copy pairing code"');
+    expect(markup.indexOf("Copy pairing code")).toBeGreaterThan(markup.indexOf('class="pairing-code"'));
     expect(markup).toContain('class="pairing-copy-status" role="status"');
-    expect(markup.indexOf("pairing-code-expiry")).toBeGreaterThan(markup.indexOf("Copy pairing code"));
-    expect(markup).toContain("Expires ");
+  });
+  it("shows a progress bar under the code with the time left, not announced every second", () => {
+    const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
+    expect(markup).toContain('role="progressbar"');
+    expect(markup).toContain('aria-valuetext="Expires in 4:12"');
+    expect(markup).toContain('aria-valuenow="42"');
+    expect(markup).toContain('style="width:42.0%"');
+    expect(markup).toMatch(/<span class="pairing-code-expiry">Expires in 4:12<\/span>/);
+    expect(markup).toContain("title=\"Expires ");
+    expect(markup.indexOf("pairing-code-bar")).toBeGreaterThan(markup.indexOf("Copy pairing code"));
+    // The countdown text is not in a live region.
+    expect(markup.match(/role="status"/g)).toHaveLength(1);
+    expect(markup).not.toContain("aria-live");
+  });
+  it("counts down on the clock it is given, and says Reopens when locked", () => {
+    expect(renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={1000} now={() => 61_000} />)).toContain('aria-valuetext="Expires in 3:12"');
+    const markup = renderToStaticMarkup(<PairingCodeBlock code={{...code, locked: true, code: null, remaining_ms: 185_000}} receivedAt={0} now={() => 0} />);
+    expect(markup).toContain('aria-valuetext="Reopens in 3:05"');
+    expect(markup).toContain(">Locked<");
   });
   it("offers no copy for a locked or unavailable code", () => {
     expect(renderToStaticMarkup(<PairingCodeBlock code={{...code, locked: true, code: null}} />)).not.toContain("Copy pairing code");
     expect(renderToStaticMarkup(<PairingCodeBlock code={{...code, code: null}} />)).not.toContain("Copy pairing code");
     expect(renderToStaticMarkup(<PairingCodeBlock code={undefined} />)).not.toContain("Copy pairing code");
+    expect(renderToStaticMarkup(<PairingCodeBlock code={undefined} />)).not.toContain("progressbar");
   });
   it("announces a successful copy, and says the copy failed instead of failing silently", async () => {
     const writeText = vi.fn(async () => {});
@@ -100,6 +135,7 @@ describe("room instructions in Settings", () => {
     expect(markup).toMatch(/<textarea[^>]*aria-label="Room instructions"[^>]*>Work together clearly\.<\/textarea>/);
     expect(markup).not.toContain(">Save<");
     expect(markup).not.toContain(">Cancel<");
+    expect(markup).not.toContain(">Clear<");
     expect(markup).not.toContain("Edit room instructions");
   });
   it("is plain read-only text for someone who cannot edit it", () => {

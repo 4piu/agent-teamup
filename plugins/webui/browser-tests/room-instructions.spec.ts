@@ -36,7 +36,7 @@ for(const theme of ["light","dark"]){
   await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveValue("All channels: preserve exact text.\n  Policy 🚀  ");await expect(policy).not.toContainText(/Revision/);
   expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(1);
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();expect(snapshot.instructions[0].text).toBe("Coordinate clearly.");
-  await edit(page);await editor(page).getByRole("button",{name:"Clear",exact:true}).click();await expect(draft(page)).toHaveValue("");expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
+  await edit(page);await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);await draft(page).fill("");await expect(draft(page)).toHaveValue("");await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
   await fit(page);await editor(page).screenshot({path:info.outputPath("clear-draft.png")});await save(page).click();await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveValue("");await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.request.post(origin()+"/test/room-instructions",{data:{value:{text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},notify:false}});

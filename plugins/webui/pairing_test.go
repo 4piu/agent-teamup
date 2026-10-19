@@ -81,6 +81,13 @@ func TestPairingLockoutSharedAndScheduledReset(t *testing.T) {
 	if view["failed_attempts"] != float64(6) || view["attempts_remaining"] != float64(4) || view["locked"] != false || view["code"] != currentPairingCode(running) {
 		t.Fatalf("view after success = %v", view)
 	}
+	// The window's length and what is left of it come from the server's clock.
+	running.instance.authMu.Lock()
+	window, left := running.instance.options.PairingWindow.Milliseconds(), running.instance.pairing.windowEnd.Sub(clock.Now()).Milliseconds()
+	running.instance.authMu.Unlock()
+	if view["window_ms"] != float64(window) || view["remaining_ms"] != float64(left) || left <= 0 || left > window {
+		t.Fatalf("window_ms/remaining_ms = %v/%v, want %d/%d", view["window_ms"], view["remaining_ms"], window, left)
+	}
 	for range 4 {
 		_, _ = pairStatusCode(t, running, "0000-0000")
 	}
@@ -95,6 +102,13 @@ func TestPairingLockoutSharedAndScheduledReset(t *testing.T) {
 	_, view = settingsRequest(t, running, cookie, csrf, http.MethodGet, "/pairing-code", "")
 	if view["code"] != nil || view["locked"] != true || view["attempts_remaining"] != float64(0) {
 		t.Fatalf("locked view = %v", view)
+	}
+	// Locked, the time left is the time until pairing reopens, and it falls with the clock.
+	lockedLeft := view["remaining_ms"].(float64)
+	clock.Advance(90 * time.Second)
+	_, view = settingsRequest(t, running, cookie, csrf, http.MethodGet, "/pairing-code", "")
+	if view["window_ms"] != float64(window) || view["remaining_ms"] != lockedLeft-90000 {
+		t.Fatalf("locked countdown = %v/%v after %v", view["window_ms"], view["remaining_ms"], lockedLeft)
 	}
 	// Exhaustion affects new pairing, not trusted use.
 	if status, _ := settingsRequest(t, running, cookie, csrf, http.MethodGet, "/api/v1/snapshot", ""); status != http.StatusOK {

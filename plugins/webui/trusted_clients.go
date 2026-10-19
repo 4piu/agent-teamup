@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,7 +21,7 @@ import (
 // cookie is valid only while its client's row and verifier remain.
 const (
 	trustedClientsFile    = "trusted-clients.json"
-	trustDocumentVersion  = 1
+	trustDocumentVersion  = 2
 	browserCookieMaxAge   = 34560000 // 400 days, the longest browsers keep
 	clientIDPrefix        = "wcl_"
 	clientCredentialBytes = 32
@@ -33,13 +34,16 @@ var (
 	errServerRunning = errors.New("Web UI already running for this project")
 )
 
+// trustDocument is version 2. DefaultExpireAfterDays is only the value a newly
+// paired browser copies; each client carries its own ExpireAfterDays (null is
+// Never).
 type trustDocument struct {
-	Version        int             `json:"version"`
-	ProjectID      string          `json:"project_id"`
-	Revision       int64           `json:"revision"`
-	Namespace      string          `json:"namespace"`
-	InactivityDays *int64          `json:"inactivity_days"`
-	Clients        []trustedClient `json:"clients"`
+	Version                int             `json:"version"`
+	ProjectID              string          `json:"project_id"`
+	Revision               int64           `json:"revision"`
+	Namespace              string          `json:"namespace"`
+	DefaultExpireAfterDays *int64          `json:"default_expire_after_days"`
+	Clients                []trustedClient `json:"clients"`
 }
 
 type trustedClient struct {
@@ -49,23 +53,48 @@ type trustedClient struct {
 	CreatedAt        time.Time `json:"created_at"`
 	LastActivatedAt  time.Time `json:"last_activated_at"`
 	LastUsedAt       time.Time `json:"last_used_at"`
+	ExpireAfterDays  *int64    `json:"expire_after_days"`
+}
+
+// trustDocumentV1 is the earlier document, with one inactivity setting for
+// every browser. It is read only to be converted.
+type trustDocumentV1 struct {
+	Version        int               `json:"version"`
+	ProjectID      string            `json:"project_id"`
+	Revision       int64             `json:"revision"`
+	Namespace      string            `json:"namespace"`
+	InactivityDays *int64            `json:"inactivity_days"`
+	Clients        []trustedClientV1 `json:"clients"`
+}
+
+type trustedClientV1 struct {
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	CredentialSHA256 string    `json:"credential_sha256"`
+	CreatedAt        time.Time `json:"created_at"`
+	LastActivatedAt  time.Time `json:"last_activated_at"`
+	LastUsedAt       time.Time `json:"last_used_at"`
 }
 
 // publicClient is a trusted client as browsers see it: never its verifier.
+// ExpiresAt is the last activation plus ExpireAfterDays, or null for Never and
+// for a duration too long to represent.
 type publicClient struct {
-	ID              string    `json:"id"`
-	Name            string    `json:"name"`
-	CreatedAt       time.Time `json:"created_at"`
-	LastActivatedAt time.Time `json:"last_activated_at"`
-	LastUsedAt      time.Time `json:"last_used_at"`
-	State           string    `json:"state"`
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	CreatedAt       time.Time  `json:"created_at"`
+	LastActivatedAt time.Time  `json:"last_activated_at"`
+	LastUsedAt      time.Time  `json:"last_used_at"`
+	State           string     `json:"state"`
+	ExpireAfterDays *int64     `json:"expire_after_days"`
+	ExpiresAt       *time.Time `json:"expires_at"`
 }
 
 type trustedClientsView struct {
-	Revision        int64          `json:"revision"`
-	InactivityDays  *int64         `json:"inactivity_days"`
-	CurrentClientID string         `json:"current_client_id"`
-	Clients         []publicClient `json:"clients"`
+	Revision               int64          `json:"revision"`
+	DefaultExpireAfterDays *int64         `json:"default_expire_after_days"`
+	CurrentClientID        string         `json:"current_client_id"`
+	Clients                []publicClient `json:"clients"`
 }
 
 func (launcher *launcher) trustPath() string {
@@ -76,18 +105,74 @@ func (launcher *launcher) trustPath() string {
 // version 0; any other unreadable, malformed or foreign document is an error
 // that leaves the file untouched.
 func readTrust(path, projectID string) (trustDocument, error) {
-	var document trustDocument
-	err := readConfigDocument(path, "trusted browser list", &document, func() bool { return validTrust(document, projectID) })
+	document, _, err := readTrustConverting(path, projectID)
 	return document, err
 }
 
+// readTrustConverting is readTrust that also reports whether the file held
+// the earlier version and was converted in memory: every browser and the
+// default take that version's one inactivity setting. The caller writes the
+// result back as version 2.
+func readTrustConverting(path, projectID string) (trustDocument, bool, error) {
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &probe) == nil && probe.Version == 1 {
+		var earlier trustDocumentV1
+		if err := readConfigDocument(path, "trusted browser list", &earlier, func() bool { return validTrustV1(earlier, projectID) }); err != nil {
+			return trustDocument{}, false, err
+		}
+		return convertTrustV1(earlier), true, nil
+	}
+	var document trustDocument
+	err := readConfigDocument(path, "trusted browser list", &document, func() bool { return validTrust(document, projectID) })
+	return document, false, err
+}
+
+func convertTrustV1(earlier trustDocumentV1) trustDocument {
+	document := trustDocument{Version: trustDocumentVersion, ProjectID: earlier.ProjectID, Revision: earlier.Revision,
+		Namespace: earlier.Namespace, DefaultExpireAfterDays: copyDays(earlier.InactivityDays), Clients: make([]trustedClient, 0, len(earlier.Clients))}
+	for _, client := range earlier.Clients {
+		document.Clients = append(document.Clients, trustedClient{ID: client.ID, Name: client.Name, CredentialSHA256: client.CredentialSHA256,
+			CreatedAt: client.CreatedAt, LastActivatedAt: client.LastActivatedAt, LastUsedAt: client.LastUsedAt, ExpireAfterDays: copyDays(earlier.InactivityDays)})
+	}
+	return document
+}
+
+func copyDays(days *int64) *int64 {
+	if days == nil {
+		return nil
+	}
+	copied := *days
+	return &copied
+}
+
+func validDays(days *int64) bool { return days == nil || *days >= 1 }
+
 func validTrust(document trustDocument, projectID string) bool {
 	if document.Version != trustDocumentVersion || document.ProjectID != projectID || document.Revision < 0 ||
-		!namespacePattern.MatchString(document.Namespace) || (document.InactivityDays != nil && *document.InactivityDays < 1) {
+		!namespacePattern.MatchString(document.Namespace) || !validDays(document.DefaultExpireAfterDays) {
 		return false
 	}
-	seen := make(map[string]bool, len(document.Clients))
+	clients := make([]trustedClientV1, 0, len(document.Clients))
 	for _, client := range document.Clients {
+		if !validDays(client.ExpireAfterDays) {
+			return false
+		}
+		clients = append(clients, trustedClientV1{ID: client.ID, Name: client.Name, CredentialSHA256: client.CredentialSHA256,
+			CreatedAt: client.CreatedAt, LastActivatedAt: client.LastActivatedAt, LastUsedAt: client.LastUsedAt})
+	}
+	return validTrustClients(clients)
+}
+
+func validTrustV1(document trustDocumentV1, projectID string) bool {
+	return document.Version == 1 && document.ProjectID == projectID && document.Revision >= 0 &&
+		namespacePattern.MatchString(document.Namespace) && validDays(document.InactivityDays) && validTrustClients(document.Clients)
+}
+
+func validTrustClients(clients []trustedClientV1) bool {
+	seen := make(map[string]bool, len(clients))
+	for _, client := range clients {
 		name := client.Name
 		normal, ok := normalizedAlias(&name)
 		if !clientIDPattern.MatchString(client.ID) || seen[client.ID] || !ok || *normal != client.Name ||
@@ -110,9 +195,16 @@ func (launcher *launcher) loadTrust() error {
 		return err
 	}
 	defer unlock()
-	document, err := readTrust(launcher.trustPath(), launcher.bootstrap.ProjectID)
+	document, converted, err := readTrustConverting(launcher.trustPath(), launcher.bootstrap.ProjectID)
 	if err != nil {
 		return err
+	}
+	if converted {
+		// The same atomic write every trust change uses; a failure leaves the
+		// earlier file in place and stops the start.
+		if err := writeConfigDocument(launcher.trustPath(), document); err != nil {
+			return fmt.Errorf("cannot save %s: %w", launcher.trustPath(), err)
+		}
 	}
 	if document.Version == 0 {
 		namespace, err := randomToken(launcher.options.Entropy)
@@ -172,7 +264,7 @@ func (launcher *launcher) trustedClientLocked(id string) (trustedClient, int) {
 }
 
 func (launcher *launcher) trustedClientsViewLocked(current string) trustedClientsView {
-	view := trustedClientsView{Revision: launcher.trust.Revision, InactivityDays: launcher.trust.InactivityDays,
+	view := trustedClientsView{Revision: launcher.trust.Revision, DefaultExpireAfterDays: launcher.trust.DefaultExpireAfterDays,
 		CurrentClientID: current, Clients: make([]publicClient, 0, len(launcher.trust.Clients))}
 	for _, client := range launcher.trust.Clients {
 		view.Clients = append(view.Clients, launcher.publicClientLocked(client))
@@ -186,7 +278,19 @@ func (launcher *launcher) publicClientLocked(client trustedClient) publicClient 
 		used = memory
 	}
 	return publicClient{ID: client.ID, Name: client.Name, CreatedAt: client.CreatedAt,
-		LastActivatedAt: client.LastActivatedAt, LastUsedAt: used, State: "active"}
+		LastActivatedAt: client.LastActivatedAt, LastUsedAt: used, State: "active",
+		ExpireAfterDays: client.ExpireAfterDays, ExpiresAt: expiresAt(client.LastActivatedAt, client.ExpireAfterDays)}
+}
+
+// expiresAt is when a client's expiry is reached: its last activation plus
+// whole days. It is null for Never and for a duration too long to represent
+// (the same bound stale uses).
+func expiresAt(lastActivated time.Time, days *int64) *time.Time {
+	if days == nil || *days > math.MaxInt64/int64(24*time.Hour) {
+		return nil
+	}
+	at := lastActivated.Add(time.Duration(*days) * 24 * time.Hour).UTC()
+	return &at
 }
 
 func credentialDigest(credential string) string {
@@ -194,8 +298,8 @@ func credentialDigest(credential string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// stale reports whether a client's last committed activation is at least the
-// inactivity duration ago. Whole days, checked: a duration too long to
+// stale reports whether a client's last committed activation is at least its
+// own expiry duration ago. Whole days, checked: a duration too long to
 // represent is never reached.
 func stale(lastActivated, now time.Time, days *int64) bool {
 	if days == nil {
@@ -335,7 +439,7 @@ func (launcher *launcher) activateBrowser(writer http.ResponseWriter, request *h
 		return
 	}
 	now := launcher.options.Now()
-	if stale(client.LastActivatedAt, now, launcher.trust.InactivityDays) {
+	if stale(client.LastActivatedAt, now, client.ExpireAfterDays) {
 		err := launcher.trustTransaction(func(document *trustDocument) error {
 			document.Clients = removeClient(document.Clients, id)
 			document.Revision++
@@ -414,7 +518,7 @@ func (launcher *launcher) trustedClientRoute(writer http.ResponseWriter, request
 	case request.Method == http.MethodPut && rest == "policy":
 		launcher.updatePolicy(writer, request)
 	case request.Method == http.MethodPut && clientIDPattern.MatchString(rest):
-		launcher.renameClient(writer, request, rest)
+		launcher.updateClient(writer, request, rest)
 	case request.Method == http.MethodPost && strings.HasSuffix(rest, ":revoke") && clientIDPattern.MatchString(strings.TrimSuffix(rest, ":revoke")):
 		launcher.revokeClient(writer, request, strings.TrimSuffix(rest, ":revoke"))
 	default:
@@ -457,21 +561,43 @@ func (launcher *launcher) trustWrite(writer http.ResponseWriter, request *http.R
 	return grant, true
 }
 
-func (launcher *launcher) renameClient(writer http.ResponseWriter, request *http.Request, id string) {
+// updateClient changes a browser's name, its expiry or both. At least one
+// field is required; an expiry is an explicit null (Never) or a positive whole
+// number of days.
+func (launcher *launcher) updateClient(writer http.ResponseWriter, request *http.Request, id string) {
 	var body struct {
-		ExpectedRevision *int64  `json:"expected_revision"`
-		Name             *string `json:"name"`
+		ExpectedRevision *int64          `json:"expected_revision"`
+		Name             *string         `json:"name"`
+		ExpireAfterDays  json.RawMessage `json:"expire_after_days"`
 	}
 	grant, ok := launcher.trustWrite(writer, request, &body, func() *int64 { return body.ExpectedRevision })
 	if !ok {
 		return
 	}
 	defer grant.done()
-	name, valid := normalizedAlias(body.Name)
-	if body.Name == nil || !valid {
+	if body.Name == nil && len(body.ExpireAfterDays) == 0 {
 		launcher.authMu.Unlock()
-		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "A browser name must contain 1–128 characters and no control characters.", nil)
+		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "Send a name, expire_after_days or both.", nil)
 		return
+	}
+	var name *string
+	if body.Name != nil {
+		normal, valid := normalizedAlias(body.Name)
+		if !valid {
+			launcher.authMu.Unlock()
+			writeConfigError(writer, http.StatusBadRequest, "invalid_request", "A browser name must contain 1–128 characters and no control characters.", nil)
+			return
+		}
+		name = normal
+	}
+	var days *int64
+	if len(body.ExpireAfterDays) != 0 {
+		var valid bool
+		if days, valid = inactivityDays(body.ExpireAfterDays); !valid {
+			launcher.authMu.Unlock()
+			writeConfigError(writer, http.StatusBadRequest, "invalid_request", "expire_after_days must be null or a positive whole number of days.", nil)
+			return
+		}
 	}
 	if _, index := launcher.trustedClientLocked(id); index < 0 {
 		launcher.authMu.Unlock()
@@ -481,7 +607,12 @@ func (launcher *launcher) renameClient(writer http.ResponseWriter, request *http
 	err := launcher.trustTransaction(func(document *trustDocument) error {
 		for index := range document.Clients {
 			if document.Clients[index].ID == id {
-				document.Clients[index].Name = *name
+				if name != nil {
+					document.Clients[index].Name = *name
+				}
+				if len(body.ExpireAfterDays) != 0 {
+					document.Clients[index].ExpireAfterDays = copyDays(days)
+				}
 				document.Revision++
 				return nil
 			}
@@ -542,22 +673,22 @@ func (launcher *launcher) revokeClient(writer http.ResponseWriter, request *http
 
 func (launcher *launcher) updatePolicy(writer http.ResponseWriter, request *http.Request) {
 	var body struct {
-		ExpectedRevision *int64          `json:"expected_revision"`
-		InactivityDays   json.RawMessage `json:"inactivity_days"`
+		ExpectedRevision       *int64          `json:"expected_revision"`
+		DefaultExpireAfterDays json.RawMessage `json:"default_expire_after_days"`
 	}
 	grant, ok := launcher.trustWrite(writer, request, &body, func() *int64 { return body.ExpectedRevision })
 	if !ok {
 		return
 	}
 	defer grant.done()
-	days, valid := inactivityDays(body.InactivityDays)
+	days, valid := inactivityDays(body.DefaultExpireAfterDays)
 	if !valid {
 		launcher.authMu.Unlock()
-		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "inactivity_days must be null or a positive whole number of days.", nil)
+		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "default_expire_after_days must be null or a positive whole number of days.", nil)
 		return
 	}
 	err := launcher.trustTransaction(func(document *trustDocument) error {
-		document.InactivityDays = days
+		document.DefaultExpireAfterDays = days
 		document.Revision++
 		return nil
 	})
@@ -566,12 +697,12 @@ func (launcher *launcher) updatePolicy(writer http.ResponseWriter, request *http
 		writeConfigError(writer, http.StatusInternalServerError, "trust_unwritable", "The trusted browser list could not be saved.", nil)
 		return
 	}
-	response := map[string]any{"inactivity_days": launcher.trust.InactivityDays, "revision": launcher.trust.Revision}
+	response := map[string]any{"default_expire_after_days": launcher.trust.DefaultExpireAfterDays, "revision": launcher.trust.Revision}
 	launcher.authMu.Unlock()
 	writeBrowserJSON(writer, response)
 }
 
-// inactivityDays accepts an explicit null or a positive whole number.
+// inactivityDays accepts an explicit null (Never) or a positive whole number of days.
 func inactivityDays(raw json.RawMessage) (*int64, bool) {
 	if len(raw) == 0 {
 		return nil, false

@@ -705,6 +705,10 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 .pairing-code-row,.trusted-browser-row,.trusted-browser-row form,.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap: var(--space-1_5);min-width:0;}
 .pairing-code-row {flex-wrap:wrap;}
 .pairing-code-block {display:grid;gap: var(--space-0_5);margin-bottom: var(--space-1);}
+.pairing-code-label {display:block;}
+.pairing-code-countdown {display:grid;gap: var(--space-0_5);}
+.pairing-code-bar {height:.375rem;border-radius: var(--radius-md);background:var(--muted);overflow:hidden;}
+.pairing-code-bar-fill {height:100%;background:var(--primary);border-radius:inherit;}
 .pairing-code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size: var(--text-2xl);letter-spacing:.14em;font-weight:650;white-space:nowrap;user-select:all;-webkit-user-select:all;color:var(--foreground);}
 .pairing-copy-status {font-size: var(--text-xs);color:var(--muted-foreground);min-height:1.1em;}
 .pairing-code-expiry {font-size: var(--text-xs);color:var(--muted-foreground);}
@@ -720,6 +724,11 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 .trusted-revoke-confirm span {min-width:0;overflow-wrap:anywhere;}
 .trusted-settings p[role=alert] {font-size: var(--text-sm);color:var(--destructive);margin: var(--space-1) 0;overflow-wrap:anywhere;}
 .inactivity-row {margin-top: var(--space-3);flex-wrap:wrap;}
+.trusted-browser-expiry {display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-0_5) var(--space-1_5);margin-top: var(--space-0_5);min-width:0;}
+.trusted-browser-expiry label {display:flex;align-items:center;gap: var(--space-1);}
+.trusted-browser-expiry select {min-width:0;max-width:100%;}
+.trusted-browser-expires {font-size: var(--text-sm);}
+.trusted-help {flex-basis:100%;font-size: var(--text-xs);color:var(--muted-foreground);}
 .inactivity-row label {flex-wrap:wrap;}
 .inactivity-row select {min-width:0;max-width:100%;}
 @media(max-width:400px) {

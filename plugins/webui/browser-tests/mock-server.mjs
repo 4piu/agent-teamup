@@ -120,10 +120,11 @@ let authCalls = [];
 let authProjects = new Map();
 function authProject(publicPrefix = "/test-launch/") {
   if (!authProjects.has(publicPrefix)) authProjects.set(publicPrefix, {project_id: publicPrefix === "/test-launch/" ? "prj_browser_test" : "prj_" + Buffer.from(publicPrefix).toString("hex"), public_prefix: publicPrefix,
-    path: `${publicPrefix}c/${authNamespace}/`, clients: [], revision: 1, inactivity_days: null, failures: 0, code: "ABCD1234", expires_at: new Date(Date.now() + 600000).toISOString()});
+    path: `${publicPrefix}c/${authNamespace}/`, clients: [], revision: 1, default_expire_after_days: null, failures: 0, code: "ABCD1234", expires_at: new Date(Date.now() + 600000).toISOString()});
   return authProjects.get(publicPrefix);
 }
-function authView(project, id) {return {revision: project.revision, inactivity_days: project.inactivity_days, current_client_id: id, clients: project.clients.map(({credential, csrf, activated, streams, ...row}) => ({...row, state: "active"}))};}
+function authExpiresAt(row) {return row.expire_after_days === null ? null : new Date(Date.parse(row.last_activated_at) + row.expire_after_days * 86400000).toISOString();}
+function authView(project, id) {return {revision: project.revision, default_expire_after_days: project.default_expire_after_days, current_client_id: id, clients: project.clients.map(({credential, csrf, activated, streams, ...row}) => ({...row, state: "active", expires_at: authExpiresAt(row)}))};}
 function authError(response, code, status = 401, extra = {}) {return json(response, {error: {code, message: code === "expired" ? "This browser was unused too long and must be paired again." : code === "activation_required" ? "Open the project page in this browser again." : "This browser is not trusted for this project.", ...extra}}, status);}
 function authDrop(project, client, except) {project.clients = project.clients.filter(row => row !== client);project.revision++;for (const stream of client.streams) if (stream !== except) stream.end();}
 createServer(async (request, response) => {
@@ -134,7 +135,8 @@ createServer(async (request, response) => {
       const change = await body(request);
       if (change.prefix) authProject(change.prefix);
       if (change.restart) for (const client of project.clients) {client.activated = false;for (const stream of client.streams) stream.end();}
-      if (change.expire) {const client = project.clients.find(row => row.id === change.expire);if (client) client.last_activated_at = "2000-01-01T00:00:00Z";project.inactivity_days = 1;}
+      if (change.expire) {const client = project.clients.find(row => row.id === change.expire);if (client) {client.last_activated_at = "2000-01-01T00:00:00Z";client.expire_after_days = 1;}}
+      if (change.code_remaining_ms !== undefined) project.expires_at = new Date(Date.now() + change.code_remaining_ms).toISOString();
     }
     return json(response, {project_id: project.project_id, public_prefix: project.public_prefix, path: project.path, code: project.code, calls: authCalls, view: authView(project, "")});
   }
@@ -155,7 +157,7 @@ createServer(async (request, response) => {
       if (project.failures >= 10) return authError(response,"pairing_locked",429,{reset_at:project.expires_at});
       if (String(input.code).replace(/[ -]/g, "").toUpperCase() !== project.code) {project.failures++;return json(response,{error:{code:"pairing_code_invalid",message:"That pairing code is not correct."}},403);}
       const n = ++authCounter, id = `wcl_${n.toString(16).padStart(32,"0")}`, credential = `fixture-credential-${n}`, stamp = new Date().toISOString();
-      project.clients.push({id,name:trimAuthName(input.name),credential,csrf:`csrf-${n}`,activated:false,streams:new Set(),created_at:stamp,last_activated_at:stamp,last_used_at:stamp});project.revision++;
+      project.clients.push({id,name:trimAuthName(input.name),credential,csrf:`csrf-${n}`,activated:false,streams:new Set(),created_at:stamp,last_activated_at:stamp,last_used_at:stamp,expire_after_days:project.default_expire_after_days});project.revision++;
       project.code = String(n).padStart(8,"0");
       return json(response,{client_id:id,authenticated_path:project.path},200,{"Set-Cookie":`teamup_fixture=${id}.${credential}; Path=${project.path}; HttpOnly; SameSite=Strict; Max-Age=34560000`});
     }
@@ -169,7 +171,7 @@ createServer(async (request, response) => {
     if (local === "browser-session" && request.method === "GET") return json(response,{project_id:project.project_id,client_id:client.id,activation_required:true});
     if (local === "browser-session:activate" && request.method === "POST") {
       if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
-      if (project.inactivity_days !== null && Date.now() - Date.parse(client.last_activated_at) >= project.inactivity_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
+      if (client.expire_after_days !== null && Date.now() - Date.parse(client.last_activated_at) >= client.expire_after_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
       client.activated = true;client.last_activated_at = new Date().toISOString();client.last_used_at = client.last_activated_at;
       return json(response,{project_id:project.project_id,client_id:client.id,csrf_token:client.csrf});
     }
@@ -177,18 +179,24 @@ createServer(async (request, response) => {
     if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== origin || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
     client.last_used_at = new Date().toISOString();
     client.streams.add(response);request.on("close",()=>client.streams.delete(response));
-    if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
+    if (local === "pairing-code" && Date.now() >= Date.parse(project.expires_at)) {project.expires_at = new Date(Date.now() + 600000).toISOString();project.failures = 0;}
+    if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,window_ms:600000,remaining_ms:Math.max(0,Date.parse(project.expires_at)-Date.now()),failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
     if (local === "trusted-clients") return json(response,authView(project,client.id));
     if (local.startsWith("trusted-clients/")) {
       const input = await body(request);
       if (input.expected_revision !== project.revision) return json(response,{error:{code:"revision_conflict",message:"The trusted browsers changed elsewhere."},current:authView(project,client.id)},409);
       const target = local.slice("trusted-clients/".length);
-      if (target === "policy") {project.inactivity_days = input.inactivity_days;project.revision++;return json(response,{revision:project.revision,inactivity_days:project.inactivity_days});}
+      if (target === "policy") {project.default_expire_after_days = input.default_expire_after_days;project.revision++;return json(response,{revision:project.revision,default_expire_after_days:project.default_expire_after_days});}
       const revoked = target.endsWith(":revoke"), targetID = revoked ? target.slice(0,-7) : target;
       const row = project.clients.find(item=>item.id===targetID);if (!row) return json(response,{error:{code:"not_found",message:"That browser is not trusted."}},404);
       if (revoked) {authDrop(project,row,response);return json(response,{client_id:row.id,state:"revoked",revision:project.revision});}
-      if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length>128 || /\p{Cc}/u.test(input.name))return json(response,{error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
-      row.name=trimAuthName(input.name);project.revision++;return json(response,{client:authView(project,client.id).clients.find(item=>item.id===row.id),revision:project.revision});
+      const hasName = "name" in input, hasExpiry = "expire_after_days" in input;
+      if (!hasName && !hasExpiry) return json(response,{error:{code:"invalid_request",message:"Send a name, expire_after_days or both."}},400);
+      if (hasName && (!trimAuthName(input.name) || [...trimAuthName(input.name)].length>128 || /\p{Cc}/u.test(input.name)))return json(response,{error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
+      if (hasExpiry && input.expire_after_days !== null && !(Number.isInteger(input.expire_after_days) && input.expire_after_days >= 1))return json(response,{error:{code:"invalid_request",message:"expire_after_days must be null or a positive whole number of days."}},400);
+      if (hasName) row.name=trimAuthName(input.name);
+      if (hasExpiry) row.expire_after_days=input.expire_after_days;
+      project.revision++;return json(response,{client:authView(project,client.id).clients.find(item=>item.id===row.id),revision:project.revision});
     }
     url.pathname = "/test-launch/" + local;
   }

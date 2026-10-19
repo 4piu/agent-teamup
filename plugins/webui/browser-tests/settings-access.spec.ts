@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
-// AT-40: Settings → Access (pairing code, trusted browsers, inactivity presets),
+// AT-40: Settings → Access (pairing code, trusted browsers, expiry presets),
 // the General text boxes, and avatars in the recipient picker.
 const mock = "http://127.0.0.1:4179", prefix = "/test-launch/";
 async function pair(page: Page, name = "My browser") {
@@ -32,12 +32,12 @@ test("Access follows General, holds every access control, and General holds none
   const tabs = await panel.getByRole("tab").allTextContents();
   expect(tabs.slice(0, 2)).toEqual(["General", "Access"]);
   expect(tabs).toEqual(["General", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
-  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code"), panel.getByRole("combobox", {name: "Inactivity expiry", exact: true})]) await expect(gone).toHaveCount(0);
+  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code"), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
   await expect(panel.getByText("Pairing code")).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.getByRole("combobox", {name: "Inactivity expiry", exact: true})).toBeVisible();
+  await expect(panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
   // The strip works like the others: arrow keys move focus, and the selected tab is the one in the tab order.
   await panel.getByRole("tab", {name: "Access", exact: true}).focus();
@@ -54,8 +54,17 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   expect(style.size / style.body).toBeGreaterThanOrEqual(1.45);
   expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
-  const expiry = panel.locator(".pairing-code-expiry");
-  expect((await expiry.boundingBox())!.y).toBeGreaterThan((await code.boundingBox())!.y + (await code.boundingBox())!.height - 2);
+  // The label sits on its own line above the code, the copy button beside the code, and the countdown bar below it.
+  const label = panel.locator(".pairing-code-label");
+  const codeBox = (await code.boundingBox())!;
+  const labelBox = (await label.boundingBox())!;
+  expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(codeBox.y + 1);
+  const copy = (await panel.getByRole("button", {name: "Copy pairing code", exact: true}).boundingBox())!;
+  expect(copy.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width - 1);
+  expect(Math.abs((copy.y + copy.height / 2) - (codeBox.y + codeBox.height / 2))).toBeLessThan(codeBox.height);
+  const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
+  expect((await bar.boundingBox())!.y).toBeGreaterThan(codeBox.y + codeBox.height - 2);
+  expect((await panel.locator(".pairing-code-expiry").boundingBox())!.y).toBeGreaterThan(codeBox.y + codeBox.height - 2);
   const status = panel.locator(".pairing-copy-status");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
   await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async (text: string) => { (window as unknown as {copied: string}).copied = text; }}}); });
@@ -68,38 +77,113 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   await expect(status).toHaveAttribute("role", "status");
 });
 
-test("inactivity presets save on select, keep a non-preset value, and show a failed save", async ({page}) => {
+test("the pairing code counts down in a progress bar, with the time as its value text and the clock time as its title", async ({page, request}) => {
+  await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 252_000}});
+  await pair(page);
+  const panel = await openAccess(page);
+  const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
+  const text = panel.locator(".pairing-code-expiry");
+  await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in 4:\d\d$/);
+  await expect(text).toHaveText(/^Expires in 4:\d\d$/);
+  expect(await bar.getAttribute("aria-valuetext")).toBe(await text.textContent());
+  await expect(panel.locator(".pairing-code-countdown")).toHaveAttribute("title", /^Expires \d/);
+  // Not a live region: nothing around the bar announces its changes.
+  expect(await panel.locator(".pairing-code-block").evaluate((element) => element.querySelectorAll("[aria-live],[role=alert]").length)).toBe(0);
+  const first = Number(await bar.getAttribute("aria-valuenow"));
+  expect(first).toBeGreaterThan(35); expect(first).toBeLessThan(45);
+  // The fill is remaining over the window.
+  const fill = await panel.locator(".pairing-code-bar-fill").evaluate((element) => element.getBoundingClientRect().width / element.parentElement!.getBoundingClientRect().width);
+  expect(fill).toBeGreaterThan(0.35); expect(fill).toBeLessThan(0.45);
+  await expect.poll(async () => await text.textContent(), {timeout: 5000}).not.toBe("Expires in 4:12");
+});
+
+test("at zero the code is loaded once, and a locked code counts down to reopening", async ({page, request}) => {
+  await pair(page);
+  const reads: number[] = [];
+  await page.route("**/pairing-code", async (route) => { reads.push(Date.now()); await route.continue(); });
+  const panel = await openAccess(page);
+  await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 2500}});
+  await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const again = await openAccess(page);
+  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^Expires in 0:0[1-3]$/);
+  reads.length = 0;
+  // Zero arrives within about three seconds; the one reload gives a fresh window.
+  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^Expires in 9:\d\d$/, {timeout: 8000});
+  expect(reads.length).toBeLessThanOrEqual(2);
+  // Locked: ten wrong codes.
+  const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
+  for (let attempt = 0; attempt < 10; attempt++) await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Probe", code: "0000-0000"}});
+  await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 185_000}});
+  await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const locked = await openAccess(page);
+  await expect(locked.locator(".pairing-code-expiry")).toHaveText(/^Reopens in 3:\d\d$/);
+  await expect(locked.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveAttribute("aria-valuetext", /^Reopens in 3:\d\d$/);
+  expect(state.project_id).toBeTruthy();
+});
+
+test("each trusted browser has its own expiry, saved on change, and the default seeds new browsers", async ({page, request}) => {
+  await pair(page);
+  const panel = await openAccess(page);
+  const select = panel.getByRole("combobox", {name: "Expire My browser", exact: true});
+  await expect(select.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
+  await expect(panel.getByText("Never expires")).toBeVisible();
+  await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toBeVisible();
+  const puts: string[] = [];
+  await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
+  await select.selectOption("30");
+  await expect.poll(() => puts.length).toBe(1);
+  expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
+  expect(JSON.parse(puts[0])).not.toHaveProperty("name");
+  await expect(select).toHaveValue("30");
+  await expect(panel.getByText(/^Expires \d{1,2} \w{3} \d{4}, \d\d:\d\d$/)).toBeVisible();
+  // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
+  const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
+  await expect(panel.getByText("Applies to browsers paired from now on")).toBeVisible();
+  await defaults.selectOption("7");
+  await expect(defaults).toHaveValue("7");
+  const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
+  const paired = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}});
+  expect(paired.ok()).toBe(true);
+  await defaults.selectOption("never");
+  await expect(defaults).toHaveValue("never");
+  await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toHaveValue("7", {timeout: 15_000});
+  await expect(panel.getByRole("combobox", {name: "Expire My browser", exact: true})).toHaveValue("30");
+  await panel.getByRole("combobox", {name: "Expire My browser", exact: true}).selectOption("never");
+  await expect(panel.getByText("Never expires")).toBeVisible();
+});
+
+test("expiry presets save on select, keep a non-preset value, and show a failed save", async ({page}) => {
   await pair(page);
   const posts: string[] = [];
   await page.route("**/trusted-clients/policy", async (route) => { posts.push(route.request().postData() ?? ""); await route.continue(); });
   const panel = await openAccess(page);
-  const expiry = panel.getByRole("combobox", {name: "Inactivity expiry", exact: true});
-  await expect(expiry.locator("option")).toHaveText(["Off", "1 day", "7 days", "30 days", "90 days"]);
+  const expiry = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
+  await expect(expiry.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
   await expiry.selectOption("7");
   await expect.poll(() => posts.length).toBe(1);
-  expect(posts[0]).toContain('"inactivity_days":7');
+  expect(posts[0]).toContain('"default_expire_after_days":7');
   await expect(expiry).toHaveValue("7");
   await expect(panel.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  await expiry.selectOption("off");
+  await expiry.selectOption("never");
   await expect.poll(() => posts.length).toBe(2);
-  expect(posts[1]).toContain('"inactivity_days":null');
+  expect(posts[1]).toContain('"default_expire_after_days":null');
   // A stored value that is not a preset stays selectable as the current one.
   await page.unroute("**/trusted-clients/policy");
   await page.route("**/trusted-clients", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch(); const body = await response.json(); body.inactivity_days = "14";
+    const response = await route.fetch(); const body = await response.json(); body.default_expire_after_days = "14";
     await route.fulfill({response, json: body});
   });
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const again = await openAccess(page);
-  await expect(again.getByRole("combobox", {name: "Inactivity expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
   // A refused save shows its notice and leaves the stored value selected.
   await page.route("**/trusted-clients/policy", (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
-  await again.getByRole("combobox", {name: "Inactivity expiry", exact: true}).selectOption("30");
+  await again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).selectOption("30");
   // A 5xx answer to a mutation is not proof that nothing was saved, so the existing transport reports it as an uncertain mutation, not as the response body.
   await expect(again.getByRole("alert").filter({hasText: "The request may have reached Teamup, but its response was lost."})).toBeVisible();
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
-  await expect(again.getByRole("combobox", {name: "Inactivity expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
 
 for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"] as const) {
@@ -111,7 +195,7 @@ for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"
     expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     expect((await new AxeBuilder({page}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`access-${width}-${colorScheme}-${info.project.name}.png`)});
-    await panel.getByRole("combobox", {name: "Inactivity expiry", exact: true}).focus();
+    await panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).focus();
     await panel.getByRole("tab", {name: "General", exact: true}).click();
     await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`general-${width}-${colorScheme}-${info.project.name}.png`)});

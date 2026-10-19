@@ -99,17 +99,23 @@ func (launcher *launcher) advancePairingLocked(now time.Time) bool {
 }
 
 type pairingCodeView struct {
-	Code              *string   `json:"code"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	ResetAt           time.Time `json:"reset_at"`
-	FailedAttempts    int       `json:"failed_attempts"`
-	AttemptsRemaining int       `json:"attempts_remaining"`
-	Locked            bool      `json:"locked"`
+	Code      *string   `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+	ResetAt   time.Time `json:"reset_at"`
+	// WindowMS is the window's length and RemainingMS what is left of it
+	// (until reset when locked), both computed when served so a browser can
+	// count down without comparing clocks.
+	WindowMS          int64 `json:"window_ms"`
+	RemainingMS       int64 `json:"remaining_ms"`
+	FailedAttempts    int   `json:"failed_attempts"`
+	AttemptsRemaining int   `json:"attempts_remaining"`
+	Locked            bool  `json:"locked"`
 }
 
-func (launcher *launcher) pairingViewLocked() pairingCodeView {
+func (launcher *launcher) pairingViewLocked(now time.Time) pairingCodeView {
 	state := launcher.pairing
 	view := pairingCodeView{ExpiresAt: state.windowEnd.UTC(), ResetAt: state.windowEnd.UTC(), FailedAttempts: state.failures,
+		WindowMS: launcher.options.PairingWindow.Milliseconds(), RemainingMS: max(state.windowEnd.Sub(now).Milliseconds(), 0),
 		AttemptsRemaining: max(pairingMaxFailures-state.failures, 0), Locked: state.failures >= pairingMaxFailures}
 	if !view.Locked && state.code != "" {
 		code := displayPairingCode(state.code)
@@ -127,8 +133,9 @@ func (launcher *launcher) servePairingCode(writer http.ResponseWriter, request *
 	}
 	defer grant.done()
 	launcher.authMu.Lock()
-	moved := launcher.advancePairingLocked(launcher.options.Now())
-	view := launcher.pairingViewLocked()
+	now := launcher.options.Now()
+	moved := launcher.advancePairingLocked(now)
+	view := launcher.pairingViewLocked(now)
 	launcher.authMu.Unlock()
 	if moved {
 		launcher.printPairingStatus(true)
@@ -208,6 +215,9 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 	client := trustedClient{ID: clientIDPrefix + id, Name: *name, CredentialSHA256: credentialDigest(credential),
 		CreatedAt: now, LastActivatedAt: now, LastUsedAt: now}
 	err := launcher.trustTransaction(func(document *trustDocument) error {
+		// The browser copies the default as it stands now; later changes to
+		// the default never reach it.
+		client.ExpireAfterDays = copyDays(document.DefaultExpireAfterDays)
 		document.Clients = append(document.Clients, client)
 		document.Revision++
 		return nil

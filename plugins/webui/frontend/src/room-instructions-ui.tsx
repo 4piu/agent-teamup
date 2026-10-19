@@ -26,7 +26,8 @@ export function RoomInstructionsSettings({store, snapshot}: {store: RoomInstruct
 }
 /**
  * The room instructions in a text box, edited in place. Save and Cancel appear
- * once the box differs from the saved text. A save is checked against the
+ * once the box differs from the saved text; emptying the box and saving clears
+ * them, so there is no Clear button. A save is checked against the
  * revision the draft started from: a change elsewhere is reviewed before it is
  * kept or replaced, and a lost response asks to check the saved text first.
  */
@@ -71,10 +72,9 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
         <button type="button" disabled={busy || Boolean(readError) || (uncertain && !checked)} onClick={() => review(false)}>Keep my draft</button></div>
     </section>}
     {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
-    {(dirty || text) && <div className="dialog-actions">
-      {dirty && <button type="button" disabled={busy} onClick={cancel}>Cancel</button>}
-      {text && <button type="button" disabled={busy} onClick={() => setText("")}>Clear</button>}
-      {dirty && <button className="primary" type="submit" disabled={busy || stale || uncertain}>{busy ? "Saving…" : "Save"}</button>}
+    {dirty && <div className="dialog-actions">
+      <button type="button" disabled={busy} onClick={cancel}>Cancel</button>
+      <button className="primary" type="submit" disabled={busy || stale || uncertain}>{busy ? "Saving…" : "Save"}</button>
     </div>}
   </form>;
 }

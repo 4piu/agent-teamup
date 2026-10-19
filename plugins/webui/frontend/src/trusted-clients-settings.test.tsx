@@ -8,19 +8,19 @@ vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("r
 }));
 import {ClientRow} from "./trusted-clients-settings";
 import type {TrustedClientsStore} from "./trusted-clients";
-const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active"};
+const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:"7" as string|null,expires_at:"2026-10-22T00:00:00Z" as string|null};
 function nodes(tree:any):any[]{if(!tree)return[];if(Array.isArray(tree))return tree.flatMap(nodes);if(typeof tree!=="object")return[];return[tree,...nodes(tree.props?.children)]}
-function fixture(){
- const rename=vi.fn(async()=>{}),revoke=vi.fn(async()=>{});const store={value:{clients:[client]},rename,revoke} as unknown as TrustedClientsStore;
+function fixture(row=client){
+ const rename=vi.fn(async()=>{}),revoke=vi.fn(async()=>{}),setExpiry=vi.fn(async(_id:string,_days:string|null)=>{});const store={value:{clients:[row]},rename,revoke,setExpiry} as unknown as TrustedClientsStore;
  const focus=vi.fn();let tree:any;
- const render=()=>{hooks.cursor=0;hooks.effects=[];tree=ClientRow({client,current:true,store});for(const node of nodes(tree)){if(node.props?.buttonRef){node.props.buttonRef.current={isConnected:true,focus}}}for(const effect of hooks.effects)effect();return tree};
+ const render=()=>{hooks.cursor=0;hooks.effects=[];tree=ClientRow({client:row,current:true,store});for(const node of nodes(tree)){if(node.props?.buttonRef){node.props.buttonRef.current={isConnected:true,focus}}}for(const effect of hooks.effects)effect();return tree};
  const find=(predicate:(n:any)=>boolean)=>{const n=nodes(tree).find(predicate);expect(n).toBeTruthy();return n};
  const has=(predicate:(n:any)=>boolean)=>nodes(tree).some(predicate);
  const type=(value:string)=>{find(n=>n.type==="input").props.onChange({target:{value}});render()};
  const submit=()=>find(n=>n.type==="form").props.onSubmit({preventDefault(){}});
  const button=(label:string)=>find(n=>n.type==="button"&&n.props.children===label);
  const revokeIcon=()=>find(n=>n.props?.label?.startsWith("Revoke"));
- render();return{render,find,has,type,submit,button,revokeIcon,store,rename,revoke,focus};
+ render();return{render,find,has,type,submit,button,revokeIcon,store,rename,revoke,setExpiry,focus};
 }
 beforeEach(()=>{hooks.slots=[];hooks.cursor=0;hooks.effects=[]});
 it("the name is always in a text box, and Save and Cancel appear only once it differs",()=>{
@@ -62,4 +62,33 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
  const notice=f.find(n=>n.props?.error?.message);const rendered=notice.type(notice.props);const close=nodes(rendered).find(n=>n.props?.label==="Dismiss error");expect(close).toBeTruthy();close.props.onClick();f.render();
  expect(f.rename).not.toHaveBeenCalled();
  expect(f.find(n=>n.type==="input").props.value).toBe("");
+});
+
+const expireSelect=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type==="select"&&n.props["aria-label"]==="Expire Current browser");
+const labels=(select:any)=>nodes(select).filter(n=>n.type==="option").map(n=>n.props.children);
+it("each row has an Expire select with Never and the day presets, showing the stored value and its expiry",()=>{
+ const f=fixture();const select=expireSelect(f);
+ expect(select.props.value).toBe("7");
+ expect(labels(select)).toEqual(["Never","After 1 day","After 7 days","After 30 days","After 90 days"]);
+ expect(f.find(n=>n.props?.className==="trusted-browser-expires").props.children).toMatch(/^Expires \d{1,2} \w{3} 2026, \d\d:\d\d$/);
+ expect(f.find(n=>n.props?.className==="trusted-help").props.children).toBe("Counts from when this browser last opened the Web UI");
+});
+it("a browser set to Never says it never expires; another stored value is a current option",()=>{
+ const never=fixture({...client,expire_after_days:null,expires_at:null});
+ expect(expireSelect(never).props.value).toBe("never");
+ expect(never.find(n=>n.props?.className==="trusted-browser-expires").props.children).toBe("Never expires");
+ const odd=fixture({...client,expire_after_days:"14"});
+ expect(expireSelect(odd).props.value).toBe("current");expect(labels(expireSelect(odd)).at(-1)).toBe("14 days (current)");
+});
+it("choosing an expiry saves it at once for that browser, Never as null, and the current value does nothing",async()=>{
+ const f=fixture();
+ expireSelect(f).props.onChange({target:{value:"30"}});await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,"30"));await new Promise(done=>setTimeout(done));
+ expireSelect(f).props.onChange({target:{value:"never"}});await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,null));await new Promise(done=>setTimeout(done));
+ expireSelect(f).props.onChange({target:{value:"current"}});await Promise.resolve();expect(f.setExpiry).toHaveBeenCalledTimes(2);
+});
+it("a failed expiry save shows its notice and the stored value stays selected",async()=>{
+ const f=fixture();f.setExpiry.mockRejectedValueOnce(new Error("Trusted browsers changed elsewhere. Review the list and try again."));
+ expireSelect(f).props.onChange({target:{value:"90"}});
+ await vi.waitFor(()=>{f.render();expect(f.find(n=>n.props?.error?.message).props.error.message).toBe("Trusted browsers changed elsewhere. Review the list and try again.")});
+ expect(expireSelect(f).props.value).toBe("7");
 });

@@ -1,7 +1,10 @@
 import {localAnswer, type RoomTransport} from "./transport";
-export interface TrustedClient {id: string; name: string; created_at: string; last_used_at: string; last_activated_at: string; state: string}
-export interface TrustedClients {revision: string; inactivity_days: string | null; current_client_id: string; clients: TrustedClient[]}
-export interface PairingCode {code: string | null; expires_at: string; reset_at: string; failed_attempts: number; attempts_remaining: number; locked: boolean}
+/** expire_after_days: null is Never; expires_at is the last activation plus those days, null for Never or an unrepresentable duration. */
+export interface TrustedClient {id: string; name: string; created_at: string; last_used_at: string; last_activated_at: string; state: string; expire_after_days: string | null; expires_at: string | null}
+/** default_expire_after_days is only what a newly paired browser copies. */
+export interface TrustedClients {revision: string; default_expire_after_days: string | null; current_client_id: string; clients: TrustedClient[]}
+/** window_ms and remaining_ms are computed by the server when it answers, so a browser counts down without comparing clocks. */
+export interface PairingCode {code: string | null; expires_at: string; reset_at: string; window_ms: number; remaining_ms: number; failed_attempts: number; attempts_remaining: number; locked: boolean}
 const largestDayCount = 9223372036854775807n;
 export function wholeDays(value: string): string {
   if (!/^\d+$/.test(value) || BigInt(value) < 1n || BigInt(value) > largestDayCount) throw new Error("Enter whole days from 1 to 9223372036854775807.");
@@ -29,8 +32,9 @@ export function exactTrustJSON(text: string): unknown {
 function projection(value: unknown): TrustedClients {
   const view = value as TrustedClients;
   if (!view || !/^\d+$/.test(view.revision) || BigInt(view.revision) > largestDayCount ||
-      (view.inactivity_days !== null && wholeDays(view.inactivity_days) !== view.inactivity_days) ||
-      typeof view.current_client_id !== "string" || !Array.isArray(view.clients) || view.clients.some(client => !/^wcl_[0-9a-f]{32}$/.test(client.id) || typeof client.name !== "string" || typeof client.created_at !== "string" || typeof client.last_used_at !== "string")) throw new Error("The trusted browser list is invalid.");
+      (view.default_expire_after_days !== null && wholeDays(view.default_expire_after_days) !== view.default_expire_after_days) ||
+      typeof view.current_client_id !== "string" || !Array.isArray(view.clients) || view.clients.some(client => !/^wcl_[0-9a-f]{32}$/.test(client.id) || typeof client.name !== "string" || typeof client.created_at !== "string" || typeof client.last_used_at !== "string" ||
+        (client.expire_after_days !== null && (typeof client.expire_after_days !== "string" || wholeDays(client.expire_after_days) !== client.expire_after_days)) || (client.expires_at !== null && typeof client.expires_at !== "string"))) throw new Error("The trusted browser list is invalid.");
   return view;
 }
 export function normalizedBrowserName(name: string): string {
@@ -45,13 +49,15 @@ export type TrustReadError = {origin: TrustRead; message: string};
 export class TrustedClientsStore {
   value?: TrustedClients;
   code?: PairingCode;
+  /** When the current code view arrived, on the monotonic clock: its countdown runs from here. */
+  codeReceivedAt = 0;
   readonly errors: Partial<Record<TrustRead, TrustReadError>> = {};
   private reads = {list: 0, code: 0};
   dismissError(error: TrustReadError): void {
     if (this.errors[error.origin] === error) {delete this.errors[error.origin];this.publish();}
   }
   private listeners = new Set<() => void>();
-  constructor(private readonly transport: RoomTransport, private readonly selfRevoked: () => void) {}
+  constructor(private readonly transport: RoomTransport, private readonly selfRevoked: () => void, private readonly monotonic: () => number = () => performance.now()) {}
   subscribe = (listener: () => void) => {this.listeners.add(listener);return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
   private apply(value: TrustedClients) {if (!this.value || BigInt(value.revision) >= BigInt(this.value.revision)) this.value = value;}
@@ -67,7 +73,7 @@ export class TrustedClientsStore {
   }
   async loadCode(): Promise<void> {
     const attempt = ++this.reads.code;
-    try {const code = await this.transport.fetchJSON<PairingCode>("/pairing-code");if (attempt === this.reads.code) {this.code = code;delete this.errors.code;}}
+    try {const code = await this.transport.fetchJSON<PairingCode>("/pairing-code");if (attempt === this.reads.code) {this.code = code;this.codeReceivedAt = this.monotonic();delete this.errors.code;}}
     catch (reason) {if (attempt === this.reads.code) this.errors.code = {origin: "code", message: reason instanceof Error ? reason.message : "Could not read the pairing code."};}
     this.publish();
   }
@@ -85,10 +91,16 @@ export class TrustedClientsStore {
       throw error;
     }
   }
-  async rename(id: string, name: string): Promise<void> {
-    name = normalizedBrowserName(name);
-    const result = await this.write<{revision: string; client: TrustedClient}>(`/trusted-clients/${encodeURIComponent(id)}`, "PUT", `,"name":${JSON.stringify(name)}`);
+  private async update(id: string, fields: string): Promise<void> {
+    const result = await this.write<{revision: string; client: TrustedClient}>(`/trusted-clients/${encodeURIComponent(id)}`, "PUT", fields);
     this.apply({...this.value!, revision: result.revision, clients: this.value!.clients.map(client => client.id === id ? result.client : client)});this.publish();
+  }
+  async rename(id: string, name: string): Promise<void> {
+    await this.update(id, `,"name":${JSON.stringify(normalizedBrowserName(name))}`);
+  }
+  /** Sets one browser's expiry: null is Never, otherwise whole days. */
+  async setExpiry(id: string, days: string | null): Promise<void> {
+    await this.update(id, `,"expire_after_days":${days === null ? "null" : wholeDays(days)}`);
   }
   async revoke(id: string): Promise<void> {
     const self = this.value?.current_client_id === id;
@@ -96,9 +108,10 @@ export class TrustedClientsStore {
     this.apply({...this.value!, revision: result.revision, clients: this.value!.clients.filter(client => client.id !== id)});this.publish();
     if (self) this.selfRevoked();
   }
+  /** Sets only the default for browsers paired from now on; existing browsers keep theirs. */
   async policy(days: string | null): Promise<void> {
     const exact = days === null ? null : wholeDays(days);
-    const result = await this.write<{revision: string; inactivity_days: string | null}>("/trusted-clients/policy", "PUT", `,"inactivity_days":${exact ?? "null"}`);
+    const result = await this.write<{revision: string; default_expire_after_days: string | null}>("/trusted-clients/policy", "PUT", `,"default_expire_after_days":${exact ?? "null"}`);
     this.apply({...this.value!, ...result});this.publish();
   }
 }
