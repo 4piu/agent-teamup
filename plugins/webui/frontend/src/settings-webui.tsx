@@ -2,6 +2,7 @@ import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
 import {AgentsAfterRestartControl, type AgentsAfterRestartStore} from "./agents-after-restart";
+import {Checkbox, Radio} from "./ui";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -23,9 +24,8 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
     {agentsAfterRestart&&<AgentsAfterRestartControl store={agentsAfterRestart}/>}
     <fieldset className="appearance"><legend>Appearance</legend>
       <div role="radiogroup" aria-labelledby="theme-label" className="appearance-group"><span id="theme-label" className="appearance-label">Theme</span>
-        {(["system", "light", "dark"] as const).map((value) => <label key={value}>
-          <input type="radio" name="theme" checked={theme.theme === value} onChange={() => theme.set(value)} />
-          {value === "system" ? "Follow the system" : value === "light" ? "Light" : "Dark"}</label>)}
+        {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}
+          label={value === "system" ? "Follow the system" : value === "light" ? "Light" : "Dark"} />)}
       </div>
       <div role="radiogroup" aria-labelledby="accent-label" className="appearance-group"><span id="accent-label" className="appearance-label">Accent colour</span>
         <div className="accent-swatches">{accentPresets.map((preset) => <label key={preset.id} className="accent-swatch" data-accent={preset.id}>
@@ -34,17 +34,17 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
       </div>
     </fieldset>
     <fieldset><legend>New messages are addressed to</legend>
-      <label><input type="radio" name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} />Everyone in the channel</label>
-      <label><input type="radio" name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} />The people I last wrote to in that channel</label>
+      <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone in the channel" />
+      <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="The people I last wrote to in that channel" />
     </fieldset>
     <fieldset title="Display only; messages are still marked read and failure warnings remain visible."><legend>Message display</legend>
-      <label><input type="checkbox" checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} />Load older messages on scroll</label>
-      <label><input type="checkbox" checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} />Show read and seen receipts</label>
-      <label><input type="checkbox" checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} />Hide my own read and seen receipts</label>
+      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load older messages on scroll" />
+      <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show read and seen receipts" />
+      <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my own read and seen receipts" />
     </fieldset>
     <fieldset title="Shift+Enter always adds a new line."><legend>Send messages with</legend>
-      <label><input type="radio" name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} />Ctrl+Enter / ⌘+Enter</label>
-      <label><input type="radio" name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} />Enter</label>
+      <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label="Ctrl+Enter / ⌘+Enter" />
+      <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
     </fieldset>
   </div>;
 }

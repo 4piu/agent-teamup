@@ -8,6 +8,7 @@ vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("r
 }));
 import {ClientRow} from "./trusted-clients-settings";
 import type {TrustedClientsStore} from "./trusted-clients";
+import {Select} from "./ui";
 const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:"7" as string|null,expires_at:"2026-10-22T00:00:00Z" as string|null};
 function nodes(tree:any):any[]{if(!tree)return[];if(Array.isArray(tree))return tree.flatMap(nodes);if(typeof tree!=="object")return[];return[tree,...nodes(tree.props?.children)]}
 function fixture(row=client){
@@ -64,7 +65,7 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
  expect(f.find(n=>n.type==="input").props.value).toBe("");
 });
 
-const expireSelect=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type==="select"&&n.props["aria-label"]==="Expire Current browser");
+const expireSelect=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===Select&&n.props["aria-label"]==="Expire Current browser");
 const labels=(select:any)=>nodes(select).filter(n=>n.type==="option").map(n=>n.props.children);
 it("each row has an Expire select with Never and the day presets, showing the stored value and its expiry",()=>{
  const f=fixture();const select=expireSelect(f);

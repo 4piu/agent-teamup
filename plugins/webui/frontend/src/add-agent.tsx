@@ -9,7 +9,7 @@ import type {RoomController} from "./state";
 import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
 import "./dialog-results.css";
-import {Dialog} from "./ui";
+import {Dialog, Select} from "./ui";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -216,21 +216,21 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
           until Add another (review of 09f05835: switching App while an add
           was pending showed its result beside a different entry). */}
       <fieldset className="add-agent-entry" disabled={entry.locked}>
-      <label>App<select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
+      <label>App<Select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
         <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
         {/* Names only (owner, 2026-10-14): an app that cannot start is
             disabled, and why is its tooltip. */}
         {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={Boolean(appProblem(entry))}
           title={appProblem(entry)}>{appName(entry.harness_id)}</option>)}
-      </select></label>
-      {mode === "start" && app?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
+      </Select></label>
+      {mode === "start" && app?.model_selection === "catalog" && <label>Model<Select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
         <option value="" disabled={!app.default_model}>{app.default_model ? `Default (${app.default_model})` : "Choose a model"}</option>
-        {app.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</select></label>}
+        {app.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</Select></label>}
       {mode === "start" && app?.model_selection === "explicit" && <label>Model<input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
         required={!app.default_model} placeholder={app.default_model ?? "Model ID"} /></label>}
-      {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
+      {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<Select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
         <option value="">Default{app?.default_reasoning_effort ? ` (${app.default_reasoning_effort})` : ""}</option>
-        {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+        {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>}
       {/* The conversation is chosen right after its app, before naming it. */}
       {listing && app && <div className="adopt-field"><span className="adopt-label" aria-hidden="true">Conversation</span>
         {/* Keyed by app: a new app mounts a new list, so a late reply for

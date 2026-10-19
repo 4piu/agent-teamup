@@ -4,6 +4,7 @@ import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
+import {Select} from "./ui";
 
 type Notice = {message: string};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
@@ -122,8 +123,8 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
     {store.value && store.value.clients.length === 0 && <p>No trusted browsers.</p>}
     <ul className="trusted-browser-list">{store.value?.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}</ul>
     <div className="inactivity-row">
-      <label>Default expiry for new browsers <select aria-label="Default expiry for new browsers" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
-        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+      <label>Default expiry for new browsers <Select aria-label="Default expiry for new browsers" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
       <small className="trusted-help">{defaultExpiryHelp}</small>
     </div>
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
@@ -193,8 +194,8 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
     <IconButton buttonRef={revokeButton} icon="trash" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
   </div>
     <div className="trusted-browser-expiry">
-      <label>Expire <select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
-        {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+      <label>Expire <Select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
+        {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
       <span className="trusted-browser-expires" title={expiryHelp}>{expiryText(client)}</span>
       <small className="trusted-help">{expiryHelp}</small>
     </div>
