@@ -540,7 +540,6 @@ button.danger:disabled { opacity: .6; }
 /* The project's name in the top bar, with a pencil on hover or focus. */
 .project-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (hover: none) { }
 
 /* The draft's reply target, quoted like a posted reply. */
 .composer-reply { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1_5); }
