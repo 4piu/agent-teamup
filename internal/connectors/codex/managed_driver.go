@@ -161,15 +161,26 @@ func validateManagedDriverResponse(response ManagedDriverResponse, methodID, inp
 		return errors.New("unexpected private managed context")
 	}
 	if methodID == "codex/status" {
-		if response.Outcome != "succeeded" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.ActiveTurnID != "" {
+		if response.Outcome != "succeeded" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" {
 			return errors.New("invalid managed status response")
 		}
 		switch response.Status {
 		case "unknown":
-			if response.ObservedAt != "" {
+			if response.ObservedAt != "" || response.ActiveTurnID != "" {
 				return errors.New("unknown native status has no current activity evidence")
 			}
-		case "idle", "busy":
+		case "idle":
+			if response.ActiveTurnID != "" {
+				return errors.New("idle native status has no active turn")
+			}
+			if _, err := time.Parse(time.RFC3339Nano, response.ObservedAt); err != nil {
+				return errors.New("native status omitted its observation time")
+			}
+		case "busy":
+			canonical, err := canonicalThreadID(response.ActiveTurnID)
+			if err != nil || canonical != response.ActiveTurnID {
+				return errors.New("busy native status omitted its active turn")
+			}
 			if _, err := time.Parse(time.RFC3339Nano, response.ObservedAt); err != nil {
 				return errors.New("native status omitted its observation time")
 			}

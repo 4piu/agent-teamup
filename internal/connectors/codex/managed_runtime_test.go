@@ -113,3 +113,18 @@ func TestManagedRuntimeStrictMethodVersionAndFrame(t *testing.T) {
 		t.Fatal("duplicate envelope accepted")
 	}
 }
+
+func TestManagedStatusCarriesOnlyBusyActiveTurn(t *testing.T) {
+	response := ManagedDriverResponse{Version: managedDriverProtocolVersion, NativeThreadID: testThreadID, Outcome: "succeeded", Status: "busy", ObservedAt: managedRuntimeAt, ActiveTurnID: testTurnID}
+	if err := validateManagedDriverResponse(response, "codex/status", "", testThreadID); err != nil {
+		t.Fatalf("busy status rejected active-turn fence: %v", err)
+	}
+	response.ActiveTurnID = ""
+	if err := validateManagedDriverResponse(response, "codex/status", "", testThreadID); err == nil {
+		t.Fatal("busy status without an active turn was accepted")
+	}
+	response.ActiveTurnID, response.Status = testTurnID, "idle"
+	if err := validateManagedDriverResponse(response, "codex/status", "", testThreadID); err == nil {
+		t.Fatal("idle status with an active turn was accepted")
+	}
+}
