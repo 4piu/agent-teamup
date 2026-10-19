@@ -42,7 +42,12 @@ test("uncertain pair does not resubmit and retains exact manual repair",async({p
  await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeEnabled();expect(attempts).toBe(1);
 });
 test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
- await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");await visibility(page,"hidden");
+ await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");
+ // Let reads admitted by the initial ready generation finish before the
+ // hidden/visible boundary. The assertion below is about work admitted by
+ // visible return, not an older room-action read completing late.
+ await expect.poll(async()=>((await fixture(page)).calls as {path:string}[]).filter(call=>call.path.includes("/room-actions")).length).toBeGreaterThanOrEqual(2);
+ await visibility(page,"hidden");
  const before=(await fixture(page)).calls.length;let release!:()=>void;const held=new Promise<void>(done=>{release=done;});let entered!:()=>void;const scheduled=new Promise<void>(done=>{entered=done;});
  await page.route("**/browser-session:activate",async route=>{entered();await held;await route.continue();});await visibility(page,"visible");await scheduled;
  const whileHeld=(await fixture(page)).calls.slice(before);expect(whileHeld.filter((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith("browser-presence"))).toEqual([]);
