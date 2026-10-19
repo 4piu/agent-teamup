@@ -265,7 +265,10 @@ func RunRecovery(t *testing.T, factory Factory, sentinels Sentinels) {
 		done := fixture.StartDormant()
 		Await(t, gate.Entered, "blocked dormant probe")
 		closed := fixture.async(func() error { return fixture.Close(context.Background()) })
-		Await(t, fixture.SetupDone, "Close cancellation")
+		// Cancellation begins Close, but a bootstrap may still commit before
+		// Close installs its fence and then be captured by Close for deletion.
+		// Release only after the fence to test the late-commit prohibition.
+		Await(t, fixture.Fenced(), "Close fence")
 		gate.Release()
 		if err := receive(t, closed); err != nil {
 			t.Fatal(err)
