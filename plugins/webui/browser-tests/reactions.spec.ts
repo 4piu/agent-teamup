@@ -107,7 +107,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(dialog).toBeVisible();
   const firstSix = await dialog.locator(".emoji-grid button").evaluateAll((buttons) => buttons.slice(0, 6).map((button) => button.textContent));
   expect(firstSix).toEqual(["👍", "✅", "👀", "❤️", "😂", "🎉"]);
-  await capture("picker", dialog, ".reaction-dialog");
+  await capture("picker", dialog, ".reaction-popover");
   await dialog.getByRole("button", {name: "More reactions", exact: true}).click(); // one 409, automatic page-one restart
   await dialog.getByRole("button", {name: "More reactions", exact: true}).click();
   await expect(dialog.getByRole("button", {name: "🎉 2", exact: true})).toBeVisible();

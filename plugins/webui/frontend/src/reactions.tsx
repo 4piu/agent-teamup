@@ -1,12 +1,11 @@
-import {useEffect, useMemo, useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {ActionDialog} from "./dialog";
-import {standardEmoji} from "./emoji-data";
+import {EmojiPickerBody} from "./emoji-picker";
 import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
+import {Popover, PopoverClose} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
 
-const pinned = ["👍", "✅", "👀", "❤️", "😂", "🎉"] as const;
-const pageSize = 120;
 
 export function reactionLabel(item: ReactionSummary): string {
   const action = item.reacted_by_caller ? "remove your reaction" : "add your reaction";
@@ -27,7 +26,8 @@ export function hasReactionRow(message: Message, failed = false): boolean {
 }
 
 export function useMessageReactions(message: Message, controller: RoomController | undefined, archived: boolean) {
-  const [picker, setPicker] = useState(false);
+  // The picker is anchored to the button that opened it (Add reaction, or "+N more") and mounted only while open.
+  const [picker, setPicker] = useState<HTMLElement>();
   const [detail, setDetail] = useState<ReactionSummary>();
   const [pending, setPending] = useState<PendingReaction>();
   const [failed, setFailed] = useState<PendingReaction & {message: string}>();
@@ -43,6 +43,12 @@ export function useMessageReactions(message: Message, controller: RoomController
     catch (error) { setFailed({...action, message: error instanceof Error ? error.message : "The reaction request failed."}); }
     finally { mutationBusy.current = false; setPending(undefined); }
   };
+  // Focus goes back to what opened the picker, or to Add reaction if that button is gone (a "+N more" that disappeared).
+  const closePicker = () => {
+    const from = picker;
+    setPicker(undefined);
+    requestAnimationFrame(() => (from?.isConnected ? from : opener.current)?.focus());
+  };
   const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: crypto.randomUUID()});
   const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
       {items.map((item) => <span className="reaction-chip-wrap" key={item.emoji}>
@@ -52,19 +58,19 @@ export function useMessageReactions(message: Message, controller: RoomController
         </button>
         <button type="button" className="reaction-detail-button" aria-label={`See who reacted ${item.emoji}`} onClick={() => setDetail(item)}>Who</button>
       </span>)}
-      {(message.reactions?.more_emoji ?? 0) > 0 && <button type="button" className="reaction-more" onClick={() => setPicker(true)}>
+      {(message.reactions?.more_emoji ?? 0) > 0 && <button type="button" className="reaction-more" onClick={(event) => setPicker(event.currentTarget)}>
         +{message.reactions!.more_emoji} more</button>}
       {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
     : null;
   const dialogs = controller && <>
-    {picker && <ReactionPicker message={message} controller={controller} archived={archived} pending={Boolean(pending)}
-      choose={choose} close={() => setPicker(false)} showDetail={(item) => {setPicker(false); setDetail(item);}} returnTo={opener} />}
+    {picker && <ReactionPicker message={message} controller={controller} archived={archived} pending={Boolean(pending)} anchor={picker}
+      choose={choose} close={closePicker} showDetail={(item) => {setPicker(undefined); setDetail(item);}} />}
     {detail && <ReactionDetail messageID={message.id} summary={detail} controller={controller} close={() => setDetail(undefined)} />}
   </>;
   return {
     addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="plus" label="Add reaction"
-      disabled={Boolean(pending)} onClick={() => setPicker(true)} /> : null,
+      disabled={Boolean(pending)} onClick={(event) => setPicker(event.currentTarget)} /> : null,
     row,
     dialogs,
   };
@@ -79,28 +85,21 @@ export function MessageReactions({message, controller, archived}: {message: Mess
   </>;
 }
 
-function ReactionPicker({message, controller, archived, pending, choose, close, showDetail, returnTo}: {message: Message; controller: RoomController; archived: boolean;
-  pending: boolean; choose: (emoji: string, add: boolean) => void; close: () => void; showDetail: (item: ReactionSummary) => void; returnTo: React.RefObject<HTMLElement | null>}) {
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(pageSize);
+function ReactionPicker({message, controller, archived, pending, anchor, choose, close, showDetail}: {message: Message; controller: RoomController; archived: boolean;
+  pending: boolean; anchor: HTMLElement; choose: (emoji: string, add: boolean) => void; close: () => void; showDetail: (item: ReactionSummary) => void}) {
   const [summaries, setSummaries] = useState(message.reactions?.items ?? []);
   const [summaryCursor, setSummaryCursor] = useState(message.reactions?.next_cursor ?? undefined);
   const [summarySequence, setSummarySequence] = useState(message.reactions?.sequence ?? 0);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryError, setSummaryError] = useState<string>();
+  const search = useRef<HTMLInputElement>(null);
   const existing = new Map(summaries.map((item) => [item.emoji, item]));
   useEffect(() => {
     if ((message.reactions?.sequence ?? 0) <= summarySequence) return;
     setSummarySequence(message.reactions!.sequence); setSummaries(message.reactions!.items); setSummaryCursor(message.reactions!.next_cursor ?? undefined);
   }, [message.reactions?.sequence]);
-  const choices = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    const matches = standardEmoji.filter(([emoji, name]) => !q || emoji.includes(q) || name.toLocaleLowerCase().includes(q));
-    const ordered = [...pinned.map((emoji) => matches.find((item) => item[0] === emoji)).filter((item): item is [string, string] => Boolean(item)),
-      ...matches.filter(([emoji]) => !(pinned as readonly string[]).includes(emoji))];
-    return ordered;
-  }, [query]);
-  return <ActionDialog title="Reactions" onClose={close} bare returnTo={returnTo} className="reaction-dialog">
+  return <Popover label="Reactions" modal open anchor={anchor} side="bottom" align="end" className="reaction-popover" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
+    <PopoverClose render={<IconButton icon="close" label="Close" className="reaction-popover-close" />} />
     {summaries.length > 0 && <section><h3>On this message</h3><div className="reaction-dialog-current">
       {summaries.map((item) => <button type="button" key={item.emoji} onClick={() => showDetail(item)}>{item.emoji} {item.count}</button>)}
     </div>{summaryCursor && <button type="button" disabled={summaryBusy} onClick={() => void (async () => {
@@ -117,16 +116,9 @@ function ReactionPicker({message, controller, archived, pending, choose, close, 
       } finally { setSummaryBusy(false); }
     })()}>{summaryBusy ? "Loading…" : "More reactions"}</button>}
     {summaryError && <p role="alert">Couldn&apos;t load more reactions.</p>}</section>}
-    {!archived && <><label>Find an emoji<input value={query} onChange={(event) => {setQuery(event.target.value); setLimit(pageSize);}} autoFocus /></label>
-      <ul className="emoji-grid" aria-label="Standard emoji">
-        {choices.slice(0, limit).map(([emoji, name]) => { const item = existing.get(emoji); const own = item?.reacted_by_caller ?? false; return <li key={emoji}><button type="button"
-          aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pending}
-          onClick={() => {choose(emoji, !own); close();}}><span aria-hidden="true">{emoji}</span></button></li>; })}
-      </ul>
-      {limit < choices.length && <button type="button" onClick={() => setLimit(limit + pageSize)}>Show more emoji</button>}</>}
-    {archived && <p>This channel is archived. Reactions are read-only.</p>}
-    <div className="dialog-actions"><button type="button" onClick={close}>Close</button></div>
-  </ActionDialog>;
+    {archived ? <p>This channel is archived. Reactions are read-only.</p>
+      : <EmojiPickerBody searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
+  </Popover>;
 }
 
 function ReactionDetail({messageID, summary, controller, close}: {messageID: string; summary: ReactionSummary; controller: RoomController; close: () => void}) {

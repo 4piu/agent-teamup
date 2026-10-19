@@ -110,7 +110,19 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .reaction-dialog h3 { font-size: var(--text-sm); margin: var(--space-1_5) 0; }
 .reaction-dialog-current { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1_5); }
 .reaction-dialog label { display: grid; gap: var(--space-1); margin: var(--space-3) 0 var(--space-1_5); }
-.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: var(--space-1); max-height: min(45vh, 22rem); overflow: auto; list-style: none; margin: 0; padding: 0; }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: var(--space-1); list-style: none; margin: 0; padding: 0; }
+/* The reaction picker (AT-61): an anchored popover whose category bar stays put while the sections scroll. */
+.reaction-popover { position: relative; display: flex; flex-direction: column; gap: var(--space-2); width: min(24rem, calc(100vw - var(--space-4))); max-height: min(70dvh, 34rem); overflow: hidden; padding: var(--space-8) var(--space-3) var(--space-3); }
+.reaction-popover h3 { font-size: var(--text-sm); margin: var(--space-1_5) 0; }
+.reaction-popover-close { position: absolute; top: var(--space-1_5); right: var(--space-1_5); }
+.reaction-popover .emoji-search { display: grid; gap: var(--space-1); margin: 0; font-size: var(--text-sm); }
+.emoji-categories { display: flex; gap: var(--space-1); overflow-x: auto; padding-bottom: var(--space-1_5); border-bottom: 1px solid var(--border); }
+.emoji-categories button { flex: none; min-width: 2rem; min-height: 2rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; font-size: var(--text-lg); cursor: pointer; }
+.emoji-categories button:hover, .emoji-categories button:focus-visible { background: var(--accent); }
+.emoji-categories button[aria-current="true"] { border-color: var(--primary); background: var(--primary-soft); }
+.emoji-scroller { position: relative; flex: 1; min-height: 8rem; overflow: auto; overscroll-behavior: contain; }
+.emoji-section h3 { position: sticky; top: 0; z-index: var(--z-base); margin: 0 0 var(--space-1); padding: var(--space-1) 0; background: var(--popover); color: var(--muted-foreground); }
+.emoji-empty { margin: var(--space-2) 0; color: var(--muted-foreground); }
 .emoji-grid li { display: contents; }
 .emoji-grid button { min-width: 2.5rem; min-height: 2.5rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; font-size: var(--text-xl); cursor: pointer; }
 .emoji-grid button:hover, .emoji-grid button:focus-visible, .emoji-grid button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-soft); }
