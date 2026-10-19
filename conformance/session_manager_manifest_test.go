@@ -40,11 +40,11 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 23 {
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 24 {
 		t.Fatalf("session-manager manifest = %#v", manifest)
 	}
 	foundEnroll, foundCandidates, foundSpawnOptions, foundPause, foundStop := false, false, false, false, false
-	foundConversation, foundMessage, foundProcesses := false, false, false
+	foundConversation, foundMessage, foundMessageSteer, foundProcesses := false, false, false, false
 	for _, operation := range manifest.Operations {
 		wantCallers := []plugins.CallerRole{plugins.CallerOperator}
 		if operation.ID == "worker.turns" || operation.ID == "worker.conversation" || operation.ID == "worker.conversation-item" || operation.ID == "worker.processes" || strings.HasPrefix(operation.ID, "worker.message") {
@@ -79,11 +79,14 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 		if operation.ID == "worker.message" {
 			foundMessage = operation.Version == 1 && operation.Destructive
 		}
+		if operation.ID == "worker.message-steer" {
+			foundMessageSteer = operation.Version == 1 && operation.Destructive
+		}
 		if operation.ID == "worker.processes" {
 			foundProcesses = operation.Version == 1 && !operation.Destructive
 		}
 	}
-	if !foundEnroll || !foundCandidates || !foundSpawnOptions || !foundPause || !foundStop || !foundConversation || !foundMessage || !foundProcesses {
+	if !foundEnroll || !foundCandidates || !foundSpawnOptions || !foundPause || !foundStop || !foundConversation || !foundMessage || !foundMessageSteer || !foundProcesses {
 		t.Fatal("session-manager manifest lacks the current worker enrollment/options/Pause/conversation contract")
 	}
 }
