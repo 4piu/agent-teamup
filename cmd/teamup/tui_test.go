@@ -62,6 +62,9 @@ func TestNoArgumentPTYLaunchesTUI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, script, "-qec", binary, "/dev/null")
+	// Run outside the source checkout so an existing .teamup project cannot
+	// replace the fresh-project setup screen this test exercises.
+	command.Dir = t.TempDir()
 	command.Stdin = strings.NewReader("q")
 	output, err := command.CombinedOutput()
 	if ctx.Err() != nil {
