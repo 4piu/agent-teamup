@@ -10,7 +10,10 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The deterministic browser, packaging, plain, race, privileged, and
+    # CGO-disabled gates intentionally run in one job. The root race matrix can
+    # take more than Go's default 10-minute package timeout on hosted runners.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -129,7 +132,7 @@ jobs:
           GOPROXY: "off"
           GOSUMDB: "off"
         run: |
-          go test -race ./...
+          go test -race -timeout=20m ./...
           (cd conformance/fixture-connector && GOWORK=off go test -race ./...)
           (cd conformance/fixture-client && GOWORK=off go test -race ./...)
           (cd conformance/fixture-plugin && GOWORK=off go test -race ./...)
