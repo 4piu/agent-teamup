@@ -573,7 +573,7 @@ func projectDirectPrompts(turn *history.Turn, records []turnlog.Turn, preview in
 			if !ok {
 				text = item.Text.Text
 			}
-			display := history.NewExcerpt(text, preview)
+			display := directDisplayExcerpt(*item.Text, text, ok, preview)
 			item.DisplayText = &display
 			break
 		}
@@ -616,6 +616,23 @@ func stripDirectHeader(text, chatID string) (string, bool) {
 		return text, false
 	}
 	return text[len(prefix):], true
+}
+
+// directDisplayExcerpt preserves the native reader's knowledge of bytes it
+// already cut. On an exact header match, only the transport header's known
+// bytes are removed from the full size.
+func directDisplayExcerpt(source history.Excerpt, text string, stripped bool, limit int) history.Excerpt {
+	fullBytes := source.Bytes
+	if stripped {
+		fullBytes -= int64(len(source.Text) - len(text))
+	}
+	if fullBytes < 0 {
+		fullBytes = 0
+	}
+	display := history.NewExcerpt(text, limit)
+	display.Bytes = fullBytes
+	display.Truncated = fullBytes > int64(len(display.Text))
+	return display
 }
 
 func recordKeys(r turnlog.Turn) []string {
@@ -700,7 +717,7 @@ func (s Service) Item(ctx context.Context, bindingID, turnKey, itemID string) (h
 		if !matched {
 			text = item.Text.Text
 		}
-		display := history.NewExcerpt(text, int(budget))
+		display := directDisplayExcerpt(*item.Text, text, matched, int(budget))
 		item.DisplayText = &display
 		if err := s.Store.CorrelateDirect(ctx, record.TurnID); err != nil {
 			return history.Item{}, err

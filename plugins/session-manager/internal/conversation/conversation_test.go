@@ -262,6 +262,33 @@ func TestDirectDisplayProjectionMovesFromStripToNativeExactlyOnce(t *testing.T) 
 	}
 }
 
+func TestDirectDisplayProjectionPreservesPreTruncatedNativeSize(t *testing.T) {
+	direct := record(1, turnlog.TriggerDirect, turnlog.StateSubmitted, func(turn *turnlog.Turn) {
+		turn.DirectMessageID = "chat_00000000000000000000000001"
+		turn.NativeInputID = "inp_00000000000000000000000001"
+		turn.NativeKey = turn.NativeInputID
+	})
+	header := "[Teamup direct message " + direct.DirectMessageID + " from Alice]\n" +
+		"This is a direct message, not a room message. Your reply here is shown to Alice.\n\n"
+	body := strings.Repeat("x", 600)
+	full := header + body
+	const nativeLimit = 200
+	nativeTurn := native("native-1", 1, direct.NativeInputID)
+	nativeTurn.Items[0].Text = &history.Excerpt{Text: full[:nativeLimit], Bytes: int64(len(full)), Truncated: true}
+	service, st, _ := newService([]turnlog.Turn{direct}, []history.Turn{nativeTurn})
+	st.states[direct.TurnID] = turnlog.AttemptAdmitted
+	st.payloads = map[string]store.DirectPayload{direct.TurnID: {Text: body, AttemptState: turnlog.AttemptAdmitted}}
+
+	page, err := service.Conversation(context.Background(), "bnd_x", 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	display := page.Entries[0].Native.Items[0].DisplayText
+	if display == nil || display.Bytes != int64(len(body)) || !display.Truncated || display.Text != body[:nativeLimit-len(header)] || strings.Contains(display.Text, "Teamup direct message") {
+		t.Fatalf("display = %+v", display)
+	}
+}
+
 func TestAdmittedDirectAbsentFromNativePageStaysInStripExactlyOnce(t *testing.T) {
 	direct := record(1, turnlog.TriggerDirect, turnlog.StateSubmitted, func(turn *turnlog.Turn) {
 		turn.DirectMessageID = "chat_00000000000000000000000001"
