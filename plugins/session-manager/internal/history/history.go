@@ -105,7 +105,11 @@ type Item struct {
 	Kind ItemKind   `json:"kind"`
 	At   *time.Time `json:"at,omitempty"`
 	Text *Excerpt   `json:"text,omitempty"`
-	Tool *Tool      `json:"tool,omitempty"`
+	// DisplayText is the manager's bounded presentation of a correlated
+	// direct prompt. Text remains the native record for audit/item reads.
+	DisplayText     *Excerpt `json:"display_text,omitempty"`
+	HeaderUnmatched bool     `json:"header_unmatched,omitempty"`
+	Tool            *Tool    `json:"tool,omitempty"`
 	// Live marks an item that exists only as a live observation, not yet in
 	// the stored history.
 	Live bool `json:"live,omitempty"`

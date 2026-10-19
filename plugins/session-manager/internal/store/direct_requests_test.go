@@ -42,15 +42,18 @@ func TestSendDirectIsIdempotentByAuthorAndKey(t *testing.T) {
 			t.Fatalf("key %q accepted", bad)
 		}
 	}
-	// A replay after the message was taken still returns it, with no payload.
+	// A replay after admission still returns the kept payload until correlation.
 	if _, err := s.BeginDirectSubmission(ctx, first.Turn.TurnID, b.NativeLocator, first.Turn.NativeInputID, "header\n\nkeep this private"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Admit(ctx, first.Turn.TurnID, "native", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if kept, err := s.GetDirect(ctx, first.Turn.TurnID); err != nil || kept.AttemptState != turnlog.AttemptAdmitted {
+		t.Fatalf("admitted payload = %+v, %v", kept, err)
+	}
 	taken, replayed, err := s.SendDirect(ctx, request, "key-1")
-	if err != nil || !replayed || taken.Turn.State != turnlog.StateSubmitted || taken.Text != "" || taken.SubmittedText != "" {
+	if err != nil || !replayed || taken.Turn.State != turnlog.StateSubmitted || taken.Text != request.Text || taken.SubmittedText == "" {
 		t.Fatalf("%+v %v %v", taken, replayed, err)
 	}
 	// The key record holds no text.
@@ -197,9 +200,8 @@ func TestQueuedBindingsAndTheUncertainLookup(t *testing.T) {
 	}
 }
 
-// A direct message whose answer cannot be told, or whose turn ends with no
-// admission, is uncertain at once: it is not left attempting, which no
-// in-session path would ever settle. An admitted one keeps nothing.
+// An uncertain answer keeps the payload. Terminal settlement, including an
+// unadmitted connection loss, deletes it.
 func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
@@ -215,11 +217,12 @@ func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) 
 			t.Fatalf("%s: %v", name, err)
 		}
 		got, err := s.GetDirect(ctx, message.Turn.TurnID)
-		if err != nil || got.AttemptState != turnlog.AttemptUncertain || got.Text != name {
-			t.Fatalf("%s: %+v %v", name, got, err)
-		}
-		if uncertain, _ := s.HasUncertainDirect(ctx); !uncertain {
-			t.Fatalf("%s: nothing is reported uncertain", name)
+		if name == "uncertain answer" {
+			if err != nil || got.AttemptState != turnlog.AttemptUncertain || got.Text != name {
+				t.Fatalf("%s: %+v %v", name, got, err)
+			}
+		} else if err != nil || got.Text != "" || got.AttemptState != "" {
+			t.Fatalf("%s settlement kept payload: %+v %v", name, got, err)
 		}
 	}
 	b := managed(t, s, "cmd_u_admitted")

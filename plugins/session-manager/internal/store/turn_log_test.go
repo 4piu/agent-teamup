@@ -385,8 +385,8 @@ func TestDirectMessageQueueIsFIFOAndCancellable(t *testing.T) {
 }
 
 // A definite busy answer returns a message to pending in its place; admission
-// and a definite rejection delete the payload. Text is kept nowhere else.
-func TestDirectPayloadLivesOnlyUntilDefiniteAdmissionOrRejection(t *testing.T) {
+// keeps custody until first correlation, while a rejection deletes it.
+func TestDirectPayloadLivesUntilCorrelationOrRejection(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_direct_payload")
@@ -420,8 +420,14 @@ func TestDirectPayloadLivesOnlyUntilDefiniteAdmissionOrRejection(t *testing.T) {
 	if err := s.Admit(ctx, busy.Turn.TurnID, "native-turn", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if payloads() != 0 || turnOf(t, s, busy.Turn.TurnID).State != turnlog.StateSubmitted {
-		t.Fatalf("admission kept the payload: %d", payloads())
+	if payloads() != 1 || turnOf(t, s, busy.Turn.TurnID).State != turnlog.StateSubmitted {
+		t.Fatalf("admission lost the payload: %d", payloads())
+	}
+	if err := s.CorrelateDirect(ctx, busy.Turn.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if payloads() != 0 {
+		t.Fatalf("correlation kept the payload: %d", payloads())
 	}
 
 	refused := enqueue("rejected")
@@ -548,7 +554,7 @@ func TestCrashBeforeTheNativeCallReconcilesFirstAndSendsAgainOnlyForOpenCode(t *
 				if len(resender.sent) != 1 || resender.sent[0] != "do the thing" || resender.inputs[0] != message.Turn.NativeInputID || report.Resent != 1 {
 					t.Fatalf("resend = %+v report=%+v", resender, report)
 				}
-				if payloads != 0 || turn.State != turnlog.StateSubmitted || turn.NativeTurnID != "native-turn-resent" {
+				if payloads != 1 || turn.State != turnlog.StateSubmitted || turn.NativeTurnID != "native-turn-resent" {
 					t.Fatalf("after resend: %+v payloads=%d", turn, payloads)
 				}
 				return

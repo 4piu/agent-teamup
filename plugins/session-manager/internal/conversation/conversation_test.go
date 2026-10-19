@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +14,28 @@ import (
 )
 
 type fakeStore struct {
-	binding store.Binding
-	records []turnlog.Turn // ascending seq
-	states  map[string]string
+	binding    store.Binding
+	records    []turnlog.Turn // ascending seq
+	states     map[string]string
+	payloads   map[string]store.DirectPayload
+	correlated []string
+}
+
+func (f *fakeStore) DirectPayloads(_ context.Context, ids []string) (map[string]store.DirectPayload, error) {
+	out := map[string]store.DirectPayload{}
+	for _, id := range ids {
+		if value, ok := f.payloads[id]; ok {
+			out[id] = value
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) CorrelateDirect(_ context.Context, id string) error {
+	f.correlated = append(f.correlated, id)
+	delete(f.payloads, id)
+	delete(f.states, id)
+	return nil
 }
 
 func (f *fakeStore) Get(_ context.Context, id string) (store.Binding, error) {
@@ -57,7 +77,7 @@ func (f *fakeStore) TurnsByKeys(_ context.Context, _ string, keys []string) ([]t
 func (f *fakeStore) LogOnlyCandidates(_ context.Context, _ string, after, before int64, limit int) ([]turnlog.Turn, error) {
 	return f.newest(func(t turnlog.Turn) bool {
 		return t.Seq > after && (before == 0 || t.Seq < before) &&
-			(t.NativeTurnID == "" || t.State == turnlog.StateRejected || t.State == turnlog.StateCancelledBeforeSubmit || t.State == turnlog.StatePending)
+			(t.NativeTurnID == "" || t.State == turnlog.StateRejected || t.State == turnlog.StateCancelledBeforeSubmit || t.State == turnlog.StatePending || f.payloads[t.TurnID].Text != "")
 	}, limit), nil
 }
 
@@ -211,6 +231,113 @@ func TestConversationJoinsNativeTurnsToRecordsAndKeepsLogOnlyOnes(t *testing.T) 
 	}
 	if len(seen) != len(records) {
 		t.Fatalf("shown %d of %d records", len(seen), len(records))
+	}
+}
+
+func TestDirectDisplayProjectionMovesFromStripToNativeExactlyOnce(t *testing.T) {
+	direct := record(1, turnlog.TriggerDirect, turnlog.StateSubmitted, func(turn *turnlog.Turn) {
+		turn.DirectMessageID = "chat_00000000000000000000000001"
+		turn.NativeInputID = "inp_00000000000000000000000001"
+		turn.NativeKey = turn.NativeInputID
+		turn.AuthorMemberID = "mem_author"
+	})
+	header := "[Teamup direct message " + direct.DirectMessageID + " from Alice]\n" +
+		"This is a direct message, not a room message. Your reply here is shown to Alice.\n\n"
+	nativeTurn := native("native-1", 1, direct.NativeInputID)
+	nativeTurn.Items[0].Text = &history.Excerpt{Text: header + "hello", Bytes: int64(len(header) + 5)}
+	service, st, _ := newService([]turnlog.Turn{direct}, []history.Turn{nativeTurn})
+	st.states[direct.TurnID] = turnlog.AttemptAdmitted
+	st.payloads = map[string]store.DirectPayload{direct.TurnID: {Text: "hello", SubmittedText: header + "hello", AttemptState: turnlog.AttemptAdmitted}}
+
+	page, err := service.Conversation(context.Background(), "bnd_x", 10, "")
+	if err != nil || len(page.Entries) != 1 || page.Entries[0].Source != "joined" || len(page.Entries[0].Turns) != 1 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	item := page.Entries[0].Native.Items[0]
+	if item.DisplayText == nil || item.DisplayText.Text != "hello" || item.DisplayText.Truncated || item.HeaderUnmatched || strings.Contains(item.DisplayText.Text, "Teamup direct message") {
+		t.Fatalf("display item = %+v", item)
+	}
+	if len(st.correlated) != 1 || st.correlated[0] != direct.TurnID || len(st.payloads) != 0 {
+		t.Fatalf("correlation = %v payloads=%v", st.correlated, st.payloads)
+	}
+}
+
+func TestAdmittedDirectAbsentFromNativePageStaysInStripExactlyOnce(t *testing.T) {
+	direct := record(1, turnlog.TriggerDirect, turnlog.StateSubmitted, func(turn *turnlog.Turn) {
+		turn.DirectMessageID = "chat_00000000000000000000000001"
+		turn.NativeInputID = "inp_00000000000000000000000001"
+		turn.NativeKey = turn.NativeInputID
+		turn.NativeTurnID = "native-not-on-this-page"
+		turn.AuthorMemberID = "mem_author"
+	})
+	service, st, _ := newService([]turnlog.Turn{direct}, []history.Turn{native("unrelated", 2, "other-input")})
+	st.states[direct.TurnID] = turnlog.AttemptAdmitted
+	st.payloads = map[string]store.DirectPayload{direct.TurnID: {Text: "still held", AttemptState: turnlog.AttemptAdmitted}}
+
+	page, err := service.Conversation(context.Background(), "bnd_x", 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var occurrences int
+	for _, entry := range page.Entries {
+		for _, turn := range entry.Turns {
+			if turn.TurnID == direct.TurnID {
+				occurrences++
+				if entry.Source != "log_only" || turn.DisplayText == nil || turn.DisplayText.Text != "still held" || turn.Delivery != turnlog.AttemptAdmitted {
+					t.Fatalf("strip entry = %+v", entry)
+				}
+			}
+		}
+	}
+	if occurrences != 1 || len(st.correlated) != 0 || len(st.payloads) != 1 {
+		t.Fatalf("occurrences=%d correlated=%v payloads=%v", occurrences, st.correlated, st.payloads)
+	}
+}
+
+func TestDirectDisplayProjectionIsBoundedAndFailsClosedOnHeaderMismatch(t *testing.T) {
+	direct := record(1, turnlog.TriggerDirect, turnlog.StateSubmitted, func(turn *turnlog.Turn) {
+		turn.DirectMessageID = "chat_00000000000000000000000001"
+		turn.NativeInputID, turn.NativeKey, turn.AuthorMemberID = "inp_00000000000000000000000001", "inp_00000000000000000000000001", "mem_author"
+	})
+	nativeTurn := native("native-1", 1, direct.NativeInputID)
+	raw := "[Teamup direct message " + direct.DirectMessageID + " from Mallory]\nwrong fixed line\n\n秘密abcdef"
+	nativeTurn.Items[0].Text = &history.Excerpt{Text: raw, Bytes: int64(len(raw))}
+	service, st, _ := newService([]turnlog.Turn{direct}, []history.Turn{nativeTurn})
+	service.PreviewBytes = 7
+	st.states[direct.TurnID] = turnlog.AttemptAdmitted
+	st.payloads = map[string]store.DirectPayload{direct.TurnID: {Text: "秘密abcdef", AttemptState: turnlog.AttemptAdmitted}}
+	page, err := service.Conversation(context.Background(), "bnd_x", 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	display := page.Entries[0].Native.Items[0]
+	if !display.HeaderUnmatched || display.DisplayText == nil || !display.DisplayText.Truncated || display.DisplayText.Bytes != int64(len(raw)) || len(display.DisplayText.Text) > 7 {
+		t.Fatalf("unmatched display = %+v", display)
+	}
+
+	pending := direct
+	pending.State, pending.NativeKey, pending.NativeTurnID = turnlog.StatePending, "", ""
+	strip, stripStore, reader := newService([]turnlog.Turn{pending}, nil)
+	reader.unavailable = &history.Unavailable{Code: history.WorkerNotRunning, Summary: "stopped"}
+	strip.PreviewBytes = 7
+	stripStore.states[pending.TurnID] = turnlog.AttemptQueued
+	stripStore.payloads = map[string]store.DirectPayload{pending.TurnID: {Text: "秘密abcdef", AttemptState: turnlog.AttemptQueued}}
+	stripPage, err := strip.Conversation(context.Background(), "bnd_x", 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := stripPage.Entries[0].Turns[0]
+	if turn.DisplayText == nil || !turn.DisplayText.Truncated || turn.DisplayText.Bytes != int64(len("秘密abcdef")) || len(turn.DisplayText.Text) > 7 {
+		t.Fatalf("strip display = %+v", turn.DisplayText)
+	}
+}
+
+func TestDirectHeaderWithControlInAuthorFailsClosed(t *testing.T) {
+	chatID := "chat_00000000000000000000000001"
+	raw := "[Teamup direct message " + chatID + " from Ali\tce]\n" +
+		"This is a direct message, not a room message. Your reply here is shown to Ali\tce.\n\nsecret"
+	if got, ok := stripDirectHeader(raw, chatID); ok || got != raw {
+		t.Fatalf("stripDirectHeader returned (%q, %v)", got, ok)
 	}
 }
 

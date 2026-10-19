@@ -159,8 +159,8 @@ func TestCodexDirectMessageWaitsForIdleAndNeverSteers(t *testing.T) {
 		if err != nil || turn.State != turnlog.StateSubmitted || turn.NativeSessionID != nativeThread || turn.NativeKey == "" {
 			t.Fatalf("%+v %v", turn, err)
 		}
-		if text, state := payloadKept(t, manager, id); text != "" || state != "" {
-			t.Fatalf("a taken message kept its payload: %q %q", text, state)
+		if text, state := payloadKept(t, manager, id); text == "" || state != turnlog.AttemptAdmitted {
+			t.Fatalf("admission lost custody before correlation: %q %q", text, state)
 		}
 	}
 	// What the worker is sent is the header plus the author's text, with the
@@ -422,8 +422,8 @@ func TestClaudeDirectMessageIsSubmittedAtOnce(t *testing.T) {
 	if turn := mustTurn(t, manager, result.Turn.TurnID); turn.NativeKey != command {
 		t.Fatalf("native key = %q, want the command UUID %q", turn.NativeKey, command)
 	}
-	if text, state := payloadKept(t, manager, result.Turn.TurnID); text != "" || state != "" {
-		t.Fatal("the queued acknowledgement is the admission; the payload must be gone")
+	if text, state := payloadKept(t, manager, result.Turn.TurnID); text != "hello claude" || state != turnlog.AttemptAdmitted {
+		t.Fatal("the queued acknowledgement lost payload custody before correlation")
 	}
 }
 
@@ -463,8 +463,8 @@ func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
 	if turn := mustTurn(t, manager, result.Turn.TurnID); turn.NativeKey != wantID {
 		t.Fatalf("native key = %q", turn.NativeKey)
 	}
-	if text, state := payloadKept(t, manager, result.Turn.TurnID); text != "" || state != "" {
-		t.Fatal("an accepted message kept its payload")
+	if text, state := payloadKept(t, manager, result.Turn.TurnID); text != "hello opencode" || state != turnlog.AttemptAdmitted {
+		t.Fatal("an accepted message lost its payload before correlation")
 	}
 	// A definite refusal ends it; an unknown failure keeps the text.
 	controller.promptErr = &managedopencode.PromptError{DefiniteNoEffect: true, Message: "refused"}
@@ -494,8 +494,8 @@ func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
 	if turn := mustTurn(t, manager, retried.Turn.TurnID); turn.State != turnlog.StateSubmitted || turn.Error != "" {
 		t.Fatalf("%+v", turn)
 	}
-	if text, state := payloadKept(t, manager, retried.Turn.TurnID); text != "" || state != "" {
-		t.Fatal("a retried message kept its payload")
+	if text, state := payloadKept(t, manager, retried.Turn.TurnID); text != "retried" || state != turnlog.AttemptAdmitted {
+		t.Fatal("a retried message lost its payload before correlation")
 	}
 	// A restart in the middle of an attempt leaves it attempting. Reconciliation:
 	// absent from the history, OpenCode sends the SAME text under the SAME ID;
@@ -524,8 +524,8 @@ func TestOpenCodeDirectMessageUsesTheManagersMessageID(t *testing.T) {
 	if again.id != crashedID || !strings.HasSuffix(again.text, "\n\ncrashed") || !strings.Contains(again.text, crashed.DirectMessageID) {
 		t.Fatalf("resent = %+v", again)
 	}
-	if text, state := payloadKept(t, manager, crashed.TurnID); text != "" || state != "" {
-		t.Fatal("a resent message kept its payload")
+	if text, state := payloadKept(t, manager, crashed.TurnID); text != "crashed" || state != turnlog.AttemptAdmitted {
+		t.Fatal("a resent message lost payload custody before correlation")
 	}
 }
 
@@ -621,20 +621,20 @@ func TestCopilotUncertainMessageDoesNotBlockTheNextOne(t *testing.T) {
 	}
 }
 
-// A prompt that ends with no admission leaves its message uncertain, not
-// attempting.
-func TestCopilotPromptEndedWithoutAdmissionLeavesTheMessageUncertain(t *testing.T) {
+// A prompt that ends with no admission is settled as connection_lost and its
+// payload is deleted.
+func TestCopilotPromptEndedWithoutAdmissionDeletesThePayload(t *testing.T) {
 	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended")
 	first := send(t, manager, bindingID, "first", "k1")
 	if err := manager.store.End(authorizedContext(), first.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	bridge.open = false
-	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "first" || state != turnlog.AttemptUncertain {
+	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "" || state != "" {
 		t.Fatalf("%q %q", text, state)
 	}
-	if _, err := manager.DiscardMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: first.Turn.TurnID}); err != nil {
-		t.Fatal(err)
+	if _, err := manager.DiscardMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: first.Turn.TurnID}); !errors.Is(err, store.ErrPhase) {
+		t.Fatalf("discard after settlement = %v", err)
 	}
 }
 
@@ -674,10 +674,8 @@ func TestUncertainCopilotMessageSettlesInSessionOnTheLateKey(t *testing.T) {
 	}
 }
 
-// A prompt that ended unadmitted still has its key looked for: found in
-// session, the message is admitted, its text goes, and the turn keeps the end
-// it already has.
-func TestEndedUncertainCopilotMessageSettlesOnTheLateKey(t *testing.T) {
+// A terminal settlement deletes an unadmitted payload immediately.
+func TestEndedCopilotMessageDeletesPayload(t *testing.T) {
 	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended-late")
 	first := send(t, manager, bindingID, "first", "k1")
 	ended := time.Now().Add(-time.Minute).UTC()
@@ -685,18 +683,11 @@ func TestEndedUncertainCopilotMessageSettlesOnTheLateKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge.open = false
-	if _, state := payloadKept(t, manager, first.Turn.TurnID); state != turnlog.AttemptUncertain {
-		t.Fatalf("not uncertain: %q", state)
-	}
-	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"copilot-acp": foundFinder{}}})
-	if err := manager.reconcileTurnLog(authorizedContext()); err != nil {
-		t.Fatal(err)
-	}
 	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "" || state != "" {
 		t.Fatalf("the payload stayed: %q %q", text, state)
 	}
 	turn := mustTurn(t, manager, first.Turn.TurnID)
-	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != "native-late" || turn.Error != "" {
+	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != "" || turn.Error != "" {
 		t.Fatalf("%+v", turn)
 	}
 	// Send again no longer offers the text.
@@ -958,8 +949,8 @@ func TestRealCodexDriverKeepsOneRecordThroughBusyThenAdmission(t *testing.T) {
 	if taken.State != turnlog.StateSubmitted || taken.NativeTurnID != nativeTurn || starts != 1 {
 		t.Fatalf("%+v starts=%d", taken, starts)
 	}
-	if text, state := payloadKept(t, manager, message.Turn.TurnID); text != "" || state != "" {
-		t.Fatalf("the text outlived the admission: %q %q", text, state)
+	if text, state := payloadKept(t, manager, message.Turn.TurnID); text != "through the real driver" || state != turnlog.AttemptAdmitted {
+		t.Fatalf("admission lost custody before correlation: %q %q", text, state)
 	}
 	all, _ := manager.store.ListTurns(authorizedContext(), bindingID, 0, 50)
 	directs := 0

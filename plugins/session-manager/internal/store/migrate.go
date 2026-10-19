@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 16
+const managerSchemaVersion = 17
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -367,6 +367,24 @@ CREATE TABLE manager_direct_requests (
  PRIMARY KEY(author_member_id,idempotency_key));
 CREATE INDEX manager_direct_requests_turn ON manager_direct_requests(turn_id);`
 
+const upgradeV17 = `ALTER TABLE manager_direct_messages RENAME TO manager_direct_messages_v16;
+CREATE TABLE manager_direct_messages (
+ direct_message_id TEXT PRIMARY KEY CHECK(length(direct_message_id)=31 AND substr(direct_message_id,1,5)='chat_'),
+ turn_id TEXT NOT NULL UNIQUE REFERENCES manager_turns(turn_id),
+ binding_id TEXT NOT NULL REFERENCES bindings(id),
+ author_member_id TEXT NOT NULL,
+ native_input_id TEXT NOT NULL,
+ text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+ text TEXT NOT NULL CHECK(text<>''),
+ attempt_state TEXT NOT NULL CHECK(attempt_state IN ('queued','attempting','admitted','uncertain')),
+ attempted_at TEXT, created_at TEXT NOT NULL,
+ submitted_text TEXT CHECK(submitted_text IS NULL OR submitted_text<>''),
+ CHECK((attempt_state='queued') = (attempted_at IS NULL)));
+INSERT INTO manager_direct_messages(direct_message_id,turn_id,binding_id,author_member_id,native_input_id,text_sha256,text,attempt_state,attempted_at,created_at,submitted_text)
+ SELECT direct_message_id,turn_id,binding_id,author_member_id,native_input_id,text_sha256,text,attempt_state,attempted_at,created_at,submitted_text FROM manager_direct_messages_v16;
+DROP TABLE manager_direct_messages_v16;
+CREATE INDEX manager_direct_messages_queue ON manager_direct_messages(binding_id,created_at) WHERE attempt_state='queued';`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -446,7 +464,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v16, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV17); err != nil {
+		return nil, err
+	}
+	v17, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -616,6 +641,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {15, 16, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV16)
+		return err
+	}}, {16, 17, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV17)
 		return err
 	}}}
 }

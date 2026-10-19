@@ -230,7 +230,7 @@ func TestOperationResultsSatisfyThePublishedSchemas(t *testing.T) {
 		StartedAt: &now, EndedAt: &now,
 		Inputs: []history.Input{{Keys: []string{"inp_x", "chat_y"}, At: &now, Self: true}},
 		Items: []history.Item{
-			{ID: "1", Kind: history.KindPrompt, At: &now, Text: &history.Excerpt{Text: "hi", Bytes: 2}},
+			{ID: "1", Kind: history.KindPrompt, At: &now, Text: &history.Excerpt{Text: "hi", Bytes: 2}, DisplayText: &history.Excerpt{Text: "hi", Bytes: 2}, HeaderUnmatched: true},
 			{ID: "2", Kind: history.KindTool, Live: true, Tool: &history.Tool{Name: "shell", Status: "running", Arguments: &history.Excerpt{Text: "{}", Bytes: 2}, Result: &history.Excerpt{Truncated: true, Bytes: 9}, ExitCode: &exit}},
 			{ID: "3", Kind: history.KindEmptyReply, Derived: true},
 			{ID: "4", Kind: history.KindCancelled}, {ID: "5", Kind: history.KindError}, {ID: "6", Kind: history.KindAssistant},
@@ -286,6 +286,10 @@ func (f *fakeStoreForSchema) LogOnlyCandidates(context.Context, string, int64, i
 func (f *fakeStoreForSchema) AttemptStates(context.Context, []string) (map[string]string, error) {
 	return map[string]string{f.record.TurnID: "uncertain"}, nil
 }
+func (f *fakeStoreForSchema) DirectPayloads(context.Context, []string) (map[string]store.DirectPayload, error) {
+	return map[string]store.DirectPayload{}, nil
+}
+func (f *fakeStoreForSchema) CorrelateDirect(context.Context, string) error { return nil }
 
 type schemaReader struct {
 	turn        history.Turn

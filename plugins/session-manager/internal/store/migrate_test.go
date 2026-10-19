@@ -231,7 +231,7 @@ func TestManualV14MigrationPreservesV13History(t *testing.T) {
 		binding.ID, stamp, partial, stamp, binding.ID, stamp, cleaned, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + upgradeV16 + upgradeV17 + ` PRAGMA user_version=17; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -344,7 +344,7 @@ func TestManualV15MigrationKeepsV14HistoryAndStartsAnEmptyTurnLog(t *testing.T) 
 	ctx := context.Background()
 	path, old := legacyAt(t, 14)
 	binding, journal := legacyEnroll(t, old, "cmd_v15", "v15-native-thread")
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + upgradeV16 + upgradeV17 + ` PRAGMA user_version=17; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -385,7 +385,7 @@ VALUES('trn_00000000000000000000000004',?,?, 'wake','inp_00000000000000000000000
 		binding.ID, binding.NativeLocator, digest("x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV16 + ` PRAGMA user_version=16; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV16 + upgradeV17 + ` PRAGMA user_version=17; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {

@@ -249,7 +249,8 @@ func turnByOnboardingTx(ctx context.Context, tx *sql.Tx, bindingID, correlation 
 // Admit records the native turn ID, and when the turn started (the zero time
 // when that is not known yet), once the harness definitely took the
 // submission. It clears the fault an uncertain answer recorded: admission is
-// definite. For a direct message it also deletes the kept payload.
+// definite. A direct message keeps its payload until native history first
+// correlates the key.
 func (s *Store) Admit(ctx context.Context, turnID, nativeTurnID string, at time.Time) error {
 	if nativeTurnID != "" && !validText(nativeTurnID, 256) {
 		return errors.New("invalid native turn ID")
@@ -262,6 +263,42 @@ func (s *Store) Admit(ctx context.Context, turnID, nativeTurnID string, at time.
 started_at=COALESCE(started_at,?),error=CASE WHEN error=? OR state='submitted' THEN NULL ELSE error END WHERE turn_id=?`,
 			nullText(nativeTurnID), nullStamp(at), turnlog.DeliveryUncertain, turnID); err != nil {
 			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE manager_direct_messages SET attempt_state='admitted' WHERE turn_id=? AND attempt_state='attempting'`, turnID)
+		return err
+	})
+}
+
+// DirectPayload is the bounded conversation projection's source while native
+// history has not yet correlated a direct message.
+type DirectPayload struct {
+	Text, SubmittedText, AttemptState string
+}
+
+// DirectPayloads returns kept payloads by turn ID. Missing rows are omitted.
+func (s *Store) DirectPayloads(ctx context.Context, turnIDs []string) (map[string]DirectPayload, error) {
+	result := map[string]DirectPayload{}
+	for _, turnID := range turnIDs {
+		var value DirectPayload
+		err := s.db.QueryRowContext(ctx, `SELECT text,COALESCE(submitted_text,''),attempt_state FROM manager_direct_messages WHERE turn_id=?`, turnID).
+			Scan(&value.Text, &value.SubmittedText, &value.AttemptState)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		result[turnID] = value
+	}
+	return result, nil
+}
+
+// CorrelateDirect transfers custody to native history on its first exact key
+// match. Repeats are harmless.
+func (s *Store) CorrelateDirect(ctx context.Context, turnID string) error {
+	return s.inTurnTx(ctx, turnID, func(tx *sql.Tx, t turnlog.Turn) error {
+		if t.Trigger != turnlog.TriggerDirect || (t.State != turnlog.StateSubmitted && t.State != turnlog.StateEnded) {
+			return ErrPhase
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_messages WHERE turn_id=?`, turnID)
 		return err
@@ -365,7 +402,7 @@ func truncateText(value string, limit int) string {
 }
 
 // End records the native terminal value. The first end wins; a repeat of it
-// is a no-op. A direct message's kept payload is left to its own boundaries.
+// is a no-op. Settlement deletes any direct-message payload.
 func (s *Store) End(ctx context.Context, turnID string, terminal turnlog.Terminal) error {
 	if !terminal.Disposition.Valid() {
 		return errors.New("invalid disposition")
@@ -390,7 +427,7 @@ ended_at=? WHERE turn_id=?`,
 		}
 		// A turn that ends with its message still unadmitted never showed that
 		// the harness took it.
-		if err := keepDirectUncertainTx(ctx, tx, turnID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_messages WHERE turn_id=?`, turnID); err != nil {
 			return err
 		}
 		return s.pruneTx(ctx, tx, t.BindingID)
@@ -992,6 +1029,11 @@ func (s *Store) settleFound(ctx context.Context, t turnlog.Turn, found turnlog.F
 	if err := s.Admit(ctx, t.TurnID, found.NativeTurnID, at); err != nil {
 		return err
 	}
+	if t.Trigger == turnlog.TriggerDirect {
+		if err := s.CorrelateDirect(ctx, t.TurnID); err != nil {
+			return err
+		}
+	}
 	if found.Terminal != nil {
 		return s.End(ctx, t.TurnID, *found.Terminal)
 	}
@@ -1156,15 +1198,17 @@ OR t.direct_message_id IN (` + placeholders + `) OR t.native_turn_id IN (` + pla
 
 // LogOnlyCandidates returns the worker's records with a sequence strictly
 // between after and before (zero before means no upper bound), newest first,
-// that may have no native turn: every record the harness never took, and every
-// record that did not name a native turn. A record that names its native turn
-// belongs to that turn, wherever the history shows it.
+// that may have no native turn: every record the harness never took, every
+// record that did not name a native turn, and a direct message whose payload
+// is still in pre-history custody. A correlated record belongs to its native
+// turn, wherever the history shows it.
 func (s *Store) LogOnlyCandidates(ctx context.Context, bindingID string, after, before int64, limit int) ([]turnlog.Turn, error) {
 	if limit < 1 {
 		return nil, errors.New("limit must be positive")
 	}
 	query := turnSelect + ` WHERE t.binding_id=?1 AND t.seq>?2 AND (?3=0 OR t.seq<?3)
-AND (t.native_turn_id IS NULL OR t.state IN ('rejected','cancelled_before_submit','pending')) ORDER BY t.seq DESC LIMIT ?4`
+AND (t.native_turn_id IS NULL OR t.state IN ('rejected','cancelled_before_submit','pending') OR EXISTS (
+ SELECT 1 FROM manager_direct_messages d WHERE d.turn_id=t.turn_id)) ORDER BY t.seq DESC LIMIT ?4`
 	return s.queryTurns(ctx, query, bindingID, after, before, limit)
 }
 
@@ -1186,7 +1230,7 @@ func (s *Store) queryTurns(ctx context.Context, query string, args ...any) ([]tu
 }
 
 // AttemptStates returns the kept-payload state of direct messages by turn ID
-// (queued, attempting, uncertain); a message with no kept payload is absent.
+// (queued, attempting, admitted, uncertain); a message with no kept payload is absent.
 func (s *Store) AttemptStates(ctx context.Context, turnIDs []string) (map[string]string, error) {
 	states := map[string]string{}
 	if len(turnIDs) == 0 {

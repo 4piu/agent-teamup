@@ -78,6 +78,7 @@ const DeliveryUncertain = "delivery_uncertain"
 const (
 	AttemptQueued     = "queued"
 	AttemptAttempting = "attempting"
+	AttemptAdmitted   = "admitted"
 	AttemptUncertain  = "uncertain"
 )
 

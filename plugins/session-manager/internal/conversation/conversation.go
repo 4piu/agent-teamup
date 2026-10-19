@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -26,6 +27,8 @@ type Store interface {
 	TurnsByKeys(ctx context.Context, bindingID string, keys []string) ([]turnlog.Turn, error)
 	LogOnlyCandidates(ctx context.Context, bindingID string, after, before int64, limit int) ([]turnlog.Turn, error)
 	AttemptStates(ctx context.Context, turnIDs []string) (map[string]string, error)
+	DirectPayloads(ctx context.Context, turnIDs []string) (map[string]store.DirectPayload, error)
+	CorrelateDirect(ctx context.Context, turnID string) error
 }
 
 // Service reads a worker's conversation.
@@ -68,8 +71,9 @@ type LogTurn struct {
 	Error                 string `json:"error,omitempty"`
 	RejectReason          string `json:"reject_reason,omitempty"`
 	// Delivery is the kept direct-message payload's state (queued, attempting,
-	// uncertain); absent once the payload is gone.
+	// admitted, uncertain); absent once the payload is gone.
 	Delivery      string                 `json:"delivery,omitempty"`
+	DisplayText   *history.Excerpt       `json:"display_text,omitempty"`
 	ControlEvents []turnlog.ControlEvent `json:"control_events"`
 	CreatedAt     time.Time              `json:"created_at"`
 	SubmittedAt   *time.Time             `json:"submitted_at,omitempty"`
@@ -94,6 +98,15 @@ func logTurn(t turnlog.Turn, delivery string) LogTurn {
 		RejectReason: t.RejectReason, Delivery: delivery, ControlEvents: events, CreatedAt: t.CreatedAt,
 		SubmittedAt: t.SubmittedAt, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
 	}
+}
+
+func (s Service) projectedLogTurn(t turnlog.Turn, delivery string, payloads map[string]store.DirectPayload) LogTurn {
+	result := logTurn(t, delivery)
+	if payload, ok := payloads[t.TurnID]; ok {
+		excerpt := history.NewExcerpt(payload.Text, s.preview())
+		result.DisplayText = &excerpt
+	}
+	return result
 }
 
 // TurnsPage is one page of the turn log, newest first.
@@ -272,7 +285,12 @@ func (s Service) Conversation(ctx context.Context, bindingID string, limit int, 
 	if err != nil {
 		return ConversationPage{}, err
 	}
-	entries, matched := join(native.Turns, records)
+	entries, matched, correlated := s.join(native.Turns, records, binding.NativeLocator)
+	for _, turnID := range correlated {
+		if err := s.Store.CorrelateDirect(ctx, turnID); err != nil {
+			return ConversationPage{}, err
+		}
+	}
 	delivery, err := s.deliveryStates(ctx, records)
 	if err != nil {
 		return ConversationPage{}, err
@@ -319,9 +337,13 @@ func (s Service) Conversation(ctx context.Context, bindingID string, limit int, 
 	if err != nil {
 		return ConversationPage{}, err
 	}
+	logPayloads, err := s.directPayloads(ctx, filtered)
+	if err != nil {
+		return ConversationPage{}, err
+	}
 	var logOnly []Entry
 	for _, c := range filtered {
-		logOnly = append(logOnly, logOnlyEntry(c, logDelivery[c.TurnID]))
+		logOnly = append(logOnly, s.logOnlyEntry(c, logDelivery[c.TurnID], logPayloads))
 	}
 	page.Entries = mergeOrder(entries, logOnly)
 	switch {
@@ -393,8 +415,12 @@ func (s Service) logOnlyPage(ctx context.Context, page ConversationPage, binding
 	if err != nil {
 		return ConversationPage{}, err
 	}
+	payloads, err := s.directPayloads(ctx, candidates)
+	if err != nil {
+		return ConversationPage{}, err
+	}
 	for _, c := range candidates {
-		page.Entries = append(page.Entries, logOnlyEntry(c, delivery[c.TurnID]))
+		page.Entries = append(page.Entries, s.logOnlyEntry(c, delivery[c.TurnID], payloads))
 	}
 	var next conversationCursor
 	switch {
@@ -459,7 +485,7 @@ func lowestSequence(matched map[string]int64) int64 {
 // join matches each native turn with the records whose keys it carries. A
 // native turn with no record is one the manager did not submit. The second
 // result is the set of records that joined a turn on this page.
-func join(turns []history.Turn, records []turnlog.Turn) ([]Entry, map[string]int64) {
+func (s Service) join(turns []history.Turn, records []turnlog.Turn, nativeSessionID string) ([]Entry, map[string]int64, []string) {
 	byKey := map[string][]int{}
 	for i, r := range records {
 		for _, key := range recordKeys(r) {
@@ -467,6 +493,7 @@ func join(turns []history.Turn, records []turnlog.Turn) ([]Entry, map[string]int
 		}
 	}
 	matched := map[string]int64{}
+	var correlated []string
 	var entries []Entry
 	for _, turn := range turns {
 		turn := turn
@@ -491,7 +518,11 @@ func join(turns []history.Turn, records []turnlog.Turn) ([]Entry, map[string]int
 		for _, r := range joined {
 			matched[r.TurnID] = r.Seq
 			entry.Turns = append(entry.Turns, logTurn(r, ""))
+			if correlatableDirect(r) && r.NativeSessionID == nativeSessionID {
+				correlated = append(correlated, r.TurnID)
+			}
 		}
+		projectDirectPrompts(&turn, joined, s.preview())
 		switch {
 		case len(joined) == 0:
 			entry.Source, entry.Trigger = "native_only", "self"
@@ -505,7 +536,86 @@ func join(turns []history.Turn, records []turnlog.Turn) ([]Entry, map[string]int
 		entry.At = turnTime(turn, joined)
 		entries = append(entries, entry)
 	}
-	return entries, matched
+	return entries, matched, correlated
+}
+
+func (s Service) directPayloads(ctx context.Context, records []turnlog.Turn) (map[string]store.DirectPayload, error) {
+	ids := make([]string, 0, len(records))
+	for _, record := range records {
+		if record.Trigger == turnlog.TriggerDirect {
+			ids = append(ids, record.TurnID)
+		}
+	}
+	return s.Store.DirectPayloads(ctx, ids)
+}
+
+func projectDirectPrompts(turn *history.Turn, records []turnlog.Turn, preview int) {
+	promptIndexes := make([]int, 0, len(turn.Items))
+	for i := range turn.Items {
+		if turn.Items[i].Kind == history.KindPrompt {
+			promptIndexes = append(promptIndexes, i)
+		}
+	}
+	for inputIndex, input := range turn.Inputs {
+		if inputIndex >= len(promptIndexes) {
+			break
+		}
+		for _, record := range records {
+			if !correlatableDirect(record) || !sharesKey(recordKeys(record), input.Keys) {
+				continue
+			}
+			item := &turn.Items[promptIndexes[inputIndex]]
+			if item.Text == nil {
+				break
+			}
+			text, ok := stripDirectHeader(item.Text.Text, record.DirectMessageID)
+			item.HeaderUnmatched = !ok
+			if !ok {
+				text = item.Text.Text
+			}
+			display := history.NewExcerpt(text, preview)
+			item.DisplayText = &display
+			break
+		}
+	}
+}
+
+func sharesKey(left, right []string) bool {
+	set := make(map[string]bool, len(left))
+	for _, value := range left {
+		set[value] = true
+	}
+	for _, value := range right {
+		if set[value] {
+			return true
+		}
+	}
+	return false
+}
+
+func correlatableDirect(record turnlog.Turn) bool {
+	return record.Trigger == turnlog.TriggerDirect && (record.State == turnlog.StateSubmitted || record.State == turnlog.StateEnded)
+}
+
+func stripDirectHeader(text, chatID string) (string, bool) {
+	firstPrefix := "[Teamup direct message " + chatID + " from "
+	if !strings.HasPrefix(text, firstPrefix) {
+		return text, false
+	}
+	rest := text[len(firstPrefix):]
+	lineEnd := strings.IndexByte(rest, '\n')
+	if lineEnd < 2 || rest[lineEnd-1] != ']' {
+		return text, false
+	}
+	name := rest[:lineEnd-1]
+	if strings.ContainsRune(name, ']') || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return text, false
+	}
+	prefix := firstPrefix + name + "]\nThis is a direct message, not a room message. Your reply here is shown to " + name + ".\n\n"
+	if !strings.HasPrefix(text, prefix) {
+		return text, false
+	}
+	return text[len(prefix):], true
 }
 
 func recordKeys(r turnlog.Turn) []string {
@@ -542,8 +652,8 @@ func turnTime(turn history.Turn, joined []turnlog.Turn) time.Time {
 	return time.Time{}
 }
 
-func logOnlyEntry(r turnlog.Turn, delivery string) Entry {
-	entry := Entry{Source: "log_only", Trigger: string(r.Trigger), Turns: []LogTurn{logTurn(r, delivery)}, Disposition: string(r.Disposition), At: r.CreatedAt}
+func (s Service) logOnlyEntry(r turnlog.Turn, delivery string, payloads map[string]store.DirectPayload) Entry {
+	entry := Entry{Source: "log_only", Trigger: string(r.Trigger), Turns: []LogTurn{s.projectedLogTurn(r, delivery, payloads)}, Disposition: string(r.Disposition), At: r.CreatedAt}
 	if r.SubmittedAt != nil {
 		entry.At = *r.SubmittedAt
 	}
@@ -573,5 +683,29 @@ func (s Service) Item(ctx context.Context, bindingID, turnKey, itemID string) (h
 		budget = DefaultItemBudget
 	}
 	target := history.Target{BindingID: bindingID, AdapterID: binding.AdapterID, NativeSessionID: binding.NativeLocator}
-	return reader.Item(ctx, target, turnKey, itemID, budget)
+	item, err := reader.Item(ctx, target, turnKey, itemID, budget)
+	if err != nil || item.Kind != history.KindPrompt || item.Text == nil {
+		return item, err
+	}
+	records, err := s.Store.TurnsByKeys(ctx, bindingID, []string{turnKey, itemID})
+	if err != nil {
+		return history.Item{}, err
+	}
+	for _, record := range records {
+		if !correlatableDirect(record) || record.NativeSessionID != binding.NativeLocator {
+			continue
+		}
+		text, matched := stripDirectHeader(item.Text.Text, record.DirectMessageID)
+		item.HeaderUnmatched = !matched
+		if !matched {
+			text = item.Text.Text
+		}
+		display := history.NewExcerpt(text, int(budget))
+		item.DisplayText = &display
+		if err := s.Store.CorrelateDirect(ctx, record.TurnID); err != nil {
+			return history.Item{}, err
+		}
+		break
+	}
+	return item, nil
 }
