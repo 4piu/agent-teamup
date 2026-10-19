@@ -621,20 +621,20 @@ func TestCopilotUncertainMessageDoesNotBlockTheNextOne(t *testing.T) {
 	}
 }
 
-// A prompt that ends with no admission is settled as connection_lost and its
-// payload is deleted.
-func TestCopilotPromptEndedWithoutAdmissionDeletesThePayload(t *testing.T) {
+// A prompt that ends with no admission leaves its message uncertain, not
+// attempting.
+func TestCopilotPromptEndedWithoutAdmissionLeavesTheMessageUncertain(t *testing.T) {
 	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended")
 	first := send(t, manager, bindingID, "first", "k1")
 	if err := manager.store.End(authorizedContext(), first.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	bridge.open = false
-	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "" || state != "" {
+	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "first" || state != turnlog.AttemptUncertain {
 		t.Fatalf("%q %q", text, state)
 	}
-	if _, err := manager.DiscardMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: first.Turn.TurnID}); !errors.Is(err, store.ErrPhase) {
-		t.Fatalf("discard after settlement = %v", err)
+	if _, err := manager.DiscardMessage(authorizedContext(), alice(), operations.MessageTurnInput{TurnID: first.Turn.TurnID}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -674,8 +674,10 @@ func TestUncertainCopilotMessageSettlesInSessionOnTheLateKey(t *testing.T) {
 	}
 }
 
-// A terminal settlement deletes an unadmitted payload immediately.
-func TestEndedCopilotMessageDeletesPayload(t *testing.T) {
+// A prompt that ended unadmitted still has its key looked for: found in
+// session, the message is admitted, its text goes, and the turn keeps the end
+// it already has.
+func TestEndedUncertainCopilotMessageSettlesOnTheLateKey(t *testing.T) {
 	manager, bindingID, bridge, _ := copilotWorker(t, "copilot-ended-late")
 	first := send(t, manager, bindingID, "first", "k1")
 	ended := time.Now().Add(-time.Minute).UTC()
@@ -683,11 +685,18 @@ func TestEndedCopilotMessageDeletesPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge.open = false
+	if _, state := payloadKept(t, manager, first.Turn.TurnID); state != turnlog.AttemptUncertain {
+		t.Fatalf("not uncertain: %q", state)
+	}
+	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"copilot-acp": foundFinder{}}})
+	if err := manager.reconcileTurnLog(authorizedContext()); err != nil {
+		t.Fatal(err)
+	}
 	if text, state := payloadKept(t, manager, first.Turn.TurnID); text != "" || state != "" {
 		t.Fatalf("the payload stayed: %q %q", text, state)
 	}
 	turn := mustTurn(t, manager, first.Turn.TurnID)
-	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != "" || turn.Error != "" {
+	if turn.State != turnlog.StateEnded || turn.Disposition != turnlog.TimedOut || turn.NativeTurnID != "native-late" || turn.Error != "" {
 		t.Fatalf("%+v", turn)
 	}
 	// Send again no longer offers the text.

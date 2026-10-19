@@ -200,8 +200,10 @@ func TestQueuedBindingsAndTheUncertainLookup(t *testing.T) {
 	}
 }
 
-// An uncertain answer keeps the payload. Terminal settlement, including an
-// unadmitted connection loss, deletes it.
+// A direct message whose answer cannot be told, or whose turn ends with no
+// admission, is uncertain at once: it is not left attempting, which no
+// in-session path would ever settle. An admitted payload is deleted when its
+// turn settles.
 func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t, testProjectID)
@@ -217,12 +219,11 @@ func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) 
 			t.Fatalf("%s: %v", name, err)
 		}
 		got, err := s.GetDirect(ctx, message.Turn.TurnID)
-		if name == "uncertain answer" {
-			if err != nil || got.AttemptState != turnlog.AttemptUncertain || got.Text != name {
-				t.Fatalf("%s: %+v %v", name, got, err)
-			}
-		} else if err != nil || got.Text != "" || got.AttemptState != "" {
-			t.Fatalf("%s settlement kept payload: %+v %v", name, got, err)
+		if err != nil || got.AttemptState != turnlog.AttemptUncertain || got.Text != name {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+		if uncertain, _ := s.HasUncertainDirect(ctx); !uncertain {
+			t.Fatalf("%s: nothing is reported uncertain", name)
 		}
 	}
 	b := managed(t, s, "cmd_u_admitted")
@@ -235,5 +236,24 @@ func TestUncertainAnswerAndUnadmittedEndMoveTheAttemptToUncertain(t *testing.T) 
 	}
 	if got, _ := s.GetDirect(ctx, message.Turn.TurnID); got.Text != "" || got.AttemptState != "" {
 		t.Fatalf("an admitted message kept %+v", got)
+	}
+}
+
+func TestAdmittedUncorrelatedPayloadIsDeletedOnConnectionLost(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_admitted_connection_lost")
+	message := attempting(t, s, b, "admitted but not correlated")
+	if err := s.Admit(ctx, message.Turn.TurnID, "native-missing", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetDirect(ctx, message.Turn.TurnID); err != nil || got.AttemptState != turnlog.AttemptAdmitted {
+		t.Fatalf("before end = %+v, %v", got, err)
+	}
+	if err := s.End(ctx, message.Turn.TurnID, turnlog.Terminal{Disposition: turnlog.ConnectionLost, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetDirect(ctx, message.Turn.TurnID); err != nil || got.Text != "" || got.AttemptState != "" {
+		t.Fatalf("after end = %+v, %v", got, err)
 	}
 }

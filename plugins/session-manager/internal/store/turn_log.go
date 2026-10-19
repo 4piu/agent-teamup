@@ -402,7 +402,8 @@ func truncateText(value string, limit int) string {
 }
 
 // End records the native terminal value. The first end wins; a repeat of it
-// is a no-op. Settlement deletes any direct-message payload.
+// is a no-op. An admitted direct payload is deleted at settlement; an
+// unadmitted payload becomes uncertain so late-key recovery remains possible.
 func (s *Store) End(ctx context.Context, turnID string, terminal turnlog.Terminal) error {
 	if !terminal.Disposition.Valid() {
 		return errors.New("invalid disposition")
@@ -425,9 +426,10 @@ ended_at=? WHERE turn_id=?`,
 			string(terminal.Disposition), nullText(native), nullText(truncateText(terminal.Error, 1024)), turnlog.DeliveryUncertain, stamp(at), turnID); err != nil {
 			return err
 		}
-		// A turn that ends with its message still unadmitted never showed that
-		// the harness took it.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_messages WHERE turn_id=?`, turnID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM manager_direct_messages WHERE turn_id=? AND attempt_state='admitted'`, turnID); err != nil {
+			return err
+		}
+		if err := keepDirectUncertainTx(ctx, tx, turnID); err != nil {
 			return err
 		}
 		return s.pruneTx(ctx, tx, t.BindingID)
