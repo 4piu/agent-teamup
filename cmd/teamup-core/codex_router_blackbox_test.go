@@ -72,6 +72,35 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 		t.Fatal("unjoined B displaced A")
 	}
 	joinCodexMCP(t, client, b, "join-B")
+	// Join admits the selected room and its push worker, while the event
+	// stream registers asynchronously.  Wait for the status receipt to prove
+	// that B's stream is live before using a mailbox wake as the routing
+	// oracle; otherwise scheduler pressure can turn stream startup into the
+	// test's queue deadline.
+	streamDeadline := time.Now().Add(15 * time.Second)
+	for {
+		status, statusErr := client.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "status", Meta: mcp.Meta{"threadId": b}, Arguments: map[string]any{},
+		})
+		connected := false
+		if statusErr == nil && status != nil && !status.IsError {
+			text := externalMailboxMCPText(t, status)
+			if strings.HasPrefix(text, "[oversized result:") {
+				_, text, _ = strings.Cut(text, "\n")
+			}
+			var receipt struct {
+				Connected bool `json:"connected"`
+			}
+			connected = json.Unmarshal([]byte(text), &receipt) == nil && receipt.Connected
+		}
+		if connected {
+			break
+		}
+		if time.Now().After(streamDeadline) {
+			t.Fatalf("selected B event stream did not register: %v %+v", statusErr, status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	current := roster()
 	bID := current["Codex "+b[:8]].ID
 	if current["Codex "+a[:8]].Presence != "offline" || bID == "" || aID == bID {
