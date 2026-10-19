@@ -203,7 +203,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
  * The rendered markdown, isolated so a fold or focus change never rewrites the
  * HTML: rewriting it would replace the nodes and drop focus from a link in it.
  */
-const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
+export const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
   // Decision: only the latest attempt for each connected snippet publishes.
   // Serves: truthful copy status without replacing focused HTML nodes.
   // Evidence: an older denial overwrote a newer success in overlapping writes.

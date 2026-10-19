@@ -362,7 +362,7 @@ describe("direct messages", () => {
     const {controller, port} = await started();
     port.replies.push(() => command("x", {turn: turn("trn_p", {state: "cancelled_before_submit"})}));
     port.replies.push(() => command("c", page([])));
-    await controller.cancel("trn_p");
+    expect(await controller.cancel("trn_p")).toBe(true);
     expect(port.calls[1]).toEqual({operation: "worker.message-cancel", fields: {turn_id: "trn_p"}});
     expect(controller.current().actions).toEqual({});
   });
@@ -370,18 +370,18 @@ describe("direct messages", () => {
     const {controller, port} = await started();
     port.replies.push(() => command("x", {turn: turn("trn_new")}));
     port.replies.push(() => command("c", page([])));
-    await controller.resend("trn_u");
+    expect(await controller.resend("trn_u")).toBe(true);
     expect(port.calls[1]).toEqual({operation: "worker.message-resend", fields: {turn_id: "trn_u", idempotency_key: "key-1"}});
     port.replies.push(() => command("x", {turn: turn("trn_u")}));
     port.replies.push(() => command("c", page([])));
-    await controller.discard("trn_u");
+    expect(await controller.discard("trn_u")).toBe(true);
     expect(port.calls.at(-2)).toEqual({operation: "worker.message-discard", fields: {turn_id: "trn_u"}});
   });
   it("shows the manager's refusal on the message and refreshes to the truth", async () => {
     const {controller, port} = await started();
     port.replies.push(() => command("x", {}, {state: "failed", terminal_code: "not_cancellable", terminal_summary: "only a message that is still waiting can be cancelled", result: undefined}));
     port.replies.push(() => command("c", page([])));
-    await controller.cancel("trn_p"); await settle();
+    expect(await controller.cancel("trn_p")).toBe(false); await settle();
     expect(controller.current().actions.trn_p).toEqual({busy: false, error: "only a message that is still waiting can be cancelled"});
     controller.dismissActionError("trn_p");
     expect(controller.current().actions).toEqual({});
@@ -390,7 +390,7 @@ describe("direct messages", () => {
     const {controller, port} = await started();
     port.replies.push(new TransportResponseLostError(new Error("x")));
     port.replies.push(() => command("c", page([])));
-    await controller.discard("trn_u"); await settle();
+    expect(await controller.discard("trn_u")).toBe(false); await settle();
     expect(port.discarded).toBe(1);
     expect(controller.current().actions.trn_u?.error).toMatch(/Check the conversation/);
   });

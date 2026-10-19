@@ -17,6 +17,9 @@ export interface ConversationItem {
   tool?: {name: string; status: string; arguments?: Excerpt; result?: Excerpt; exit_code?: number};
   live?: boolean;
   derived?: boolean;
+  /** A direct-message prompt without the transport header (AT-83 §2.2); `header_unmatched` marks the raw prompt instead. */
+  display_text?: Excerpt;
+  header_unmatched?: boolean;
 }
 export interface NativeTurn {
   key: string;
@@ -48,6 +51,10 @@ export interface LogTurn {
   submitted_at?: string;
   started_at?: string;
   ended_at?: string;
+  /** The kept text of a message still waiting or not yet correlated (AT-83 §2); absent once the harness has it. */
+  display_text?: Excerpt;
+  /** The native turn this message was steered into. */
+  steered_into?: string;
 }
 export interface Entry {
   source: "joined" | "native_only" | "log_only";
@@ -396,8 +403,7 @@ export class ConversationController {
     try {
       const page = decodePage(resultOf(await this.port.call("worker.conversation", {binding_id: this.bindingID, limit: pageSize, cursor})));
       if (generation !== this.generation) return;
-      const known = new Set(this.state.entries.map(entryKey));
-      this.patch({entries: [...this.state.entries, ...page.entries.filter((entry) => !known.has(entryKey(entry)))], nextCursor: page.next_cursor, loadingOlder: false,
+      this.patch({entries: appendOlder(this.state.entries, page.entries), nextCursor: page.next_cursor, loadingOlder: false,
         history: this.state.history.available ? page.history : this.state.history});
       void this.loadRoomActions();
     } catch (error) {
@@ -461,25 +467,28 @@ export class ConversationController {
     }
   }
 
-  cancel(turnID: string): Promise<void> { return this.settle(turnID, "worker.message-cancel", {turn_id: turnID}); }
-  discard(turnID: string): Promise<void> { return this.settle(turnID, "worker.message-discard", {turn_id: turnID}); }
+  cancel(turnID: string): Promise<boolean> { return this.settle(turnID, "worker.message-cancel", {turn_id: turnID}); }
+  discard(turnID: string): Promise<boolean> { return this.settle(turnID, "worker.message-discard", {turn_id: turnID}); }
   /** Sends the kept message again as a new direct message; the old attempt is retired by the manager. */
-  resend(turnID: string): Promise<void> { return this.settle(turnID, "worker.message-resend", {turn_id: turnID, idempotency_key: this.newKey()}); }
-  private async settle(turnID: string, operation: ManagerOperationID, fields: Record<string, string>): Promise<void> {
-    if (this.state.actions[turnID]?.busy) return;
+  resend(turnID: string): Promise<boolean> { return this.settle(turnID, "worker.message-resend", {turn_id: turnID, idempotency_key: this.newKey()}); }
+  /** Resolves true once the manager has done the action, so the caller can move focus off the item that left. */
+  private async settle(turnID: string, operation: ManagerOperationID, fields: Record<string, string>): Promise<boolean> {
+    if (this.state.actions[turnID]?.busy) return false;
     const generation = this.generation;
     this.patch({actions: {...this.state.actions, [turnID]: {busy: true}}});
     try {
       resultOf(await this.port.call(operation, fields));
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       const {[turnID]: _done, ...rest} = this.state.actions;
       this.patch({actions: rest});
       await this.refresh();
+      return true;
     } catch (error) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       if (error instanceof TransportResponseLostError || error instanceof LostReply) this.port.discardUncertain();
       this.patch({actions: {...this.state.actions, [turnID]: {busy: false, error: error instanceof ManagerFailure ? error.message : `${describe(error)} Check the conversation before trying again.`}}});
       void this.refresh();
+      return false;
     }
   }
   dismissActionError(turnID: string): void {
@@ -500,6 +509,14 @@ export class ConversationController {
       if (actions) this.patch({roomActions: {...this.state.roomActions, [key]: actions}});
     }
   }
+}
+
+/** Older entries go after the loaded ones; a key already present is replaced in place, never added twice (AT-83 §3.1). */
+export function appendOlder(loaded: Entry[], older: Entry[]): Entry[] {
+  const incoming = new Map(older.map((entry) => [entryKey(entry), entry]));
+  const known = new Set<string>();
+  const kept = loaded.map((entry) => { const key = entryKey(entry); known.add(key); return incoming.get(key) ?? entry; });
+  return [...kept, ...older.filter((entry) => !known.has(entryKey(entry)))];
 }
 
 export const fullKey = (entry: Entry, item: ConversationItem, part: string) => `${entryKey(entry)}|${item.id}|${part}`;

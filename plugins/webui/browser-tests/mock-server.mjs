@@ -354,7 +354,7 @@ createServer(async (request, response) => {
     const input = await body(request);
     if (input.action === "submit") {
       const turn = conversationEntries.flatMap((entry) => entry.turns).find((value) => value.turn_id === input.turn_id);
-      if (turn) Object.assign(turn, {state:"submitted", submitted_at:conversationTime(3)});
+      if (turn) Object.assign(turn, {state:"submitted", delivery:"admitted", submitted_at:conversationTime(3)});
     } else if (input.action === "advance") {
       const turn = logTurn("trn_demo_live", {created_at:conversationTime(4),submitted_at:conversationTime(4),started_at:conversationTime(5),ended_at:conversationTime(6)});
       conversationEntries.unshift({source:"joined",trigger:"wake",turns:[turn],native:{...nativeTurn("native_live",[]),started_at:conversationTime(5),ended_at:conversationTime(6)},disposition:"completed",notes:[],at:conversationTime(6)});
@@ -362,6 +362,14 @@ createServer(async (request, response) => {
       for(const list of [value.members,value.live.members]){const member=list.find((item)=>item.id==="mem_worker1");if(member){member.activity={...member.activity,status:"idle",observed_at:conversationTime(6)};member.revision++;}}
       publishSnapshot(value);
     } else if (input.action === "reset") resetConversation();
+    else if (input.action === "long") longConversation = true;
+    else if (input.action === "running") {
+      const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
+      conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
+        {id:"run_prompt",kind:"prompt",text:{text:"raw",truncated:false,bytes:3},display_text:{text:"Run the long migration",truncated:false,bytes:22}},
+        {id:"run_reply",kind:"assistant",text:{text:"Starting the **migration** now.\n\n<b>not bold</b>",truncated:false,bytes:50}},
+        {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
+    } else if (input.action === "room-actions-fail") roomActionsFail = true;
     return json(response, {ok:true});
   }
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
@@ -683,6 +691,7 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: services?.services ?? []});
   const roomActionsPath = path.match(/^\/api\/v1\/members\/([^/]+)\/room-actions$/);
   if (request.method === "GET" && roomActionsPath) {
+    if (roomActionsFail) return json(response,{error:{code:"internal"}},500);
     const cursor = url.searchParams.get("cursor");
     if (!cursor) return json(response, {sent:[{message_id:"msg_070",channel_id:"chn_global",accepted_sequence:71,created_at:conversationTime(1),session_id:null}],
       acknowledged:[{message_id:"msg_069",acknowledged_at:conversationTime(1),session_id:null}],has_more:true,next_cursor:"room-page-2"});
@@ -866,6 +875,11 @@ function serviceCommand(input) {
     case "worker.turns": result = {binding_id: args.binding_id, turns: conversationEntries.flatMap((entry) => entry.turns).slice(0, args.limit ?? 20), next_cursor: null}; break;
     case "worker.conversation": {
       const older = args.cursor === "older";
+      if (longConversation && args.binding_id === "bnd_01JWORKER1OPENCODE000000000") {
+        const offset = Number(String(args.cursor ?? "long:0").split(":")[1] ?? 0), page = longEntries().slice(offset, offset + 20);
+        result = {binding_id: args.binding_id, entries: page, history: {available: true}, next_cursor: offset + 20 < longEntries().length ? `long:${offset + 20}` : null};
+        break;
+      }
       result = {binding_id: args.binding_id, entries: older ? [{source:"native_only",trigger:"self",turns:[],native:nativeTurn("native_old",[
         {id:"old_reply",kind:"assistant",text:{text:"An older native reply",truncated:false,bytes:21}}
       ]),disposition:"completed",notes:[],at:conversationTime(-20)}] : conversationEntries,
@@ -884,7 +898,7 @@ function serviceCommand(input) {
     }
     case "worker.message": {
       const id = `trn_direct_${++directCounter}`;
-      const turn = logTurn(id,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,text_bytes:Buffer.byteLength(args.text ?? "")});
+      const turn = logTurn(id,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,text_bytes:Buffer.byteLength(args.text ?? ""),display_text:{text:args.text ?? "",truncated:false,bytes:Buffer.byteLength(args.text ?? "")}});
       conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});
       result={binding_id:args.binding_id,turn,replayed:false}; break;
     }
@@ -895,7 +909,7 @@ function serviceCommand(input) {
     }
     case "worker.message-resend": {
       const old=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(old)old.turns[0].delivery="";
-      const turn=logTurn(`trn_resent_${++directCounter}`,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined});
+      const turn=logTurn(`trn_resent_${++directCounter}`,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,display_text:old?.turns[0].display_text});
       conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});result={turn};break;
     }
     case "worker.message-discard": {const entry=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(entry)entry.turns[0].delivery="";result={turn:entry?.turns[0]};break;}
@@ -935,14 +949,26 @@ const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_
   created_at:conversationTime(0),submitted_at:conversationTime(0),started_at:conversationTime(1),ended_at:conversationTime(2),...extra});
 const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
 let conversationEntries = [];
+let longConversation = false;
+let roomActionsFail = false;
+// A long history for the paging checks: forty small turns, newest first, each with a reply long enough to scroll.
+const longEntries = () => Array.from({length: 40}, (_, index) => {
+  const number = 40 - index;
+  return {source:"native_only",trigger:"self",turns:[],native:nativeTurn(`native_long_${number}`,[{id:`long_reply_${number}`,kind:"assistant",text:{text:`Long history reply ${number}\n\nA second paragraph so the row has some height.`,truncated:false,bytes:70}}]),
+    disposition:"completed",notes:[],at:conversationTime(-100 + number)};
+});
 function resetConversation() {
   directCounter = 0;
+  longConversation = false;
+  roomActionsFail = false;
   conversationEntries = [
     {source:"joined",trigger:"direct",turns:[logTurn("trn_demo_done")],native:nativeTurn("native_demo",[
-      {id:"prompt_demo",kind:"prompt",text:{text:"Review the release checklist",truncated:false,bytes:28}},
+      {id:"prompt_demo",kind:"prompt",text:{text:"[Teamup direct message chat_demo from Hooman]\nReview the release checklist",truncated:false,bytes:72},display_text:{text:"Review the release checklist",truncated:false,bytes:28}},
+      {id:"tool_demo_1",kind:"tool",tool:{name:"bash",status:"completed",exit_code:0,arguments:{text:"go test ./...",truncated:false,bytes:13},result:{text:"ok  \tteamup\t0.4s",truncated:false,bytes:18}}},
+      {id:"tool_demo_2",kind:"tool",tool:{name:"read_file",status:"completed",arguments:{text:"CHECKLIST.md",truncated:false,bytes:12},result:{text:"all items checked",truncated:false,bytes:17}}},
       {id:"reply_demo",kind:"assistant",text:{text:"The checklist is complete…",truncated:true,bytes:64}}
     ]),disposition:"completed",notes:[],at:conversationTime(2)},
-    {source:"log_only",trigger:"direct",turns:[logTurn("trn_demo_uncertain",{state:"submitted",disposition:"",delivery:"uncertain",ended_at:undefined})],native:null,notes:[],at:conversationTime(0)}
+    {source:"log_only",trigger:"direct",turns:[logTurn("trn_demo_uncertain",{state:"submitted",disposition:"",delivery:"uncertain",ended_at:undefined,display_text:{text:"Please double check the rollout",truncated:false,bytes:31}})],native:null,notes:[],at:conversationTime(0)}
   ];
 }
 resetConversation();

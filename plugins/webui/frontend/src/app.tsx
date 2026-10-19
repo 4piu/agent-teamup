@@ -810,7 +810,7 @@ export function App({controller, browserAccess}: AppProps) {
   {conversationMemberID && (() => {
     const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);
     if (!member) return null;
-    return <ConversationPanel member={member} controller={controller} nameOf={(id) => memberNames.get(id)} onClose={closeConversation}
+    return <ConversationPanel member={member} controller={controller} selfID={snapshot?.caller.member_id} nameOf={(id) => memberNames.get(id)} onClose={closeConversation}
       onShowMessage={(messageID, channelID) => { void (async () => {
         const target = channelID ? {id: messageID, channel_id: channelID} : await controller.message(messageID);
         if (target && await openSearchResult(target)) closeConversation();
