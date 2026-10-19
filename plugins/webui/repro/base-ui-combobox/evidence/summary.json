@@ -1,0 +1,784 @@
+{
+ "lab_runs": {
+  "desktop:axe-combobox": {
+   "violations_per_run": [
+    [],
+    [],
+    []
+   ]
+  },
+  "desktop:axe-combobox-inert": {
+   "violations_per_run": [
+    [],
+    [],
+    []
+   ]
+  },
+  "desktop:open-state-combobox": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    }
+   ]
+  },
+  "desktop:open-state-combobox-inert": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    }
+   ]
+  },
+  "desktop:open-state-combobox-remount": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    }
+   ]
+  },
+  "desktop:retention-combobox": {
+   "runs": [
+    {
+     "nodes": 8078,
+     "listeners": 900,
+     "elements": 0
+    },
+    {
+     "nodes": 8099,
+     "listeners": 900,
+     "elements": 0
+    },
+    {
+     "nodes": 8102,
+     "listeners": 900,
+     "elements": 0
+    }
+   ],
+   "nodes_range": [
+    8078,
+    8102
+   ],
+   "listeners_range": [
+    900,
+    900
+   ],
+   "elements_range": [
+    0,
+    0
+   ]
+  },
+  "desktop:retention-combobox-inert": {
+   "runs": [
+    {
+     "nodes": 8015,
+     "listeners": 900,
+     "elements": 0
+    },
+    {
+     "nodes": 8006,
+     "listeners": 900,
+     "elements": 0
+    },
+    {
+     "nodes": 8021,
+     "listeners": 900,
+     "elements": 0
+    }
+   ],
+   "nodes_range": [
+    8006,
+    8021
+   ],
+   "listeners_range": [
+    900,
+    900
+   ],
+   "elements_range": [
+    0,
+    0
+   ]
+  },
+  "desktop:retention-combobox-remount": {
+   "runs": [
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    },
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    },
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    }
+   ],
+   "nodes_range": [
+    0,
+    0
+   ],
+   "listeners_range": [
+    0,
+    0
+   ],
+   "elements_range": [
+    0,
+    0
+   ]
+  },
+  "desktop:retention-product": {
+   "runs": [
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    },
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    },
+    {
+     "nodes": 0,
+     "listeners": 0,
+     "elements": 0
+    }
+   ],
+   "nodes_range": [
+    0,
+    0
+   ],
+   "listeners_range": [
+    0,
+    0
+   ],
+   "elements_range": [
+    0,
+    0
+   ]
+  },
+  "phone:axe-combobox": {
+   "violations_per_run": [
+    [],
+    [],
+    []
+   ]
+  },
+  "phone:axe-combobox-inert": {
+   "violations_per_run": [
+    [],
+    [],
+    []
+   ]
+  },
+  "phone:open-state-combobox": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    }
+   ]
+  },
+  "phone:open-state-combobox-inert": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id",
+      "inert"
+     ],
+     "rootInert": true,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [
+      "DIV#root"
+     ],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1m\u00bb",
+      "DIV#\u00abr1t\u00bb",
+      "DIV#\u00abr24\u00bb",
+      "DIV#\u00abr2b\u00bb",
+      "DIV#\u00abr2i\u00bb"
+     ]
+    }
+   ]
+  },
+  "phone:open-state-combobox-remount": {
+   "state_per_run": [
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    },
+    {
+     "rootAttributes": [
+      "data-base-ui-inert",
+      "id"
+     ],
+     "rootInert": false,
+     "rootAriaHidden": null,
+     "ariaHiddenWithFocusable": [],
+     "inertWithFocusable": [],
+     "baseUiInertWithFocusable": [
+      "DIV#root",
+      "DIV#\u00abr5\u00bb",
+      "DIV#\u00abr1k\u00bb",
+      "DIV#\u00abr1r\u00bb",
+      "DIV#\u00abr22\u00bb",
+      "DIV#\u00abr29\u00bb",
+      "DIV#\u00abr2g\u00bb"
+     ]
+    }
+   ]
+  }
+ },
+ "repro_runs": {
+  "click": [
+   {
+    "run": 1,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1280,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3200,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6400,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 2,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1280,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3200,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6400,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 3,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1280,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3200,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6400,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   }
+  ],
+  "type": [
+   {
+    "run": 1,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1290,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3225,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6450,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 2,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1290,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3225,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6450,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 3,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 1290,
+      "listeners": 610,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 3225,
+      "listeners": 1525,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 6450,
+      "listeners": 3050,
+      "elements": 0
+     }
+    ]
+   }
+  ],
+  "arrowdown": [
+   {
+    "run": 1,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 2,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     }
+    ]
+   },
+   {
+    "run": 3,
+    "trace": [
+     {
+      "cycle": 10,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 25,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     },
+     {
+      "cycle": 50,
+      "nodes": 0,
+      "listeners": 0,
+      "elements": 0
+     }
+    ]
+   }
+  ]
+ },
+ "scaling": {
+  "repro-items-120-click-20cycles.json": {
+   "query": "?items=120",
+   "last": {
+    "cycle": 20,
+    "nodes": 4960,
+    "listeners": 2420,
+    "elements": 0
+   }
+  },
+  "repro-items-20-click-20cycles.json": {
+   "query": "?items=20",
+   "last": {
+    "cycle": 20,
+    "nodes": 960,
+    "listeners": 420,
+    "elements": 0
+   }
+  },
+  "repro-items-60-static-click-20cycles.json": {
+   "query": "?items=60&static=1",
+   "last": {
+    "cycle": 20,
+    "nodes": 2560,
+    "listeners": 1220,
+    "elements": 0
+   }
+  }
+ }
+}

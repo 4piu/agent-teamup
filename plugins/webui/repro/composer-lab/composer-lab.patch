@@ -1,9 +1,9 @@
 diff --git a/plugins/webui/browser-tests/combobox-lab.spec.ts b/plugins/webui/browser-tests/combobox-lab.spec.ts
 new file mode 100644
-index 00000000..7ecb6c00
+index 00000000..e0758d19
 --- /dev/null
 +++ b/plugins/webui/browser-tests/combobox-lab.spec.ts
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,116 @@
 +import AxeBuilder from "@axe-core/playwright";
 +import {expect, test, type Page} from "@playwright/test";
 +import {clearDefaultRecipients} from "./composer-helpers";
@@ -58,6 +58,28 @@ index 00000000..7ecb6c00
 +  await expect(trigger(page)).toBeFocused();
 +});
 +
++// What the page looks like while the picker is open: the claim that plain Base UI marks the rest of the page with
++// data-base-ui-inert, and neither aria-hidden nor inert, is recorded here and asserted.
++for (const lab of ["combobox", "combobox-inert", "combobox-remount"]) {
++  test(`the page while the Base UI Combobox picker is open (${lab})`, async ({page}, info) => {
++    await openComposer(page, lab);
++    await trigger(page).click();
++    await expect(search(page)).toBeVisible();
++    const state = await page.evaluate(() => {
++      const root = document.getElementById("root")!;
++      const marked = (selector: string) => [...document.querySelectorAll(selector)].filter((element) => element.querySelector("button, a, input, textarea, select, [tabindex]")).map((element) => `${element.tagName}#${element.id}`);
++      return {rootAttributes: [...root.attributes].map((attribute) => attribute.name).sort(), rootInert: root.inert, rootAriaHidden: root.getAttribute("aria-hidden"),
++        ariaHiddenWithFocusable: marked("[aria-hidden='true']"), inertWithFocusable: marked("[inert]"), baseUiInertWithFocusable: marked("[data-base-ui-inert]")};
++    });
++    console.log("LAB_OPEN_STATE", lab, JSON.stringify(state));
++    info.annotations.push({type: `open-state-${lab}`, description: JSON.stringify(state)});
++    expect(state.rootAriaHidden).toBeNull();
++    expect(state.ariaHiddenWithFocusable).toEqual([]);
++    expect(state.rootInert).toBe(lab === "combobox-inert");
++    expect(state.rootAttributes).toContain("data-base-ui-inert");
++  });
++}
++
 +// The 50-cycle retention oracle (the Web UI's own, as for the menus and the emoji picker): open and close the picker
 +// 50 times; DOM nodes and JS listeners after garbage collection, against a baseline taken before the first open.
 +async function retention(page: Page, lab: string | undefined) {
@@ -85,6 +107,7 @@ index 00000000..7ecb6c00
 +  test.setTimeout(240_000);
 +  const growth = await retention(page, undefined);
 +  console.log("LAB_RETENTION product", JSON.stringify(growth));
++  info.annotations.push({type: "retention-product", description: JSON.stringify(growth)});
 +  expect({nodes: Math.max(0, growth.nodes), listeners: Math.max(0, growth.listeners), elements: Math.max(0, growth.elements)}).toEqual({nodes: 0, listeners: 0, elements: 0});
 +});
 +

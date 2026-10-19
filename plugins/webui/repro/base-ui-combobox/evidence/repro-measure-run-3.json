@@ -1,0 +1,78 @@
+{
+  "chromium": "153.0.8010.12",
+  "baseUi": "1.9.0",
+  "react": "19.1.1",
+  "cycles": 50,
+  "query": "",
+  "results": [
+    {
+      "variant": "click",
+      "trace": [
+        {
+          "cycle": 10,
+          "nodes": 1280,
+          "listeners": 610,
+          "elements": 0
+        },
+        {
+          "cycle": 25,
+          "nodes": 3200,
+          "listeners": 1525,
+          "elements": 0
+        },
+        {
+          "cycle": 50,
+          "nodes": 6400,
+          "listeners": 3050,
+          "elements": 0
+        }
+      ]
+    },
+    {
+      "variant": "type",
+      "trace": [
+        {
+          "cycle": 10,
+          "nodes": 1290,
+          "listeners": 610,
+          "elements": 0
+        },
+        {
+          "cycle": 25,
+          "nodes": 3225,
+          "listeners": 1525,
+          "elements": 0
+        },
+        {
+          "cycle": 50,
+          "nodes": 6450,
+          "listeners": 3050,
+          "elements": 0
+        }
+      ]
+    },
+    {
+      "variant": "arrowdown",
+      "trace": [
+        {
+          "cycle": 10,
+          "nodes": 0,
+          "listeners": 0,
+          "elements": 0
+        },
+        {
+          "cycle": 25,
+          "nodes": 0,
+          "listeners": 0,
+          "elements": 0
+        },
+        {
+          "cycle": 50,
+          "nodes": 0,
+          "listeners": 0,
+          "elements": 0
+        }
+      ]
+    }
+  ]
+}

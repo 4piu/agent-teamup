@@ -12,7 +12,7 @@ that something still references; they survive an idle wait and forced garbage co
 ## Run it
 
 ```sh
-npm install
+npm ci                                # package-lock.json pins every transitive dependency
 npx playwright install chromium
 npm run measure                       # click, type and arrowdown, 50 cycles each
 QUERY="?items=120" VARIANTS=click CYCLES=20 npm run measure
@@ -23,7 +23,7 @@ QUERY="?items=60&static=1" VARIANTS=click CYCLES=20 npm run measure   # static c
 subtree alive while it held focus, which would otherwise look like growth), runs the garbage collector three
 times and reads `Memory.getDOMCounters`. It prints the change from a baseline taken after three warm-up cycles.
 
-## Measured (this repository, Chromium 153, 60 items)
+## Measured (this repository, Chromium 153, 60 items; three identical runs, `evidence/repro-measure-run-{1,2,3}.json`)
 
 | opened by | after 10 cycles (nodes / listeners) | after 25 | after 50 | live elements |
 |---|---|---|---|---|
@@ -31,16 +31,17 @@ times and reads `Memory.getDOMCounters`. It prints the change from a baseline ta
 | typing | +1,290 / +610 | +3,225 / +1,525 | **+6,450 / +3,050** | 0 |
 | ArrowDown | 0 / 0 | 0 / 0 | 0 / 0 | 0 |
 
-It scales with the number of items, about 2 nodes and 1 listener per item per cycle plus a small constant:
+It scales with the number of items, about 2 nodes and 1 listener per item per cycle plus a small constant
+(click, 20 cycles: `evidence/repro-items-{20,120}-click-20cycles.json`; per cycle = the 20-cycle totals / 20, and 60 items from the 50-cycle row):
 
-| items | nodes per cycle | listeners per cycle |
+| items | after 20 cycles (nodes / listeners) | per cycle |
 |---|---|---|
-| 20 | 48 | 21 |
-| 60 | 128 | 61 |
-| 120 | 248 | 121 |
+| 20 | 960 / 420 | 48 / 21 |
+| 60 | 2,560 / 1,220 (static children; the 50-cycle render-function row is 6,400 / 3,050) | 128 / 61 |
+| 120 | 4,960 / 2,420 | 248 / 121 |
 
 Static children instead of the render function give the same growth (60 items, 20 cycles: 2,560 nodes,
-1,220 listeners), so the render-function collection path is not the cause. Popover and Menu in the same
+1,220 listeners, `evidence/repro-items-60-static-click-20cycles.json`), so the render-function collection path is not the cause. Popover and Menu in the same
 version show 0 / 0 (see the Web UI's `ui-primitives` spec).
 
 ## Suspect (not verified)

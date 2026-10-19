@@ -2,8 +2,9 @@
 
 `composer-lab.patch` adds a lab, not a product: `frontend/src/recipient-combobox-lab.tsx` is the recipient picker
 rebuilt on Base UI 1.9.0's `Combobox` with the same props, `app.tsx` uses it when the page address carries
-`?combobox-lab=…`, and `browser-tests/combobox-lab.spec.ts` measures it. It is kept as a patch so the 14 kB (gzip)
-of Combobox code never reaches the product bundle.
+`?combobox-lab=…`, and `browser-tests/combobox-lab.spec.ts` measures it. It is kept as a patch so the 14.7 kB (gzip)
+of Combobox code never reaches the product bundle (`measure-bundle.mjs` makes the figure in
+`../base-ui-combobox/evidence/bundle.json`).
 
 | `?combobox-lab=` | what it is |
 |---|---|
@@ -20,3 +21,7 @@ git checkout -- frontend/src/app.tsx assets && rm frontend/src/recipient-combobo
 ```
 
 Results are in `../base-ui-combobox/DECISION.md`.
+
+The spec records, per project and variant, the 50-cycle retention (`retention-*`), the axe result (`axe-*`) and the page
+state while the picker is open (`open-state-*`) as test annotations; `../base-ui-combobox/evidence/` holds three complete
+reports and `summary.json`. Run the spec from a temporary copy of the tree, as the evidence was.
