@@ -111,8 +111,8 @@ function useCoarsePointer(): boolean {
 
 // ---- The body ---------------------------------------------------------------------------------------------
 
-export function ConversationBody({conversation, state, member, binding, selfID, nameOf, canSend, controller, onShowMessage}: {conversation: ConversationController; state: ConversationState;
-  member: Member; binding?: WorkerBindingSummary; selfID?: string; nameOf: (memberID: string) => string | undefined; canSend: boolean; controller: RoomController;
+export function ConversationBody({conversation, state, member, binding, selfID, nameOf, canSend, canSteer = false, controller, onShowMessage}: {conversation: ConversationController; state: ConversationState;
+  member: Member; binding?: WorkerBindingSummary; selfID?: string; nameOf: (memberID: string) => string | undefined; canSend: boolean; canSteer?: boolean; controller: RoomController;
   onShowMessage: (messageID: string, channelID?: string) => void}) {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string>();
@@ -143,6 +143,13 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
     area.current?.focus();
   };
 
+  // Steer: the head's own action. A refusal for a stale capability refreshes the worker summary the offer came from.
+  const steer = async (item: QueuedItem) => {
+    const result = await conversation.steer(item.turnID);
+    if (result === "stale") void controller.runtime.refreshWorkers();
+    if (result === "accepted") area.current?.focus();
+  };
+
   return <>
     {state.status === "loading" && <p role="status" className="conversation-note">Loading the conversation…</p>}
     {state.status === "error" && <div className="conversation-note" data-kind="warn" role="alert"><p>{state.error}</p><button type="button" onClick={() => void conversation.refresh()}>Try again</button></div>}
@@ -163,7 +170,7 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
       {working && <p className="working-now"><Icon name="spinner" /><span>{member.display_name} is working…{working.live?.tool ? ` ${working.live.tool.name}${toolSummary(working.live).preview ? `: ${toolSummary(working.live).preview}` : ""}` : ""}</span></p>}
       {processes > 0 && binding && <ProcessesNow binding={binding} count={processes} controller={controller} />}
     </div>}
-    {queued.length > 0 && <QueuedStrip items={queued} state={state} conversation={conversation} onRemoved={afterRemoval} />}
+    {queued.length > 0 && <QueuedStrip items={queued} state={state} conversation={conversation} onRemoved={afterRemoval} onSteer={canSteer ? steer : undefined} />}
     {canSend ? <Composer conversation={conversation} state={state} member={member} controller={controller} binding={binding} draft={draft} setDraft={(value) => { setDraft(value); setNotice(undefined); }} area={area} notice={notice} />
       : <p className="conversation-note">This session manager does not offer direct messages to workers.</p>}
   </>;
@@ -300,11 +307,15 @@ function RoomActionLinks({actions, onShowMessage}: {actions: RoomActions; onShow
 
 // ---- The Queued strip ------------------------------------------------------------------------------------
 
-function QueuedStrip({items, state, conversation, onRemoved}: {items: QueuedItem[]; state: ConversationState; conversation: ConversationController; onRemoved: (cancelled?: QueuedItem) => void}) {
+function QueuedStrip({items, state, conversation, onRemoved, onSteer}: {items: QueuedItem[]; state: ConversationState; conversation: ConversationController; onRemoved: (cancelled?: QueuedItem) => void;
+  onSteer?: (item: QueuedItem) => void}) {
   const heading = useId();
+  // The FIFO head is the first message the manager still holds to deliver (waiting or being delivered); uncertain and
+  // harness-queued ones are past that queue. Steer is offered on the head only, and only while it is waiting.
+  const head = items.find((item) => item.state === "waiting" || item.state === "delivering");
   return <section className="queued-strip" aria-labelledby={heading}>
     <h3 id={heading}>Queued</h3>
-    <p className="turn-note">Messages run after the current turn.</p>
+    {!onSteer && <p className="turn-note">Messages run after the current turn.</p>}
     <ul>{items.map((item) => {
       const action = state.actions[item.turnID];
       const named = firstWords(item.text.text) || item.line;
@@ -312,6 +323,7 @@ function QueuedStrip({items, state, conversation, onRemoved}: {items: QueuedItem
         <p className="queued-text">{item.text.text || "The text of this message is not available."}</p>
         <p className="turn-note"><span className="queued-state">{item.line}</span>{item.state === "uncertain" ? ". Send again may deliver it twice; Discard drops it." : ""}</p>
         <div className="turn-actions">
+          {onSteer && item === head && item.state === "waiting" && <button type="button" className="primary" disabled={action?.busy} aria-label={`Steer: ${named}`} onClick={() => onSteer(item)}>Steer</button>}
           {item.state === "waiting" && <button type="button" disabled={action?.busy} aria-label={`Cancel message: ${named}`} onClick={() => void conversation.cancel(item.turnID).then((done) => { if (done) onRemoved(item); })}>Cancel</button>}
           {item.state === "uncertain" && <>
             <button type="button" className="primary" disabled={action?.busy} aria-label={`Send again: ${named}`} onClick={() => void conversation.resend(item.turnID).then((done) => { if (done) onRemoved(); })}>Send again</button>

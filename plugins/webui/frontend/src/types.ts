@@ -241,6 +241,8 @@ export interface WorkerBindingSummary {
   last_online_at: string | null;
   last_failure_at: string | null;
   process_summary?: ProcessSummary;
+  /** What the manager says this binding's conversation can do (AT-71 §5.1); absent or false means Steer is not offered. */
+  conversation_capabilities?: {steer: boolean};
 }
 
 export interface ProcessSummary {processes:number;unclassified:number;helpers:number;scanned_at:string;scan_age_seconds:number;stale_after_seconds:number;oldest_non_helper?:{argv0:string;elapsed_seconds:number}}

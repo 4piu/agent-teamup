@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {ago, badgeOf, canCancel, canSettleUncertain, conversationAccess, controlEventLabel, ConversationController, decodePage, entryKey, fetchRoomActions, historyNotice, isRunning, LastTurnStore, lastTurnFact, LostReply, ManagerFailure,
-  noteLabel, resultOf, roomActionText, triggerLabel, type Clock, type Entry, type LogTurn, type ManagerPort, type NativeTurn} from "./conversation";
+  noteLabel, resultOf, roomActionText, steerMissedNotice, steerUnavailableNotice, triggerLabel, type Clock, type Entry, type LogTurn, type ManagerPort, type NativeTurn} from "./conversation";
 import {managerArguments, type ManagerOperationID} from "./runtime";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {ServiceCommand, WorkerBindingSummary} from "./types";
@@ -78,6 +78,25 @@ describe("who may open the conversation", () => {
   });
   it("reads without sending when the manager offers no message operation", () => {
     expect(conversationAccess(runtime(["operator"], ["worker.list", "worker.conversation"]), "mem_w")).toMatchObject({canSend: false, canTurns: false});
+  });
+});
+
+describe("who may steer", () => {
+  const operation = (id: string) => ({id, version: 1, description: id, destructive: false, allowed_callers: ["operator"], input_schema: {}, result_schema: {}});
+  const runtime = (steer: boolean | undefined, ids: string[]) => ({
+    plugins: [{plugin_id: "teamup.session-manager", enabled: true, service_id: "svc", enablement_revision: 1}] as never,
+    services: [{service_id: "svc", plugin_id: "teamup.session-manager", enablement_revision: 1, fresh: true, availability: "ready", operations: ids.map(operation)}] as never,
+    bindings: [{binding_id: BINDING, member_id: "mem_w", binding_state: "managed", ...(steer === undefined ? {} : {conversation_capabilities: {steer}})} as WorkerBindingSummary], provenanceKnown: true});
+  const all = ["worker.list", "worker.conversation", "worker.message", "worker.message-steer"];
+  it("offers Steer only when the binding's capability is true and the operation is published", () => {
+    expect(conversationAccess(runtime(true, all), "mem_w")?.canSteer).toBe(true);
+    expect(conversationAccess(runtime(false, all), "mem_w")?.canSteer).toBe(false);
+    expect(conversationAccess(runtime(undefined, all), "mem_w")?.canSteer).toBe(false);
+    expect(conversationAccess(runtime(true, all.slice(0, 3)), "mem_w")?.canSteer).toBe(false);
+  });
+  it("names the turn and a key, and nothing else", () => {
+    expect(managerArguments("worker.message-steer", {binding_id: BINDING, turn_id: "trn_x", idempotency_key: "k"})).toEqual({turn_id: "trn_x", idempotency_key: "k"});
+    expect(() => managerArguments("worker.message-steer", {turn_id: "trn_x"})).toThrow(/idempotency key/);
   });
 });
 
@@ -376,6 +395,55 @@ describe("direct messages", () => {
     port.replies.push(() => command("c", page([])));
     expect(await controller.discard("trn_u")).toBe(true);
     expect(port.calls.at(-2)).toEqual({operation: "worker.message-discard", fields: {turn_id: "trn_u"}});
+  });
+  describe("steering the head message", () => {
+    const refused = (code: string, summary = "manager's words") => () => command("x", {}, {state: "failed", terminal_code: code, terminal_summary: summary, result: undefined});
+    it("sends the turn with a fresh key each attempt and refreshes when it is accepted", async () => {
+      const {controller, port} = await started();
+      port.replies.push(() => command("x", {turn: turn("trn_p", {state: "submitted", delivery: "admitted", steered_into: "n1"}), steered_into: "n1"}));
+      port.replies.push(() => command("c", page([])));
+      expect(await controller.steer("trn_p")).toBe("accepted");
+      expect(port.calls[1]).toEqual({operation: "worker.message-steer", fields: {turn_id: "trn_p", idempotency_key: "key-1"}});
+      expect(controller.current().actions).toEqual({});
+      port.replies.push(refused("steer_missed")); port.replies.push(() => command("c", page([])));
+      await controller.steer("trn_p");
+      expect(port.calls.filter((call) => call.operation === "worker.message-steer").map((call) => call.fields.idempotency_key)).toEqual(["key-1", "key-2"]);
+    });
+    it("a missed steer shows the exact notice and the message stays to run next", async () => {
+      const {controller, port} = await started();
+      port.replies.push(refused("steer_missed", "something else")); port.replies.push(() => command("c", page([])));
+      expect(await controller.steer("trn_p")).toBe("missed");
+      expect(controller.current().actions.trn_p).toEqual({busy: false, error: steerMissedNotice});
+      expect(steerMissedNotice).toBe("The turn ended first; it will run next");
+    });
+    it("a stale capability or a non-head message says Steer isn't available now and asks for a fresh summary", async () => {
+      for (const code of ["steer_not_offered", "not_steerable"]) {
+        const {controller, port} = await started();
+        port.replies.push(refused(code)); port.replies.push(() => command("c", page([])));
+        expect(await controller.steer("trn_p")).toBe("stale");
+        expect(controller.current().actions.trn_p).toEqual({busy: false, error: steerUnavailableNotice});
+      }
+      expect(steerUnavailableNotice).toBe("Steer isn't available now");
+    });
+    it("reports a claim by the pump and a lost reply without sending twice", async () => {
+      const {controller, port} = await started();
+      port.replies.push(refused("delivering")); port.replies.push(() => command("c", page([])));
+      expect(await controller.steer("trn_p")).toBe("failed");
+      expect(controller.current().actions.trn_p?.error).toBe("This message is already being delivered.");
+      port.replies.push(new TransportResponseLostError(new Error("x"))); port.replies.push(() => command("c", page([])));
+      expect(await controller.steer("trn_q")).toBe("failed");
+      expect(port.discarded).toBe(1);
+      expect(controller.current().actions.trn_q?.error).toMatch(/Check the conversation/);
+    });
+    it("refuses a second steer of the same message while one is in flight", async () => {
+      const {controller, port} = await started();
+      let release!: () => void;
+      port.replies.push(() => new Promise<ServiceCommand>((resolve) => { release = () => resolve(command("x", {turn: turn("trn_p")})); }));
+      const first = controller.steer("trn_p");
+      expect(await controller.steer("trn_p")).toBe("busy");
+      port.replies.push(() => command("c", page([])));
+      release(); expect(await first).toBe("accepted");
+    });
   });
   it("shows the manager's refusal on the message and refreshes to the truth", async () => {
     const {controller, port} = await started();

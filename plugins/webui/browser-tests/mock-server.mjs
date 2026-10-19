@@ -363,6 +363,7 @@ createServer(async (request, response) => {
       publishSnapshot(value);
     } else if (input.action === "reset") resetConversation();
     else if (input.action === "long") longConversation = true;
+    else if (input.action === "steer-mode") steerMode = String(input.mode);
     else if (input.action === "running") {
       const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
       conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
@@ -907,6 +908,30 @@ function serviceCommand(input) {
       if(turn)Object.assign(turn,{state:"cancelled_before_submit",disposition:"cancelled",reject_reason:"cancelled_by_author",ended_at:conversationTime(3)});
       result={turn}; break;
     }
+    case "worker.message-steer": {
+      // The frozen shape (AT-71 §5.3): {turn_id, idempotency_key}; only the FIFO head waiting row is steerable.
+      const waiting = conversationEntries.filter((value) => value.native === null && value.turns.some((turn) => turn.state === "pending"));
+      const head = waiting.at(-1);
+      const entry = conversationEntries.find((value) => value.turns.some((turn) => turn.turn_id === args.turn_id));
+      const turn = entry?.turns.find((value) => value.turn_id === args.turn_id);
+      if (steerMode === "stale") {
+        const stale = services.bindings.findIndex((item) => item.member_id === "mem_worker1");
+        services.bindings[stale] = {...services.bindings[stale], conversation_capabilities: {steer: false}, revision: services.bindings[stale].revision + 1};
+        failure = {terminal_code: "steer_not_offered", terminal_summary: "this worker does not offer steer"};
+      } else if (!turn || turn.state !== "pending" || head !== entry) failure = {terminal_code: "not_steerable", terminal_summary: "only the first waiting message can be steered"};
+      else if (steerMode === "missed") failure = {terminal_code: "steer_missed", terminal_summary: "the turn ended first"};
+      else {
+        const running = conversationEntries.find((value) => value.native?.running);
+        Object.assign(turn, {state: "submitted", delivery: "admitted", submitted_at: conversationTime(9), ...(running ? {steered_into: running.native.key} : {})});
+        if (running) {
+          running.native.items.push({id: `steer_${turn.turn_id}`, kind: "prompt", text: {text: "[Teamup direct message chat_steer from Hooman]\n" + turn.display_text.text, truncated: false, bytes: 80}, display_text: turn.display_text});
+          running.turns.push(turn);
+          conversationEntries.splice(conversationEntries.indexOf(entry), 1);
+        }
+        result = {turn, steered_into: running?.native.key ?? null};
+      }
+      break;
+    }
     case "worker.message-resend": {
       const old=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(old)old.turns[0].delivery="";
       const turn=logTurn(`trn_resent_${++directCounter}`,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,display_text:old?.turns[0].display_text});
@@ -950,6 +975,7 @@ const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_
 const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
 let conversationEntries = [];
 let longConversation = false;
+let steerMode = "accept";
 let roomActionsFail = false;
 // A long history for the paging checks: forty small turns, newest first, each with a reply long enough to scroll.
 const longEntries = () => Array.from({length: 40}, (_, index) => {
@@ -960,6 +986,7 @@ const longEntries = () => Array.from({length: 40}, (_, index) => {
 function resetConversation() {
   directCounter = 0;
   longConversation = false;
+  steerMode = "accept";
   roomActionsFail = false;
   conversationEntries = [
     {source:"joined",trigger:"direct",turns:[logTurn("trn_demo_done")],native:nativeTurn("native_demo",[

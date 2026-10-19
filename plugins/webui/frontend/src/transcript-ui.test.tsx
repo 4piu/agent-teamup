@@ -11,9 +11,9 @@ const member = {id: "mem_worker", display_name: "Worker One", kind: "agent"} as 
 const log = (id: string, extra: Partial<LogTurn> = {}): LogTurn => ({turn_id: id, trigger: "direct", author_member_id: "mem_self", state: "ended", control_events: [], text_bytes: 5, created_at: T0, ...extra});
 const state = (entries: Entry[], extra: Partial<ConversationState> = {}): ConversationState => ({status: "ready", entries, history: {available: true}, nextCursor: null, loadingOlder: false,
   composer: {sending: false}, actions: {}, full: {}, roomActions: {}, ...extra});
-const render = (value: ConversationState, binding: Partial<WorkerBindingSummary> = {turn_state: "idle"}) => renderToStaticMarkup(
+const render = (value: ConversationState, binding: Partial<WorkerBindingSummary> = {turn_state: "idle"}, canSteer = false) => renderToStaticMarkup(
   <ConversationBody conversation={{bindingID: "bnd_1"} as ConversationController} state={value} member={member} binding={binding as WorkerBindingSummary} selfID="mem_self"
-    nameOf={() => undefined} canSend controller={{} as RoomController} onShowMessage={() => undefined} />);
+    nameOf={() => undefined} canSend canSteer={canSteer} controller={{} as RoomController} onShowMessage={() => undefined} />);
 const joined = (items: NativeTurn["items"], extra: Partial<Entry> = {}): Entry => ({source: "joined", trigger: "direct", turns: [log("trn_a")], disposition: "completed", at: T1,
   native: {key: "n1", inputs: [], items, running: false, started_at: T0, ended_at: T1}, ...extra});
 
@@ -112,7 +112,25 @@ describe("the composer and the Queued strip", () => {
     expect(markup).toContain('aria-label="Discard message: maybe sent"');
     expect(markup).not.toContain("Cancel message");
   });
-  it("shows no Steer: that is a separate card", () => {
+  it("shows no Steer unless the capability and the operation are both there", () => {
     expect(render(state([waiting("a", "queued")]), {turn_state: "working"})).not.toContain("Steer");
+  });
+  it("offers Steer on the FIFO head only, and drops the run-after-the-turn hint where it applies", () => {
+    const markup = render(state([waiting("b", "second message"), waiting("a", "first message")]), {turn_state: "working"}, true);
+    expect(markup.match(/>Steer<\/button>/g)).toHaveLength(1);
+    expect(markup).toContain('aria-label="Steer: first message"');
+    expect(markup).not.toContain("Steer: second message");
+    expect(markup.indexOf("Steer: first message")).toBeLessThan(markup.indexOf("Cancel message: second message"));
+    expect(markup).not.toContain("Messages run after the current turn.");
+  });
+  it("offers no Steer while the head is being delivered", () => {
+    expect(render(state([waiting("b", "second message"), waiting("a", "first message", {delivery: "attempting"})]), {turn_state: "working"}, true)).not.toContain(">Steer<");
+  });
+  it("steers the first waiting message even when an uncertain or harness-queued one is ahead of it", () => {
+    for (const ahead of [{state: "submitted" as const, delivery: "uncertain"}, {state: "submitted" as const, delivery: "admitted"}]) {
+      const markup = render(state([waiting("b", "second message"), waiting("a", "first message"), waiting("u", "older message", ahead)]), {turn_state: "working"}, true);
+      expect(markup.match(/>Steer<\/button>/g)).toHaveLength(1);
+      expect(markup).toContain('aria-label="Steer: first message"');
+    }
   });
 });

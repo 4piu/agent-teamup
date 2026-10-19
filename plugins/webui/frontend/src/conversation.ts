@@ -491,6 +491,36 @@ export class ConversationController {
       return false;
     }
   }
+  /**
+   * Steers the head waiting message into the running turn (AT-71 §5). Every attempt has its own key. "missed" (the turn ended
+   * first) leaves the message at the head to run next; "stale" says the capability or the head changed, so the caller refreshes
+   * the worker summary. Both show their exact notice on the message.
+   */
+  async steer(turnID: string): Promise<SteerResult> {
+    if (this.state.actions[turnID]?.busy) return "busy";
+    const generation = this.generation;
+    this.patch({actions: {...this.state.actions, [turnID]: {busy: true}}});
+    try {
+      resultOf(await this.port.call("worker.message-steer", {turn_id: turnID, idempotency_key: this.newKey()}));
+      if (generation !== this.generation) return "accepted";
+      const {[turnID]: _done, ...rest} = this.state.actions;
+      this.patch({actions: rest});
+      await this.refresh();
+      return "accepted";
+    } catch (error) {
+      if (generation !== this.generation) return "failed";
+      if (error instanceof TransportResponseLostError || error instanceof LostReply) this.port.discardUncertain();
+      let result: SteerResult = "failed", message = error instanceof ManagerFailure ? error.message : `${describe(error)} Check the conversation before trying again.`;
+      if (error instanceof ManagerFailure) {
+        if (error.code === "steer_missed") { result = "missed"; message = steerMissedNotice; }
+        else if (error.code === "not_steerable" || error.code === "steer_not_offered") { result = "stale"; message = steerUnavailableNotice; }
+        else if (error.code === "delivering") message = "This message is already being delivered.";
+      }
+      this.patch({actions: {...this.state.actions, [turnID]: {busy: false, error: message}}});
+      void this.refresh();
+      return result;
+    }
+  }
   dismissActionError(turnID: string): void {
     const {[turnID]: _gone, ...rest} = this.state.actions;
     this.patch({actions: rest});
@@ -518,6 +548,10 @@ export function appendOlder(loaded: Entry[], older: Entry[]): Entry[] {
   const kept = loaded.map((entry) => { const key = entryKey(entry); known.add(key); return incoming.get(key) ?? entry; });
   return [...kept, ...older.filter((entry) => !known.has(entryKey(entry)))];
 }
+
+export type SteerResult = "accepted" | "missed" | "stale" | "failed" | "busy";
+export const steerMissedNotice = "The turn ended first; it will run next";
+export const steerUnavailableNotice = "Steer isn't available now";
 
 export const fullKey = (entry: Entry, item: ConversationItem, part: string) => `${entryKey(entry)}|${item.id}|${part}`;
 
@@ -584,10 +618,12 @@ export class LastTurnStore {
 
 /** Whether the Conversation panel can be offered for a member: the manager offers the read, and the worker has a binding. */
 export function conversationAccess(runtime: {plugins: import("./types").PluginStatus[]; services: import("./types").ServiceView[]; bindings: WorkerBindingSummary[]; provenanceKnown: boolean},
-  memberID: string): {binding: WorkerBindingSummary; canSend: boolean; canTurns: boolean} | undefined {
+  memberID: string): {binding: WorkerBindingSummary; canSend: boolean; canTurns: boolean; canSteer: boolean} | undefined {
   const service = managerService(runtime.plugins, runtime.services);
   if (!service || !managerOperation(service, "worker.conversation")) return undefined;
   const binding = runtime.bindings.find((value) => value.member_id === memberID && value.binding_state === "managed");
   if (!binding) return undefined;
-  return {binding, canSend: Boolean(managerOperation(service, "worker.message")), canTurns: Boolean(managerOperation(service, "worker.turns"))};
+  return {binding, canSend: Boolean(managerOperation(service, "worker.message")), canTurns: Boolean(managerOperation(service, "worker.turns")),
+    // Steer needs both: the binding's own capability from its latest summary and the published operation (AT-71 §5.1).
+    canSteer: binding.conversation_capabilities?.steer === true && Boolean(managerOperation(service, "worker.message-steer"))};
 }

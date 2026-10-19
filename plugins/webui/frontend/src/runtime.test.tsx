@@ -42,6 +42,14 @@ const binding = (id: string, memberID: string): WorkerBindingSummary => ({bindin
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((accept) => { resolve = accept; }); return {promise, resolve}; }
 
+it("keeps the steer capability only as a strict boolean, so anything else is not offered", () => {
+  const worker = binding("bnd_1", "mem_a");
+  expect(decodeBindingSummary({...worker, conversation_capabilities: {steer: true}})?.conversation_capabilities).toEqual({steer: true});
+  expect(decodeBindingSummary({...worker, conversation_capabilities: {steer: false, extra: 1}})?.conversation_capabilities).toEqual({steer: false});
+  for (const bad of [{steer: "true"}, {steer: 1}, {}, null, "yes", []]) expect(decodeBindingSummary({...worker, conversation_capabilities: bad})?.conversation_capabilities).toBeUndefined();
+  expect(decodeBindingSummary(worker)?.conversation_capabilities).toBeUndefined();
+});
+
 it("decodes optional effective settings and drops malformed observations", () => {
   const worker = binding("bnd_1", "mem_a");
   expect(decodeBindingSummary(worker)?.effective_settings).toBeUndefined();

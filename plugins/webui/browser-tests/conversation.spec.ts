@@ -149,6 +149,65 @@ test("a long transcript opens at the bottom, Load earlier keeps the reader's pla
   await expect(jump).toHaveCount(0);
 });
 
+async function queueTwo(page: Page, request: any) {
+  await request.post(`${mock}/test/managed-conversation`, {data: {action: "running"}});
+  const panel = await open(page);
+  const message = panel.getByRole("textbox", {name: `Direct message to ${worker}`});
+  for (const text of ["first to steer", "second to cancel"]) {
+    await message.fill(text);
+    await panel.getByRole("button", {name: "Queue", exact: true}).click();
+    await expect(panel.getByRole("region", {name: "Queued"}).getByText(text, {exact: true})).toBeVisible();
+  }
+  return {panel, message, strip: panel.getByRole("region", {name: "Queued"})};
+}
+
+test("queue two, steer the head into the running turn, cancel the other", async ({page, request}, info) => {
+  const {panel, message, strip} = await queueTwo(page, request);
+  await expect(strip.getByRole("button", {name: /^Steer/})).toHaveCount(1);
+  expect((await new AxeBuilder({page}).include(".conversation-panel").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await page.screenshot({path: info.outputPath(`steer-${theme}-${page.viewportSize()!.width}.png`)});
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await expect(strip.getByRole("button", {name: "Steer: first to steer"})).toBeVisible();
+  await expect(strip.getByText("Messages run after the current turn.")).toHaveCount(0);
+  await strip.getByRole("button", {name: "Steer: first to steer"}).click();
+  const posts = await (await request.get(`${mock}/test/manager-posts`)).json();
+  const steer = posts.posts.filter((post: any) => post.operation_id === "worker.message-steer").at(-1);
+  expect(steer.arguments).toEqual({turn_id: expect.stringMatching(/^trn_direct_/), idempotency_key: expect.any(String)});
+  const log = logOf(panel);
+  await expect(log.getByText("first to steer", {exact: true})).toBeVisible();
+  await expect(log.getByText("Steered into this turn", {exact: true})).toBeVisible();
+  await expect(strip.getByText("first to steer", {exact: true})).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await expect(strip.getByRole("button", {name: "Steer: second to cancel"})).toBeVisible();
+  await strip.getByRole("button", {name: /^Cancel message: second to cancel/}).click();
+  await expect(message).toHaveValue("second to cancel");
+  await expect(strip.getByText("second to cancel", {exact: true})).toHaveCount(0);
+});
+
+test("a steer that missed keeps the message at the head with the exact notice", async ({page, request}) => {
+  const {strip} = await queueTwo(page, request);
+  await request.post(`${mock}/test/managed-conversation`, {data: {action: "steer-mode", mode: "missed"}});
+  await strip.getByRole("button", {name: "Steer: first to steer"}).click();
+  await expect(strip.getByText("The turn ended first; it will run next", {exact: true})).toBeVisible();
+  await expect(strip.getByRole("button", {name: "Steer: first to steer"})).toBeVisible();
+  await expect(strip.getByText("first to steer", {exact: true})).toBeVisible();
+});
+
+test("a stale capability says Steer isn't available now and withdraws the offer after a fresh summary", async ({page, request}) => {
+  const {panel, strip} = await queueTwo(page, request);
+  await request.post(`${mock}/test/managed-conversation`, {data: {action: "steer-mode", mode: "stale"}});
+  await strip.getByRole("button", {name: "Steer: first to steer"}).click();
+  await expect(strip.getByText("Steer isn't available now", {exact: true})).toBeVisible();
+  await expect(strip.getByRole("button", {name: /^Steer/})).toHaveCount(0);
+  await expect(strip.getByText("Messages run after the current turn.")).toBeVisible();
+  const posts = await (await request.get(`${mock}/test/manager-posts`)).json();
+  expect(posts.posts.filter((post: any) => post.operation_id === "worker.list").length).toBeGreaterThan(0);
+  await expect(panel.getByRole("button", {name: "Cancel message: first to steer"})).toBeVisible();
+});
+
 test("room actions that could not be read are unknown, never none", async ({page, request}) => {
   await request.post(`${mock}/test/managed-conversation`, {data: {action: "room-actions-fail"}});
   const panel = await open(page);

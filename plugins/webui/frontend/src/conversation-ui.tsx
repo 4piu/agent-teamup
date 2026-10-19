@@ -85,6 +85,6 @@ export function ConversationPanel({member, controller, selfID, nameOf, onClose, 
   return <Dialog actions="none" className="conversation-panel" title={`Conversation with ${member.display_name}`} onClose={onClose} headerActions={<IconButton icon="close" label="Close" onClick={onClose} autoFocus />}>
     {!runtime?.loaded && <p role="status" className="conversation-note">Loading…</p>}
     {unavailable && <p className="conversation-note" role="alert">{unavailable}</p>}
-    {conversation && state && <ConversationBody conversation={conversation} state={state} member={member} binding={binding} selfID={selfID} nameOf={nameOf} canSend={access?.canSend ?? false} controller={controller} onShowMessage={onShowMessage} />}
+    {conversation && state && <ConversationBody conversation={conversation} state={state} member={member} binding={binding} selfID={selfID} nameOf={nameOf} canSend={access?.canSend ?? false} canSteer={access?.canSteer ?? false} controller={controller} onShowMessage={onShowMessage} />}
   </Dialog>;
 }

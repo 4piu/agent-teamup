@@ -101,6 +101,7 @@ export function demoRuntime() {
       operation("worker.processes", "Read one bounded process snapshot.", false),
       operation("worker.message", "Send a direct message to a managed conversation.", true),
       operation("worker.message-cancel", "Cancel a direct message that is still waiting.", true),
+      operation("worker.message-steer", "Codex only: steer the head waiting direct message into the running turn without interrupting it.", true),
       operation("worker.message-resend", "Send an uncertain direct message again with new IDs.", true),
       operation("worker.message-discard", "Discard an uncertain direct-message payload.", true),
       operation("controller.acquire", "Resume and attach only a binding's exact native conversation.", true),
@@ -108,7 +109,7 @@ export function demoRuntime() {
       operation("controller.pause", "Codex and Claude only: fence new deliveries promptly, then release the exact managed controller after its current task finishes. Other harnesses return unsupported_operation until connector drain is proven.", true),
       operation("controller.stop-task", "Codex only: while Pausing with the exact delivery fence, request interruption of the sole active turn and report success only after its matching interrupted terminal notification.", true)]}],
     bindings: [
-      binding("bnd_01JWORKER1OPENCODE000000000", "mem_worker1", {}),
+      binding("bnd_01JWORKER1OPENCODE000000000", "mem_worker1", {conversation_capabilities: {steer: true}}),
       binding("bnd_01JWORKER2CLAUDE00000000000", "mem_worker2", {pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline", revision: 4,
         process_summary:{processes:2,unclassified:0,helpers:1,scanned_at:"2026-10-12T11:58:00Z",scan_age_seconds:120,stale_after_seconds:90,oldest_non_helper:{argv0:"go",elapsed_seconds:600}}})],
     adapters: {mem_worker1: "opencode-service", mem_worker2: "claude-stream-json"},

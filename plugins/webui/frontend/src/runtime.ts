@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-steer", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -90,6 +90,7 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
     // These three name the message's turn, not the binding (the turn record knows its worker).
     case "worker.message-cancel":
     case "worker.message-discard": return {turn_id: requiredString(fields.turn_id, "turn ID")};
+    case "worker.message-steer":
     case "worker.message-resend": return {turn_id: requiredString(fields.turn_id, "turn ID"), idempotency_key: requiredString(fields.idempotency_key, "idempotency key")};
     case "worker.inspect": {
       const bindingID = typeof fields.binding_id === "string" ? fields.binding_id : "";
@@ -631,6 +632,10 @@ export function decodeBindingSummary(value: unknown): WorkerBindingSummary | und
       !setting(effective.model, 256) || !setting(effective.reasoning_effort, 128) ||
       typeof effective.observed_at !== "string" || !Number.isFinite(Date.parse(effective.observed_at))) delete decoded.effective_settings;
   else decoded.effective_settings = {model: effective.model, reasoning_effort: effective.reasoning_effort, observed_at: effective.observed_at};
+  // Fail closed: only a strict boolean survives; anything else is "not offered".
+  const capabilities = binding.conversation_capabilities;
+  if (typeof capabilities === "object" && capabilities !== null && typeof capabilities.steer === "boolean") decoded.conversation_capabilities = {steer: capabilities.steer};
+  else delete decoded.conversation_capabilities;
   const process=binding.process_summary;
   const oldest=process&&typeof process==="object"?process.oldest_non_helper:undefined;
   if(typeof process!=="object"||process===null||![process.processes,process.unclassified,process.helpers,process.scan_age_seconds,process.stale_after_seconds].every(value=>Number.isSafeInteger(value)&&value>=0)||typeof process.scanned_at!=="string"||!Number.isFinite(Date.parse(process.scanned_at))||(oldest!==undefined&&(typeof oldest!=="object"||oldest===null||typeof oldest.argv0!=="string"||!oldest.argv0||!Number.isSafeInteger(oldest.elapsed_seconds)||oldest.elapsed_seconds<0))) delete decoded.process_summary;
