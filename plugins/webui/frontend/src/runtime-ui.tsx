@@ -387,7 +387,7 @@ export function CommandHistory({commands, plugins, onLoadOlder}: {commands: Serv
     {command.result && <details><summary>Result</summary><pre>{JSON.stringify(command.result, null, 2)}</pre></details>}
     {command.operation_id === "worker.inspect" && command.state === "succeeded" && command.result && <InspectionResult result={command.result} />}
     {command.operation_id === "worker.configure-options" && command.state === "succeeded" && command.result && <ConfigurationChoices result={command.result} />}
-    <CommandOutcome command={command} /></li>)}</ol></details>}{onLoadOlder&&<button type="button" onClick={onLoadOlder}>Load older commands</button>}</section>;
+    <CommandOutcome command={command} /></li>)}</ol></details>}{onLoadOlder&&<Button variant="outline" type="button" onClick={onLoadOlder}>Load older commands</Button>}</section>;
 }
 
 /** What a command's terminal state means, in the same words wherever it is shown. */
