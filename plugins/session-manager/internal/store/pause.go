@@ -126,8 +126,10 @@ func (s *Store) ReservePause(ctx context.Context, request MutationRequest) (Bind
 	if binding.ActiveCommandID != "" || binding.PauseState != "none" {
 		return Binding{}, Journal{}, false, ErrReserved
 	}
+	// A cached unknown turn state (a failed turn leaves it so) is admitted: Pause fences delivery first, and its exact
+	// native read then decides. Everything else that makes the binding safe to pause must still hold.
 	if binding.BindingState != "managed" || binding.ControllerState != "ready" || binding.MemberID == "" || binding.NativeLocator == "" ||
-		(binding.TurnState != "idle" && binding.TurnState != "working") {
+		(binding.TurnState != "idle" && binding.TurnState != "working" && binding.TurnState != "unknown") {
 		return Binding{}, Journal{}, false, ErrUnsafeState
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)

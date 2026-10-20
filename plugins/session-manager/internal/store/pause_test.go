@@ -176,3 +176,32 @@ func TestControllerExitBeforeFenceKeepsFenceIntent(t *testing.T) {
 		t.Fatalf("fenced error=%+v %v", failed, err)
 	}
 }
+
+// C-22: Pause admits a managed binding whose cached turn state is unknown (a failed turn leaves it so) when its
+// controller is ready; the other safety preconditions still refuse.
+func TestReservePauseAdmitsCachedUnknownTurnStateOnlyForAReadyManagedController(t *testing.T) {
+	ctx := context.Background()
+	state := testStore(t, testProjectID)
+	for _, test := range []struct {
+		name       string
+		controller string
+		admitted   bool
+	}{{"ready controller", "ready", true}, {"controller absent", "none", false}, {"controller unknown", "unknown", false}, {"controller stopping", "stopping", false}} {
+		worker := managed(t, state, "cmd_unknown_turn_"+strings.ReplaceAll(test.name, " ", "_"))
+		if _, err := state.db.ExecContext(ctx, `UPDATE bindings SET turn_state='unknown', controller_state=? WHERE id=?`, test.controller, worker.ID); err != nil {
+			t.Fatal(err)
+		}
+		current, err := state.Get(ctx, worker.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := MutationRequest{CommandID: "cmd_pause_" + worker.ID, InputDigest: digest("pause-" + worker.ID), BindingID: worker.ID, Operation: "controller.pause", ExpectedRevision: current.Revision}
+		intent, _, _, err := state.ReservePause(ctx, request)
+		if test.admitted && (err != nil || intent.PauseState != "fencing") {
+			t.Fatalf("%s: not admitted: %+v %v", test.name, intent, err)
+		}
+		if !test.admitted && !errors.Is(err, ErrUnsafeState) {
+			t.Fatalf("%s: refusal = %v", test.name, err)
+		}
+	}
+}

@@ -687,9 +687,10 @@ func TestRestartKeepsManagerRunningWhileResumeBarrierIsTemporarilyUnavailable(t 
 	}
 }
 
-// C-22: a worker whose last turn failed (native systemError, driver status failed) runs nothing, so Pause completes
-// instead of staying pausing.
-func TestPauseCompletesForAFailedThread(t *testing.T) {
+// failedTurnBinding spawns a Codex worker, runs a turn that fails (native systemError) and waits until the manager has
+// cached the binding's turn state as unknown.
+func failedTurnBinding(t *testing.T) (*NativeManager, *store.Store, *fakeNativeController, store.Binding, *fakePauseFence) {
+	t.Helper()
 	manager, state, runtime := nativeManagerFixture(t)
 	fences := &fakePauseFence{}
 	manager.SetPauseFenceClient(fences)
@@ -697,16 +698,74 @@ func TestPauseCompletesForAFailedThread(t *testing.T) {
 		CommandID: testCommand, InputDigest: testDigest("pause-failed-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
-	waitForCodexObserver(t, runtime.controllers[0])
-	runtime.controllers[0].mu.Lock()
-	runtime.controllers[0].readStatus = "systemError"
-	runtime.controllers[0].mu.Unlock()
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > created.Revision && binding.TurnState == "working"
+	})
+	controller.mu.Lock()
+	controller.readStatus = "systemError"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "failed"}})
+	failed := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > working.Revision && binding.TurnState == "unknown"
+	})
+	if failed.ControllerState != "ready" || failed.BindingState != "managed" {
+		t.Fatalf("a failed turn left the binding %+v", failed)
+	}
+	return manager, state, controller, failed, fences
+}
+
+// C-22: a worker whose last turn failed has its turn state cached as unknown. Pause admits it (the controller is ready),
+// fences delivery, and its exact native read then completes Pause for systemError.
+func TestPauseCompletesForAFailedThread(t *testing.T) {
+	manager, state, _, failed, fences := failedTurnBinding(t)
 	request := MutationRequest{CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("pause-failed"), Operation: "controller.pause",
-		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision}}
+		Input: operations.MutationInput{BindingID: failed.ID, ExpectedRevision: failed.Revision}}
 	successfulProjection(t, manager.Mutate(authorizedContext(), request))
 	manager.reconcilePauses(authorizedContext())
-	paused, err := state.Get(authorizedContext(), created.BindingID)
+	paused, err := state.Get(authorizedContext(), failed.ID)
 	if err != nil || paused.PauseState != "paused" || fences.fence.State != "fenced" {
 		t.Fatalf("a failed thread kept Pause from completing: %+v fence=%+v err=%v", paused, fences.fence, err)
+	}
+}
+
+// After admission from cached unknown, delivery is fenced before native state is acted on: an unreadable state stays
+// fenced and pausing, an active turn waits, and only then does systemError complete Pause.
+func TestPauseFromUnknownStaysFencedAndPausingUntilTheExactReadCompletes(t *testing.T) {
+	manager, state, controller, failed, fences := failedTurnBinding(t)
+	controller.mu.Lock()
+	controller.readErr = errors.New("fixture read unavailable")
+	controller.mu.Unlock()
+	request := MutationRequest{CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("pause-unreadable"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: failed.ID, ExpectedRevision: failed.Revision}}
+	pausing := successfulProjection(t, manager.Mutate(authorizedContext(), request))
+	if pausing.PauseState != "pausing" || fences.fence.State != "fenced" {
+		t.Fatalf("admission from unknown: %+v fence=%+v", pausing, fences.fence)
+	}
+	manager.reconcilePauses(authorizedContext())
+	still, err := state.Get(authorizedContext(), failed.ID)
+	if err != nil || still.PauseState != "pausing" || still.ControllerState != "ready" || fences.fence.State != "fenced" || controller.closed != 0 {
+		t.Fatalf("an unreadable state completed or released: %+v fence=%+v closed=%d err=%v", still, fences.fence, controller.closed, err)
+	}
+	controller.mu.Lock()
+	controller.readErr, controller.readStatus = nil, "active"
+	controller.mu.Unlock()
+	manager.reconcilePauses(authorizedContext())
+	waiting, err := state.Get(authorizedContext(), failed.ID)
+	if err != nil || waiting.PauseState != "pausing" || controller.closed != 0 {
+		t.Fatalf("an active turn did not wait: %+v closed=%d err=%v", waiting, controller.closed, err)
+	}
+	controller.mu.Lock()
+	controller.readStatus = "systemError"
+	controller.mu.Unlock()
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), failed.ID)
+	if err != nil || paused.PauseState != "paused" || fences.fence.State != "fenced" {
+		t.Fatalf("systemError did not complete Pause: %+v err=%v", paused, err)
 	}
 }
