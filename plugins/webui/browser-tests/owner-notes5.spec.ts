@@ -398,6 +398,7 @@ test("Add agent stays unavailable during later runtime polls", async ({page}) =>
     await route.fulfill({contentType: "application/json", body: JSON.stringify({plugins: []})});
   });
   await page.route("**/api/v1/services", (route) => route.fulfill({contentType: "application/json", body: JSON.stringify({services: []})}));
+  await page.clock.install();
   await load(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   await page.getByRole("button", {name: "Add agent", exact: true}).click();
@@ -411,8 +412,14 @@ test("Add agent stays unavailable during later runtime polls", async ({page}) =>
     observer.observe(element, {subtree: true, childList: true, characterData: true});
     observe(); (window as unknown as {agentPollStates: string[]}).agentPollStates = states;
   });
-  await page.waitForTimeout(5200);
-  expect(polls).toBeGreaterThanOrEqual(3);
+  // Service health is not an event, so each 30 s safety refresh (AT-94 §2.3) re-reads the plugins; pass three, each one slowed
+  // by the route above, and wait for each re-read before the next.
+  const before = polls;
+  for (let refresh = 1; refresh <= 3; refresh++) {
+    await page.clock.runFor(30_000);
+    await expect.poll(() => polls).toBeGreaterThanOrEqual(before + refresh);
+    await page.waitForTimeout(300);
+  }
   const states = await page.evaluate(() => (window as unknown as {agentPollStates: string[]}).agentPollStates);
   expect(states.every((text) => text.includes("not installed in this project") && !text.includes("Loading the apps"))).toBe(true);
   await expect(dialog.getByRole("combobox", {name: "App", exact: true})).toHaveCount(0);

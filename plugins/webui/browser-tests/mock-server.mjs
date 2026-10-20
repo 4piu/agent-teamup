@@ -380,6 +380,8 @@ createServer(async (request, response) => {
     const command = services?.commands.find((item) => item.command_id === command_id);
     if (!command) return json(response, {error: "unknown command"}, 404);
     Object.assign(command, {revision: command.revision + 1, terminal_at: now, updated_at: now}, terminal);
+    // A command that ends outside the browser's own request is announced on the room stream, as the room does.
+    announceCommand(command);
     return json(response, {command});
   }
   if (url.pathname === "/test/qa-seed" && request.method === "POST") {
