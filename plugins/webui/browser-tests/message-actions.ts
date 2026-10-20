@@ -35,3 +35,23 @@ export async function receiptList(page: Page, row: Locator): Promise<Locator> {
   await expect(list).toBeVisible();
   return list;
 }
+
+/**
+ * The control that opens a channel row's details on this device (contract UI-2 §6): the row's pencil with a pointer, and on touch
+ * for the current channel; on touch every other row has an overflow button whose menu or sheet offers Edit (or Channel details).
+ * `label` is the row's own name, such as "# ops".
+ */
+export async function channelEditControl(page: Page, row: Locator, label: string): Promise<Locator> {
+  const pencil = row.getByRole("button", {name: `Edit ${label}`, exact: true});
+  if (!await touchDevice(page) || await pencil.count() > 0) return pencil;
+  return row.getByRole("button", {name: `Actions for ${label}`, exact: true});
+}
+export async function openChannelDetails(page: Page, row: Locator, label: string): Promise<void> {
+  const control = await channelEditControl(page, row, label);
+  await control.click();
+  if (await control.getAttribute("aria-label") === `Actions for ${label}`) {
+    const item = page.locator('[role="menuitem"], dialog[open] .ui-sheet-action').filter({hasText: /^(Edit channel|Channel details)$/});
+    await expect(item).toBeVisible();
+    await item.click();
+  }
+}

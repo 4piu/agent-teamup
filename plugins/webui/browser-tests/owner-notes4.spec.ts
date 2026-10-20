@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
+import {channelEditControl, openChannelDetails, receiptList, receiptsTrigger} from "./message-actions";
 
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
@@ -130,9 +131,9 @@ test("a channel row's hover pencil opens its dialog and returns focus", async ({
   await channels(page);
   const row = page.locator("#channel-panel li").filter({has: page.locator(".channel-button").filter({hasText: "# webui"})});
   await row.hover();
-  const pencil = row.getByRole("button", {name: "Edit # webui", exact: true});
+  const pencil = await channelEditControl(page, row, "# webui");
   await expect(pencil).toBeVisible();
-  await pencil.click();
+  await openChannelDetails(page, row, "# webui");
   const dialog = page.getByRole("dialog", {name: "# webui", exact: true});
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
@@ -301,13 +302,22 @@ test("read and seen receipts show the reader's picture", async ({page, request})
       {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-13T14:10:05Z"},
       {member_id: "mem_claude", state: "unread", seen_at: "2026-10-13T14:10:03Z"}]}});
   const row = page.locator('[data-message-id="msg_receipts"]');
-  const read = row.getByRole("img", {name: "Read by Codex 01a0b89d"});
-  await expect(read).toBeVisible();
+  await expect(receiptsTrigger(row)).toBeVisible();
   if (page.viewportSize()!.width < 600) await members(page);
   const own = await page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"}).locator("img.member-avatar").getAttribute("src");
+  if (page.viewportSize()!.width < 600) {
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("#roster-panel").evaluate((element) => Math.round(element.getBoundingClientRect().left - window.innerWidth))).toBeGreaterThanOrEqual(0);
+  }
+  // The one line stacks the readers' pictures; the list names each with the same picture.
+  await expect(receiptsTrigger(row).locator("img.member-avatar")).toHaveCount(2);
+  const list = await receiptList(page, row);
+  const read = list.locator("li").filter({hasText: "Codex 01a0b89d"});
   await expect(read.locator("img.member-avatar")).toHaveAttribute("src", own!);
   await expect.poll(() => read.locator("img").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  await expect(row.getByRole("img", {name: /^Seen by /}).locator("img.member-avatar")).toHaveCount(1);
+  await expect(list.locator("li").filter({hasText: "Claude 98d7fe32"}).locator("img.member-avatar")).toHaveCount(1);
+  await expect(list.locator("li").filter({hasText: "Claude 98d7fe32"})).toContainText("Seen");
+  await page.keyboard.press("Escape");
   // No initials badges are left.
   await expect(row.locator(".read-state")).not.toContainText(/[A-Z]{2}/);
 });

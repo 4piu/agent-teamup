@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+import {openChannelDetails} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
@@ -171,7 +172,7 @@ test("channel management scopes rows and totals, and removal is confirmed withou
   await seedList(request);
   await load(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
-  await page.getByRole("button", {name: "Edit # ops", exact: true}).click();
+  await openChannelDetails(page, page.locator(".channels li[data-order-id]").filter({hasText: "# ops"}), "# ops");
   const panel = page.getByRole("dialog", {name: "# ops", exact: true});
   const list = panel.getByRole("region", {name: "Channel attachments"});
   await expect(list.locator(".attachment-item")).toHaveCount(1);

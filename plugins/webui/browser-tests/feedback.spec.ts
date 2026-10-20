@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {receiptList, receiptsTrigger} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -77,15 +78,21 @@ test("hide-own receipts preserves other readers, closed warnings and presentatio
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
     priority: "normal", created_at: at, read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: at}, {member_id: "mem_claude", state: "acknowledged", acknowledged_at: at}]}});
   const row = page.locator('[data-message-id="msg_own_receipts"]');
-  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(1);
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
+  const everyone = await receiptList(page, row);
+  await expect(everyone.locator("li").filter({hasText: "Owner"})).toHaveCount(1);
+  await page.keyboard.press("Escape");
   const panel = await settings(page);
   await panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true}).check();
   await panel.getByRole("button", {name: "Close", exact: true}).click();
-  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(0);
-  await expect(row.getByRole("img", {name: /^Read by Claude/})).toHaveCount(1);
+  // Hidden own receipt: one reader is left, so the trigger names that reader.
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
   await page.reload();
-  await expect(row.getByRole("img", {name: /^Read by Claude/})).toHaveCount(1);
-  await expect(row.getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(0);
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
+  const others = await receiptList(page, row);
+  await expect(others.locator("li")).toHaveCount(1);
+  await expect(others.locator("li").filter({hasText: "Owner"})).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
     .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:acknowledge") && call.ids?.includes("msg_079"))).toBe(true);
   await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_own_receipts", read_state: [

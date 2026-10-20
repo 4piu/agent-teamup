@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {writeFile} from "node:fs/promises";
+import {channelEditControl, openChannelDetails} from "./message-actions";
 
 // The owner's order for the channel and member lists, saved as one revisioned
 // document and shown in every browser. Drag, channel-details and Alt+↑/↓ moves.
@@ -36,7 +37,7 @@ async function channelPosition(page: Page, label: string) {
   await showChannels(page);
   const row = channelRow(page, label);
   if (!phone(page)) await row.hover();
-  await row.getByRole("button", {name: `Edit ${label}`, exact: true}).click();
+  await openChannelDetails(page, row, label);
   const dialog = page.getByRole("dialog", {name: label, exact: true});
   await expect(dialog).toBeVisible();
   return {dialog, controls: dialog.getByRole("group", {name: "Position in sidebar"})};
@@ -266,7 +267,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await row.hover();
       await expect(row.getByRole("button", {name: "Drag # ops to reorder"})).toBeVisible();
     }
-    const edit = row.getByRole("button", {name: "Edit # ops", exact: true});
+    const edit = await channelEditControl(page, row, "# ops");
     await edit.focus();
     await expect(edit).toBeVisible();
     expect(await edit.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
