@@ -33,6 +33,13 @@ test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full besi
   // A long name is the one that gives way, and keeps its full text as the tooltip.
   const long = page.locator("#roster-panel .person-name").filter({hasText: "Alexander-Montgomery"});
   await expect(long).toHaveAttribute("title", /Alexander-Montgomery-Featherstonehaugh-Cholmondeley/);
+  // The cut name is still whole to assistive technology: its own text, and the names of the row's controls.
+  const full = (await long.getAttribute("title"))!;
+  expect(await long.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect(long).toHaveText(full);
+  const row = page.locator("#roster-panel .person").filter({has: page.locator(".person-name", {hasText: "Alexander-Montgomery"})});
+  await expect(row.getByRole("button", {name: new RegExp(`^${full}, (online|offline)$`)})).toHaveCount(1);
+  await expect(row.getByRole("button", {name: `Actions for ${full}`})).toHaveCount(1);
 });
 
 test("C-A3.2: a stored 304 px width is still applied after reload", async ({page, request}) => {
