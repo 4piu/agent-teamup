@@ -755,11 +755,6 @@ createServer(async (request, response) => {
     if (fixtureRoom) announceCommand(services.commands.at(-1));
     return json(response, {command}, 201);
   }
-  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
-    const command = serviceCommand(await body(request)), stored = services.commands.at(-1);
-    if (fixtureRoom || command.state !== stored.state) announceCommand(stored);
-    return json(response, {command}, 201);
-  }
   if (request.method === "POST" && path === "/api/v1/messages") {
     let input, files = [];
     if (request.headers["content-type"]?.startsWith("multipart/form-data")) {

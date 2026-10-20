@@ -86,7 +86,6 @@ test("a hidden document releases preload and becoming visible refreshes it", asy
 for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
   test(`a warm menu reclassifies after external ${operation}`, async ({page, request}) => {
     let changed = false;
-    let template: Record<string, unknown>;
     // Model a manager change without remounting the pane. While the room stream is connected the Web UI learns of an external
     // command from its `service.command.<state>` event on that stream, then reads that command exactly; it no longer polls the
     // commands page. The mock announces a command a test submits straight to the room (see announceCommand in mock-server.mjs).
@@ -96,7 +95,6 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
       const response = await route.fetch();
       const value = await response.json();
       const command = value.command;
-      template = command;
       if (changed && command.operation_id === "worker.list") {
         command.result.bindings = command.result.bindings.flatMap((binding: Record<string, unknown>) =>
           binding.member_id !== "mem_worker2" ? [binding] : operation === "worker.remove" ? [] :
@@ -105,13 +103,6 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
       if (changed && command.operation_id === "worker.inspect" && command.result?.member_id === "mem_worker2") {
         Object.assign(command.result, {revision: 5, pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"});
       }
-      await route.fulfill({response, json: value});
-    });
-    await page.route("**/api/v1/service-commands?*", async (route) => {
-      const response = await route.fetch();
-      const value = await response.json();
-      if (changed && operation !== "recovery") value.commands.push({...template, command_id: "cmd_external_terminal", creation_sequence: 9999,
-        operation_id: operation, state: "succeeded", revision: 2, result: {}});
       await route.fulfill({response, json: value});
     });
     await openPaired(page);
@@ -126,7 +117,7 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     if (operation !== "recovery") await request.post(`${mock}/test/room/api/v1/services/svc_manager/commands`, {data: {operation_id: operation, operation_version: 1,
       arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});
     if (operation !== "recovery") {
-      // The ordinary two-second poll, not menu opening, must discover it.
+      // The external command's stream event, not opening the menu, must make the page revalidate the workers.
       await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.list").length).toBeGreaterThan(lists);
     }
     await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
