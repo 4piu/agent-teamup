@@ -232,11 +232,14 @@ test("a conflicting alias save preserves the draft and requires explicit rebasin
   await input.fill("My draft");
   await setAlias(request, "First", "Someone else's name");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("alert")).toContainText("changed elsewhere");
+  // §5.5: one warning Alert, "Changed elsewhere", with Use theirs and Keep mine; the refused save adds no second alert.
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toContainText("Changed elsewhere");
   await expect(input).toHaveValue("My draft");
-  await expect(dialog).toContainText("Current name: Someone else's name");
+  await expect(dialog.getByRole("alert")).toContainText("Current name: Someone else's name.");
+  await expect(dialog.getByRole("button", {name: "Use theirs", exact: true})).toBeVisible();
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  await dialog.getByRole("button", {name: "Keep my name over the current one", exact: true}).click();
+  await dialog.getByRole("button", {name: "Keep mine", exact: true}).click();
   await expect(input).toHaveValue("My draft");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
@@ -249,7 +252,12 @@ test("a project-name draft is not overwritten by a focus refresh and Cancel writ
   await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("Unsaved");
   await setAlias(request, null, "New shared name");
   await focusReload(page);
-  await expect(dialog).toContainText("Your draft is kept");
+  // §5.5: the draft stays, beside one "Changed elsewhere" Alert that offers Use theirs and Keep mine.
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toContainText("Changed elsewhere");
+  await expect(dialog.getByRole("alert")).toContainText("Current name: New shared name.");
+  await expect(dialog.getByRole("button", {name: "Use theirs", exact: true})).toBeVisible();
+  await expect(dialog.getByRole("button", {name: "Keep mine", exact: true})).toBeVisible();
   await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("Unsaved");
   await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
   // Cancelling drops the draft; the box then shows the name saved elsewhere, and nothing was written.
@@ -302,7 +310,7 @@ test("a focus-detected rename can be explicitly rebased before any refused save"
   await setAlias(request, null, "Their name");
   await focusReload(page);
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  await dialog.getByRole("button", {name: "Keep my name over the current one", exact: true}).click();
+  await dialog.getByRole("button", {name: "Keep mine", exact: true}).click();
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
   await expect(page).toHaveTitle("My name · Teamup");

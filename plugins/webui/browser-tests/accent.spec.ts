@@ -44,7 +44,7 @@ test("Appearance offers the six presets after the theme, Teal by default, and ea
   for (const [label] of presets) await expect(group.getByRole("radio", {name: label, exact: true})).toBeAttached();
   await expect(group.getByRole("radio", {name: "Teal"})).toBeChecked();
   // The theme choice is in the same Appearance group, before it.
-  expect(await panel.locator("fieldset.appearance .appearance-group").evaluateAll((groups) => groups.map((element) => element.getAttribute("aria-labelledby")))).toEqual(["theme-label", "accent-label"]);
+  expect(await panel.locator("section.appearance [role=radiogroup]").evaluateAll((groups) => groups.map((element) => document.getElementById(element.getAttribute("aria-labelledby")!)?.textContent))).toEqual(["Theme", "Accent colour"]);
   await group.getByRole("radio", {name: "Teal"}).focus();
   for (const [label, id] of presets.slice(1)) {
     await page.keyboard.press("ArrowRight");

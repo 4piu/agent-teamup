@@ -61,7 +61,7 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
         secondaryAction={{label: "Use theirs", onClick: () => { setBase(settings.alias); setValue(settings.alias ?? ""); setError(undefined); }}}
         action={{label: "Keep mine", onClick: () => { setBase(settings.alias); setError(undefined); }}} />}
       {loadError && !error && <p className="validation-error" role="alert">{loadError}</p>}
-      {error && <p className="validation-error" role="alert">{error}</p>}
+      {error && !stale && <p className="validation-error" role="alert">{error}</p>}
       {dirty && <div className="dialog-actions"><Button variant="outline" className="secondary" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
         <Button variant="default" className="primary" type="submit" disabled={busy || stale || tooLong}>Save</Button></div>}
     </form>

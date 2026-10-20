@@ -23,17 +23,17 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
     {roomInstructions}
     {agentsAfterRestart&&<AgentsAfterRestartControl store={agentsAfterRestart}/>}
     <FormSection title="Appearance" className="appearance">
-      <FormRow label="Theme" help="Choose this browser's colour scheme."><div className="appearance-group">
+      <FormRow radios label="Theme" help="Choose this browser's colour scheme."><div className="appearance-group">
         {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}
           label={value === "system" ? "Follow the system" : value === "light" ? "Light" : "Dark"} />)}
       </div></FormRow>
-      <FormRow label="Accent colour"><div className="appearance-group">
+      <FormRow radios label="Accent colour"><div className="appearance-group">
         <div className="accent-swatches">{accentPresets.map((preset) => <label key={preset.id} className="accent-swatch" data-accent={preset.id}>
           <Input type="radio" name="accent" checked={accent.accent === preset.id} onChange={() => accent.set(preset.id)} />
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
       </div></FormRow>
     </FormSection>
-    <FormSection title="Messages"><FormRow label="New messages are addressed to">
+    <FormSection title="Messages"><FormRow radios label="New messages are addressed to">
       <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone in the channel" />
       <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="The people I last wrote to in that channel" />
     </FormRow>
@@ -42,7 +42,7 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
       <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show read and seen receipts" />
       <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my own read and seen receipts" />
     </FormRow>
-    <FormRow label="Send messages with" help="Shift+Enter always adds a new line.">
+    <FormRow radios label="Send messages with" help="Shift+Enter always adds a new line.">
       <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label="Ctrl+Enter / ⌘+Enter" />
       <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
     </FormRow></FormSection>

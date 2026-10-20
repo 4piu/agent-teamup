@@ -16,7 +16,7 @@ test("the restart setting saves and reloads with accessible responsive states",a
 
 test("changed elsewhere and an older server are explicit",async({page,request})=>{
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"changed",current:{state:"valid",value:"off",source:"config"}}}});let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});await group.getByRole("radio",{name:/On/}).click();await expect(panel.getByText("Changed elsewhere; showing the current setting.",{exact:true})).toBeVisible();await expect(group.getByRole("radio",{name:/Off/})).toBeChecked();
- await panel.getByRole("button",{name:"Close",exact:true}).click();await request.post(`${mock}/test/at12`,{data:{setting:{mode:"404"}}});await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByText(/Needs a newer Teamup server/)).toBeVisible();await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+ await panel.getByRole("button",{name:"Close",exact:true}).click();await request.post(`${mock}/test/at12`,{data:{setting:{mode:"404"}}});await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});const older=panel.getByRole("alert").filter({hasText:"Newer Teamup server required"});await expect(older).toHaveCount(1);await expect(older).toContainText("Use teamup server agents-after-restart in a terminal.");await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
 });
 
 test("manager update and stop reason copy use the managed-agent restart dialog",async({page,request})=>{

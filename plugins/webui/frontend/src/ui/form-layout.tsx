@@ -7,9 +7,10 @@ export function FormSection({title, children, className}: {title?: string; child
 
 /**
  * One settings row (artboard 3): label and help on the left (240 px), the control on the right; it stacks below 640 px.
- * Give `htmlFor` when the control is one field; without it the control column is a labelled group (radios, several controls).
+ * Give `htmlFor` when the control is one field; without it the control column is a labelled group (several controls), or a
+ * labelled radio group when `radios` says the row is one choice among radios.
  */
-export function FormRow({label, help, htmlFor, children, className}: {label: string; help?: ReactNode; htmlFor?: string; children: ReactNode; className?: string}) {
+export function FormRow({label, help, htmlFor, radios, children, className}: {label: string; help?: ReactNode; htmlFor?: string; radios?: boolean; children: ReactNode; className?: string}) {
   const id = useId();
   const labelID = `${id}-label`, helpID = `${id}-help`;
   return <div className={`ui-form-row${className ? ` ${className}` : ""}`}>
@@ -17,6 +18,6 @@ export function FormRow({label, help, htmlFor, children, className}: {label: str
       {htmlFor ? <label id={labelID} htmlFor={htmlFor}>{label}</label> : <span id={labelID} className="ui-form-label-text">{label}</span>}
       {help !== undefined && <p id={helpID} className="ui-form-help">{help}</p>}
     </div>
-    <div className="ui-form-control" {...(htmlFor ? {} : {role: "group", "aria-labelledby": labelID, "aria-describedby": help !== undefined ? helpID : undefined})}>{children}</div>
+    <div className="ui-form-control" {...(htmlFor ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelID, "aria-describedby": help !== undefined ? helpID : undefined})}>{children}</div>
   </div>;
 }
