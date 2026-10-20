@@ -38,6 +38,14 @@ type localRoom struct {
 	nativeActivity    nativeActivity
 	rollout           *rolloutObserver
 	runtimeWarned     bool
+
+	// The failed-turn episode (see failure_episode.go) belongs to the wake loop, which is its only user.
+	episode         failureEpisode
+	lastObservation nativeObservation
+	resumeNext      bool
+	projectRoot     string
+	clock           func() time.Time
+	retryBounds     func() (time.Duration, time.Duration, error)
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")
@@ -103,7 +111,7 @@ func newCodexRoom(lifetime, setup context.Context, codexBinary string, driver Ma
 	if err != nil {
 		return nil, err
 	}
-	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved, managedDriver: driver}
+	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved, managedDriver: driver, projectRoot: options.ProjectRoot}
 	if !deferPush {
 		if err := room.startPush(); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)

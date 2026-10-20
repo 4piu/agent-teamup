@@ -71,11 +71,27 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 	ticker := time.NewTicker(nativeActivityPollInterval)
 	defer ticker.Stop()
 	var normal, priority *pendingCodexWake
+	// The failed-turn episode ends with this loop, and with the session it started under: a fence, a lifetime end or
+	// the connector stopping leaves no timer behind, and a session replaced after a resume starts its episode due at once.
+	generation := room.SessionGeneration()
+	room.episode.reset()
+	defer room.episode.reset()
+	wakeArrived := false
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		if current := room.SessionGeneration(); current != generation {
+			generation = current
+			room.episode.reset()
+			room.resumeNext = true
+		}
 		room.refreshNativeActivity(ctx)
+		if room.attemptWakeStart(ctx, wakeArrived) {
+			// The attempt's line renders the whole mailbox, so it covers every waiting hint.
+			normal, priority = nil, nil
+		}
+		wakeArrived = false
 		if normal != nil && !room.IsCurrentSession(normal.wake.Generation) {
 			normal = nil
 		}
@@ -110,6 +126,7 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			// A new hint replaces the pending summary and gets a fresh steer
 			// attempt. It can represent newly admitted priority mail or a
 			// reminder, not a replay of the previously refused native call.
+			wakeArrived = true
 			pending := &pendingCodexWake{wake: wake}
 			room.traceWake(pending, "received", "")
 			if wake.Kind == "priority" {
@@ -227,19 +244,12 @@ func (room *localRoom) refreshNativeActivity(ctx context.Context) {
 		room.refreshRolloutActivity(ctx)
 		return
 	}
-	if !room.lastStatusRefresh.IsZero() && time.Since(room.lastStatusRefresh) < 5*time.Second {
+	if !room.lastStatusRefresh.IsZero() && room.now().Sub(room.lastStatusRefresh) < 5*time.Second {
 		return
 	}
-	room.lastStatusRefresh = time.Now()
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	response, err := room.managedDriver.Execute(probeCtx, "codex/status", "", "")
-	cancel()
-	status := nativeActivity{Status: "unknown"}
-	if err == nil && response.NativeThreadID == room.subject && response.Outcome == "succeeded" && (response.Status == "idle" || response.Status == "busy") {
-		if observed, parseErr := time.Parse(time.RFC3339Nano, response.ObservedAt); parseErr == nil {
-			status.Status, status.ObservedAt = response.Status, &observed
-		}
-	}
+	room.lastStatusRefresh = room.now()
+	response, err := room.queryStatus(ctx)
+	observation := room.observationOf(response, err)
 	// Runtime is independent of the activity query, including an unknown or
 	// unchanged activity. The decoder isolates bad telemetry before publication.
 	readOrDecodeErr := err
@@ -254,10 +264,55 @@ func (room *localRoom) refreshNativeActivity(ctx context.Context) {
 		}
 	}
 	reportManagedRuntimeAttempt(readOrDecodeErr, runtimePublicationErr)
-	room.nativeActivity = status
-	publishCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
-	_ = room.UpdateStatus(publishCtx, status)
-	cancel()
+	room.lastObservation = observation
+	room.applyObservation(ctx, observation)
+}
+
+func (room *localRoom) queryStatus(ctx context.Context) (ManagedDriverResponse, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return room.managedDriver.Execute(probeCtx, "codex/status", "", "")
+}
+
+// observationOf reduces a status answer to idle, busy, failed or unknown. Only an answer about this thread counts.
+func (room *localRoom) observationOf(response ManagedDriverResponse, err error) nativeObservation {
+	observation := nativeObservation{status: "unknown", at: room.now()}
+	if err != nil || response.NativeThreadID != room.subject || response.Outcome != "succeeded" {
+		return observation
+	}
+	observed, parseErr := time.Parse(time.RFC3339Nano, response.ObservedAt)
+	switch {
+	case response.Status == "failed" && parseErr == nil:
+		observation.status, observation.failureID, observation.kind = "failed", response.FailedTurnID, response.Code
+	case (response.Status == "idle" || response.Status == "busy") && parseErr == nil:
+		observation.status, observation.evidence = response.Status, &observed
+	}
+	return observation
+}
+
+// readObservation reads the status once more, for the one re-read a refused start allows.
+func (room *localRoom) readObservation(ctx context.Context) nativeObservation {
+	response, err := room.queryStatus(ctx)
+	return room.observationOf(response, err)
+}
+
+// applyObservation feeds a read to the failed-turn episode and publishes what the member shows.
+func (room *localRoom) applyObservation(ctx context.Context, observation nativeObservation) {
+	wasNone := room.episode.state == episodeNone
+	room.episode.observe(observation, room.now(), room.retryDelay, room.resumeNext)
+	if observation.status == "failed" && wasNone {
+		room.resumeNext = false
+	}
+	switch {
+	case room.episode.state == episodeWaiting:
+		room.publishActivity(ctx, room.episode.activity())
+	case room.episode.state == episodeAttempting && observation.status == "unknown":
+		// The attempt is still settling: keep showing busy rather than a guess.
+	case observation.status == "idle" || observation.status == "busy":
+		room.publishActivity(ctx, nativeActivity{Status: observation.status, ObservedAt: observation.evidence})
+	default:
+		room.publishActivity(ctx, nativeActivity{Status: "unknown"})
+	}
 }
 
 // refreshRolloutActivity publishes BYOC activity observed in the thread's

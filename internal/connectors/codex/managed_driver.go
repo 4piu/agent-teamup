@@ -34,6 +34,7 @@ type ManagedDriverResponse struct {
 	InputID        string                        `json:"input_id,omitempty"`
 	NativeThreadID string                        `json:"native_thread_id,omitempty"`
 	ActiveTurnID   string                        `json:"active_turn_id,omitempty"`
+	FailedTurnID   string                        `json:"failed_turn_id,omitempty"`
 	Outcome        string                        `json:"outcome"`
 	Code           string                        `json:"code,omitempty"`
 	Summary        string                        `json:"summary,omitempty"`
@@ -161,10 +162,19 @@ func validateManagedDriverResponse(response ManagedDriverResponse, methodID, inp
 		return errors.New("unexpected private managed context")
 	}
 	if methodID == "codex/status" {
-		if response.Outcome != "succeeded" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" {
+		// The failure kind travels in Code, and only for a failed thread.
+		if response.Outcome != "succeeded" || (response.Code != "" && response.Status != "failed") || response.Summary != "" || response.ReceiptState != "" ||
+			(response.FailedTurnID != "" && response.Status != "failed") {
 			return errors.New("invalid managed status response")
 		}
 		switch response.Status {
+		case "failed":
+			if response.ActiveTurnID != "" || len(response.Code) > 128 || len(response.FailedTurnID) > 128 {
+				return errors.New("failed native status has no active turn and bounded failure fields")
+			}
+			if _, err := time.Parse(time.RFC3339Nano, response.ObservedAt); err != nil {
+				return errors.New("native status omitted its observation time")
+			}
 		case "unknown":
 			if response.ObservedAt != "" || response.ActiveTurnID != "" {
 				return errors.New("unknown native status has no current activity evidence")
@@ -189,7 +199,7 @@ func validateManagedDriverResponse(response ManagedDriverResponse, methodID, inp
 		}
 		return nil
 	}
-	if response.Status != "" || response.ObservedAt != "" {
+	if response.Status != "" || response.ObservedAt != "" || response.FailedTurnID != "" {
 		return errors.New("input receipt contains unrelated activity fields")
 	}
 	switch response.Outcome {
