@@ -236,6 +236,16 @@ WHERE member_id = ? AND state = 'fenced' AND revision = ? AND operation_token = 
 		if err := requireOneRow(updated); err != nil {
 			return err
 		}
+		// A wake that covered an entry before the Pause may never have reached a turn that read it (a failed turn
+		// reads nothing). The pause cancelled it, so what is still unread is announced again after the resume.
+		if _, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET wake_covered_at_us = NULL
+WHERE recipient_member_id = ? AND state = 'unread' AND wake_covered_at_us IS NOT NULL`, memberID); err != nil {
+			return fmt.Errorf("uncover unread mailbox entries: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mailbox_notices SET wake_covered_at_us = NULL
+WHERE owner_member_id = ? AND state = 'unread' AND wake_covered_at_us IS NOT NULL`, memberID); err != nil {
+			return fmt.Errorf("uncover unread mailbox notices: %w", err)
+		}
 		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)
 		if err != nil {
 			return err

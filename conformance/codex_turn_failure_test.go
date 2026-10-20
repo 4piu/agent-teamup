@@ -171,21 +171,36 @@ func (rig *failureRig) wakeTexts(t *testing.T) []string {
 	var texts []string
 	for _, line := range strings.Split(string(data), "\n") {
 		var event struct {
-			Kind  string `json:"kind"`
-			Input []struct {
+			Kind          string `json:"kind"`
+			CorrelationID string `json:"correlation_id"`
+			Input         []struct {
 				Text string `json:"text"`
 			} `json:"input"`
 		}
-		if json.Unmarshal([]byte(line), &event) != nil || event.Kind != "turn_durable" {
+		// A mailbox wake is a turn whose correlation is a private input ID (inp_…) and whose prompt starts "Teamup:";
+		// the onboarding turn (teamup-onboarding:…) is not one.
+		if json.Unmarshal([]byte(line), &event) != nil || event.Kind != "turn_durable" || !strings.HasPrefix(event.CorrelationID, "inp_") {
 			continue
 		}
 		for _, input := range event.Input {
-			if strings.HasPrefix(input.Text, "Teamup: ") {
+			if strings.HasPrefix(input.Text, "Teamup:") {
 				texts = append(texts, input.Text)
 			}
 		}
 	}
 	return texts
+}
+
+func (rig *failureRig) waitWakes(t *testing.T, want int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if len(rig.wakeTexts(t)) >= want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("mailbox wakes did not reach %d within %v (have %q)", want, timeout, rig.wakeTexts(t))
 }
 
 func reasonOf(t *testing.T, activity map[string]any) map[string]any {
@@ -290,6 +305,7 @@ func TestTurnFailureAS4PauseStopsRetriesAndResumeStartsAWake(t *testing.T) {
 	}
 	pausedRevision, _ := numberAsInt64(pausedBinding["revision"])
 	turnsAtPause := countFixtureEvents(t, rig.codexHome, "turn_accepted")
+	wakesAtPause := len(rig.wakeTexts(t))
 	// Retries stop: no turn starts for well over the backoff and the status read interval.
 	time.Sleep(15 * time.Second)
 	if got := countFixtureEvents(t, rig.codexHome, "turn_accepted"); got != turnsAtPause {
@@ -312,7 +328,12 @@ func TestTurnFailureAS4PauseStopsRetriesAndResumeStartsAWake(t *testing.T) {
 	resumeInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, rig.bindingID, pausedRevision)
 	rig.harness.run(t, rig.project, "service", "invoke", rig.serviceID, "controller.acquire",
 		"--input", resumeInput, "--idempotency-key", "as4-resume", "--yes", "--json")
-	rig.waitEvents(t, "turn_accepted", turnsAtPause+1, 30*time.Second)
-	t.Logf("AS-4: a wake turn started %.1fs after the resume", time.Since(resumeAt).Seconds())
+	// The first accepted turn after the resume is the manager's onboarding; the oracle is a mailbox wake.
+	rig.waitWakes(t, wakesAtPause+1, 40*time.Second)
+	wakes := rig.wakeTexts(t)
+	if last := wakes[len(wakes)-1]; !strings.HasPrefix(last, "Teamup: 1 unread") {
+		t.Fatalf("the wake after the resume is %q", last)
+	}
+	t.Logf("AS-4: a mailbox wake (inp_… turn, %q) started %.1fs after the resume", wakes[len(wakes)-1], time.Since(resumeAt).Seconds())
 	rig.waitActivity(t, "idle", 30*time.Second)
 }

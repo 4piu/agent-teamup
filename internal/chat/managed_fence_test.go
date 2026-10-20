@@ -270,3 +270,35 @@ func claimRegistered(t *testing.T, room *roomFixture, actor ManagedServiceActor,
 	request.EffectAuthority = authority
 	return room.repo.ClaimManagedControl(room.ctx, actor, request)
 }
+
+// A release (resume) announces again what is still unread: a wake that covered an entry before the Pause may have
+// started a turn that failed and read nothing. Read entries and a still-fenced member keep their coverage.
+func TestManagedReleaseUncoversStillUnreadEntries(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	agent := mustAttachAgent(t, room, "managed-uncover")
+	sent := simplifiedSend(t, room, agent.Member.ID, "covered-then-failed", "normal", "")
+	covered := func() bool {
+		var at *int64
+		if err := room.store.DB().QueryRow(`SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id = ? AND recipient_member_id = ?`,
+			sent.Message.ID, agent.Member.ID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at != nil
+	}
+	if _, err := room.store.DB().Exec(`UPDATE mailbox_entries SET wake_covered_at_us = 1 WHERE message_id = ?`, sent.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.ManagedFence(room.ctx, actor, agent.Member.ID, ManagedFenceRequest{OperationToken: "pause-uncover"}); err != nil {
+		t.Fatal(err)
+	}
+	if !covered() {
+		t.Fatal("the fence itself uncovered the entry")
+	}
+	if _, err := room.repo.ManagedRelease(room.ctx, actor, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-uncover"}); err != nil {
+		t.Fatal(err)
+	}
+	if covered() {
+		t.Fatal("a still-unread entry stayed covered after the release")
+	}
+}
