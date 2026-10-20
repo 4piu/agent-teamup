@@ -3,6 +3,7 @@ import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
+import {useTabLoop} from "./focus-trap";
 import {TruncatedText} from "./truncated-text";
 
 /**
@@ -15,15 +16,20 @@ import {TruncatedText} from "./truncated-text";
  * has a single Close, focused. "none" leaves the buttons to its content (a form with its own Save and Cancel).
  * `headerActions` sit beside the title.
  */
-export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
-  onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode}) {
+export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
+  onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleID = useId();
+  const tabLoop = useTabLoop();
   useEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog) return;
     const opener = document.activeElement as HTMLElement | null;
     const frame = document.querySelector<HTMLElement>(".authenticated-content");
+    // The page behind a modal dialog is inert, which the main landmark also says in the DOM (as it did for the panels this replaced).
+    const main = document.querySelector<HTMLElement>("main");
+    const mainWasInert = main?.inert ?? false;
+    if (main) main.inert = true;
     const repairFocus = () => {
       if (!frame?.hasAttribute("inert")) return;
       const target = frame.parentElement?.querySelector<HTMLElement>(".auth-overlay button, .auth-overlay a");
@@ -44,6 +50,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     return () => {
       document.removeEventListener("focusin", guardFocus, true);
       observer?.disconnect();
+      if (main) main.inert = mainWasInert;
       if (dialog.open) dialog.close();
       const target = returnTo?.current ?? opener;
       requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) target?.focus(); });
@@ -55,13 +62,13 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
   }, [dialogRef]);
   const content = <dialog ref={ref} className={`ui-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID}
     onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
-    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} {...tabLoop}>
     <header><div><h2 id={titleID}><TruncatedText text={title} /></h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
       {actions === "close-button" && <IconButton icon="close" label="Close" variant="ghost" onClick={onClose} />}</header>
     {children}
     {actions === "footer" && <div className="dialog-actions">
       <Button variant="outline" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>
-      {confirmLabel && onConfirm && <Button variant={confirmVariant} onClick={onConfirm}>{confirmLabel}</Button>}
+      {confirmLabel && onConfirm && <Button variant={confirmVariant} disabled={confirmBusy} onClick={onConfirm}>{confirmLabel}</Button>}
     </div>}
   </dialog>;
   return typeof document === "undefined" ? content : createPortal(content, document.body);

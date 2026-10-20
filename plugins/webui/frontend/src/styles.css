@@ -628,7 +628,8 @@ button.danger:disabled { opacity: .6; }
 .attachment-item > svg, .attachment-item > small, .attachment-item > .icon-button { flex: none; }
 .attachment-name { flex: 1 1 5rem; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
 .attachment-item a { color: var(--primary); }
-button.attachment-name { border: 0; background: none; color: var(--primary); font: inherit; padding: 0; cursor: pointer; }
+button.attachment-name { min-height: 24px; border: 0; background: none; color: var(--primary); font: inherit; padding: 0; cursor: pointer; }
+.attachment-list-row .attachment-details { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); min-width: 0; }
 .attachment-list-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
 .attachment-list-heading label { display: flex; align-items: center; gap: var(--space-1_5); }
 .attachment-list > ul > li { padding: 0; border: 0; }

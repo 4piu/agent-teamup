@@ -657,11 +657,14 @@ test("a known binding keeps the worker managed while the manager is briefly unav
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const released = (member: {id: string; control_mode?: string}) => member.id === "mem_worker2" ? {...member, control_mode: "byoc"} : member;
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, members: snapshot.members.map(released), live: {...snapshot.live, members: snapshot.live.members.map(released)}}});
+  await page.clock.install();
   await loadDemo(page);
   const menu = await openMenu(page, "claude-live 6b4ffc41");
   await expect(page.getByRole("menuitem", {name: "Resume"})).toHaveAttribute("aria-disabled", "false");
-  // The manager's service goes away; the next 2 s refresh sees none.
+  // The manager's service goes away; service health is not an event, so the
+  // next 30 s safety refresh (AT-94 §2.3) sees none. Pass exactly one.
   await page.route("**/api/v1/services", (route) => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({services: []})}));
+  await page.clock.runFor(30_000);
   // Still managed: its manager controls show, unavailable while the manager
   // is down; the raw BYOC delivery fence never appears.
   await expect(page.getByRole("menuitem", {name: "Pause", exact: true})).toHaveAttribute("aria-disabled", "true", {timeout: 6000});

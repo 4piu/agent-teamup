@@ -1,9 +1,9 @@
-import {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
+import {createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject} from "react";
 import {ConversationOpener} from "./conversation-ui";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {Button, Dialog, Input, Menu, Select, type MenuItem} from "./ui";
+import {Alert, Button, Dialog, Input, Menu, Select, type MenuItem} from "./ui";
 import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, WorkerActionRefusal, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import "./dialog-results.css";
@@ -11,7 +11,7 @@ import type {Member, RoomView, ServiceCommand, WorkerBindingSummary} from "./typ
 
 type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
-  | {kind: "confirm"; title: string; text: string[]; confirmLabel: string; run: () => void}
+  | {kind: "confirm"; title: string; text: string[]; confirmLabel: string; run: () => Promise<unknown>}
   | {kind: "details"} | {kind: "remove"} | {kind: "model"};
 
 interface MenuAction {
@@ -116,7 +116,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
       : {icon: "pause", label: "Pause room delivery", unavailable: checking ?? (pending ? "The previous delivery change is still being applied." : undefined),
         run: () => setDialog({kind: "confirm", title: `Pause room delivery for ${member.display_name}?`, confirmLabel: "Pause delivery",
           text: ["It is not woken for new messages, which stay unread in its mailbox until you resume.", "Work it is already doing is not stopped, and room history is kept."],
-          run: () => void perform(() => controller.setBYOCPause(member.id, true))})});
+          run: () => controller.setBYOCPause(member.id, true)})});
   }
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
   if (permissions?.roomAdministration && !dismissed) {
@@ -127,7 +127,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
         run: () => setDialog({kind: "confirm", title: coordinator ? `Make ${member.display_name} a worker?` : `Make ${member.display_name} a coordinator?`,
           confirmLabel: coordinator ? "Make worker" : "Make coordinator",
           text: [coordinator ? "It can no longer manage channels and members." : "It can then manage channels and members, as a room administrator can, but not plugins or workers."],
-          run: () => void perform(() => controller.updateMemberProfile(member.id, adminBodies.profile(member, coordinator ? "worker" : "coordinator")))})});
+          run: () => controller.updateMemberProfile(member.id, adminBodies.profile(member, coordinator ? "worker" : "coordinator"))})});
     }
     if (!self) actions.push({icon: "remove", label: "Remove from room", run: () => setDialog({kind: "remove"})});
   }
@@ -148,8 +148,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {error && <p role="alert" className="member-action-error"><span title={error.detail}>{error.line}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
     {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
       confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></Dialog>}
-    {dialog?.kind === "confirm" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} confirmLabel={dialog.confirmLabel} onClose={() => setDialog(undefined)}
-      onConfirm={() => { setDialog(undefined); dialog.run(); }}>{dialog.text.map((line) => <p key={line}>{line}</p>)}</Dialog>}
+    {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={() => setDialog(undefined)} />}
     {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={() => setDialog(undefined)} actions="none">
       <MemberDetailsForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
     {dialog?.kind === "remove" && <Dialog open returnTo={opener} title={`Remove ${member.display_name} from the room?`} onClose={() => setDialog(undefined)} actions="none">
@@ -216,7 +215,7 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
     ? "Another worker command is still being applied." : undefined;
   const blocked = absent ?? loading ?? unknown ?? busyRuntime;
   const gates = binding && service ? workerGates(binding, runtime!.commands, service.service_id) : undefined;
-  const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => perform(() => controller.runtime.submitWorkerAction(id, {binding_id: target.binding_id, expected_revision: String(target.revision)}));
+  const submit = (id: ManagerOperationID, target: WorkerBindingSummary) => controller.runtime.submitWorkerAction(id, {binding_id: target.binding_id, expected_revision: String(target.revision)});
   const has = (id: ManagerOperationID) => Boolean(service && managerOperation(service, id));
   const actions: MenuAction[] = [];
   // Reading a conversation changes nothing, so it is judged only on whether the manager offers it for this worker.
@@ -228,7 +227,7 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
   if (paused || (binding && binding.controller_state === "none" && binding.pause_state === "none")) {
     actions.push({icon: "play", label: "Resume", unavailable: blocked ?? (!has("controller.acquire") ? "The session manager does not offer Resume." : !gates?.canAcquire
       ? gates?.busy ? "Its app reports it is in use elsewhere; Teamup does not take it over." : "Resume is possible once the worker is idle and released." : undefined),
-      run: () => void submit("controller.acquire", binding!)});
+      run: () => void perform(() => submit("controller.acquire", binding!))});
   } else {
     const pausing = binding?.pause_state === "pausing" || binding?.pause_state === "fencing";
     actions.push({icon: "pause", label: pausing ? "Pausing…" : "Pause", unavailable: blocked ?? (pausing ? "It is already pausing; it stops taking new messages and is released after its current task."
@@ -237,12 +236,12 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
       : !gates.canPause ? (gates.pauseAdapter === "codex-app-server" || gates.pauseAdapter === "claude-stream-json" ? "Pause is possible while the worker is ready." : "Pause works for Codex and Claude workers.") : undefined),
       run: () => setDialog({kind: "confirm", title: `Pause ${member.display_name}?`, confirmLabel: "Pause",
         text: ["New messages stay unread in its mailbox; its current task is not interrupted and finishes first.", "Resume it from this menu later."],
-        run: () => void submit("controller.pause", binding!)})});
+        run: () => submit("controller.pause", binding!)})});
     actions.push({icon: "stop", label: "Stop current task", unavailable: blocked ?? (!has("controller.stop-task") ? "The session manager does not offer Stop task."
       : !gates?.canStopTask ? "Stop task works for a Codex worker that is pausing while it still has a task running. Pause it first." : undefined),
       run: () => setDialog({kind: "confirm", title: `Stop ${member.display_name}'s current task?`, confirmLabel: "Stop task",
         text: ["Codex is asked to interrupt the task it is running. Teamup reports success only when Codex confirms that exact task ended.", "If that cannot be confirmed, nothing is retried automatically."],
-        run: () => void submit("controller.stop-task", binding!)})});
+        run: () => submit("controller.stop-task", binding!)})});
   }
   actions.push({icon: "model", label: "Change model", unavailable: blocked ?? (!has("worker.configure") ? "The session manager does not offer model changes." : undefined),
     run: () => setDialog({kind: "model"})});
@@ -416,4 +415,21 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" type="submit" disabled={busy || !model}>Change model</Button></div>
   </form>;
+}
+
+/**
+ * A member-menu confirmation. It stays open while the change is sent, closes on success, and on a refusal stays open with the
+ * reason as one Alert at the top of its body and the confirm button enabled again (contract A4).
+ */
+function ConfirmDialog({dialog, returnTo, onClose}: {dialog: Extract<MenuDialog, {kind: "confirm"}>; returnTo: RefObject<HTMLElement | null>; onClose: () => void}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ActionError>();
+  return <Dialog open actions="footer" returnTo={returnTo} title={dialog.title} confirmLabel={dialog.confirmLabel} confirmBusy={busy} onClose={onClose}
+    onConfirm={() => {
+      setBusy(true); setError(undefined);
+      dialog.run().then(onClose, (cause) => { setError(actionError(cause)); setBusy(false); });
+    }}>
+    {error && <Alert tone="error" title={error.line} detail={error.detail !== error.line ? error.detail : undefined} />}
+    {dialog.text.map((line) => <p key={line}>{line}</p>)}
+  </Dialog>;
 }

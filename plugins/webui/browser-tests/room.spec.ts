@@ -191,7 +191,9 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await changed;
   await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
   await expect(card.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  await card.getByRole("button", {name: "Keep my selection", exact: true}).click();
+  await expect(card.getByRole("button", {name: "Use theirs", exact: true})).toBeVisible();
+  await expect(card.getByRole("button", {name: "Keep my selection", exact: true})).toHaveCount(0);
+  await card.getByRole("button", {name: "Keep mine", exact: true}).click();
   await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
   await page.keyboard.press("Escape");
@@ -268,6 +270,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   let sequence = 0;
   let lastPause: Record<string, unknown> | undefined;
   let lastStop: Record<string, unknown> | undefined;
+  let refusePause = true;
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -279,6 +282,9 @@ test("managed Pause and separate Stop task require current adapter inspection", 
     if (path.endsWith("/api/v1/service-commands") && route.request().method() === "GET") return reply({commands: [], through_creation_sequence: 0, has_more: false});
     if (path.endsWith("/api/v1/services/svc_manager/commands") && route.request().method() === "POST") {
       const input = route.request().postDataJSON() as {operation_id: string; arguments: Record<string, unknown>};
+      if (input.operation_id === "controller.pause" && refusePause) {
+        return route.fulfill({status: 409, contentType: "application/json", body: JSON.stringify({error: {code: "refused", message: "The manager refused to pause this worker."}})});
+      }
       sequence++;
       if (input.operation_id === "controller.pause") { pauseRequested = true; lastPause = input.arguments; }
       if (input.operation_id === "controller.stop-task") { stopRequested = true; lastStop = input.arguments; }
@@ -294,7 +300,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
     return route.continue();
   });
   await loadRoom(page);
-  // Worker records are diagnostics: Settings › Diagnostics.
+  // Worker records are diagnostics; actions live in the member menu.
   await page.getByRole("button", {name: "Settings"}).click();
   const panel = page.getByRole("dialog", {name: "Settings"});
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
@@ -302,20 +308,35 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   await expect(workerView.locator(".binding-id")).toContainText("bnd_00000000000000000000000000");
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await workerView.getByRole("button", {name: "Inspect binding"}).click();
-  await expect(workerView.getByRole("button", {name: "Pause worker"})).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await workerView.getByRole("button", {name: "Pause worker"}).click();
-  await expect(workerView.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running; controller release is pending.")).toBeVisible();
-  expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
-  await expect(workerView.getByRole("button", {name: "Stop task"})).toHaveCount(0);
-  await workerView.getByRole("button", {name: "Inspect binding"}).click();
-  await expect(workerView.getByRole("button", {name: "Stop task"})).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await workerView.getByRole("button", {name: "Stop task"}).click();
+  await expect(workerView.getByText("Secondary controls")).toHaveCount(0);
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await page.getByRole("button", {name: "Members", exact: true}).click();
+  const person = page.locator("#roster-panel .person").filter({hasText: "Worker"});
+  await person.getByRole("button", {name: "Actions for Worker", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Pause", exact: true}).click();
+  const pauseDialog = page.getByRole("dialog", {name: "Pause Worker?", exact: true});
+  await expect(pauseDialog.getByRole("button", {name: "Cancel", exact: true})).toBeFocused();
+  // A4: a refusal keeps the dialog open with exactly one Alert at the top of its body, and the primary action is enabled again.
+  await pauseDialog.getByRole("button", {name: "Pause", exact: true}).click();
+  await expect(pauseDialog.getByRole("alert")).toHaveCount(1);
+  await expect(pauseDialog.getByRole("alert")).toContainText("The manager refused to pause this worker.");
+  await expect(pauseDialog.getByRole("button", {name: "Pause", exact: true})).toBeEnabled();
+  expect(lastPause).toBeUndefined();
+  // A4: success closes the dialog and returns focus to "Actions for Worker".
+  refusePause = false;
+  await pauseDialog.getByRole("button", {name: "Pause", exact: true}).click();
+  await expect(pauseDialog).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Actions for Worker", exact: true})).toBeFocused();
+  expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
+  await person.getByRole("button", {name: "Actions for Worker", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Stop current task", exact: true}).click();
+  const stopDialog = page.getByRole("dialog", {name: "Stop Worker's current task?", exact: true});
+  await expect(stopDialog.getByRole("button", {name: "Cancel", exact: true})).toBeFocused();
+  await stopDialog.getByRole("button", {name: "Stop task", exact: true}).click();
   expect(lastStop).toEqual({binding_id: binding.binding_id, expected_revision: 2});
-  await expect(workerView.getByRole("status").getByText("Codex confirmed the exact task ended as interrupted. Inspect the worker for its current Pause status.")).toBeVisible();
-  await expect(workerView.getByRole("button", {name: "Stop task"})).toHaveCount(0);
+  await expect(stopDialog).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Actions for Worker", exact: true})).toBeFocused();
 });
 
 test("phone exposes one keyboard-safe drawer without overflow", async ({page}, testInfo) => {

@@ -1,23 +1,11 @@
 import "../dialog-controls.css";
-import {useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject} from "react";
+import {useTabLoop} from "./focus-trap";
+import {useEffect, useId, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject} from "react";
 
 /** How far, in CSS pixels, a downward drag must travel to close the sheet. */
 export const swipeCloseDistance = 64;
 /** A drag closes the sheet when it moved down far enough; an upward or short drag does not. */
 export const swipeCloses = (startY: number, endY: number) => endY - startY >= swipeCloseDistance;
-
-const focusable = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-
-/** Keeps Tab and Shift+Tab inside the dialog: at its last control Tab wraps to the first, and back. */
-function wrapTab(event: ReactKeyboardEvent<HTMLElement>) {
-  if (event.key !== "Tab") return;
-  const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)];
-  if (controls.length === 0) { event.preventDefault(); return; }
-  const first = controls[0], last = controls[controls.length - 1];
-  const active = document.activeElement;
-  if (event.shiftKey && (active === first || !event.currentTarget.contains(active))) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && (active === last || !event.currentTarget.contains(active))) { event.preventDefault(); first.focus(); }
-}
 
 /**
  * A bottom sheet for phone overlays, where a desktop popover would cover content (artboard 6). It is a native modal
@@ -31,6 +19,7 @@ export function Sheet({open = true, title, header, children, onClose, returnTo, 
   const ref = useRef<HTMLDialogElement>(null);
   const titleID = useId();
   const drag = useRef<number>(undefined);
+  const tabLoop = useTabLoop();
   useEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog || dialog.open) return;
@@ -49,7 +38,7 @@ export function Sheet({open = true, title, header, children, onClose, returnTo, 
     if (start !== undefined && swipeCloses(start, event.clientY)) onClose();
   };
   return <dialog ref={ref} className={`ui-sheet${className ? ` ${className}` : ""}`} aria-labelledby={titleID}
-    onCancel={(event) => { event.preventDefault(); onClose(); }} onKeyDown={wrapTab}
+    onCancel={(event) => { event.preventDefault(); onClose(); }} {...tabLoop}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="ui-sheet-grab" onPointerDown={(event) => { drag.current = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); }} onPointerUp={end} onPointerCancel={() => { drag.current = undefined; }}>
       <span className="ui-sheet-handle" aria-hidden="true" />

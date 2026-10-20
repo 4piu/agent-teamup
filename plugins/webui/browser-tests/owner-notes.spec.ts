@@ -168,10 +168,14 @@ test("a refused member action names core's reason and can be dismissed", async (
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
-  await page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"}).getByRole("button", {name: "Pause delivery"}).click();
-  const alert = person.getByRole("alert");
-  await expect(alert).toHaveText("expected_revision is stale (400)");
-  await alert.getByRole("button", {name: "Dismiss"}).click();
+  // A4: a refusal keeps the confirmation open with core's reason as its one Alert; Cancel is the way out and leaves nothing behind.
+  const confirm = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
+  await confirm.getByRole("button", {name: "Pause delivery"}).click();
+  await expect(confirm.getByRole("alert")).toHaveCount(1);
+  await expect(confirm.getByRole("alert")).toContainText("expected_revision is stale (400)");
+  await expect(confirm.getByRole("button", {name: "Pause delivery"})).toBeEnabled();
+  await confirm.getByRole("button", {name: "Cancel"}).click();
+  await expect(confirm).toHaveCount(0);
   await expect(person.getByRole("alert")).toHaveCount(0);
 });
 

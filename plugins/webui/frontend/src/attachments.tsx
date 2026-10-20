@@ -6,6 +6,7 @@ import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, ListRow, Select, Time} from "./ui";
+import {TruncatedText} from "./ui/truncated-text";
 
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
   const media = item.media_type.split(";")[0].toLowerCase();
@@ -122,7 +123,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}>{item.file_name} · removed</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}>{item.file_name}</Button>
+      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name}/></Button>
         : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}>{item.file_name}</a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
@@ -152,7 +153,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} onActivate={activate}
-      meta={<span>{sender} · # {channel}</span>} time={<Time value={item.created_at}/>} footer={error}
+      meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={error}
       trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>void showMessage(item).catch(cause=>setError(cause instanceof Error?cause.message:"Could not open the message."))}/>
         <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
