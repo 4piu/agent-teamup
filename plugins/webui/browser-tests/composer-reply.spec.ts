@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {actionControl, messageAction} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const target = "msg_077";
@@ -11,8 +12,7 @@ async function load(page: Page) {
 }
 async function reply(page: Page, id = target) {
   const row = page.locator(`[data-message-id="${id}"]`);
-  await row.hover();
-  await row.getByRole("button", {name: "Reply", exact: true}).click();
+  await messageAction(page, row, "Reply");
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toBeFocused();
 }
 async function webui(page: Page) {

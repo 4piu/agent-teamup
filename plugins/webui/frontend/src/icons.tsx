@@ -13,6 +13,7 @@ const paths = {
   minus: <path d="M5 12h14" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></>,
+  smile: <><circle cx="12" cy="12" r="9" /><path d="M8.5 14a4 4 0 007 0M9 9.5v.01M15 9.5v.01" /></>,
   alertCircle: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.01" /></>,
   alertTriangle: <path d="M12 4L2.5 20h19L12 4zM12 10v4.5M12 17.5v.01" />,
   plus: <path d="M12 5v14M5 12h14" />,
@@ -83,7 +84,7 @@ function joinRefs<T>(...refs: Array<Ref<T> | undefined>): Ref<T> | undefined {
  * native title that keyboard users never see.
  */
 export function IconButton({icon, label, text, buttonRef, ref, className, type = "button", ...rest}: IconButtonProps) {
-  return <Button ref={joinRefs(buttonRef, ref)} variant="bare" type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
+  return <Button ref={joinRefs(buttonRef, ref)} variant="ghost" size="icon" type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
     <Icon name={icon} />{text !== undefined && <span className="icon-text" aria-hidden="true">{text}</span>}
   </Button>;
 }

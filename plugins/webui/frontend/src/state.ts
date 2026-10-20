@@ -178,6 +178,8 @@ export class RoomController {
     return result.human_status;
   }
 
+  /** "Retry" on the disconnected notice: reconnect now rather than at the next backoff. */
+  async retryConnection(): Promise<void> {if (!this.stopped) await this.resynchronize("reconnecting");}
   async refreshAfterActivation(): Promise<void> {if (!this.stopped) await this.resynchronize("refresh");}
 
   async start(): Promise<void> {

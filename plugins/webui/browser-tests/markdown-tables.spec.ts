@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {actionControl, messageAction} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const script = "<script>window.teamupTableScriptRan = true</script>";
@@ -84,7 +85,7 @@ test("a keyboard user can focus a wide table and scroll horizontally", async ({p
   await append(request, "msg_keyboard_table", wideTable);
   const message = await load(page, "msg_keyboard_table");
   const scroll = message.getByRole("region", {name: "Table", exact: true});
-  await message.getByRole("button", {name: "Copy message", exact: true}).focus();
+  await (await actionControl(page, message, "Copy text")).focus();
   await page.keyboard.press("Tab");
   await expect(scroll).toBeFocused();
   expect(await scroll.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");

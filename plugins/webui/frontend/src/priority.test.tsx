@@ -61,8 +61,10 @@ describe("the priority after a send", () => {
 
 describe("the priority markers on a message", () => {
   it("marks Low and Urgent, and Normal shows nothing", () => {
-    expect(row("low")).toContain('<span class="priority priority-low">Low</span>');
-    expect(row("urgent")).toContain('<span class="priority priority-urgent">Urgent</span>');
-    expect(row("normal")).not.toContain('class="priority');
+    expect(row("low")).toContain('<span class="ui-badge" data-tone="neutral">Low</span>');
+    expect(row("urgent")).toContain('<span class="ui-badge" data-tone="danger">Urgent</span>');
+    expect(row("normal")).not.toContain("ui-badge");
+    // The marker sits inline after the time.
+    expect(row("urgent").indexOf("</time>")).toBeLessThan(row("urgent").indexOf("Urgent</span>"));
   });
 });

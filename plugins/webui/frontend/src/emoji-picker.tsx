@@ -6,7 +6,7 @@ export interface EmojiChoice { choose: (emoji: string, own: boolean) => void; ow
 
 function EmojiButton({item: [emoji, name], ...pick}: {item: readonly [string, string]} & EmojiChoice) {
   const own = pick.own(emoji);
-  return <li><Button variant="bare" type="button" aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pick.disabled}
+  return <li><Button variant="ghost" type="button" aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pick.disabled}
     onClick={() => pick.choose(emoji, own)}>{emoji}</Button></li>;
 }
 
@@ -56,7 +56,7 @@ export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTML
   return <>
     <label className="emoji-search">Find an emoji<Input ref={searchRef} type="search" value={query} autoFocus onChange={(event) => setQuery(event.target.value)} /></label>
     {!searching && <div className="emoji-categories" role="group" aria-label="Emoji categories">
-      {pickerSections.map((section, index) => <Button variant="bare" key={section.name} type="button" aria-label={section.name} data-tooltip={section.name} aria-current={index === active ? "true" : undefined}
+      {pickerSections.map((section, index) => <Button variant="ghost" key={section.name} type="button" aria-label={section.name} data-tooltip={section.name} aria-current={index === active ? "true" : undefined}
         onClick={() => jump(index)}><span aria-hidden="true">{section.glyph}</span></Button>)}
     </div>}
     <div className="emoji-scroller" ref={scroller} onScroll={update} tabIndex={-1}>

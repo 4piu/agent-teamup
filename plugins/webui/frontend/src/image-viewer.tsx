@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
-import {Button, Dialog} from "./ui";
+import {Button, Dialog, TruncatedText} from "./ui";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
   return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
@@ -34,12 +34,12 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   }, []);
   // Lists hide their own row actions until hover. A body portal keeps the
   // viewer out of those selectors and of the drawer's inherited styles.
-  return createPortal(<Dialog open title={name} className="image-viewer" actions="none" onClose={close}>
+  return createPortal(<Dialog open title={name} titleContent={<TruncatedText text={name} middle />} className="image-viewer" actions="none" onClose={close}>
     <div className="image-viewer-toolbar">
       <IconButton icon="minus" label="Zoom out" disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
       <output aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
       <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
-      <Button variant="bare" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
+      <Button variant="ghost" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
       <FileDownload url={url} name={name} />
       <IconButton buttonRef={closeButton} icon="close" label="Close image" onClick={close} />
     </div>

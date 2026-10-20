@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {receiptList, receiptsTrigger} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const key = 'teamup.webui.v1:["prj_browser_test","/test-launch/","show-read-receipts"]';
@@ -34,22 +35,25 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 
 test("receipts default on, hide locally across reload, and leave failure warnings visible", async ({page}) => {
   await load(page);
-  await expect(row(page).getByRole("img", {name: /^Read by Codex/})).toHaveCount(1);
-  await expect(row(page).getByRole("img", {name: /^Seen by Claude/})).toHaveCount(1);
+  await expect(receiptsTrigger(row(page))).toHaveCount(1);
+  await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
+  const list = await receiptList(page, row(page));
+  await expect(list.locator("li").filter({hasText: "Codex"})).toContainText("Read");
+  await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");
+  await page.keyboard.press("Escape");
   const panel = await settings(page);
   await expect(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true})).toBeChecked();
   await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
   await panel.getByRole("button", {name: "Close", exact: true}).click();
-  await expect(page.locator(".reader")).toHaveCount(0);
+  await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe("false");
   await page.reload();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  await expect(page.locator(".reader")).toHaveCount(0);
+  await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
   await setDisplay(page, true);
-  await expect(row(page).getByRole("img", {name: /^Read by Codex/})).toHaveCount(1);
-  await expect(row(page).getByRole("img", {name: /^Seen by Claude/})).toHaveCount(1);
+  await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
 });
 
 test("hidden receipts still refetch live read state and show the current readers when re-enabled", async ({page, request}) => {
@@ -61,10 +65,13 @@ test("hidden receipts still refetch live read state and show the current readers
     {member_id: "mem_claude", state: "acknowledged", seen_at: at, acknowledged_at: at},
     {member_id: "human_peer", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}]}});
   await refreshed;
-  await expect(page.locator(".reader")).toHaveCount(0);
+  await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await setDisplay(page, true);
-  await expect(row(page).getByRole("img", {name: /^Read by Claude/})).toHaveCount(1);
-  await expect(row(page).getByRole("img", {name: /^Seen by Claude/})).toHaveCount(0);
+  // Both recipients have now read it: the trigger counts two, and the list says Read for Claude, not Seen.
+  await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
+  const list = await receiptList(page, row(page));
+  await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Read");
+  await expect(list.locator("li").filter({hasText: "Claude"})).not.toContainText("Seen");
 });
 
 test("presentation still acknowledges an unread message when receipts are hidden", async ({page, request}) => {
@@ -72,7 +79,7 @@ test("presentation still acknowledges an unread message when receipts are hidden
   await load(page);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
     .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:acknowledge") && call.ids?.includes("msg_079"))).toBe(true);
-  await expect(page.locator(".reader")).toHaveCount(0);
+  await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toBeVisible();
 });
 
@@ -90,3 +97,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.screenshot({path: testInfo.outputPath(`receipt-settings-${colorScheme}.png`)});
   });
 }
+
+test("the receipts open in a popover on desktop and a sheet on a phone, and Escape returns to the trigger", async ({page}, testInfo) => {
+  await load(page);
+  const trigger = receiptsTrigger(row(page));
+  await trigger.click();
+  if (testInfo.project.name === "phone") {
+    const sheet = page.getByRole("dialog", {name: "Seen by", exact: true});
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator(".receipt-list li")).toHaveCount(2);
+  } else {
+    const popover = page.getByRole("dialog", {name: "Who has seen this message", exact: true});
+    await expect(popover).toBeVisible();
+    await expect(popover.locator(".receipt-list li")).toHaveCount(2);
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".receipt-list:visible")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});

@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
+import {actionControl, messageAction} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const targetID = "unread_3";
@@ -44,14 +45,26 @@ test.beforeEach(async ({page, request}) => {
   await expect(banner(page)).toBeVisible();
 });
 
+test("the unread bar sits in the flow under the channel header and covers neither it nor the first message (P10)", async ({page}) => {
+  const heading = (await page.locator(".conversation-heading").boundingBox())!;
+  const bar = (await banner(page).boundingBox())!;
+  const scroller = (await page.locator("#message-scroller").boundingBox())!;
+  expect(bar.y).toBeGreaterThanOrEqual(heading.y + heading.height - 1);
+  expect(bar.y + bar.height).toBeLessThanOrEqual(scroller.y + 1);
+  expect(await banner(page).evaluate((element) => getComputedStyle(element).position)).not.toBe("absolute");
+  // Scrolled to the very top, the first message is below the bar, never under it.
+  await page.locator("#message-scroller").evaluate((element) => { element.scrollTop = 0; });
+  const first = (await page.locator("#message-scroller li[data-message-id]").first().boundingBox())!;
+  expect(first.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+});
+
 test("ordinary entry stays at latest; badge reveals an older exact boundary despite presentation ack", async ({page}) => {
   await expect(article(page, "unread_80")).toBeInViewport();
   await expect(row(page)).toHaveCount(0);
   await expect(banner(page)).toContainText("2 unread messages");
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill("Keep this exact draft");
-  await row(page, "unread_80").hover();
-  await row(page, "unread_80").getByRole("button", {name: "Reply", exact: true}).click();
+  await messageAction(page, row(page, "unread_80"), "Reply");
   const reply = await page.locator(".composer-reply").textContent();
   const recipients = await page.locator(".recipient-chips").textContent();
   const action = await badge(page);
@@ -112,7 +125,7 @@ test("programmatic unread reveal records position before a post-focus ack and de
   const scroller = page.locator("#message-scroller");
   const relative = initial.y - (await scroller.boundingBox())!.y;
   releaseAck();
-  await expect(row(page).getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(1);
+  await expect(row(page).getByRole("button", {name: "Seen by Owner; show who", exact: true})).toHaveCount(1);
   await expect(article(page)).toBeInViewport();
   await expect.poll(async () => Math.abs((await article(page).boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
   await page.evaluate(() => (window as unknown as {__deliverScroll: () => void}).__deliverScroll());
@@ -145,7 +158,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   expect(reads).toBe(1);
   await expect(article(page)).toBeInViewport();
   releaseAck();
-  await expect(row(page, "arrival_during_jump").getByRole("img", {name: "Read by Owner", exact: true})).toHaveCount(1);
+  await expect(row(page, "arrival_during_jump").getByRole("button", {name: "Seen by Owner; show who", exact: true})).toHaveCount(1);
   await expect(article(page)).toBeInViewport();
   const box = await article(page).boundingBox();
   const scrollerY = (await page.locator("#message-scroller").boundingBox())!.y;
@@ -259,7 +272,7 @@ test("a purged target has a compact dismissible error without history crawling",
   await page.screenshot({path: info.outputPath("deleted-target.png"), animations: "disabled"});
   expect(pages).toBe(0);
   await page.getByRole("button", {name: "Dismiss unread navigation error", exact: true}).click();
-  await expect(page.locator(".unread-floating")).toHaveCount(0);
+  await expect(page.locator(".unread-bar")).toHaveCount(0);
 });
 
 test("initial delayed inbox still captures the older target before any presentation acknowledgment", async ({page}) => {
@@ -301,7 +314,7 @@ test("own send returns to latest and keeps the captured divider without recreati
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`history Retry stays operable while unread banner yields and restores in ${theme}`, async ({page}, info) => {
+  test(`history Retry stays operable while the in-flow unread bar stays put in ${theme}`, async ({page}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     let fail = true;
@@ -311,7 +324,7 @@ for (const theme of ["light", "dark"]) {
     });
     const scroller = page.locator("#message-scroller");
     await scroller.evaluate(element => { element.scrollTop = 0; });
-    await expect(banner(page)).toHaveCount(0);
+    await expect(banner(page)).toBeVisible();
     await page.getByRole("button", {name: "Load older messages", exact: true}).click();
     const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
     await expect(close).toBeVisible();
@@ -326,7 +339,7 @@ for (const theme of ["light", "dark"]) {
     await retry.focus(); await expect(retry).toBeFocused();
     await page.screenshot({path: info.outputPath("history-retry-clear.png"), animations: "disabled"});
     await scroller.evaluate(element => { element.scrollTop = 220; });
-    await expect(banner(page)).toHaveCount(0);
+    await expect(banner(page)).toBeVisible();
     await page.getByRole("textbox", {name: "Message", exact: true}).focus();
     await expect(banner(page)).toBeVisible();
     const restoredY = (await anchor.boundingBox())!.y;
@@ -378,7 +391,7 @@ for (const theme of ["light", "dark"]) {
     expect(attempts).toBe(3);
   });
 
-  test(`unread Retry and disconnected notice clear visible history controls in ${theme}`, async ({page, request}, info) => {
+  test(`unread Retry, the disconnected notice and the visible history controls stack without overlap in ${theme}`, async ({page, request}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await page.route("**/api/v1/messages?*", route => {
@@ -394,10 +407,11 @@ for (const theme of ["light", "dark"]) {
     await request.post(`${mock}/test/core-down`);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
     const paging = (await page.locator(".history-paging").boundingBox())!;
-    const notice = (await page.locator(".floating-notice").boundingBox())!;
+    // In the flow, top to bottom: the disconnected notice, the unread error, then the history controls. None covers another.
+    const notice = (await page.locator(".ui-notice-stack .ui-alert").boundingBox())!;
     const error = (await page.locator(".unread-navigation-error").boundingBox())!;
-    expect(notice.y).toBeGreaterThanOrEqual(paging.y + paging.height);
-    expect(error.y).toBeGreaterThanOrEqual(notice.y + notice.height);
+    expect(error.y).toBeGreaterThanOrEqual(notice.y + notice.height - 1);
+    expect(paging.y).toBeGreaterThanOrEqual(error.y + error.height - 1);
     await unreadRetry.click();
     const close = page.getByRole("button", {name: "Dismiss unread navigation error", exact: true});
     await expect(close).toBeVisible(); await close.click();

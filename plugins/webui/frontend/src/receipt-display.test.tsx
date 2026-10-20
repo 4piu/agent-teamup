@@ -16,13 +16,18 @@ const render = (value = message, showReceipts?: boolean) => renderToStaticMarkup
 
 describe("read receipt display", () => {
   it("shows read and seen indicators by default", () => {
-    expect(render()).toContain('aria-label="Read by reader"');
-    expect(render()).toContain('aria-label="Seen by viewer"');
+    // One line for everyone who read or saw it, and one trigger that opens the names.
+    expect(render()).toContain('aria-label="Seen by 2; show who"');
+    expect(render().match(/class="[^"]*receipt-trigger/g)).toHaveLength(1);
+  });
+  it("names the person when there is one", () => {
+    expect(render({...message, read_state: [message.read_state![0]]})).toContain('aria-label="Seen by reader; show who"');
   });
   it("hides read and seen without hiding failures or changing the message", () => {
     const before = JSON.stringify(message);
     const markup = render(message, false);
-    expect(markup).not.toContain('role="img"');
+    expect(markup).not.toContain("Seen by");
+    expect(markup).not.toContain("receipt-trigger");
     expect(markup).toContain("⚠ closed: recipient dismissed");
     expect(JSON.stringify(message)).toBe(before);
   });

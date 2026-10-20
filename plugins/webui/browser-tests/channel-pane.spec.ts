@@ -79,7 +79,7 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
   await page.screenshot({path: testInfo.outputPath("empty-channel.png")});
 });
 
-test("a long channel label and unread badge stay left of the pencil on touch", async ({page, request}, testInfo) => {
+test("a long channel label and unread badge stay left of the edit control (the pencil, or the overflow button on touch)", async ({page, request}, testInfo) => {
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
@@ -98,12 +98,15 @@ test("a long channel label and unread badge stay left of the pencil on touch", a
   await expect(badge).toHaveText("1");
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
-  const edit = page.getByRole("button", {name: `Edit # ${name}`, exact: true});
-  if (testInfo.project.name === "phone") {
-    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+  // On touch only the current channel keeps a pencil; this row reaches Edit through its overflow button (contract UI-2 §6).
+  const touch = await page.evaluate(() => matchMedia("(hover: none)").matches);
+  const edit = touch ? row.getByRole("button", {name: `Actions for # ${name}`, exact: true}) : page.getByRole("button", {name: `Edit # ${name}`, exact: true});
+  if (touch) {
+    expect(testInfo.project.name).toBe("phone");
+    await expect(page.getByRole("button", {name: `Edit # ${name}`, exact: true})).toHaveCount(0);
     expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
   } else await channel.hover();
-  const label = channel.locator(".channel-label");
+  const label = channel.locator(".channel-label .ui-truncated-head");
   const labelBox = (await label.boundingBox())!, badgeBox = (await badge.boundingBox())!, editBox = (await edit.boundingBox())!;
   const style = await channel.evaluate(element => ({paddingRight: getComputedStyle(element).paddingRight}));
   expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
@@ -115,20 +118,43 @@ test("a long channel label and unread badge stay left of the pencil on touch", a
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`the disconnect warning is strong, floating and accessible in ${colorScheme}`, async ({page, request}, testInfo) => {
+  test(`the disconnect warning is a warning Alert in the page flow, above the messages, accessible in ${colorScheme}`, async ({page, request}, testInfo) => {
     await page.emulateMedia({colorScheme});
-    const before = (await page.locator("#message-scroller").boundingBox())!.y;
     await request.post(`${mock}/test/core-down`);
-    const notice = page.locator(".floating-notice");
+    const notice = page.locator(".ui-notice-stack .ui-alert");
     await expect(notice).toContainText("Disconnected", {timeout: 15000});
-    const colors = await notice.evaluate(element => ({background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color, position: getComputedStyle(element).position}));
-    expect(colors.background).toBe(colorScheme === "light" ? "rgb(255, 232, 163)" : "rgb(97, 68, 12)");
-    expect(colors.position).toBe("absolute");
-    expect((await page.locator("#message-scroller").boundingBox())!.y).toBe(before);
+    await expect(notice).toHaveAttribute("data-tone", "warning");
+    await expect(notice).toHaveAttribute("role", "alert");
+    const colors = await notice.evaluate(element => ({background: getComputedStyle(element).backgroundColor, position: getComputedStyle(element).position,
+      warning: getComputedStyle(document.documentElement).getPropertyValue("--notice-warning-bg").trim()}));
+    expect(colors.position).toBe("static");
+    expect(colors.background).not.toBe("rgba(0, 0, 0, 0)");
+    // In the flow: the notice ends above the messages and above the composer, and covers neither.
     const box = (await notice.boundingBox())!;
+    expect((await page.locator("#message-scroller").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+    expect(box.y + box.height).toBeLessThanOrEqual((await page.locator(".composer").boundingBox())!.y);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: testInfo.outputPath("disconnect-warning.png")});
   });
 }
+
+test("on touch only the current channel keeps a pencil; the other rows reach Edit through their overflow button (P14)", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "touch project only");
+  await drawer(page);
+  const rows = page.locator(".channels-section .channel-row");
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(2);
+  const current = rows.filter({has: page.locator('[aria-current="page"]')});
+  await expect(current.getByRole("button", {name: /^Edit # /})).toHaveCount(1);
+  await expect(current.getByRole("button", {name: /^Actions for # /})).toHaveCount(0);
+  const other = rows.filter({hasNot: page.locator('[aria-current="page"]')}).first();
+  await expect(other.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
+  const overflow = other.getByRole("button", {name: /^Actions for # /});
+  const box = (await overflow.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+  await overflow.click();
+  await page.getByRole("dialog", {name: /^Actions for # /}).getByRole("button", {name: /^(Edit channel|Channel details)$/}).click();
+  await expect(page.getByRole("dialog", {name: /^# /})).toBeVisible();
+});

@@ -56,6 +56,23 @@ export const surfaces: Surface[] = [
   {id: "room-image-attachment", open: message("msg_real_image")},
   {id: "room-urgent-and-low", open: message("msg_real_urgent")},
   {id: "room-reply-chain", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# webui", exact: true}).click(); await roomMessages(page); await page.waitForTimeout(300); }},
+  {id: "room-receipts-popover", scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^Seen by/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "room-message-actions", scope: ".ui-popup, dialog[open]", open: async (page) => {
+    await message("msg_real_urgent")(page);
+    const row = page.locator('[data-message-id="msg_real_urgent"]');
+    if (await page.evaluate(() => matchMedia("(hover: none)").matches)) { await row.getByRole("button", {name: "Message actions"}).click(); await expect(page.getByRole("dialog", {name: "Message actions"})).toBeVisible(); }
+    else await row.hover();
+    await page.waitForTimeout(300); }},
+  {id: "emoji-picker", scope: ".ui-popup", open: async (page) => {
+    await message("msg_real_urgent")(page);
+    const row = page.locator('[data-message-id="msg_real_urgent"]');
+    if (await page.evaluate(() => matchMedia("(hover: none)").matches)) { await row.getByRole("button", {name: "Message actions"}).click(); await page.getByRole("button", {name: "Add reaction"}).click(); }
+    else { await row.hover(); await row.getByRole("button", {name: "Add reaction", exact: true}).click(); }
+    await expect(page.getByRole("dialog", {name: "Reactions"})).toBeVisible(); await page.waitForTimeout(400); }},
+  {id: "reaction-detail", scope: "dialog[open]", open: async (page) => {
+    await message("msg_real_urgent")(page);
+    await page.locator('[data-message-id="msg_real_urgent"]').getByRole("button", {name: /See who reacted/}).first().click();
+    await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(400); }},
   {id: "room-eight-recipients", open: message("msg_real_eight")},
   {id: "composer-urgent", open: async (page) => { await page.getByLabel("Priority").selectOption("urgent"); await page.waitForTimeout(200); }},
   {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},

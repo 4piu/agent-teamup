@@ -10,9 +10,9 @@ describe("own receipt display", () => {
   const render = (read_state: Message["read_state"]) => renderToStaticMarkup(<ReadReceipts message={{...message, read_state}} memberByID={new Map()} hideMemberID="mem_self" />);
   it("hides own read and seen indicators, not other people's or own closed warnings", () => {
     const read = render([{member_id: "mem_self", state: "acknowledged", acknowledged_at: at}, {member_id: "mem_other", state: "acknowledged", acknowledged_at: at}]);
-    expect(read).not.toContain("Read by mem_self"); expect(read).toContain("Read by mem_other");
+    expect(read).not.toContain("mem_self"); expect(read).toContain('aria-label="Seen by mem_other; show who"');
     const seen = render([{member_id: "mem_self", state: "unread", seen_at: at}, {member_id: "mem_other", state: "unread", seen_at: at}]);
-    expect(seen).not.toContain("Seen by mem_self"); expect(seen).toContain("Seen by mem_other");
+    expect(seen).not.toContain("mem_self"); expect(seen).toContain('aria-label="Seen by mem_other; show who"');
     expect(render([{member_id: "mem_self", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}])).toContain("mem_self: recipient dismissed");
   });
 });

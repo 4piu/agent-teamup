@@ -96,7 +96,7 @@ describe("room shell", () => {
     expect(markup).toContain("&lt;script&gt;");
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
-    expect(markup).toContain('aria-label="Read by &lt;img');
+    expect(markup).toContain('aria-label="Seen by &lt;img');
     expect(markup).toContain("was not read: channel deleted.");
   });
 
@@ -122,9 +122,9 @@ describe("room shell", () => {
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
     expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
-    expect(markup).toContain('aria-label="Read by Ada"');
-    expect(markup).toContain('aria-label="Read by Dee"');
-    expect(markup).not.toContain('aria-label="Read by Bob"');
+    // Ada and Dee read it; Bob has not: the one line says "Seen by 2".
+    expect(markup).toContain('aria-label="Seen by 2; show who"');
+    expect(markup).not.toContain("Seen by 3");
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
     expect(markup).not.toContain(">Evidence ");

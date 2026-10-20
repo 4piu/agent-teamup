@@ -6,7 +6,7 @@ import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
-import {Button} from "./ui";
+import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -65,6 +65,19 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const [expanded, setExpanded] = useState(false);
   const reactionUI = useMessageReactions(message, reactionController, reactionsArchived);
   const bodyID = useId();
+  const actionsAnchor = useRef<HTMLDivElement>(null);
+  // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
+  const actionItems: MenuItem[] = [
+    {id: "reply", label: "Reply", icon: "reply", disabled: composeLocked},
+    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: composeLocked},
+    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smile" as const, disabled: reactionUI.pending}] : []),
+    {id: "copy", label: "Copy text", icon: "copy"}];
+  const selectAction = (id: string) => {
+    if (id === "reply") onReply(message, false);
+    else if (id === "reply-all") onReply(message, true);
+    else if (id === "copy") void copy();
+    else if (id === "react") { const trigger = actionsAnchor.current?.querySelector("button"); if (trigger) reactionUI.openPicker?.(trigger); }
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(message.content.text);
@@ -79,24 +92,28 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     <div className="message-avatar">{!continued && <Avatar memberID={message.sender_member_id} />}</div>
     <div className="message-main">
     <header>
-      <strong className="sender">{senderName}</strong>
-      <span className="recipients" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span>{recipientNames || "no recipients"}</span>
-      {message.priority === "urgent" && <span className="priority priority-urgent">Urgent</span>}
-      {message.priority === "low" && <span className="priority priority-low">Low</span>}
-      {lowUnread && <span className="low-explanation">Shown on your next read or wake.</span>}
-      <time dateTime={message.created_at} title={fullTime}>{time}</time>
-      <div className="actions-anchor">
-        {reactionUI.addButton}
-        <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
-        <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => onReply(message, true)} />
-        <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
+      <div className="message-ident">
+        <strong className="sender"><TruncatedText text={senderName} /></strong>
+        <time dateTime={message.created_at} title={fullTime}>{time}</time>
+        {message.priority === "urgent" && <Badge tone="danger">Urgent</Badge>}
+        {message.priority === "low" && <Badge tone="neutral">Low</Badge>}
+        {lowUnread && <span className="low-explanation">Shown on your next read or wake.</span>}
+      </div>
+      <div className="actions-anchor" ref={actionsAnchor}>
+        <OverflowActions label="Message actions" items={actionItems} onSelect={selectAction}>
+          {reactionUI.addButton}
+          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
+          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => onReply(message, true)} />
+          <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
+        </OverflowActions>
         {copied && <span role="status">{copied}</span>}
       </div>
+      <span className="recipients" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
-    {foldable && <Button variant="bare" type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
+    {foldable && <Button variant="ghost" type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
         const toggle = event.currentTarget;
         const article = toggle.closest("article");
@@ -124,9 +141,9 @@ export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionCo
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="bare" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      ? <><Button variant="ghost" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
       : reply.state === "known" && onShowOriginal
-      ? <Button variant="bare" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
+      ? <Button variant="ghost" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
       : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
   </blockquote>;
 }

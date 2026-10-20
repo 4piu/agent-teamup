@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
+import {actionControl, messageAction, touchDevice} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const summary = (emoji: string, count: number, own = false) => ({emoji, count, reacted_by_caller: own, member_ids: ["human_peer"], more_members: Math.max(0, count - 1)});
@@ -47,7 +48,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page)).toHaveAccessibleName("👍, 1 reaction; add your reaction");
   await expect(emptyRow(page).locator(".message-reactions")).toHaveCount(0);
-  await expect(emptyRow(page).getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(1);
+  await expect(await actionControl(page, emptyRow(page), "Add reaction")).toHaveCount(1);
 
   const capture = async (name: string, target: Locator, axeTarget: string) => {
     if (testInfo.project.name !== "desktop") return;
@@ -63,11 +64,11 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await capture("chips", message, '[data-message-id="msg_reactions"]');
   await message.hover();
   await capture("actions-with-reactions-hover", message, '[data-message-id="msg_reactions"]');
-  await message.getByRole("button", {name: "Add reaction", exact: true}).focus();
+  await (await actionControl(page, message, "Add reaction")).focus();
   await capture("actions-with-reactions-focus", message, '[data-message-id="msg_reactions"]');
   await emptyRow(page).hover();
   await capture("actions-without-reactions-hover", emptyRow(page), '[data-message-id="msg_no_reactions"]');
-  await emptyRow(page).getByRole("button", {name: "Add reaction", exact: true}).focus();
+  await (await actionControl(page, emptyRow(page), "Add reaction")).focus();
   await capture("actions-without-reactions-focus", emptyRow(page), '[data-message-id="msg_no_reactions"]');
   await page.setViewportSize({width: 390, height: 900});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -104,7 +105,8 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
 
   // Keyboard and touch both open the standard picker; the pinned six lead it.
   const add = message.getByRole("button", {name: "Add reaction", exact: true});
-  if (testInfo.project.name === "phone") await add.tap(); else { await add.focus(); await page.keyboard.press("Enter"); }
+  if (testInfo.project.name === "phone") await messageAction(page, message, "Add reaction");
+  else { await add.focus(); await page.keyboard.press("Enter"); }
   let dialog = page.getByRole("dialog", {name: "Reactions", exact: true});
   await expect(dialog).toBeVisible();
   const firstSix = await dialog.locator(".emoji-grid button").evaluateAll((buttons) => buttons.slice(0, 6).map((button) => button.textContent));
@@ -115,7 +117,8 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(dialog.getByRole("button", {name: "🎉 2", exact: true})).toBeVisible();
   if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(add).toBeFocused();
+  // Focus returns to what opened the picker: the Add reaction button, or the overflow button on touch.
+  await expect(testInfo.project.name === "phone" ? message.getByRole("button", {name: "Message actions", exact: true}) : add).toBeFocused();
 
   // Reactor paging restarts once after reactions_changed, then reaches all names.
   const detailButton = message.getByRole("button", {name: "See who reacted 👍", exact: true});
@@ -150,7 +153,12 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   snapshot.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await expect(chip(page)).toBeDisabled();
-  await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
+  if (await touchDevice(page)) {
+    // On touch the archived message's sheet offers no Add reaction.
+    await message.getByRole("button", {name: "Message actions", exact: true}).click();
+    await expect(page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button")).toHaveText(["Reply", "Reply all", "Copy text"]);
+    await page.keyboard.press("Escape");
+  } else await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
   await expect(message.getByRole("button", {name: "See who reacted 👍", exact: true})).toBeEnabled();
   await expect(message.getByRole("button", {name: "Retry", exact: true})).toBeDisabled();
   await capture("archived", message, '[data-message-id="msg_reactions"]');

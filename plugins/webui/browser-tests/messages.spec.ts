@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {actionControl} from "./message-actions";
 
 // Phase 2 of the Web UI polish plan: compact message rows, formatting,
 // folding, the per-message actions disclosure and composer keys.
@@ -69,7 +70,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
   const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "true");
-  await message.getByRole("button", {name: "Copy message"}).focus();
+  await (await actionControl(page, message, "Copy text")).focus();
   await page.keyboard.press("Tab");
   const link = message.getByRole("link", {name: /link at end/});
   await expect(link).toBeFocused();
@@ -107,7 +108,7 @@ test("message actions are direct, ordered controls and Copy message copies the f
   await expect(page.locator("#composer-text")).toBeFocused();
 });
 
-test("the message list budgets four row controls, folds and two code-snippet stops (links aside)", async ({page}) => {
+test("the message list budgets five row controls (four actions and the receipts), folds and two code-snippet stops (links aside)", async ({page}) => {
   await loadDemo(page);
   const counts = await page.locator("#message-scroller").evaluate((scroller) => {
     // Message links are expected stops of their own; this counts controls.
@@ -128,7 +129,7 @@ test("the message list budgets four row controls, folds and two code-snippet sto
     expect(await code.evaluate(element => element.tagName)).toBe("PRE");
   }
   // Each snippet intentionally adds Copy plus a keyboard-scrollable code group.
-  expect(counts.focusable).toBeLessThanOrEqual(4 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
+  expect(counts.focusable).toBeLessThanOrEqual(5 * counts.messages + counts.folds + counts.loadOlder + 2 * blocks);
 });
 
 test("only urgent messages carry an urgent badge", async ({page}) => {
@@ -164,12 +165,25 @@ for (const key of ["Control+Enter", "Send button"] as const) {
   });
 }
 
-test("on touch screens all message actions are always visible", async ({page}, testInfo) => {
+test("on touch screens the message actions are one 44 px overflow button whose sheet lists them with icons leading", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await loadDemo(page);
-  const actions = row(page, "msg_079").locator(".actions-anchor > button");
-  await expect(actions).toHaveCount(4);
-  expect(await actions.evaluateAll((buttons) => buttons.every((button) => getComputedStyle(button).opacity === "1"))).toBe(true);
+  const message = row(page, "msg_079");
+  await expect(message.locator(".actions-anchor > button")).toHaveCount(1);
+  const trigger = message.getByRole("button", {name: "Message actions", exact: true});
+  const box = (await trigger.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+  await trigger.click();
+  const sheet = page.getByRole("dialog", {name: "Message actions", exact: true});
+  await expect(sheet).toBeVisible();
+  const items = sheet.getByRole("button");
+  await expect(items).toHaveText(["Reply", "Reply all", "Add reaction", "Copy text"]);
+  // Each item leads with its icon, and there is no "Who has seen it" item.
+  for (const item of await items.all()) expect(await item.evaluate((element) => element.firstElementChild?.tagName.toLowerCase())).toBe("svg");
+  await expect(sheet.getByText(/seen it/i)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -179,7 +193,7 @@ test(`expanded messages and direct actions have no axe violations in the ${color
     const message = row(page, "msg_055");
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     await message.getByRole("button", {name: "Show more"}).click();
-    await message.getByRole("button", {name: "Copy message"}).focus();
+    await (await actionControl(page, message, "Copy text")).focus();
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

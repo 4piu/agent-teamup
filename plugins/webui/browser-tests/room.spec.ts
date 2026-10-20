@@ -425,12 +425,19 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
     history:[message("msg_untracked",1,null),unread],
     inbox:{messages:[unread],notices:[notice],has_more:false,next_after_sequence:3,unread_total:2,unread_priority:0,unread_notices:1}}});
   await loadRoom(page);
-  await expect(page.getByLabel("Read by Remote Boss")).toHaveCount(1);
+  const receipts = page.locator('[data-message-id="msg_unread"]').getByRole("button", {name: /^Seen by/});
+  await expect(receipts).toHaveCount(1);
+  await receipts.click();
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Remote Boss"})).toContainText("Read");
+  await page.keyboard.press("Escape");
   // No room-wide unread total in the top bar; channels carry their own counts.
   await expect(page.locator(".unread-total")).toHaveCount(0);
   await expect.poll(async()=>(await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json()))
     .toEqual([{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["msg_unread"]}]);
-  await expect(page.getByLabel("Read by Local Boss")).toHaveCount(1);
+  await expect(receipts).toHaveAttribute("aria-label", "Seen by 2; show who");
+  await receipts.click();
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toContainText("Read");
+  await page.keyboard.press("Escape");
   const notices=page.getByRole("region",{name:"Notices"});
   await expect(notices.getByText("Your message in # old to Remote Boss was not read: channel deleted.")).toBeVisible();
   await expect(notices.getByText("Lost words")).toBeVisible();
@@ -526,7 +533,7 @@ test("a stopped room shows the disconnected banner and reconnects when it return
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await request.post("http://127.0.0.1:4179/test/core-down");
-  const banner = page.getByRole("status").filter({hasText: "Disconnected."});
+  const banner = page.getByRole("alert").filter({hasText: "Disconnected."});
   await expect(banner).toBeVisible();
   await expect(banner).toContainText("teamup server up");
   await expect(page.getByText("The room stopped.")).toHaveCount(0);
@@ -539,5 +546,5 @@ test("an observed stop says the room stopped", async ({page, request}, testInfo)
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await request.post("http://127.0.0.1:4179/test/core-stopping");
-  await expect(page.getByRole("status").filter({hasText: "The room stopped."})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "The room stopped."})).toBeVisible();
 });

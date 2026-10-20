@@ -88,8 +88,9 @@ test("connection loss greys the profile dot without changing declared status", a
     await page.keyboard.press("Escape");
     await expect.poll(async () => { const box = (await page.locator("#channel-panel").boundingBox())!; return box.x + box.width; }).toBeLessThanOrEqual(0);
   }
-  const notice = page.locator(".floating-notice");
-  await expect(notice).toHaveText("Disconnected. Run teamup server up.");
+  const notice = page.locator(".ui-notice-stack .ui-alert");
+  await expect(notice.locator(".ui-alert-title")).toHaveText("Disconnected.");
+  await expect(notice.locator(".ui-alert-detail")).toHaveText("Run teamup server up.");
   await expect(notice.locator("code")).toHaveText("teamup server up");
   await expect(notice).not.toContainText(/502|`/);
   await page.screenshot({path: info.outputPath("disconnected-notice.png")});

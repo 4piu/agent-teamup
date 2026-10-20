@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {cycleTheme} from "./preference-controls";
+import {actionControl, messageAction, touchDevice} from "./message-actions";
 
 // The owner's third round of notes (2026-10-13): thinner bars, aligned
 // heading actions, no unread total, a theme override, resizable panels,
@@ -112,6 +113,13 @@ test("side panels resize by keyboard and pointer, and keep their width", async (
 test("message actions have no disclosure state", async ({page}) => {
   await loadDemo(page);
   const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
+  if (await touchDevice(page)) {
+    // On touch the actions are one overflow button; it opens a sheet and has no expanded state of its own.
+    const overflow = message.getByRole("button", {name: "Message actions", exact: true});
+    await expect(overflow).toHaveCount(1);
+    await expect(overflow).not.toHaveAttribute("aria-expanded", /.*/);
+    return;
+  }
   await message.hover();
   await expect(message.getByRole("button", {name: "Message actions"})).toHaveCount(0);
   await expect(message.getByRole("button", {name: "Reply all"})).toBeVisible();
@@ -124,8 +132,7 @@ test("message actions have no disclosure state", async ({page}) => {
 test("Reply is one direct click; Send shows a spinner, not a notice, while sending", async ({page}) => {
   await loadDemo(page);
   const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
-  await message.hover();
-  await message.getByRole("button", {name: "Reply", exact: true}).click();
+  await messageAction(page, message, "Reply");
   await expect(page.getByRole("textbox", {name: "Message"})).toBeFocused();
   await expect(page.locator(".recipient-chips li")).not.toHaveCount(0);
   // Hold the send so its in-flight state is visible.

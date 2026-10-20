@@ -164,7 +164,7 @@ describe("recipient avatars", () => {
     const members = [{id: "a", display_name: "Ada", kind: "agent"}, {id: "p", display_name: "Pat", kind: "human"}] as Member[];
     const markup = renderToStaticMarkup(<RecipientPicker open={true} onClose={() => undefined} id="picker" channelID="c" channelName="ops" locked={false} members={members}
       recipients={[]} audience={["a", "p"]} trigger={{current: null}} composer={{current: null}} heading={{current: null}} onSelect={() => undefined} />);
-    expect(markup).toMatch(/data-recipient-id="a"[^>]*><img class="member-avatar"[^>]*width="20" height="20"[^>]*\/><span class="recipient-name">Ada<\/span>/);
+    expect(markup).toMatch(/data-recipient-id="a"[^>]*><img class="member-avatar"[^>]*width="20" height="20"[^>]*\/><span class="ui-truncated recipient-name"><span class="ui-truncated-text" title="Ada"><span class="ui-truncated-head">Ada<\/span>/);
     expect(markup).toMatch(/data-recipient-id="p"[^>]*><img class="member-avatar"[^>]*width="20"/);
     expect(markup).toContain('role="group" aria-label="In channel"');
     expect(markup).not.toContain('aria-label="Not in channel"');

@@ -79,9 +79,19 @@ test("a Low message shows a Low marker, an Urgent one an Urgent marker, and Norm
   await append("msg_prio_urgent", "urgent", "Needs attention now");
   await append("msg_prio_normal", "normal", "Ordinary message");
   const row = (id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
-  await expect(row("msg_prio_low").locator(".priority-low")).toHaveText("Low");
-  await expect(row("msg_prio_urgent").locator(".priority-urgent")).toHaveText("Urgent");
-  await expect(row("msg_prio_normal").locator(".priority")).toHaveCount(0);
+  // Badges after the time: neutral "Low", danger "Urgent", and none for Normal.
+  await expect(row("msg_prio_low").locator(".ui-badge")).toHaveText("Low");
+  await expect(row("msg_prio_low").locator(".ui-badge")).toHaveAttribute("data-tone", "neutral");
+  await expect(row("msg_prio_urgent").locator(".ui-badge")).toHaveText("Urgent");
+  await expect(row("msg_prio_urgent").locator(".ui-badge")).toHaveAttribute("data-tone", "danger");
+  await expect(row("msg_prio_normal").locator(".ui-badge")).toHaveCount(0);
+  // The marker follows the time inside the header's identity line (a continued row hides its time, so compare the document order).
+  for (const id of ["msg_prio_low", "msg_prio_urgent"]) {
+    expect(await row(id).locator("header .message-ident").evaluate((ident) => {
+      const time = ident.querySelector("time")!, badge = ident.querySelector(".ui-badge")!;
+      return Boolean(time.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING);
+    })).toBe(true);
+  }
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await row("msg_prio_low").scrollIntoViewIfNeeded();

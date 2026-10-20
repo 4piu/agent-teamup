@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {actionControl, messageAction} from "./message-actions";
 
 const mock = "http://127.0.0.1:4179";
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -74,8 +75,7 @@ test("clearing a mismatched draft hides the warning and starts a new draft here"
 
 test("an empty reply stays quiet but retains its original target when text is added", async ({page}) => {
   const row = page.locator('[data-message-id="msg_077"]');
-  await row.hover();
-  await row.getByRole("button", {name: "Reply", exact: true}).click();
+  await messageAction(page, row, "Reply");
   await expect(input(page)).toHaveValue("");
   await channel(page, "webui");
   await expect(retarget(page)).toHaveCount(0);

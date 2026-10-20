@@ -4,6 +4,7 @@ import {openMemberCard} from "./member-card-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
+import {actionControl, touchDevice} from "./message-actions";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -37,14 +38,15 @@ test("the top bar shows no project ID or connection dot, and connection changes 
   await expect(page.getByRole("button", {name: "Settings"})).toHaveAttribute("data-tooltip", "Settings");
 });
 
-test("a lost connection floats over the messages instead of pushing them down", async ({page, request}) => {
+test("a lost connection is one notice in the page flow above the messages, never over them", async ({page, request}) => {
   await loadDemo(page);
-  const before = (await page.locator("#message-scroller").boundingBox())!.y;
   await request.post(`${mock}/test/core-down`);
-  const notice = page.locator(".floating-notice");
+  const notice = page.locator(".ui-notice-stack .ui-alert");
   await expect(notice).toContainText("Disconnected", {timeout: 15_000});
-  expect(await notice.evaluate((element) => getComputedStyle(element).position)).toBe("absolute");
-  expect((await page.locator("#message-scroller").boundingBox())!.y).toBe(before);
+  expect(await notice.evaluate((element) => getComputedStyle(element).position)).toBe("static");
+  const box = (await notice.boundingBox())!;
+  expect((await page.locator("#message-scroller").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+  await expect(page.getByRole("button", {name: "Retry", exact: true})).toHaveCount(1);
   await request.post(`${mock}/test/core-up`);
 });
 
@@ -118,8 +120,9 @@ test("message actions remain ordered and contained in their row", async ({page})
   const message = row(page, "msg_079");
   await message.hover();
   const actions = message.locator(".actions-anchor");
+  // With a pointer the four actions sit in the header; on touch they are the one overflow button.
   expect(await actions.locator("> button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))))
-    .toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
+    .toEqual(await touchDevice(page) ? ["Message actions"] : ["Add reaction", "Reply", "Reply all", "Copy message"]);
   const rowBox = (await message.boundingBox())!;
   const actionsBox = (await actions.boundingBox())!;
   expect(actionsBox.x).toBeGreaterThanOrEqual(rowBox.x);
@@ -238,8 +241,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await clearDefaultRecipients(page);
     await chooseRecipient(page, {label: "Codex 01a0b89d"});
     const message = row(page, "msg_079");
-    await message.hover();
-    await message.getByRole("button", {name: "Copy message"}).focus();
+    await (await actionControl(page, message, "Copy text")).focus();
     await openPeople(page);
     await page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"}).getByRole("button", {name: /^Actions for/}).click();
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();

@@ -33,15 +33,18 @@ export interface OverflowActionsProps {label: string; items: MenuItem[]; onSelec
 /** The same, with the device facts given: the hook above reads them from the media queries. */
 export function OverflowActionsView({label, items, onSelect, children, className, touch, narrow}: OverflowActionsProps & {touch: boolean; narrow: boolean}) {
   const [sheet, setSheet] = useState(false);
+  // The action runs after the menu or sheet has closed and given focus back: an action that moves focus on (Reply goes to the
+  // composer) must not have it taken again by the close, and a modal sheet makes the page behind it inert until it is gone.
+  const afterClose = (id: string) => requestAnimationFrame(() => requestAnimationFrame(() => onSelect(id)));
   if (!touch) return <>{children}</>;
   const trigger = <IconButton icon="more" label={label} variant="ghost" className={`ui-overflow-trigger${className ? ` ${className}` : ""}`} />;
-  if (!narrow) return <Menu trigger={trigger} items={items} onSelect={onSelect} />;
+  if (!narrow) return <Menu trigger={trigger} items={items} onSelect={afterClose} />;
   return <>
     <IconButton icon="more" label={label} variant="ghost" className={`ui-overflow-trigger${className ? ` ${className}` : ""}`} aria-haspopup="dialog" onClick={() => setSheet(true)} />
     {sheet && <Sheet title={label} onClose={() => setSheet(false)}>
       <ul className="ui-sheet-actions">{items.map((item) => <li key={item.id}>
         <Button variant="ghost" className="ui-sheet-action" disabled={item.disabled} aria-disabled={item.unavailable || undefined} data-destructive={item.destructive || undefined}
-          onClick={() => { setSheet(false); onSelect(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span></Button>
+          onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span></Button>
       </li>)}</ul>
     </Sheet>}
   </>;

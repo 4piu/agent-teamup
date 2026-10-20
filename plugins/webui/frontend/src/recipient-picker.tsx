@@ -1,7 +1,7 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
 import type {Member} from "./types";
-import {Button, Input} from "./ui";
+import {Button, Input, TruncatedText} from "./ui";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
@@ -110,7 +110,7 @@ export function RecipientPicker(props: Props) {
   if (!ids.length) return;
   returnFocus.current = true;current.onSelect(ids, id === "*");close("selection");
  };
- const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <Button variant="bare" type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><span className="recipient-name">{member.display_name}</span></Button>)}</div>;
+ const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <Button variant="ghost" type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><TruncatedText className="recipient-name" text={member.display_name} /></Button>)}</div>;
  return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!props.open}
   onFocusCapture={event => {
    const target = event.target as HTMLElement;focusedChoice.current = target.dataset.recipientId ?? null;
@@ -119,7 +119,7 @@ export function RecipientPicker(props: Props) {
   }}>
   <Input ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
    onKeyDown={event => {if(event.key === "Enter") {event.stopPropagation();if(!event.nativeEvent.isComposing)event.preventDefault();}}} />
-  <div className="recipient-choices">{choices.everyone && <Button variant="bare" type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</Button>}
+  <div className="recipient-choices">{choices.everyone && <Button variant="ghost" type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</Button>}
    {group("In channel",choices.inChannel)}{group("Not in channel",choices.notInChannel)}
    {!choices.everyone && !choices.inChannel.length && !choices.notInChannel.length && <p role="status">No matches</p>}
   </div>

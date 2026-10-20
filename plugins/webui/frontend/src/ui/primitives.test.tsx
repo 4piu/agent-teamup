@@ -119,8 +119,10 @@ describe("TruncatedText", () => {
     const path = "/home/hooman/Documents/Project/agent-teamup/plugins/webui/frontend/src/file.tsx";
     const html = renderToStaticMarkup(<TruncatedText text={path} middle />);
     expect(html).toContain(`title="${path}"`);
-    expect(html).toContain(`<span class="visually-hidden">${path}</span>`);
-    expect(html.match(/aria-hidden="true"/g)).toHaveLength(2);
+    // The whole value is in the document, in two contiguous parts, so the accessible name and a copy of the text are the whole of it.
+    const text = html.replace(/<[^>]*>/g, "");
+    expect(text).toBe(path);
+    expect(html).not.toContain("aria-hidden");
   });
   it("splits a long value so the end stays visible, and leaves a short one whole", () => {
     expect(splitMiddle("a".repeat(50) + "tail-of-path-ok", 14)).toEqual({head: "a".repeat(50) + "t", tail: "ail-of-path-ok".slice(-14)});
@@ -192,7 +194,7 @@ describe("the migration passthroughs", () => {
     expect(html).toBe('<button type="submit" class="ui-button channel-button" data-variant="bare" data-size="default" aria-pressed="true">Go</button>');
     // The base rules apply only to a Button that is not bare, so the bare one is styled by its own class alone.
     const css = readFileSync(new URL("./ui.css", import.meta.url), "utf8");
-    expect(css).toContain(".ui-button:not([data-variant=bare]){display:inline-flex");
+    expect(css).toContain(":where(.ui-button:not([data-variant=bare])){display:inline-flex");
     expect(css).not.toMatch(/^\.ui-button\{/m);
   });
   it("Input and Textarea add nothing: no wrapper, no class, every attribute and a ref", () => {

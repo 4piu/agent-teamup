@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
+import {messageAction, touchDevice} from "./message-actions";
 
 // AT-61: the reaction picker by category, as an anchored, non-modal popover that closes like any popup.
 const mock = "http://127.0.0.1:4179";
@@ -26,13 +27,14 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 
 const row = (page: Page, index: number) => page.locator(`[data-message-id="${id(index)}"]`);
 // A CSS locator, so it still resolves if the page behind a picker were hidden from the accessibility tree.
-const addButton = (page: Page, index: number) => page.locator(`[data-message-id="${id(index)}"] button[aria-label="Add reaction"]`);
+// On touch the picker is opened from the message's overflow sheet and anchored to the overflow button.
+const addButton = (page: Page, index: number) => page.locator(`[data-message-id="${id(index)}"] :is(button[aria-label="Add reaction"], .actions-anchor > button[aria-label="Message actions"])`);
 const picker = (page: Page) => page.getByRole("dialog", {name: "Reactions", exact: true});
 const common = (page: Page) => picker(page).getByRole("group", {name: "Common", exact: true});
 async function open(page: Page, index = 1) {
   await row(page, index).scrollIntoViewIfNeeded();
-  await row(page, index).hover();
-  await addButton(page, index).click();
+  if (await touchDevice(page)) await messageAction(page, row(page, index), "Add reaction");
+  else { await row(page, index).hover(); await addButton(page, index).click(); }
   await expect(picker(page)).toBeVisible();
   await expect(picker(page).getByRole("searchbox", {name: "Find an emoji"})).toBeFocused();
   return picker(page);
@@ -164,7 +166,7 @@ test("in an archived channel the picker, opened from +N more, shows the read-onl
   snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
   snapshot.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
-  await expect(addButton(page, count)).toHaveCount(0);
+  if (!await touchDevice(page)) await expect(addButton(page, count)).toHaveCount(0);
   await row(page, count).scrollIntoViewIfNeeded();
   await row(page, count).getByRole("button", {name: /^\+1 more$/}).click();
   const dialog = picker(page);

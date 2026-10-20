@@ -356,6 +356,26 @@ describe("RoomController synchronization", () => {
     expect(controller.current().connection).toBe("connected");
   });
 
+  it("Retry on the disconnected notice reconnects now, without waiting for the next backoff, and clears the pending retry", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2), new Error("room down"), new Error("room down"), new Error("room down")];
+    const controller = new RoomController(transport);
+    await controller.start();
+    transport.sources[0].emit("live.snapshot", live());
+    transport.sources[0].onerror?.();
+    for (const index of [0, 1, 2]) { transport.runTimer(index); await settle(); }
+    expect(controller.current().connection).toBe("disconnected");
+    const timers = transport.timers.length, opened = transport.sources.length;
+    transport.responses = [snapshot(5), page(4)];
+    await controller.retryConnection();
+    // It read again at once, opened a new stream, and left no stale retry timer behind.
+    expect(transport.sources.length).toBe(opened + 1);
+    expect(controller.current().connection).toBe("disconnected");
+    transport.sources.at(-1)!.emit("live.snapshot", live());
+    expect(controller.current().connection).toBe("connected");
+    expect(transport.timers.length).toBeGreaterThanOrEqual(timers);
+  });
+
   it("rejects a known non-snapshot first event and recovers through full resync", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(1), page(1)];

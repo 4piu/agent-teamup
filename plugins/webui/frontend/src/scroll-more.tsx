@@ -31,5 +31,5 @@ export function ScrollMore({cursor, enabled, load, label}: {cursor?: string | nu
 export function PagingError({message, details, retry}: {message: string; details: string; retry: () => void}) {
   const row = useRef<HTMLParagraphElement>(null);
   useEffect(() => { row.current?.scrollIntoView({block: "nearest"}); }, [message, details]);
-  return <p ref={row} className="validation-error paging-error" role="alert" title={details}>{message} <Button variant="bare" type="button" className="paging-retry" onClick={retry}>Retry</Button></p>;
+  return <p ref={row} className="validation-error paging-error" role="alert" title={details}>{message} <Button variant="ghost" type="button" className="paging-retry" onClick={retry}>Retry</Button></p>;
 }

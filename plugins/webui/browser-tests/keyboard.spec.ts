@@ -1,5 +1,6 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
+import {touchDevice} from "./message-actions";
 
 // Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
 // at every viewport. Each Tab stop must be on screen, not hidden under
@@ -42,7 +43,8 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 
 // Presses Tab until the target holds focus, using keys only; fails if it is
 // not reached within the bound (an unreachable control, or a lost focus).
-async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 200) {
+// The bound grew with the receipts: each message has one more Tab stop, "Seen by", than before (contract UI-2 §2).
+async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 320) {
   const element = await target.elementHandle();
   for (let index = 0; index < bound; index++) {
     if (await element!.evaluate((node) => node === document.activeElement)) return;
@@ -51,7 +53,7 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 20
   throw new Error(`not reached with ${bound} Tab presses: ${target}`);
 }
 
-test("native Tab focus yields unread overlay before deferred scroll-handler delivery", async ({page}, info) => {
+test("native Tab focus leaves the in-flow unread bar in place, before deferred scroll-handler delivery", async ({page}, info) => {
   await page.setViewportSize({width: 833, height: 700});
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
@@ -107,13 +109,13 @@ test("native Tab focus yields unread overlay before deferred scroll-handler deli
   expect(Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
   expect(olderReads).toBe(0);
   await scroller.evaluate(element => { element.scrollTop = 220; });
-  await expect(banner).toHaveCount(0);
+  await expect(banner).toBeVisible();
   await page.getByRole("textbox", {name: "Message", exact: true}).focus();
   await expect(banner).toBeVisible(); await expect(banner).toHaveText(count!);
   expect(olderReads).toBe(0);
 });
 
-test("landscape focus yields and restores the captured unread action even after the live badge clears", async ({page, request}, info) => {
+test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
   const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
   const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
@@ -146,11 +148,14 @@ test("landscape focus yields and restores the captured unread action even after 
   });
   const scroller = page.locator("#message-scroller");
   const outside = page.getByRole("button", {name: "Edit channel", exact: true});
-  await outside.focus(); await page.keyboard.press("Tab"); await expect(scroller).toBeFocused();
+  // The unread bar is in the flow before the messages, so it is the next Tab stop after the header's edit button.
+  await outside.focus(); await page.keyboard.press("Tab"); await expect(banner).toBeFocused();
+  await page.keyboard.press("Tab"); await expect(scroller).toBeFocused();
   expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
-  await expect(banner).toHaveCount(0);
-  await page.keyboard.press("Shift+Tab"); await expect(outside).toBeFocused(); await expect(banner).toHaveText(count!);
-  await page.keyboard.press("Tab"); await expect(scroller).toBeFocused(); await expect(banner).toHaveCount(0);
+  await expect(banner).toBeVisible();
+  await page.keyboard.press("Shift+Tab"); await expect(banner).toBeFocused(); await expect(banner).toHaveText(count!);
+  await page.keyboard.press("Shift+Tab"); await expect(outside).toBeFocused();
+  await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await expect(scroller).toBeFocused(); await expect(banner).toBeVisible();
   await page.evaluate(() => {
     const host = window as unknown as {__bannerFlashes: number}; host.__bannerFlashes = 0;
     new MutationObserver(records => { for (const record of records) for (const node of record.addedNodes) {
@@ -162,8 +167,8 @@ test("landscape focus yields and restores the captured unread action even after 
   const quoteHit = await quote.evaluate(element => { const box = element.getBoundingClientRect(); const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return {control: Boolean(hit && element.contains(hit)), box: box.toJSON(), hit: hit?.className}; });
   await info.attach("landscape-quote-hit.json", {body: JSON.stringify(quoteHit), contentType: "application/json"});
   expect(quoteHit.control).toBe(true); expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
-  await page.keyboard.press("Tab"); await expect(banner).toHaveCount(0);
-  await page.keyboard.press("Shift+Tab"); await expect(quote).toBeFocused(); await expect(banner).toHaveCount(0);
+  await page.keyboard.press("Tab"); await expect(banner).toBeVisible();
+  await page.keyboard.press("Shift+Tab"); await expect(quote).toBeFocused(); await expect(banner).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as {__bannerFlashes: number}).__bannerFlashes)).toBe(0);
   const before = (await quote.boundingBox())!.y, relative = before - (await scroller.boundingBox())!.y;
   await draft.focus(); await expect(banner).toHaveText(count!);
@@ -184,7 +189,7 @@ test("reading focus does not survive For you remount or channel navigation", asy
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   const scroller = page.locator("#message-scroller");
   await expect(banner).toBeVisible();
-  await scroller.focus(); await expect(banner).toHaveCount(0);
+  await scroller.focus(); await expect(banner).toBeVisible();
   await page.getByRole("button", {name: "For you", exact: true}).click();
   await expect(page.locator("#messages-heading")).toHaveText("For you");
   await expect(scroller).toHaveCount(0);
@@ -192,7 +197,7 @@ test("reading focus does not survive For you remount or channel navigation", asy
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   expect(await scroller.evaluate(element => element.contains(document.activeElement))).toBe(false);
   await expect(banner).toBeVisible();
-  await scroller.focus(); await expect(banner).toHaveCount(0);
+  await scroller.focus(); await expect(banner).toBeVisible();
   await page.locator(".channel-button").filter({hasText: "# ops"}).click();
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
@@ -380,8 +385,15 @@ for (const size of sizes) {
     await expect(skipMessages).toBeFocused();
     await page.keyboard.press("Enter");
     const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
-    await tabTo(page, message.getByRole("button", {name: "Reply", exact: true}));
+    // With a pointer the Reply button is a Tab stop of the row; on touch the row's one stop is the overflow button, whose sheet opens on Enter with Reply first.
+    const touch = await touchDevice(page);
+    await tabTo(page, message.getByRole("button", {name: touch ? "Message actions" : "Reply", exact: true}));
     await page.keyboard.press("Enter");
+    if (touch) {
+      // The sheet (below 640 px) or the menu (above) opens with Reply focused.
+      await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim())).toBe("Reply");
+      await page.keyboard.press("Enter");
+    }
     await expect(page.locator("#composer-text")).toBeFocused();
     await page.keyboard.type("Keyboard-only reply");
     await page.keyboard.press("Control+Enter");

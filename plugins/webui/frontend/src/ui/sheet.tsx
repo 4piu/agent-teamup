@@ -37,7 +37,8 @@ export function Sheet({open = true, title, children, onClose, returnTo, classNam
     return () => {
       if (dialog.open) dialog.close();
       const target = returnTo?.current ?? opener;
-      requestAnimationFrame(() => target?.focus());
+      // Focus returns to the opener only if the close left it nowhere; an action that moved focus on (to the composer) keeps it.
+      requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement)) target?.focus(); });
     };
   }, [open]);
   const end = (event: ReactPointerEvent) => {

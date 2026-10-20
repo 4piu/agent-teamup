@@ -8,8 +8,9 @@ export function splitMiddle(text: string, tail = 14): {head: string; tail: strin
 }
 
 /**
- * A shortened value that keeps the whole of it: the full text is the `title` and the accessible name, and `copy` adds a Copy
- * action (for a path or an ID). `middle` keeps the end visible (a path, an ID); otherwise the end is cut.
+ * A shortened value that keeps the whole of it: the whole text stays in the document (CSS clips it), so it is the accessible name
+ * and what is copied, and it is the `title`. `copy` adds a Copy action (for a path or an ID). `middle` keeps the end visible (a
+ * path, an ID); otherwise the end is cut.
  */
 export function TruncatedText({text, middle, mono, copyLabel, className}: {text: string; middle?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
   const [copied, setCopied] = useState<"copied" | "failed">();
@@ -19,9 +20,8 @@ export function TruncatedText({text, middle, mono, copyLabel, className}: {text:
   };
   return <span className={`ui-truncated${mono ? " ui-truncated-mono" : ""}${className ? ` ${className}` : ""}`}>
     <span className="ui-truncated-text" title={text}>
-      <span className="visually-hidden">{text}</span>
-      <span className="ui-truncated-head" aria-hidden="true">{parts.head}</span>
-      {parts.tail && <span className="ui-truncated-tail" aria-hidden="true">{parts.tail}</span>}
+      <span className="ui-truncated-head">{parts.head}</span>
+      {parts.tail && <span className="ui-truncated-tail">{parts.tail}</span>}
     </span>
     {copyLabel && <IconButton icon="copy" label={copyLabel} variant="ghost" onClick={() => void copy()} />}
     {copyLabel && <span className="visually-hidden" role="status">{copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : ""}</span>}

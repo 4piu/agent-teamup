@@ -163,8 +163,8 @@ export function realRoom() {
     return {id, accepted_sequence: sequence, sender_member_id: sender, channel_id: channelID, recipient_member_ids: recipients, content: {format: "text/markdown", text}, priority: "normal",
       reply_to_message_id: null, created_at: at2(sequence - 80), read_state: recipients.map((member_id) => ({member_id, state: "unread"})), attachments: [], ...extraFields};
   };
-  const table = "| Gate | Result | Duration | Notes |\n|---|---|---|---|\n" + Array.from({length: 6}, (_, i) => `| gate-${i + 1}-with-a-fairly-long-name | ${i % 3 ? "passed" : "failed"} | ${i + 2}m ${i * 7}s | see plugins/webui/browser-tests/catalog.spec.ts for details |`).join("\n");
-  const longMarkdown = "## Release readiness\n\n" + "The release readiness review covers the manager, the Web UI and the connectors. ".repeat(12) + "\n\n" + table + "\n\n```go\nfunc readiness(ctx context.Context, room *Room) (report Report, err error) {\n\tfor _, gate := range room.Gates() {\n\t\tif err := gate.Check(ctx); err != nil { return report, fmt.Errorf(\"gate %s: %w\", gate.Name(), err) }\n\t}\n\treturn report, nil\n}\n```\n\nAn unbroken token: " + "x".repeat(70) + "\n\nSee https://example.com/a/very/long/url/that/goes/on/and/on/and/on/and/on/for/a/while/without/any/break.";
+  const table = "| Gate | Result | Duration | Notes |\n|---|---|---|---|\n" + Array.from({length: 6}, (_, i) => `| gate-${i + 1}-with-a-fairly-long-name | ${i % 3 ? "passed" : "failed"} | ${i + 2}m ${i * 7}s | see browser-tests/catalog.spec.ts for details |`).join("\n");
+  const longMarkdown = "## Release readiness\n\n" + "The release readiness review covers the manager, the Web UI and the connectors. ".repeat(12) + "\n\n" + table + "\n\n```go\nfunc readiness(ctx context.Context, room *Room) (report Report, err error) {\n\tfor _, gate := range room.Gates() {\n\t\tif err := gate.Check(ctx); err != nil { return report, fmt.Errorf(\"gate %s: %w\", gate.Name(), err) }\n\t}\n\treturn report, nil\n}\n```\n\nSee [the full release notes](https://example.com/a/very/long/url/that/goes/on/and/on/and/on/and/on/for/a/while/without/any/break) for the details.";
   const mentionText = "@Owner could you review #webui before the checkpoint? @Reviewer has seen it.";
   const image = {id: "att_real_image", file_name: "screenshot-of-the-release-readiness-dashboard-after-the-final-gate-run.png", media_type: "image/png", size_bytes: 0, sha256: "b".repeat(64), removed: false};
   const png = gradientPNG(320, 200);
@@ -175,7 +175,12 @@ export function realRoom() {
   const messages = [
     post("msg_real_long", "mem_claude", "chn_global", longMarkdown),
     post("msg_real_eight", "mem_codex", "chn_global", "Please everyone acknowledge the maintenance window.", {recipient_member_ids: others("mem_codex", 8)}),
-    post("msg_real_urgent", "mem_claude", "chn_global", "Blocked: the manager store migration needs a decision on the retained payload column before I continue.", {priority: "urgent"}),
+    post("msg_real_urgent", "mem_claude", "chn_global", "Blocked: the manager store migration needs a decision on the retained payload column before I continue.", {priority: "urgent",
+      reactions: {sequence: 1, more_emoji: 0, next_cursor: null, items: [
+        {emoji: "👍", count: 2, reacted_by_caller: false, member_ids: ["mem_codex", "human_peer"], more_members: 0},
+        {emoji: "🎉", count: 1, reacted_by_caller: true, member_ids: ["human_self"], more_members: 0}]},
+      reactor_pages: {"👍": [{member_id: "mem_codex", display_name: "Codex 01a0b89d", membership: "active", created_at: now}, {member_id: "human_peer", display_name: "Reviewer", membership: "active", created_at: now}],
+        "🎉": [{member_id: "human_self", display_name: "Owner", membership: "active", created_at: now}]}}),
     post("msg_real_low", "mem_codex", "chn_global", "FYI the nightly cache trim finished; nothing to do.", {priority: "low"}),
     ...chain,
     post("msg_real_image", "mem_codex", "chn_global", "Dashboard after the final gate run.", {attachments: [image]}),
