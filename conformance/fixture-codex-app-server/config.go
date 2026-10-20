@@ -57,6 +57,9 @@ var allowedActions = map[string]map[string]bool{
 		"durable_working": true, "exit_after_durable": true,
 		"complete_lost_response": true, "invalid_params": true,
 		"hold_after_durable": true,
+		// A turn that fails like a provider failure: the turn ends failed with its error kind, and the thread's status is
+		// systemError until the next turn starts (native behaviour observed on codex-cli 0.162.1).
+		"fail_server_overloaded": true, "fail_unauthorized": true,
 	},
 	"turn/steer": {
 		"ok": true, "complete": true, "error_before_effect": true, "invalid_params": true,

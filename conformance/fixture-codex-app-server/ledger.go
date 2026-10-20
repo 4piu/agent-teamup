@@ -50,6 +50,8 @@ type persistedTurn struct {
 	Durable        bool
 	Completed      bool
 	TerminalStatus string
+	// Error is the failure of a failed turn, as Codex sends it.
+	Error json.RawMessage
 }
 
 type ledger struct {

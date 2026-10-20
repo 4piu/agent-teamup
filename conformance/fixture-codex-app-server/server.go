@@ -807,6 +807,18 @@ func (s *server) turnStart(request request, action string) error {
 	if err := s.readMailboxWake(thread, params.Input); err != nil {
 		return err
 	}
+	if kind, failing := failureActions[action]; failing {
+		// A failed turn reads no mailbox: the mail stays unread for the retry.
+		message := "Selected model is at capacity. Please try a different model."
+		if kind == "unauthorized" {
+			message = "Authentication failed."
+		}
+		last.Error, _ = json.Marshal(map[string]any{"message": message, "codexErrorInfo": kind, "additionalDetails": nil})
+		if err := s.finishTurn(thread, last, "failed"); err != nil {
+			return err
+		}
+		return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*last)})
+	}
 	if action == "durable_working" {
 		if _, err := s.ledger.append(ledgerEvent{Kind: "turn_working", ThreadID: params.ThreadID, TurnID: last.ID, CorrelationID: correlation}); err != nil {
 			return err
@@ -978,6 +990,8 @@ func (s *server) threadProjection(thread *loadedThread, includeTurns, forceNotLo
 		status = map[string]any{"type": "notLoaded"}
 	} else if activeTurn(thread.persisted) != nil {
 		status = map[string]any{"type": "active", "activeFlags": []any{}}
+	} else if turns := thread.persisted.Turns; len(turns) > 0 && turns[len(turns)-1].TerminalStatus == "failed" {
+		status = map[string]any{"type": "systemError"}
 	}
 	turns := []any{}
 	if includeTurns {
@@ -1019,8 +1033,15 @@ func turnProjection(turn persistedTurn) map[string]any {
 	if turn.Durable {
 		items = append(items, userItem(turn))
 	}
-	return map[string]any{"id": turn.ID, "status": status, "items": items}
+	projection := map[string]any{"id": turn.ID, "status": status, "items": items}
+	if len(turn.Error) > 0 {
+		projection["error"] = turn.Error
+	}
+	return projection
 }
+
+// failureActions maps a failing turn/start action to the Codex error kind it reports.
+var failureActions = map[string]string{"fail_server_overloaded": "serverOverloaded", "fail_unauthorized": "unauthorized"}
 
 func userItem(turn persistedTurn) map[string]any {
 	content := make([]any, 0, len(turn.Input))
