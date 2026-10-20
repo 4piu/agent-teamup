@@ -7,7 +7,7 @@ body { margin: 0; min-width: 20rem; background: var(--background); overflow: hid
 button { font: inherit; }
 button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 19rem)); height: 100dvh; min-height: 0; }
+.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
 .panel-resizer { justify-self: center; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; position: relative; z-index: calc(var(--z-base) + 2); }
 .panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--primary); }

@@ -28,7 +28,7 @@ const labels: Record<PreferenceName, string> = {
   "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity",
 };
 const defaults: PreferenceValues = {
-  theme: "system", accent: defaultAccent, "width.channels": 256, "width.roster": 304, "recipient-default": "everyone", "last-recipients": {},
+  theme: "system", accent: defaultAccent, "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true,
   notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0,
 };
