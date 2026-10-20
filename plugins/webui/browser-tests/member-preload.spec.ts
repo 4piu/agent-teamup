@@ -90,8 +90,8 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     // Model a manager change without remounting the pane. While the room stream is connected the Web UI learns of an external
     // command from its `service.command.<state>` event on that stream, then reads that command exactly; it no longer polls the
     // commands page. The mock announces a command a test submits straight to the room (see announceCommand in mock-server.mjs).
-    // The external command below is injected into the page's responses only, so the mock has nothing to announce for it and
-    // no event reaches the page; recovery has no command at all.
+    // The route below changes what the page sees of the worker; the external command itself is submitted to the room once the
+    // change is on (recovery has no command at all).
     await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
       const response = await route.fetch();
       const value = await response.json();
@@ -122,6 +122,9 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
     await page.keyboard.press("Escape");
     const lists = (await commands(request)).filter((command) => command.operation_id === "worker.list").length;
     changed = true;
+    // A real external command, submitted straight to the room: the mock announces it on the durable stream and the page reads it.
+    if (operation !== "recovery") await request.post(`${mock}/test/room/api/v1/services/svc_manager/commands`, {data: {operation_id: operation, operation_version: 1,
+      arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});
     if (operation !== "recovery") {
       // The ordinary two-second poll, not menu opening, must discover it.
       await expect.poll(async () => (await commands(request)).filter((command) => command.operation_id === "worker.list").length).toBeGreaterThan(lists);
@@ -252,7 +255,9 @@ for (const externalOperation of ["controller.acquire", "worker.remove"]) {
     });
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
-    let lists = 0, externalID = "", externalSeen = false;
+    let lists = 0, externalID = "", externalRead = false;
+    // The page learns of the external command from its stream event and then reads that command exactly.
+    page.on("request", (call) => { if (externalID && call.url().includes(`/service-commands/${externalID}`)) externalRead = true; });
     await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
       const response = await route.fetch();
       const value = await response.json();
@@ -267,7 +272,6 @@ for (const externalOperation of ["controller.acquire", "worker.remove"]) {
       const response = await route.fetch();
       const value = await response.json();
       await route.fulfill({response, json: value});
-      if (externalID && value.commands.some((command: {command_id: string}) => command.command_id === externalID)) externalSeen = true;
     });
     try {
       await row(page).getByRole("button", {name: `Actions for ${worker}`}).click();
@@ -277,7 +281,7 @@ for (const externalOperation of ["controller.acquire", "worker.remove"]) {
       const external = await request.post(`${mock}/test/room/api/v1/services/svc_manager/commands`, {data: {operation_id: externalOperation, operation_version: 1,
         arguments: {binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4}}});
       externalID = (await external.json()).command.command_id;
-      await expect.poll(() => externalSeen).toBe(true);
+      await expect.poll(() => externalRead).toBe(true);
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       release();
       await expect(row(page).getByRole("alert")).toContainText("Changed. Reopen menu.");
