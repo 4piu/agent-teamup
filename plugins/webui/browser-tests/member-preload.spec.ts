@@ -87,8 +87,11 @@ for (const operation of ["controller.acquire", "worker.remove", "recovery"]) {
   test(`a warm menu reclassifies after external ${operation}`, async ({page, request}) => {
     let changed = false;
     let template: Record<string, unknown>;
-    // Model a manager change without remounting the pane. CLI-style writes
-    // appear already terminal in the next commands page; recovery has none.
+    // Model a manager change without remounting the pane. While the room stream is connected the Web UI learns of an external
+    // command from its `service.command.<state>` event on that stream, then reads that command exactly; it no longer polls the
+    // commands page. The mock announces a command a test submits straight to the room (see announceCommand in mock-server.mjs).
+    // The external command below is injected into the page's responses only, so the mock has nothing to announce for it and
+    // no event reaches the page; recovery has no command at all.
     await page.route("**/api/v1/services/svc_manager/commands", async (route) => {
       const response = await route.fetch();
       const value = await response.json();

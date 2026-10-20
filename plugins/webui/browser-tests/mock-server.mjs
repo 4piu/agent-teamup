@@ -727,7 +727,12 @@ createServer(async (request, response) => {
     const entry = {operation_id: input.operation_id, arguments: input.arguments, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
     managerPosts.push(entry);
     const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
-    if (index < 0) { const command = serviceCommand(input); entry.command_id = command.command_id; entry.reply = "complete"; return json(response, {command}, 201); }
+    if (index < 0) {
+      const command = serviceCommand(input), stored = services.commands.at(-1);
+      entry.command_id = command.command_id; entry.reply = "complete";
+      if (fixtureRoom || command.state !== stored.state) announceCommand(stored);
+      return json(response, {command}, 201);
+    }
     const [step] = managerScript.splice(index, 1);
     if (step.hold) await new Promise((resolve) => heldCommands.push(resolve));
     const command = serviceCommand(input);
@@ -747,9 +752,14 @@ createServer(async (request, response) => {
       return;
     }
     entry.reply = "complete";
+    if (fixtureRoom) announceCommand(services.commands.at(-1));
     return json(response, {command}, 201);
   }
-  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) return json(response, {command: serviceCommand(await body(request))}, 201);
+  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
+    const command = serviceCommand(await body(request)), stored = services.commands.at(-1);
+    if (fixtureRoom || command.state !== stored.state) announceCommand(stored);
+    return json(response, {command}, 201);
+  }
   if (request.method === "POST" && path === "/api/v1/messages") {
     let input, files = [];
     if (request.headers["content-type"]?.startsWith("multipart/form-data")) {
@@ -851,6 +861,17 @@ createServer(async (request, response) => {
 // service, worker bindings and the commands the browser submitted. Every
 // command succeeds at once and applies its effect to the bindings.
 let services = null;
+// The real core announces each command's state on the durable stream as `service.command.<state>`, and the Web UI follows that
+// stream instead of polling the commands page while it is connected. The fixture does the same for the commands the browser did
+// not wait on itself: one a test submitted straight to the room (an external CLI write), and a worker list that was answered as
+// still queued and is terminal by now.
+function announceCommand(stored) {
+  setTimeout(() => {
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    const event = {sequence: snapshot.through_sequence, event_type: `service.command.${stored.state}`, resource_type: "service_command", resource_id: stored.command_id, resource_revision: stored.revision};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+  }, 0);
+}
 function serviceCommand(input) {
   const args = input.arguments ?? {};
   const index = services.bindings.findIndex((item) => item.binding_id === args.binding_id);
