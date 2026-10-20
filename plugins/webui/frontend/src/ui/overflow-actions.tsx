@@ -1,0 +1,48 @@
+import {useCallback, useState, useSyncExternalStore, type ReactNode} from "react";
+import {Icon} from "../icons";
+import {Button} from "./button";
+import {IconButton} from "./icon-button";
+import {Menu, type MenuItem} from "./menu";
+import {Sheet} from "./sheet";
+
+function useMedia(query: string): boolean {
+  const subscribe = useCallback((notify: () => void) => {
+    const list = window.matchMedia?.(query);
+    list?.addEventListener("change", notify);
+    return () => list?.removeEventListener("change", notify);
+  }, [query]);
+  return useSyncExternalStore(subscribe, () => window.matchMedia?.(query).matches ?? false, () => false);
+}
+
+/** True on a device that cannot hover (touch): the stable media query, read at mount and on its change event. */
+export const useHoverNone = () => useMedia("(hover: none)");
+/** True below 640 px, where a menu becomes a sheet. */
+export const useNarrow = () => useMedia("(max-width: 40rem)");
+
+/**
+ * The touch rule (contract §0.4) for controls shown only on hover. On a hover device it renders `children`, the hover cluster.
+ * On a touch device it renders one ⋯ button (a 44 px target) that opens a Menu, or a Sheet below 640 px, listing the same
+ * actions; every item calls `onSelect` with its id.
+ */
+export function OverflowActions(props: OverflowActionsProps) {
+  return <OverflowActionsView {...props} touch={useHoverNone()} narrow={useNarrow()} />;
+}
+
+export interface OverflowActionsProps {label: string; items: MenuItem[]; onSelect: (id: string) => void; children?: ReactNode; className?: string}
+
+/** The same, with the device facts given: the hook above reads them from the media queries. */
+export function OverflowActionsView({label, items, onSelect, children, className, touch, narrow}: OverflowActionsProps & {touch: boolean; narrow: boolean}) {
+  const [sheet, setSheet] = useState(false);
+  if (!touch) return <>{children}</>;
+  const trigger = <IconButton icon="more" label={label} variant="ghost" className={`ui-overflow-trigger${className ? ` ${className}` : ""}`} />;
+  if (!narrow) return <Menu trigger={trigger} items={items} onSelect={onSelect} />;
+  return <>
+    <IconButton icon="more" label={label} variant="ghost" className={`ui-overflow-trigger${className ? ` ${className}` : ""}`} aria-haspopup="dialog" onClick={() => setSheet(true)} />
+    {sheet && <Sheet title={label} onClose={() => setSheet(false)}>
+      <ul className="ui-sheet-actions">{items.map((item) => <li key={item.id}>
+        <Button variant="ghost" className="ui-sheet-action" disabled={item.disabled} aria-disabled={item.unavailable || undefined} data-destructive={item.destructive || undefined}
+          onClick={() => { setSheet(false); onSelect(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span></Button>
+      </li>)}</ul>
+    </Sheet>}
+  </>;
+}

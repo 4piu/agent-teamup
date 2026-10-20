@@ -12,6 +12,8 @@ const paths = {
   minus: <path d="M5 12h14" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></>,
+  alertCircle: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.01" /></>,
+  alertTriangle: <path d="M12 4L2.5 20h19L12 4zM12 10v4.5M12 17.5v.01" />,
   plus: <path d="M12 5v14M5 12h14" />,
   send: <path d="M4 12l16-8-6 16-2.5-6.5L4 12zM11.5 13.5L20 4" />,
   reply: <path d="M10 8L5 12l5 4M5 12h9a5 5 0 015 5v1" />,
