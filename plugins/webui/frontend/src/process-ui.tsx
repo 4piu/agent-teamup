@@ -39,7 +39,7 @@ export function ProcessesSection({bindingID,controller}:{bindingID:string;contro
   const visible=useMemo(()=>rows.filter(row=>row.class!=="helper"),[rows]);
   const helpers=useMemo(()=>rows.filter(row=>row.class==="helper"),[rows]);
   return <section className="process-section" aria-labelledby="processes-title">
-    <div className="process-head"><h3 id="processes-title">Processes</h3><Button variant="bare" type="button" disabled={busy} onClick={()=>void read({fresh:true})}>Refresh</Button></div>
+    <div className="process-head"><h3 id="processes-title">Processes</h3><Button variant="outline" size="sm" type="button" disabled={busy} onClick={()=>void read({fresh:true})}>Refresh</Button></div>
     {busy&&!page&&<p role="status" className="turn-note">Loading process facts…</p>}
     {error&&<p role="alert" className="conversation-note" data-kind="warn">{error}</p>}
     {page&&<>
@@ -49,7 +49,7 @@ export function ProcessesSection({bindingID,controller}:{bindingID:string;contro
       {visible.length===0&&!page.has_more&&!page.too_large&&<p className="turn-note">No non-helper processes found.</p>}
       {visible.length>0&&<ul className="process-list">{visible.map(row=><ProcessRow key={`${row.pid}-${row.start_time}`} row={row}/>)}</ul>}
       {helpers.length>0&&<details><summary>{helpers.length} helper {helpers.length===1?"process":"processes"}</summary><ul className="process-list">{helpers.map(row=><ProcessRow key={`${row.pid}-${row.start_time}`} row={row}/>)}</ul></details>}
-      {page.has_more&&page.next_cursor&&<Button variant="bare" type="button" disabled={busy} onClick={()=>void read({cursor:page.next_cursor!})}>{busy?"Loading…":"Load more processes"}</Button>}
+      {page.has_more&&page.next_cursor&&<Button variant="ghost" type="button" disabled={busy} onClick={()=>void read({cursor:page.next_cursor!})}>{busy?"Loading…":"Load more processes"}</Button>}
     </>}
   </section>;
 }

@@ -10,7 +10,7 @@ export interface ListRowProps {
   media?: ReactNode;
   /** The title text. It is the only text inside the primary target. */
   title: string;
-  /** Navigation: the primary target is an `<a href>`. Without it, `onActivate` makes it a ghost Button (an in-place action). */
+  /** Navigation: the primary target is an `<a href>`. `onActivate` makes it a ghost Button; without either it is static text. */
   href?: string;
   onActivate?: () => void;
   /** Beside the title: `# channel`, a Badge. */
@@ -41,7 +41,8 @@ export function ListRow({media, title, href, onActivate, meta, body, summary, fo
   const titleNode = title.length > 40 ? <TruncatedText text={title}/> : title;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
-    : <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>;
+    : onActivate ? <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
+    : <span className="ui-list-primary" aria-label={label}>{titleNode}</span>;
   return <li className={`ui-list-row${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
     {media && <span className="ui-list-media">{media}</span>}
     <div className="ui-list-main">

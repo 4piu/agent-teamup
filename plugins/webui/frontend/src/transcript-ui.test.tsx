@@ -44,6 +44,7 @@ describe("the transcript markup", () => {
     const markup = render(state([joined([{id: "t1", kind: "tool", tool: {name: "bash", status: "completed", exit_code: 0}}, {id: "t2", kind: "tool", tool: {name: "grep", status: "completed"}}])]));
     expect(markup).toMatch(/<button[^>]*aria-expanded="false"[^>]*>2 tool calls<\/button>/);
     expect(markup).not.toContain("t-tool-list");
+    expect(markup).toContain('data-variant="ghost"');
   });
   it("shows a single tool call as a compact row with its result status", () => {
     const markup = render(state([joined([{id: "t1", kind: "tool", tool: {name: "bash", status: "completed", exit_code: 0, arguments: text("go test ./...")}}])]));
@@ -104,6 +105,10 @@ describe("the composer and the Queued strip", () => {
     expect(markup).toContain('aria-label="Cancel message: second message to send now…"');
     expect(markup.indexOf("first message")).toBeLessThan(markup.indexOf("second message"));
     expect(markup).not.toContain("Waiting for the current turn");
+    expect(markup).toContain('class="ui-list-row queued-item"');
+    expect(markup).toContain('class="ui-badge"');
+    expect(markup).toContain('data-variant="outline"');
+    expect(markup).not.toContain('data-variant="bare"');
   });
   it("offers Send again and Discard for an uncertain message and none of Cancel", () => {
     const markup = render(state([waiting("u", "maybe sent", {state: "submitted", delivery: "uncertain"})]));
@@ -124,7 +129,10 @@ describe("the composer and the Queued strip", () => {
     expect(markup).not.toContain("Messages run after the current turn.");
   });
   it("offers no Steer while the head is being delivered", () => {
-    expect(render(state([waiting("b", "second message"), waiting("a", "first message", {delivery: "attempting"})]), {turn_state: "working"}, true)).not.toContain(">Steer<");
+    const markup = render(state([waiting("b", "second message"), waiting("a", "first message", {delivery: "attempting"})]), {turn_state: "working"}, true);
+    expect(markup).not.toContain(">Steer<");
+    expect(markup).toContain(">Delivering</span>");
+    expect(markup).not.toContain("Delivering…");
   });
   it("steers the first waiting message even when an uncertain or harness-queued one is ahead of it", () => {
     for (const ahead of [{state: "submitted" as const, delivery: "uncertain"}, {state: "submitted" as const, delivery: "admitted"}]) {

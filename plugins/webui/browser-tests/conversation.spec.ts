@@ -270,9 +270,13 @@ test("the stopped card has a stale escaped process fact and macOS is explicit",a
 
 test("an idle open conversation and its member fact advance on a room event with paged action links", async ({page, request}) => {
   const panel = await open(page);
-  await expect(panel.getByRole("button", {name:"sent message 1", exact:true})).toBeVisible();
-  await expect(panel.getByRole("button", {name:"sent message 2", exact:true})).toBeVisible();
-  await expect(panel.getByRole("button", {name:"acknowledged message 1", exact:true})).toBeVisible();
+  const view = panel.getByRole("button", {name:"View", exact:true});
+  await expect(view).toBeVisible();
+  await view.click();
+  const actions = page.getByRole("dialog", {name:"Room action messages"});
+  await expect(actions.getByRole("button", {name:"Sent message 1", exact:true})).toBeVisible();
+  await expect(actions.getByRole("button", {name:"Sent message 2", exact:true})).toBeVisible();
+  await expect(actions.getByRole("button", {name:"Acknowledged message 1", exact:true})).toBeVisible();
   await expect(panel.locator(".t-end")).toHaveCount(1);
 
   await request.post(`${mock}/test/managed-conversation`, {data:{action:"advance"}});

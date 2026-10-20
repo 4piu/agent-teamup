@@ -19,7 +19,7 @@ export function ConversationButton({member, controller}: {member: Member; contro
   const [available, setAvailable] = useState(() => Boolean(conversationAccess(controller.runtime.current(), member.id)));
   useEffect(() => controller.runtime.subscribe((runtime) => setAvailable(Boolean(conversationAccess(runtime, member.id)))), [controller, member.id]);
   if (!open || !available || member.kind !== "agent") return null;
-  return <Button variant="bare" type="button" className="conversation-button" onClick={() => open(member)}>Conversation</Button>;
+  return <Button variant="outline" type="button" className="conversation-button" onClick={() => open(member)}>Conversation</Button>;
 }
 
 /** The activity line's last-turn fact for a managed worker (U2), refreshed when its binding changes. */

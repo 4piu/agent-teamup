@@ -85,7 +85,7 @@ export const surfaces: Surface[] = [
   {id: "dialog-image-viewer", scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "state-disconnected", open: async (page) => { await page.request.post(`${mock}/test/core-down`); await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected", {timeout: 15000}); await page.waitForTimeout(500); }},
   {id: "dialog-new-channel", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "New channel"}).click(); await expect(dialog(page, "New channel")).toBeVisible(); }},
-  {id: "conversation-panel", scope: modalScope, open: async (page) => { await card(page, worker); await page.locator(".member-card").getByRole("button", {name: "Conversation", exact: true}).click(); await expect(dialog(page, /Conversation with/)).toBeVisible(); await page.waitForTimeout(800); }}
+  {id: "conversation-panel", scope: ".conversation-panel", open: async (page) => { await card(page, worker); await page.locator(".member-card").getByRole("button", {name: "Conversation", exact: true}).click(); await expect(dialog(page, /Conversation with/)).toBeVisible(); await page.waitForTimeout(800); }}
 ];
 
 test.beforeEach(async ({page, request}) => {
