@@ -248,16 +248,14 @@ test("the last member's menu tooltip is one layer inside the window and above ch
   const action = row.getByRole("button", {name: /^Actions for/});
   // Keyboard focus works on both pointer and touch layouts. A focus that scrolls the pane hides the tooltip, so the row starts in view.
   await row.scrollIntoViewIfNeeded();
-  // A drawer still sliding in or a scroll still running would hide the tooltip when it ends.
-  await page.evaluate(async () => { await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))); });
+  // The pointer rests where the drawer opened; a layout change under it makes the browser send a pointerout that hides the tooltip, so the pointer is moved off first.
+  await page.mouse.move(1, 1);
+  await page.evaluate(async () => { await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))); await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  await action.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   const tooltip = page.locator(".tooltip-layer");
-  // The roster loads each worker's details while the pane opens, which can replace the focused control once; the walk is repeated until it holds.
-  await expect(async () => {
-    await action.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await expect(tooltip).toHaveCount(1, {timeout: 1000});
-  }).toPass({timeout: 8000});
+  await expect(tooltip).toHaveCount(1);
   await expect(tooltip).toHaveText(await action.getAttribute("aria-label") ?? "");
   await expect(tooltip).toBeVisible();
   const box = (await tooltip.boundingBox())!;
