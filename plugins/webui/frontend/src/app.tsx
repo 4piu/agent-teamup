@@ -668,7 +668,7 @@ export function App({controller, browserAccess}: AppProps) {
           <span className="to-label" aria-hidden="true">To</span>
           {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
-            return <li key={id}><span title={label}>{label}</span>
+            return <li key={id}><TruncatedText text={label} />
               <IconButton icon="close" label={`Remove ${label}`} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
           })}</ul>}
           {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient"
