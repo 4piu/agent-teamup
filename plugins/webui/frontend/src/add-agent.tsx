@@ -191,9 +191,9 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       <div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onClose}>Close</Button>{"restart" in closed&&closed.restart&&runtime&&<ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/>}</div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add" data-locked={entry.locked}>
-      <Button variant="bare" type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</Button>
+      <Button variant="outline" type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</Button>
       <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
-        <Button variant="bare" type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</Button></span>
+        <Button variant="outline" type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</Button></span>
     </div>
     {adoptOutdated?.restart&&runtime&&<div className="notice warning"><p title={adoptOutdated.detail}>{adoptOutdated.line}</p><ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/></div>}
     <form className="compact-form" onSubmit={async (event) => {
@@ -246,7 +246,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         {shownResult.dismissible && admission.state === "admitted" &&
           <IconButton icon="close" label="Dismiss error" onClick={() => setDismissed(admission.commandID)} />}</div>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
-        <Button variant="bare" type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</Button></div>}
+        <Button variant="outline" type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</Button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         {/* Closing never cancels a sent operation, so once one has left

@@ -115,7 +115,7 @@ export function AdoptList({controller, runtime, harnessID, appLabel, selected, o
         const reason = row.state === "adoptable" ? undefined
           : row.state === "in_room" && row.member_id && names.get(row.member_id) ? `Already in the room as ${names.get(row.member_id)}` : notAdoptable[row.state];
         const label = row.title || `Untitled · ${row.native_conversation_id.slice(0, 8)}`;
-        return <Button variant="bare" key={row.native_conversation_id} type="button" role="option" className="adopt-row" aria-selected={selected === row.native_conversation_id}
+        return <Button variant="outline" key={row.native_conversation_id} type="button" role="option" className="adopt-row" aria-selected={selected === row.native_conversation_id}
           aria-disabled={Boolean(reason)} title={reason ?? label} onClick={() => { if (!reason) onSelect(row.native_conversation_id); }}>
           <span className="adopt-title" data-untitled={!row.title}>{label}</span>
           <span className="adopt-meta">{reason ? (row.state === "in_room" ? "In the room" : row.state === "adding" ? "Adding" : "Removed") : <Time value={row.updated_at} />}</span>

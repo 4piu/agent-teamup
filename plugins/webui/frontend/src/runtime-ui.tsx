@@ -5,7 +5,7 @@ import {correlateBindings, managerConfirmation, managerOperation, managerOperati
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
-import {Button, Dialog, Input, Select} from "./ui";
+import {Button, Dialog, Input, Select, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
 
 /**
@@ -59,20 +59,19 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
       target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
     });
   };
-  return <div ref={panelRef as RefObject<HTMLDivElement|null>} className="details-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
-    <div className="region-heading"><h2 id="runtime-heading">Settings</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+  return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close}>
     {tabs.length > 1 && <div className="settings-tabs-wrap"><div ref={tabStrip} onScroll={measureTabs} className="settings-tabs" role="tablist" aria-label="Settings sections"
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
         else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
       }}>
-      {tabs.map((value) => <Button variant="bare" key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
+      {tabs.map((value) => <Button variant="ghost" key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</Button>)}
     </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? webui : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
-  </div>;
+  </Dialog>;
 }
 
 export function RuntimeSections({controller, part}: {controller: RoomController; part: "plugins" | "diagnostics"}) {
@@ -101,17 +100,17 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
-      <Button variant="bare" type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</Button>
-      <Button variant="bare" type="button" onClick={() => controller.runtime.discardUncertainCommand()}>Discard retry token</Button></div></div>}
+      <Button variant="outline" type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</Button>
+      <Button variant="outline" type="button" onClick={() => controller.runtime.discardUncertainCommand()}>Discard retry token</Button></div></div>}
     <div className="runtime-toolbar">
-      <Button variant="bare" type="button" disabled={runtime.loading} onClick={() => void controller.runtime.refresh()}>{runtime.loading ? "Refreshing…" : "Refresh runtime"}</Button>
-      {manager && managerOperation(manager, "worker.list") && <Button variant="bare" disabled={disabled} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</Button>}
+      <Button variant="ghost" type="button" disabled={runtime.loading} onClick={() => void controller.runtime.refresh()}>{runtime.loading ? "Refreshing…" : "Refresh runtime"}</Button>
+      {manager && managerOperation(manager, "worker.list") && <Button variant="ghost" disabled={disabled} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</Button>}
     </div>
     <section aria-labelledby="workers-heading"><h3 id="workers-heading">Managed workers</h3>{manager ? <>
       <p>Owner service: <strong>{manager.plugin_id}</strong> ({manager.service_id}). Catalog is fresh and ready.</p>
       {runtime.provenanceKnown ? agents.length === 0 ? <p>No agent members are in the room.</p> : <ul className="worker-list">{agents.map((member) => <li key={member.id}>{correlation.byMember.has(member.id)
         ? <WorkerCard member={member} binding={correlation.byMember.get(member.id)!} service={manager} commands={runtime.commands} controller={controller} disabled={disabled} />
-        : <div className="worker-card uncorrelated"><h4>{member.display_name}</h4><RoomStatus member={member} /><p>Not correlated to a manager binding. No worker controls are shown.</p></div>}</li>)}</ul>
+        : <div className="worker-card uncorrelated"><h4><TruncatedText text={member.display_name} /></h4><RoomStatus member={member} /><p>Not correlated to a manager binding. No worker controls are shown.</p></div>}</li>)}</ul>
         : <p>Managed provenance is unknown because worker.list has not answered successfully. No member is guessed to be BYOC or managed.</p>}
     </> : <p>The session manager is absent, stale, unavailable, not ready, or does not advertise operator worker.list v1. Worker controls are hidden.</p>}</section>
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
@@ -148,13 +147,13 @@ function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeVie
         {plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
         {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
         {!client && <div className="plugin-actions">
-          {!plugin.enabled && <Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
-          {plugin.enabled && <Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
-          {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} membersAvailable={membersAvailable}/>:<Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
+          {!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
+          {plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
+          {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
         </div>}
       </li>;
     })}</ul>}
-    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} confirmLabel="Turn off" onClose={() => setConfirmOff(undefined)}
+    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
@@ -190,8 +189,8 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     {plugin.component_kind !== "client" ? <>
     {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <p className="validation-error" role="alert">{error}</p>}{pending && <p role="status">Pending: {pending}</p>}
-    <div className="message-actions">{!plugin.enabled && <Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}
-      {plugin.enabled && <><Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="bare" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
+    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}
+      {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
 }
 
@@ -212,7 +211,7 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<Button variant="bare" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
     <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
     {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
       {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
@@ -236,7 +235,7 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
     .sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
   const spawnOptions = readSpawnOptions(optionsResult);
   const [optionsError, setOptionsError] = useState<string>();
-  const loadChoices = managerOperation(service, "worker.spawn-options") && <Button variant="bare" disabled={disabled} type="button" onClick={() => { setOptionsError(undefined); void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setOptionsError(describe(cause))); }}>Load worker launch choices</Button>;
+  const loadChoices = managerOperation(service, "worker.spawn-options") && <Button variant="outline" disabled={disabled} type="button" onClick={() => { setOptionsError(undefined); void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setOptionsError(describe(cause))); }}>Load worker launch choices</Button>;
   const form = (id: ManagerOperationID) => {
     const operation = managerOperation(service, id);
     return operation ? <ManagerOperationForm disabled={disabled} id={id} operation={operation} service={service} controller={controller} spawnOptions={spawnOptions} /> : null;
@@ -288,6 +287,9 @@ function labelFor(operationID: string): string { return (operationLabels as Reco
 function ManagerOperationForm({id, operation, service, controller, binding, disabled, spawnOptions, compact}: {id: ManagerOperationID; operation: ServiceOperation; service: ServiceView; controller: RoomController; binding?: WorkerBindingSummary; disabled: boolean; spawnOptions?: SpawnOptions; compact?: boolean}) {
   const [fields, setFields] = useState<Record<string, string>>({binding_id: binding?.binding_id ?? "", expected_revision: binding ? String(binding.revision) : "", limit: "100"});
   const [error, setError] = useState<string>();
+	const submitRef = useRef<HTMLButtonElement>(null);
+	const restoreSubmit = useRef(false);
+	useEffect(() => { if (!disabled && restoreSubmit.current) { restoreSubmit.current = false; submitRef.current?.focus(); } }, [disabled]);
 	useEffect(() => {
 		if (binding) setFields((current) => synchronizeBindingFields(current, binding));
 	}, [binding?.binding_id, binding?.revision]);
@@ -300,13 +302,13 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
   const modelRequired = id === "worker.spawn" && selectedHarness && (selectedHarness.model_selection === "catalog" || selectedHarness.model_selection === "explicit") && !selectedHarness.default_model && !fields.model && !fields.profile_id;
   const launchUnavailable = launch && (!selectedHarness || !canAttemptWorkerLaunch(selectedHarness) || Boolean(modelRequired));
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); setError(undefined);
+    event.preventDefault(); setError(undefined); restoreSubmit.current = document.activeElement === submitRef.current;
     const confirmation = managerConfirmation(operation, service);
     if (confirmation && !window.confirm(confirmation)) return;
     try { await controller.runtime.submitManager(id, fields); } catch (cause) { setError(describe(cause)); }
   };
-  if (compact) return <form className="action-form" onSubmit={submit}><fieldset disabled={disabled}><legend>{operationLabels[id]}</legend>
-    <Button variant="bare" type="submit">{operationLabels[id]}</Button><p className="hint">{operation.description}</p>{error && <p className="validation-error" role="alert">{error}</p>}</fieldset></form>;
+  if (compact) return <form className="action-form" onSubmit={submit}><fieldset disabled={disabled}><legend className="visually-hidden">{operationLabels[id]}</legend>
+    <Button ref={submitRef} variant="outline" type="submit">{operationLabels[id]}</Button><p className="hint">{operation.description}</p>{error && <p className="validation-error" role="alert">{error}</p>}</fieldset></form>;
   return <form className="compact-form operation-form" onSubmit={submit}><fieldset disabled={disabled}><legend>{operationLabels[id]}</legend><p>{operation.description}</p>
     {launch && <><p>Observed launch choices: {spawnOptions?.observed_at ?? "not loaded"}. Refresh before creating a worker; discovery is not a reservation. Launch may prepare connector settings, then report a remaining prerequisite before creating a conversation.</p>
       <label>Harness<Select required value={selectedHarness?.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{harnessChoices.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={!canAttemptWorkerLaunch(entry)}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</Select></label>
@@ -322,7 +324,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
     {id === "worker.inspect" && !binding && <label>Originating command ID (use instead of binding ID)<Input value={fields.origin_command_id ?? ""} onChange={(event) => set("origin_command_id", event.target.value)} /></label>}
     {["worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id) && !binding && <label>Expected binding revision<Input required type="number" min="1" value={fields.expected_revision ?? ""} onChange={(event) => set("expected_revision", event.target.value)} /></label>}
     {id === "worker.configure" && <><label>Model (optional)<Input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} /></label><label>Reasoning effort (optional)<Input value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)} /></label></>}
-    {error && <p className="validation-error" role="alert">{error}</p>}<Button variant="bare" type="submit" disabled={Boolean(launchUnavailable)}>{operationLabels[id]}</Button></fieldset>
+    {error && <p className="validation-error" role="alert">{error}</p>}<Button variant="default" type="submit" disabled={Boolean(launchUnavailable)}>{operationLabels[id]}</Button></fieldset>
   </form>;
 }
 
@@ -333,22 +335,20 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
  */
 function WorkerCard({member, binding, service, commands, controller, disabled}: {member: Member; binding: WorkerBindingSummary; service: ServiceView; commands: ServiceCommand[]; controller: RoomController; disabled: boolean}) {
   const headingID = useId();
-  const {busy, pauseAdapter, canPause, canStopTask, canAcquire} = workerGates(binding, commands, service.service_id);
+  const {busy, pauseAdapter} = workerGates(binding, commands, service.service_id);
   const action = (id: ManagerOperationID, shown = true) => {
     const operation = managerOperation(service, id);
     return operation && shown ? <ManagerOperationForm compact disabled={disabled} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;
   };
-  const configure = (["worker.configure-options", "worker.configure"] as ManagerOperationID[]).filter((id) => managerOperation(service, id));
   const inspection = commands.filter((command) => command.service_id === service.service_id && command.operation_id === "worker.inspect" && command.state === "succeeded" &&
     record(command.result)?.binding_id === binding.binding_id && record(command.result)?.revision === binding.revision)
     .sort((left, right) => right.creation_sequence - left.creation_sequence)[0];
   const own = commands.filter((command) => command.service_id === service.service_id && record(command.arguments)?.binding_id === binding.binding_id)
     .sort((left, right) => right.creation_sequence - left.creation_sequence);
   const last = own[0];
-  const choices = own.find((command) => command.operation_id === "worker.configure-options" && command.state === "succeeded" && command.result);
   const chips: Array<[string, string]> = [["Binding", binding.binding_state], ["Pause", binding.pause_state], ["Turn", binding.turn_state], ["Provider", binding.availability_code]];
   return <article className="worker-card binding" aria-labelledby={headingID}>
-    <header><h4 id={headingID}>{member.display_name}</h4><ul className="runtime" aria-label="Manager state">{chips.map(([label, value]) => <li key={label} className="runtime-chip">{label}: {value}</li>)}</ul></header>
+    <header><h4 id={headingID}><TruncatedText text={member.display_name} /></h4><ul className="runtime" aria-label="Manager state">{chips.map(([label, value]) => <li key={label} className="runtime-chip">{`${label}: ${value}`}</li>)}</ul></header>
     <RoomStatus member={member} />
     <p className="binding-id">Binding {binding.binding_id} · revision {binding.revision}</p>
     {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
@@ -359,18 +359,12 @@ function WorkerCard({member, binding, service, commands, controller, disabled}: 
     {busy && <p>Provider reports busy/external control. Teamup offers no takeover.</p>}
     <div className="worker-actions">
       {action("worker.inspect")}
-      {action("controller.pause", canPause)}
-      {action("controller.stop-task", canStopTask)}
-      {action("controller.acquire", canAcquire)}
     </div>
     {managerOperation(service, "controller.pause") && binding.pause_state === "none" && !pauseAdapter && <p>Inspect this binding to check whether Pause is supported.</p>}
     <div className="last-action" role="status">{last && <><p><strong>Last action:</strong> {labelFor(last.operation_id)} · {last.state.replaceAll("_", " ")}</p><CommandOutcome command={last} /></>}</div>
-    {configure.length > 0 && <details className="worker-details"><summary>Configure model</summary><div className="manager-form-grid">{configure.map((id) =>
-      <div key={id}><ManagerOperationForm disabled={disabled} id={id} operation={managerOperation(service, id)!} service={service} controller={controller} binding={binding} /></div>)}</div>
-      {choices?.result && <ConfigurationChoices result={choices.result} />}</details>}
     <details className="worker-details"><summary>Diagnostics</summary>
       <dl className="detail-grid"><dt>Binding</dt><dd>{binding.binding_id} · revision {binding.revision}</dd><dt>Binding state</dt><dd>{binding.binding_state}</dd><dt>Pause</dt><dd>{binding.pause_state}</dd><dt>Conversation</dt><dd>{binding.conversation_state}</dd><dt>Controller</dt><dd>{binding.controller_state}</dd><dt>Turn</dt><dd>{binding.turn_state}</dd><dt>Attachment</dt><dd>{binding.attachment_state}</dd><dt>Provider availability</dt><dd>{binding.availability_code} · evidence {binding.availability_observed_at ?? "unavailable"}</dd></dl>
-      {inspection?.result ? <InspectionResult result={inspection.result} /> : <p>No inspection of this revision yet.</p>}
+      {inspection?.result ? <p>The latest inspection of this revision is recorded in Service command outcomes.</p> : <p>No inspection of this revision yet.</p>}
     </details>
   </article>;
 }

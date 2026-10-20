@@ -798,7 +798,7 @@ export function App({controller, browserAccess}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-    {(runtimeOpen || channelDialog) && <Button variant="bare" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
+    {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
@@ -843,7 +843,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 	useEffect(() => {
 		const container = panel.current;
 		if (!active || !container) return;
-		const siblings = container.parentElement
+		const siblings = container instanceof HTMLDialogElement ? [] : container.parentElement
 			? [...container.parentElement.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== container && !element.matches(".panel-scrim, .drawer-scrim"))
 			: [];
 		const priorInert = siblings.map((element) => element.inert);

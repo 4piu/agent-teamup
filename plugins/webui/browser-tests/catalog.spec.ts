@@ -16,6 +16,7 @@ const themes = ["dark", "light"] as const;
 const worker = "opencode-worker a1b2c3";
 
 const modalScope = "dialog[open], [role=dialog][aria-modal=\"true\"]";
+const actionDialogScope = "dialog.ui-dialog[open]:not(.details-panel)";
 interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; open: (page: Page) => Promise<void> }
 
 const phone = (page: Page) => page.viewportSize()!.width < 600;
@@ -35,6 +36,14 @@ const roomMessages = async (page: Page) => { await expect(page.locator("[data-me
 const message = (id: string) => async (page: Page) => { const row = page.locator(`[data-message-id="${id}"]`); await row.scrollIntoViewIfNeeded(); await expect(row).toBeVisible(); await page.waitForTimeout(200); };
 const workerMenu = async (page: Page) => { await members(page); await page.getByRole("button", {name: `Actions for ${worker}`}).click(); };
 const workerDialog = (item: string) => async (page: Page) => { await workerMenu(page); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
+const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
+  await channels(page);
+  await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click();
+  await page.getByRole("button", {name: phone(page) ? "Edit channel" : /Edit # release-readiness/, exact: phone(page)}).click();
+  const panel = page.getByRole("dialog").last();
+  await panel.getByRole("button", {name: action, exact: true}).click();
+  await expect(page.getByRole("dialog").last()).toBeVisible();
+};
 
 export const surfaces: Surface[] = [
   {id: "room-global", open: roomMessages},
@@ -60,10 +69,18 @@ export const surfaces: Surface[] = [
   {id: "settings-plugins", scope: modalScope, open: (page) => settings(page, "Plugins")},
   {id: "settings-diagnostics", scope: modalScope, open: (page) => settings(page, "Diagnostics")},
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
-  {id: "dialog-remove-worker", scope: modalScope, open: workerDialog("Remove from room")},
-  {id: "dialog-change-model", scope: modalScope, open: workerDialog("Change model")},
-  {id: "dialog-add-agent", scope: modalScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click(); await expect(dialog(page, /Add agent/)).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
+  {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room")},
+  {id: "dialog-change-model", scope: actionDialogScope, open: workerDialog("Change model")},
+  {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click(); await expect(dialog(page, /Add agent/)).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
+  {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},
+  {id: "dialog-restart-confirmation", scope: actionDialogScope, open: async (page) => {
+    await settings(page, "Plugins");
+    await page.getByRole("button", {name: "Restart", exact: true}).first().click();
+    await expect(page.getByRole("dialog").last()).toBeVisible();
+  }},
   {id: "dialog-image-viewer", scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "state-disconnected", open: async (page) => { await page.request.post(`${mock}/test/core-down`); await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected", {timeout: 15000}); await page.waitForTimeout(500); }},
   {id: "dialog-new-channel", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "New channel"}).click(); await expect(dialog(page, "New channel")).toBeVisible(); }},

@@ -8,7 +8,7 @@ import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {PositionInSidebar} from "./sidebar-order-ui";
-import {Button, Dialog, Input, Textarea, Time} from "./ui";
+import {Alert, Button, Dialog, Input, Textarea, Time, TruncatedText} from "./ui";
 
 type Perform = (action: () => Promise<void>) => Promise<boolean>;
 
@@ -29,7 +29,7 @@ function ChannelCreation({room, controller, busy, perform}: {room: RoomView; con
     {room.channelCreation && <div className="notice warning" role="status">
       <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
-      {room.channelCreation.state === "uncertain" && <Button variant="bare" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</Button>}
+      {room.channelCreation.state === "uncertain" && <Button variant="outline" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</Button>}
     </div>}
     <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description, instruction) => perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction))} />
   </>;
@@ -38,11 +38,10 @@ function ChannelCreation({room, controller, busy, perform}: {room: RoomView; con
 /** "New channel" from the channel list: the room-administration create form in its own dialog. */
 export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const {busy, error, perform} = useAdministration();
-  return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="new-channel-heading">
-    <div className="region-heading"><h2 id="new-channel-heading">New channel</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+  return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" onClose={close}>
     {error && <p className="validation-error" role="alert">{error}</p>}
     <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
-  </aside>;
+  </Dialog>;
 }
 
 /**
@@ -59,8 +58,7 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
   const instruction = snapshot?.instructions.find((value) => value.channel_id === channelID);
   const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
   const archived = Boolean(channel && (channel.status === "archived" || channel.archived_at));
-  return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="channel-panel-heading">
-    <div className="region-heading"><h2 id="channel-panel-heading">{channel ? `# ${channel.name}` : "Channel"}</h2><IconButton autoFocus icon="close" label="Close" onClick={close} /></div>
+  return <Dialog open dialogRef={panelRef} className="details-panel" title={channel ? `# ${channel.name}` : "Channel"} context={channel?.description} onClose={close}>
     {channel && order && <PositionInSidebar order={order} />}
     {!channel ? <p role="status">This channel no longer exists.</p>
       : permissions?.roomAdministration && !archived
@@ -73,7 +71,7 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
               {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></small>}</dd>
           </dl>}
     {channel && snapshot?.caller.role === "operator" && <AttachmentList room={room} controller={controller} channelID={channel.id} showMessage={showAttachmentMessage} />}
-  </aside>;
+  </Dialog>;
 }
 
 function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>}) {
@@ -82,7 +80,7 @@ function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending:
     <label>Name<Input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<Input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
     <label>Instruction<Textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
-    <Button variant="bare" disabled={disabled || pending || !name.trim()} type="submit">Create</Button>
+    <Button variant="outline" disabled={disabled || pending || !name.trim()} type="submit">Create</Button>
   </form>;
 }
 
@@ -168,17 +166,20 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
   return <form className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label>Name<Input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
     <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
-    {metadataStale && <div className="notice warning"><p>Someone changed this channel while you were editing. Current name: {channel.name}; description: {channel.description || "none"}. Your draft is kept.</p>
-      <Button variant="bare" type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Keep my name and description</Button></div>}
+    {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
+      secondaryAction={{label: "Use theirs", onClick: () => { setName(channel.name); setDescription(channel.description ?? ""); metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; redrawReview(value => value + 1); }}}
+      action={{label: "Keep mine", onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
     <label>Instruction<Textarea disabled={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
     {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
-    {instructionStale && <div className="notice warning"><p>Someone changed the instruction while you were editing. Current instruction: {instruction?.text || "none"}. Your draft is kept.</p>
-      <Button variant="bare" type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Keep my instruction</Button></div>}
+    {instructionStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current instruction: ${instruction?.text || "none"}.`}
+      secondaryAction={{label: "Use theirs", onClick: () => { setInstructionText(instruction?.text ?? ""); instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; redrawReview(value => value + 1); }}}
+      action={{label: "Keep mine", onClick: () => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}} />}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
       {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
-        <Input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> {member.display_name}</label>)}
-      {cohortStale && <div className="notice warning"><p>Someone changed this channel while you were editing its agents. Current: {cohort.map(authorName).join(", ") || "none"}. Your selection is kept.</p>
-        <Button variant="bare" type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Keep my selection</Button></div>}
+        <Input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}
+      {cohortStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current agents: ${cohort.map(authorName).join(", ") || "none"}.`}
+        secondaryAction={{label: "Use theirs", onClick: () => { setCohortIDs(cohort); cohortBase.current = {revision: channel.revision, ids: cohort}; redrawReview(value => value + 1); }}}
+        action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
     </fieldset>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     {saved && !changed && <p role="status" className="field-note">Saved.</p>}
@@ -189,10 +190,10 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
       <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
       {owner && <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
     </div>}
-    {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" onClose={() => setConfirm(undefined)}
+    {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>
       <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}
-    {confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" onClose={() => setConfirm(undefined)}
+    {confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>
       <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}
   </form>;
@@ -255,14 +256,14 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
           <span className="visually-hidden">{option === member.id ? "Default picture" : option === baseSeed ? "Current picture" : `Picture ${index + 1}`}</span>
         </label>)}
       </div>
-      <Button variant="bare" type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</Button>
+      <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
       {controller.avatars?.loadError() && <p className="validation-error" role="alert">{controller.avatars.loadError()}</p>}
     </fieldset>
     {pictureStale && <div className="notice warning"><p>Someone changed this picture while you were editing. Your choice is kept.</p>
-      <Button variant="bare" type="button" onClick={() => { pictureBase.current = currentChoice; redrawReview((value) => value + 1); }}>Keep my choice over the current picture</Button></div>}
+      <Button variant="outline" type="button" onClick={() => { pictureBase.current = currentChoice; redrawReview((value) => value + 1); }}>Keep my choice over the current picture</Button></div>}
     {stale && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
-      <Button variant="bare" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
+      <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || (stale && metadataChanged) || (pictureStale && pictureChanged)} type="submit">Save</Button></div>
   </form>;

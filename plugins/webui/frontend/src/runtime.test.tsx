@@ -167,13 +167,13 @@ describe("managed Pause controls", () => {
     expect(renderBinding(idle)).toContain("Inspect this binding to check whether Pause is supported.");
     expect(renderBinding(idle)).not.toContain("<legend>Release controller</legend>");
     expect(renderBinding(idle)).not.toContain("<legend>Resume worker</legend>");
-    expect(renderBinding(idle, [inspected("codex-app-server", idle)])).toContain("Pause worker");
-    expect(renderBinding(idle, [inspected("claude-stream-json", idle)])).toContain("Pause worker");
+    expect(renderBinding(idle, [inspected("codex-app-server", idle)])).not.toContain("Pause worker");
+    expect(renderBinding(idle, [inspected("claude-stream-json", idle)])).not.toContain("Pause worker");
     expect(renderBinding(idle, [inspected("copilot-acp", idle)])).not.toContain("Pause worker");
     expect(renderBinding(idle, [inspected("opencode-service", idle)])).not.toContain("Pause worker");
     const working = {...idle, turn_state: "working"};
     const markup = renderBinding(working, [inspected("codex-app-server", working)]);
-    expect(markup).toContain("Pause worker");
+    expect(markup).not.toContain("Pause worker");
     expect(markup).not.toContain("<legend>Release controller</legend>");
     expect(markup).not.toContain("Stop task");
   });
@@ -193,7 +193,7 @@ describe("managed Pause controls", () => {
     expect(renderBinding(pausing)).toContain("Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running");
     expect(renderBinding(pausing)).not.toContain("Pause worker");
     expect(renderBinding(paused)).toContain("Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released");
-    expect(renderBinding(paused)).toContain("<legend>Resume worker</legend>");
+    expect(renderBinding(paused)).not.toContain("<legend>Resume worker</legend>");
     expect(renderBinding(paused)).not.toContain("<legend>Release controller</legend>");
     expect(renderBinding(errored)).toContain("Pause or resume needs attention");
   });
@@ -207,7 +207,7 @@ describe("managed Pause controls", () => {
     expect(renderBinding({...pausing, turn_state: "idle"}, [inspected("codex-app-server", {...pausing, turn_state: "idle"})])).not.toContain("<legend>Stop task</legend>");
     expect(renderBinding({...pausing, controller_state: "none"}, [inspected("codex-app-server", {...pausing, controller_state: "none"})])).not.toContain("<legend>Stop task</legend>");
     const markup = renderBinding(pausing, [inspected("codex-app-server", pausing)]);
-    expect(markup).toContain("<legend>Stop task</legend>");
+    expect(markup).not.toContain("<legend>Stop task</legend>");
     expect(markup).not.toContain("<legend>Pause worker</legend>");
     expect(renderBinding({...pausing, pause_state: "paused"}, [inspected("codex-app-server", {...pausing, pause_state: "paused"})])).not.toContain("<legend>Stop task</legend>");
   });

@@ -32,10 +32,10 @@ test("Access follows General, holds every access control, and General holds none
   const tabs = await panel.getByRole("tab").allTextContents();
   expect(tabs.slice(0, 2)).toEqual(["General", "Access"]);
   expect(tabs).toEqual(["General", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
-  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code"), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
+  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
-  await expect(panel.getByText("Pairing code")).toBeVisible();
+  await expect(panel.getByText("Pairing code", {exact: true}).first()).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);

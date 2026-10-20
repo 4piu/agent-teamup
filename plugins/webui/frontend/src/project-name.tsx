@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
-import {Button, Input} from "./ui";
+import {Alert, Button, FormRow, FormSection, Input} from "./ui";
 
 /**
  * The top bar's title: the project's alias, or "Teamup". It also names the
@@ -53,16 +53,17 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
     finally { setBusy(false); }
   };
   const loadError = store.loadError();
-  return <fieldset><legend>Project name</legend>
+  return <FormSection title="Project"><FormRow label="Project name" help="Shown in this browser and its tab.">
     <form className="compact-form project-name-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Input aria-label="Project name" disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} />
       {tooLong && <p id="project-name-length" className="validation-error">{length} characters; the limit is 128.</p>}
-      {stale && <div className="notice warning"><p>Someone renamed the project while you were editing. Current name: {settings.alias ?? "none"}. Your draft is kept.</p>
-        <Button variant="bare" type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</Button></div>}
+      {stale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${settings.alias ?? "none"}.`}
+        secondaryAction={{label: "Use theirs", onClick: () => { setBase(settings.alias); setValue(settings.alias ?? ""); setError(undefined); }}}
+        action={{label: "Keep mine", onClick: () => { setBase(settings.alias); setError(undefined); }}} />}
       {loadError && !error && <p className="validation-error" role="alert">{loadError}</p>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       {dirty && <div className="dialog-actions"><Button variant="outline" className="secondary" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
         <Button variant="default" className="primary" type="submit" disabled={busy || stale || tooLong}>Save</Button></div>}
     </form>
-  </fieldset>;
+  </FormRow></FormSection>;
 }

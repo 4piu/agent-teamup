@@ -4,7 +4,7 @@ import {HTTPError, TransportResponseLostError} from "./transport";
 import {instructionError, type RoomInstructionsStore} from "./room-instructions";
 import type {RoomInstructions, RoomSnapshot} from "./types";
 import "./room-instructions.css";
-import {Button, Textarea, Time} from "./ui";
+import {Alert, Button, FormRow, FormSection, Textarea, Time} from "./ui";
 
 function PolicyText({value}: {value: RoomInstructions}) {
   return <div className="room-policy-text" tabIndex={0} role="group" aria-label="Current room instructions">{value.text || (value.revision === 0 ? "Not yet set" : "Cleared")}</div>;
@@ -19,11 +19,11 @@ export function RoomInstructionsSettings({store, snapshot}: {store: RoomInstruct
   const {value, error} = view;
   const [hiddenError, setHiddenError] = useState<typeof view>();
   useEffect(() => { void store.load(); }, [store]);
-  return <fieldset className="room-policy"><legend>Room instructions</legend>
+  return <FormSection title="Room"><FormRow label="Room instructions" help="Instructions every agent in this room follows."><div className="room-policy">
     {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
     {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
-    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="bare" type="button" onClick={() => void store.load()}>Try again</Button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}
-  </fieldset>;
+    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>Try again</Button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}
+  </div></FormRow></FormSection>;
 }
 /**
  * The room instructions in a text box, edited in place. Save and Cancel appear
@@ -65,12 +65,11 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
   return <form className="room-policy-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <Textarea aria-label="Room instructions" placeholder={current.revision === 0 ? "Not yet set" : "Cleared"} value={text} disabled={busy} onChange={event => setText(event.target.value)} />
     {(stale || uncertain) && <section className="room-policy-review" aria-label="Review current room instructions">
-      <p role="status">{uncertain ? "Check the saved version" : "Changed elsewhere"}</p>
       <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
-      {readError && <p role="alert">{readError}</p>}
-      <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={() => void store.load().then(() => setChecked(!store.current().error))}>Refresh</Button>
-        <Button variant="outline" type="button" disabled={busy || Boolean(readError) || (uncertain && !checked)} onClick={() => review(true)}>Use current</Button>
-        <Button variant="outline" type="button" disabled={busy || Boolean(readError) || (uncertain && !checked)} onClick={() => review(false)}>Keep my draft</Button></div>
+      {readError ? <Alert tone="error" title="Couldn't read current instructions" detail={readError} action={{label:"Try again",onClick:()=>void store.load().then(()=>setChecked(!store.current().error))}} />
+        : uncertain && !checked ? <Alert tone="warning" title="Check the saved version" detail="The save outcome is unknown." action={{label:"Check saved instructions",onClick:()=>void store.load().then(()=>setChecked(!store.current().error))}} />
+        : <Alert tone="warning" title="Changed elsewhere"
+          secondaryAction={{label:"Use theirs",onClick:()=>review(true)}} action={{label:"Keep mine",onClick:()=>review(false)}} />}
     </section>}
     {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
     {dirty && <div className="dialog-actions">

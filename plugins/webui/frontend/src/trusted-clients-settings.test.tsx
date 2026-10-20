@@ -55,13 +55,13 @@ it("a changed Save retains FEFF and sends the exact name",async()=>{
  const f=fixture();f.type("﻿Name﻿");f.submit();
  await vi.waitFor(()=>expect(f.rename).toHaveBeenCalledWith(client.id,"﻿Name﻿"));
 });
-it("Revoke Cancel returns to Revoke, but a removed row never receives focus",()=>{
- const f=fixture();f.revokeIcon().props.onClick();f.render();f.button("Cancel").props.onClick();f.render();expect(f.focus).toHaveBeenCalledOnce();
- f.focus.mockClear();f.revokeIcon().props.onClick();f.render();f.store.value!.clients=[];f.button("Cancel").props.onClick();f.render();expect(f.focus).not.toHaveBeenCalled();expect(f.revoke).not.toHaveBeenCalled();
+it("Revoke uses the destructive Dialog and returns focus to its trigger",()=>{
+ const f=fixture();f.revokeIcon().props.onClick();f.render();const dialog=f.find(n=>n.props?.confirmLabel==="Revoke");
+ expect(dialog.props.confirmVariant).toBe("destructive");expect(dialog.props.returnTo.current).toBeTruthy();dialog.props.onClose();f.render();expect(f.revoke).not.toHaveBeenCalled();
 });
 it("Close dismisses row validation without a write, retry or draft reset",()=>{
  const f=fixture();f.type("");f.submit();f.render();
- const notice=f.find(n=>n.props?.error?.message);const rendered=notice.type(notice.props);const close=nodes(rendered).find(n=>n.props?.label==="Dismiss error");expect(close).toBeTruthy();close.props.onClick();f.render();
+ const notice=f.find(n=>n.props?.error?.message);const rendered=notice.type(notice.props);const alert=nodes(rendered).find(n=>n.props?.title==="Couldn't update browser access");expect(alert).toBeTruthy();alert.props.onDismiss();f.render();
  expect(f.rename).not.toHaveBeenCalled();
  expect(f.find(n=>n.type===Input).props.value).toBe("");
 });

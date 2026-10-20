@@ -65,7 +65,7 @@ test("an OpenCode binding offers no Pause after inspection, and the outcome show
   await expect(working.getByRole("status")).toContainText("Last action: Inspect binding · succeeded");
   await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await working.getByText("Diagnostics", {exact: true}).click();
-  await expect(working.getByText("opencode-service")).toBeVisible();
+  await expect(working.getByText("Service command outcomes")).toBeVisible();
 });
 
 test("a preloaded OpenCode card already knows Pause is unsupported", async ({page, request}) => {
@@ -80,7 +80,7 @@ test("a preloaded OpenCode card already knows Pause is unsupported", async ({pag
   await expect(working.getByText("Inspect this binding to check whether Pause is supported.")).toHaveCount(0);
   await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await working.getByText("Diagnostics", {exact: true}).click();
-  await expect(working.getByText("opencode-service")).toBeVisible();
+  await expect(working.getByText("Service command outcomes")).toBeVisible();
 });
 
 test("a keyboard user keeps their place when a card action disables its form while busy", async ({page}) => {
@@ -96,16 +96,13 @@ test("a keyboard user keeps their place when a card action disables its form whi
   expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(true);
 });
 
-test("a paused Claude worker resumes from its card with its exact binding and revision", async ({page, request}) => {
+test("a paused Claude worker keeps secondary controls out of Diagnostics", async ({page}) => {
   const panel = await openWorkers(page);
   const paused = card(panel, "claude-live 6b4ffc41");
   await expect(paused.getByText(/^Paused — wake-ups are paused/)).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await paused.getByRole("button", {name: "Resume worker"}).click();
-  await expect(paused.locator(".runtime-chip").filter({hasText: "Pause:"})).toHaveText("Pause: none");
   await expect(paused.getByRole("button", {name: "Resume worker"})).toHaveCount(0);
-  const commands = (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: unknown}>;
-  expect(commands.find((command) => command.operation_id === "controller.acquire")?.arguments).toEqual({binding_id: "bnd_01JWORKER2CLAUDE00000000000", expected_revision: 4});
+  await expect(paused.getByRole("button", {name: "Stop task"})).toHaveCount(0);
+  await expect(paused.getByRole("button", {name: "Change model"})).toHaveCount(0);
 });
 
 test("Spawn worker sits in a disclosure with its launch choices beside it", async ({page}) => {

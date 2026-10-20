@@ -1,5 +1,9 @@
 import "../dialog-controls.css";
 import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
+import {createPortal} from "react-dom";
+import {Button} from "./button";
+import {IconButton} from "./icon-button";
+import {TruncatedText} from "./truncated-text";
 
 /**
  * A modal dialog on the native <dialog>, so the browser keeps focus inside it and Escape asks to close it. Mount it
@@ -11,28 +15,54 @@ import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
  * has a single Close, focused. "none" leaves the buttons to its content (a form with its own Save and Cancel).
  * `headerActions` sit beside the title.
  */
-export function Dialog({open = true, title, children, onClose, confirmLabel, onConfirm, actions = "close-button", returnTo, className, headerActions}: {open?: boolean; title: string; children?: ReactNode;
-  onClose: () => void; confirmLabel?: string; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode}) {
+export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
+  onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleID = useId();
   useEffect(() => {
     const dialog = ref.current;
-    if (!open || !dialog || dialog.open) return;
+    if (!open || !dialog) return;
     const opener = document.activeElement as HTMLElement | null;
-    dialog.showModal();
+    const frame = document.querySelector<HTMLElement>(".authenticated-content");
+    const repairFocus = () => {
+      if (!frame?.hasAttribute("inert")) return;
+      const target = frame.parentElement?.querySelector<HTMLElement>(".auth-overlay button, .auth-overlay a");
+      if (target && document.activeElement !== target) target.focus();
+    };
+    const guardFocus = () => repairFocus();
+    const sync = () => {
+      if (frame?.hasAttribute("inert")) {
+        if (dialog.open) dialog.close();
+        requestAnimationFrame(() => requestAnimationFrame(repairFocus));
+      }
+      else if (!dialog.open) dialog.showModal();
+    };
+    document.addEventListener("focusin", guardFocus, true);
+    sync();
+    const observer = frame ? new MutationObserver(sync) : undefined;
+    if (frame) observer!.observe(frame, {attributes: true, attributeFilter: ["inert"]});
     return () => {
+      document.removeEventListener("focusin", guardFocus, true);
+      observer?.disconnect();
       if (dialog.open) dialog.close();
       const target = returnTo?.current ?? opener;
       requestAnimationFrame(() => target?.focus());
     };
   }, [open]);
-  return <dialog ref={ref} className={`ui-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><h2 id={titleID}>{title}</h2>{headerActions}
-      {actions === "close-button" && <button type="button" className="ui-button" data-variant="ghost" data-size="icon" aria-label="Close" onClick={onClose}>×</button>}</header>
+  useEffect(() => {
+    if (dialogRef) dialogRef.current = ref.current;
+    return () => { if (dialogRef) dialogRef.current = null; };
+  }, [dialogRef]);
+  const content = <dialog ref={ref} className={`ui-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID}
+    onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
+    <header><div><h2 id={titleID}><TruncatedText text={title} /></h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
+      {actions === "close-button" && <IconButton icon="close" label="Close" variant="ghost" onClick={onClose} />}</header>
     {children}
     {actions === "footer" && <div className="dialog-actions">
-      <button type="button" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</button>
-      {confirmLabel && onConfirm && <button type="button" className="primary" onClick={onConfirm}>{confirmLabel}</button>}
+      <Button variant="outline" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>
+      {confirmLabel && onConfirm && <Button variant={confirmVariant} onClick={onConfirm}>{confirmLabel}</Button>}
     </div>}
   </dialog>;
+  return typeof document === "undefined" ? content : createPortal(content, document.body);
 }
