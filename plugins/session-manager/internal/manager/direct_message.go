@@ -308,7 +308,7 @@ func (manager *NativeManager) SteerMessage(ctx context.Context, who Requester, i
 	method := codexdriver.StartTurnMethodID
 	if status.Status == "busy" && status.ActiveTurnID != "" {
 		method = codexdriver.SteerMethodID
-	} else if status.Status != "idle" {
+	} else if status.Status != "idle" && status.Status != "failed" {
 		if err := manager.store.FinishDirectSteer(ctx, author, input.IdempotencyKey, "missed", "state_unknown", ""); err != nil {
 			return MessageResult{}, err
 		}

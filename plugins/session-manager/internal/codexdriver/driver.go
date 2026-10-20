@@ -58,11 +58,14 @@ type Request struct {
 }
 
 type Response struct {
-	Runtime        *RuntimeObservation    `json:"runtime,omitempty"`
-	Version        int                    `json:"version"`
-	InputID        string                 `json:"input_id,omitempty"`
-	NativeThreadID string                 `json:"native_thread_id,omitempty"`
-	ActiveTurnID   string                 `json:"active_turn_id,omitempty"`
+	Runtime        *RuntimeObservation `json:"runtime,omitempty"`
+	Version        int                 `json:"version"`
+	InputID        string              `json:"input_id,omitempty"`
+	NativeThreadID string              `json:"native_thread_id,omitempty"`
+	ActiveTurnID   string              `json:"active_turn_id,omitempty"`
+	// FailedTurnID identifies the last failed turn of a thread whose status is "failed"; Code then carries that
+	// turn's failure kind. Both can be empty when Codex reported no turn or no kind.
+	FailedTurnID   string                 `json:"failed_turn_id,omitempty"`
 	Outcome        string                 `json:"outcome"`
 	Code           string                 `json:"code,omitempty"`
 	Summary        string                 `json:"summary,omitempty"`
@@ -275,6 +278,11 @@ func (driver *Driver) observeStatus(ctx context.Context, request Request) Respon
 	} else if activeTurnID, active := exactActiveTurn(thread, request.NativeThreadID); active {
 		response.Status = "busy"
 		response.ActiveTurnID = activeTurnID
+	} else if thread.Status.Type == "systemError" && !hasInProgressTurn(thread) {
+		// Native truth: Codex keeps systemError until a turn starts, so the thread cannot progress without action.
+		// It is reported as failed with the last failed turn's kind, never as idle.
+		response.Status = "failed"
+		response.FailedTurnID, response.Code = lastFailedTurn(thread)
 	}
 	if response.Status != "unknown" {
 		response.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -331,7 +339,8 @@ func (driver *Driver) executeStartTurn(ctx context.Context, request Request) Res
 	if thread.ID != request.NativeThreadID {
 		return failure(request, "native_not_executed", "Codex returned a different thread, so no turn was attempted")
 	}
-	if thread.Status.Type != "idle" {
+	// A thread at systemError accepts turn/start: it is how a failed worker recovers.
+	if thread.Status.Type != "idle" && thread.Status.Type != "systemError" {
 		return failure(request, "native_busy", "the bound Codex thread is not idle")
 	}
 	for _, turn := range thread.Turns {
@@ -380,6 +389,26 @@ func (driver *Driver) validate(request Request) error {
 		return errors.New("invalid driver request")
 	}
 	return nil
+}
+
+func hasInProgressTurn(thread codex.Thread) bool {
+	for _, turn := range thread.Turns {
+		if turn.Status == "inProgress" {
+			return true
+		}
+	}
+	return false
+}
+
+// lastFailedTurn returns the ID and failure kind of the newest turn whose status is failed.
+func lastFailedTurn(thread codex.Thread) (id, kind string) {
+	for index := len(thread.Turns) - 1; index >= 0; index-- {
+		if thread.Turns[index].Status == "failed" {
+			_, kind := thread.Turns[index].FailureInfo()
+			return thread.Turns[index].ID, kind
+		}
+	}
+	return "", ""
 }
 
 func exactActiveTurn(thread codex.Thread, threadID string) (string, bool) {

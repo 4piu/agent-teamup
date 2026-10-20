@@ -1310,3 +1310,35 @@ func TestRealCodexDriverKeepsOneRecordThroughBusyThenAdmission(t *testing.T) {
 		t.Fatalf("the driver made %d records for one message", directs)
 	}
 }
+
+// A failed thread (native systemError) is startable: a direct message, queued or steered as the head, starts a turn
+// instead of being missed as state_unknown.
+func TestDirectMessageStartsATurnFromAFailedThread(t *testing.T) {
+	failed := func(request codexdriver.Request) codexdriver.Response {
+		if request.MethodID == codexdriver.StatusMethodID {
+			return codexdriver.Response{Version: codexdriver.ProtocolVersion, Status: "failed", FailedTurnID: nativeTurn, Code: "serverOverloaded"}
+		}
+		return started(request)
+	}
+	manager, bindingID, plane := codexMessaging(t)
+	plane.answer = failed
+	sent := send(t, manager, bindingID, "after the failure", "failed-send")
+	if sent.Turn.State != string(turnlog.StateSubmitted) {
+		t.Fatalf("a send to a failed thread = %+v", sent.Turn)
+	}
+	if got := plane.sent(); len(got) == 0 || got[len(got)-1].MethodID != codexdriver.StartTurnMethodID {
+		t.Fatalf("requests = %+v", got)
+	}
+
+	manager, bindingID, plane = codexMessaging(t)
+	plane.answer = busy
+	head := send(t, manager, bindingID, "queued while busy", "queued-send")
+	plane.answer = failed
+	result, err := manager.SteerMessage(authorizedContext(), alice(), operations.MessageSteerInput{TurnID: head.Turn.TurnID, IdempotencyKey: "steer-failed"})
+	if err != nil || result.Turn.State != string(turnlog.StateSubmitted) || result.Turn.SteeredInto != "" {
+		t.Fatalf("a head promoted on a failed thread = %+v, %v", result, err)
+	}
+	if got := plane.sent(); got[len(got)-1].MethodID != codexdriver.StartTurnMethodID {
+		t.Fatalf("requests = %+v", got)
+	}
+}
