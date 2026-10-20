@@ -77,7 +77,7 @@ export const surfaces: Surface[] = [
   {id: "composer-urgent", open: async (page) => { await page.getByLabel("Priority").selectOption("urgent"); await page.waitForTimeout(200); }},
   {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},
   {id: "search-results", scope: ".search-dropdown", open: async (page) => { const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
-  {id: "roster", open: members},
+  {id: "roster", scope: "#roster-panel", open: members},
   {id: "member-card-worker", scope: ".member-card, .member-sheet", open: (page) => card(page, worker)},
   {id: "member-card-historical", scope: ".member-card, .member-sheet", open: (page) => card(page, "retired-reviewer")},
   {id: "member-card-human-long", scope: ".member-card, .member-sheet", open: (page) => card(page, "Hooman Alexander")},

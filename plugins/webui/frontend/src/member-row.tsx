@@ -38,7 +38,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
-        <strong className="person-name" title={member.display_name}>{member.display_name}</strong>
+        <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
         <Badge tone={badge.tone} dot={badge.label === "Working"} className="person-badge">{badge.label}</Badge>
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} />
       </div>

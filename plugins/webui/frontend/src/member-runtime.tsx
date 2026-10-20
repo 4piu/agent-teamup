@@ -55,7 +55,7 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
   return <div className="member-card-head">
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
-      <strong id={titleID} className="member-card-name">{member.display_name}</strong>
+      <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
         <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>
