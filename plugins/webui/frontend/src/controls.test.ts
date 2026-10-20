@@ -1,6 +1,6 @@
 import {readdirSync, readFileSync, statSync} from "node:fs";
 import {describe, expect, it} from "vitest";
-import {findRawControls, isChecked, rawControls} from "./control-rules";
+import {findBareVariants, findRawControls, isBareChecked, isChecked, rawControls} from "./control-rules";
 
 const dir = new URL("./", import.meta.url);
 /** Every file under src/, as a path relative to it. */
@@ -32,5 +32,23 @@ describe("the raw-control check", () => {
   it("finds no raw control outside src/ui/ in the Web UI source", () => {
     const findings = sources().flatMap((file) => findRawControls(file, readFileSync(new URL(file, dir), "utf8")));
     expect(findings.map((item) => `${item.file}:${item.line} <${item.element}>`)).toEqual([]);
+  });
+});
+
+describe("the retired bare Button variant", () => {
+  it("finds a variant or data-variant attribute or property set to bare, with its line", () => {
+    expect(findBareVariants("x.tsx", 'export const A = () => <div>\n<Button variant="bare">a</Button></div>;')).toEqual([{file: "x.tsx", line: 2}]);
+    expect(findBareVariants("x.tsx", "export const A = () => <Button variant={'bare'} />;")).toEqual([{file: "x.tsx", line: 1}]);
+    expect(findBareVariants("x.tsx", 'export const A = () => <button data-variant="bare" />;')).toEqual([{file: "x.tsx", line: 1}]);
+    expect(findBareVariants("x.ts", 'export const props = {variant: "bare"};')).toEqual([{file: "x.ts", line: 1}]);
+  });
+  it("ignores the other variants, other attributes and the word in text", () => {
+    expect(findBareVariants("x.tsx", 'export const A = () => <div><Button variant="ghost"/><Button variant={v}/><Radio name="bare" label="bare"/>bare</div>;')).toEqual([]);
+  });
+  it("finds no bare variant in the Web UI source, and its stylesheet has no rule for one", () => {
+    const findings = walk().filter(isBareChecked).flatMap((file) => findBareVariants(file, readFileSync(new URL(file, dir), "utf8")));
+    expect(findings.map((item) => `${item.file}:${item.line}`)).toEqual([]);
+    const css = walk().filter((file) => file.endsWith(".css")).filter((file) => /data-variant=["']?bare/.test(readFileSync(new URL(file, dir), "utf8")));
+    expect(css).toEqual([]);
   });
 });

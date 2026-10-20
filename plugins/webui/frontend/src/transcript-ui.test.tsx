@@ -108,7 +108,10 @@ describe("the composer and the Queued strip", () => {
     expect(markup).toContain('class="ui-list-row queued-item"');
     expect(markup).toContain('class="ui-badge"');
     expect(markup).toContain('data-variant="outline"');
-    expect(markup).not.toContain('data-variant="bare"');
+    // Every Button look is one a Button accepts; the retired bare variant is not among them.
+    const variants = [...markup.matchAll(/data-variant="([^"]*)"/g)].map((match) => match[1]);
+    expect(variants.length).toBeGreaterThan(0);
+    expect(variants.every((variant) => ["default", "secondary", "outline", "ghost", "destructive", "link"].includes(variant))).toBe(true);
   });
   it("offers Send again and Discard for an uncertain message and none of Cancel", () => {
     const markup = render(state([waiting("u", "maybe sent", {state: "submitted", delivery: "uncertain"})]));

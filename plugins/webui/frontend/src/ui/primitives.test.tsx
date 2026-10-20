@@ -1,6 +1,7 @@
 import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
-import {describe, expect, it} from "vitest";
+import {describe, expect, expectTypeOf, it} from "vitest";
+import type {ButtonProps} from "./button";
 import {Alert, Badge, Button, dedupeNotices, FileInput, firstLine, FormRow, FormSection, Input, ListRow, NoticeStack, OverflowActionsView, Sheet, splitMiddle, swipeCloses, swipeCloseDistance,
   Textarea, TextArea, TextField, Time, TruncatedText} from "./index";
 
@@ -196,12 +197,14 @@ describe("Time", () => {
 });
 
 describe("the migration passthroughs", () => {
-  it("Button's bare variant renders a button carrying no Button styling, so an owning stylesheet keeps its look", () => {
-    const html = renderToStaticMarkup(<Button variant="bare" className="channel-button" type="submit" aria-pressed="true">Go</Button>);
-    expect(html).toBe('<button type="submit" class="ui-button channel-button" data-variant="bare" data-size="default" aria-pressed="true">Go</button>');
-    // The base rules apply only to a Button that is not bare, so the bare one is styled by its own class alone.
+  it("Button accepts no bare variant, and the base rules style every Button", () => {
+    expectTypeOf<NonNullable<ButtonProps["variant"]>>().toEqualTypeOf<"default" | "secondary" | "outline" | "ghost" | "destructive" | "link">();
+    // @ts-expect-error "bare" is not a ButtonVariant: tsc fails a Button that asks for it.
+    const bare = <Button variant="bare">Go</Button>;
+    expect(bare).toBeDefined();
     const css = readFileSync(new URL("./ui.css", import.meta.url), "utf8");
-    expect(css).toContain(":where(.ui-button:not([data-variant=bare])){display:inline-flex");
+    expect(css).not.toContain("bare");
+    expect(css).toContain(":where(.ui-button){display:inline-flex");
     expect(css).not.toMatch(/^\.ui-button\{/m);
   });
   it("Input and Textarea add nothing: no wrapper, no class, every attribute and a ref", () => {
