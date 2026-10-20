@@ -19,13 +19,8 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const [binding, setBinding] = useState(() => controller.runtime.current().bindings.find((value) => value.member_id === member.id));
   useEffect(() => controller.runtime.subscribe((runtime) => setBinding(runtime.bindings.find((value) => value.member_id === member.id))), [controller, member.id]);
   const access = useMemo(() => binding ? conversationAccess({...controller.runtime.current(), bindings: [binding]}, member.id) : undefined, [binding, controller, member.id]);
-  // The newest turn is read when the worker's binding changes, and again when the room moves (a turn may end without the binding changing).
+  // The store reads the newest turn itself, on the triggers it owns; the row only asks it to watch this worker and shows the result.
   useEffect(() => { if (access?.canTurns && binding) controller.lastTurns.observe(binding); }, [access?.canTurns, binding, controller]);
-  useEffect(() => {
-    if (!access?.canTurns || !binding) return;
-    let first = true;
-    return controller.subscribe(() => { if (first) { first = false; return; } controller.lastTurns.nudge(binding); });
-  }, [access?.canTurns, binding, controller]);
   useSyncExternalStore(controller.lastTurns.subscribe, controller.lastTurns.snapshot, controller.lastTurns.snapshot);
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick((value) => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
