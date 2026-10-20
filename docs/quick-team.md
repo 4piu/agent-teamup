@@ -372,6 +372,18 @@ The delay settings are project config keys, each optional:
 | `amend_ms` | 20000 | 0–600000 |
 | `max_amendments` | 3 | 0–100 |
 
+When a managed Codex worker's turn fails for a temporary reason (the model is at capacity, a rate limit, a
+connection failure), its activity shows Unavailable with the retry time, and the connector starts a turn with a wake
+on a doubling backoff while the worker has unread mail. Two optional keys bound that backoff:
+
+| Key | Default | Range |
+|---|---|---|
+| `wake_retry_min_ms` | 60000 | 1000–3600000 |
+| `wake_retry_max_ms` | 900000 | 60000–86400000, and at least `wake_retry_min_ms` |
+
+A failure that waiting cannot fix (sign-in, a usage limit, a refused request) is retried only by someone sending the
+worker a direct message.
+
 The earlier keys `wake_reminder_interval_ms`, `wake_coalesce_ms` and
 `low_wake_after_ms` are removed, and a config that still has one is refused
 with a message naming its replacement. To upgrade a running room: stop the

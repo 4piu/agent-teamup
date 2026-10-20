@@ -32,6 +32,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		WatchInlineObservationMS: 6000, WatchDecisionDeadlineMS: 40000,
 		JobsRunningPerOwner: 50, JobsRunningPerRoom: 500, NoticeBudgetPerOwner: 100,
 		JobRetentionHours: 800, RecoveryBackoffMinMS: 6000, RecoveryBackoffMaxMS: 400000,
+		WakeRetryMinMS: 70000, WakeRetryMaxMS: 800000,
 		OperationQueueCapacity: 9,
 		IdleTimeoutMS:          900000, DormantProbeIntervalMS: 3000,
 		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
@@ -354,5 +355,29 @@ func TestNotificationBatchKeysRoundTripAndKeepDefaultsWhenAbsent(t *testing.T) {
 	want.LowDelayMS, want.NormalDelayMS = -1, 0
 	if *config.Settings != want {
 		t.Fatalf("settings = %+v, want %+v", *config.Settings, want)
+	}
+}
+
+func TestWakeRetryBoundsAreReadFromTheProjectEachTime(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	minimum, maximum, err := WakeRetryBounds(selected.Root)
+	if err != nil || minimum != time.Minute || maximum != 15*time.Minute {
+		t.Fatalf("defaults = %v %v %v", minimum, maximum, err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"wake_retry_min_ms":5000,"wake_retry_max_ms":120000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if minimum, maximum, err = WakeRetryBounds(selected.Root); err != nil || minimum != 5*time.Second || maximum != 2*time.Minute {
+		t.Fatalf("changed = %v %v %v", minimum, maximum, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"wake_retry_min_ms":900000,"wake_retry_max_ms":60000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = WakeRetryBounds(selected.Root); err == nil {
+		t.Fatal("min above max was accepted")
 	}
 }

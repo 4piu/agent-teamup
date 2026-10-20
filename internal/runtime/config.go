@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -194,6 +196,10 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.RecoveryBackoffMinMS
 	case "recovery_backoff_max_ms":
 		return &s.RecoveryBackoffMaxMS
+	case "wake_retry_min_ms":
+		return &s.WakeRetryMinMS
+	case "wake_retry_max_ms":
+		return &s.WakeRetryMaxMS
 	case "operation_queue_capacity":
 		return &s.OperationQueueCapacity
 	case "idle_timeout_ms":
@@ -317,4 +323,15 @@ func syncDirectory(path string) error {
 	}
 	defer directory.Close()
 	return directory.Sync()
+}
+
+// WakeRetryBounds reads the project's wake_retry_min_ms and wake_retry_max_ms. A connector reads them each time it
+// computes a retry delay, so a changed setting applies to the next delay.
+func WakeRetryBounds(start string) (minimum, maximum time.Duration, err error) {
+	resolved, err := resolve(context.Background(), start)
+	if err != nil {
+		return 0, 0, err
+	}
+	values := resolved.config.Settings
+	return time.Duration(values.WakeRetryMinMS) * time.Millisecond, time.Duration(values.WakeRetryMaxMS) * time.Millisecond, nil
 }

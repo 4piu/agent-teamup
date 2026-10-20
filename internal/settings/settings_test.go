@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 60000, 900000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -41,6 +41,8 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"JobRetentionHours", "job_retention_hours", 1, 87600},
 		{"RecoveryBackoffMinMS", "recovery_backoff_min_ms", 100, 3600000},
 		{"RecoveryBackoffMaxMS", "recovery_backoff_max_ms", 100, 3600000},
+		{"WakeRetryMinMS", "wake_retry_min_ms", 1000, 3600000},
+		{"WakeRetryMaxMS", "wake_retry_max_ms", 60000, 86400000},
 		{"OperationQueueCapacity", "operation_queue_capacity", 1, 1000},
 		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
 		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
@@ -59,6 +61,8 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 				s.JobsRunningPerRoom = 100000
 				s.RecoveryBackoffMinMS = 100
 				s.RecoveryBackoffMaxMS = 3600000
+				s.WakeRetryMinMS = 1000
+				s.WakeRetryMaxMS = 86400000
 				s.MaxMessageBytes = 1024
 				s.MaxToolResultBytes = 16 << 20
 				s.MaxMessageAttachments = 1
@@ -81,6 +85,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"watch_decision_deadline_ms", func(s *Settings) { s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 999 }},
 		{"jobs_running_per_room", func(s *Settings) { s.JobsRunningPerRoom = s.JobsRunningPerOwner - 1 }},
 		{"recovery_backoff_min_ms", func(s *Settings) { s.RecoveryBackoffMinMS = s.RecoveryBackoffMaxMS + 1 }},
+		{"wake_retry_min_ms", func(s *Settings) { s.WakeRetryMinMS = s.WakeRetryMaxMS + 1 }},
 		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = minimumReceipt(t, s) - 1 }},
 		{"max_tool_result_bytes", func(s *Settings) {
 			// More attachments than the result budget can describe.
