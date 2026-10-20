@@ -161,7 +161,7 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await list.locator("li").filter({has: page.locator('[data-attachment-id="att_list_054"]')}).getByRole("button", {name: "Show message", exact: true}).click();
+  await list.locator('[data-attachment-id="att_list_054"]').getByRole("button", {name: "Show message", exact: true}).click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await expect(page.locator('[data-message-id="msg_ops_files"] article')).toBeFocused();

@@ -3,7 +3,8 @@ import {Avatar} from "./avatar";
 import type {RoomController} from "./state";
 import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
 import {MentionPreview} from "./mentions";
-import {Button, Time} from "./ui";
+import {unreadFor} from "./composition";
+import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
 
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
@@ -55,26 +56,24 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
   }, [snapshot, controller, memberID]);
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
-    <p className="field-note">Messages you sent, received, or that directly reply to yours, across all channels. Open one to read or reply.</p>
+    <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div></header>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
-    {error && <div className="notice error" role="alert"><p>{error}</p><Button variant="bare" type="button" onClick={() => void run(false)}>Retry</Button></div>}
+    {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
-    <ol className="search-results">
+    <ol className="search-results ui-list">
       {results?.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
           catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
-        };const details=<><Avatar memberID={message.sender_member_id} size={24} />
-          <span className="search-result-body">
-            <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
-              <span># {snapshot.channels.find((channel) => channel.id === message.channel_id)?.name ?? "deleted channel"}</span>
-              <Time value={message.created_at} />
-              {message.priority === "urgent" && <span>Urgent</span>}{message.priority === "low" && <span>Low</span>}</span>
-            <span className="for-you-excerpt">{message.mentions?.length?<MentionPreview message={message} members={memberByID} channels={snapshot.channels} selfID={snapshot.caller.member_id} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}</span>
-            {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span></>;return <li key={message.id} data-for-you-id={message.id}>{message.mentions?.length?<div className="search-result"><Button variant="bare" type="button" className="search-result-open" onClick={()=>void activate()} aria-label="Open message">Open</Button>{details}</div>:<Button variant="bare" type="button" className="search-result" onClick={()=>void activate()}>{details}</Button>}</li>;})}
+        };const sender=memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id;
+        const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
+        return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
+          meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+          time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate()}
+          body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
+          footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ")||undefined}/>;})}
     </ol>
-    {results?.hasMore && <Button variant="bare" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</Button>}
+    {results?.hasMore && <Button variant="ghost" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</Button>}
   </section>;
 }
 

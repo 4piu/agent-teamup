@@ -135,23 +135,23 @@ test("Markdown and code keep formatting while chips rename on every body project
   await expect(row.getByRole("button", {name: "Member Renamed Owner"}).first()).toBeVisible();
 
   await openPersonal(page, info.project.name, "For you");
-  await expect(page.getByRole("region", {name: "Messages for you"}).getByRole("button", {name: "Member Renamed Owner"}).first()).toBeVisible();
+  await expect(page.getByRole("region", {name: "Messages for you"}).locator(".mention-chip").filter({hasText:"Renamed Owner"}).first()).toBeVisible();
   if (info.project.name === "desktop") {
     const search = page.getByRole("combobox", {name: "Search messages"});
     await search.fill("Local_Boss"); await search.press("Enter");
-    await expect(page.getByRole("dialog", {name: "Search messages"}).getByRole("button", {name: "Member Renamed Owner"}).first()).toBeVisible();
+    await expect(page.getByRole("dialog", {name: "Search messages"}).locator(".mention-chip").filter({hasText:"Renamed Owner"}).first()).toBeVisible();
     await search.press("Escape");
   }
-  await page.getByRole("button", {name: "Channel #frontend"}).first().click();
-  await expect(page.getByRole("heading", {name: "# frontend", exact: true})).toBeVisible();
+  await page.getByRole("region", {name: "Messages for you"}).locator(".ui-list-primary").first().click();
+  await expect(page.getByRole("heading", {name: "# global", exact: true})).toBeVisible();
 });
 
 test("Questions list and detail render annotated body chips", async ({page, request}, info) => {
   const questions=[{id:"q1",prompt:"Choose",multi_select:false,choices:[]}];
   await request.post(`${mock}/test/qa-seed`,{data:[mentioned("msg_question_mention",201,"Ask @Owner",[{start:4,length:6,kind:"member",id:"human_self",name:"Owner",state:"active",source:"explicit"}],{sender_member_id:"human_peer",recipient_member_ids:["human_self"],question_batch:{answerer_member_id:"human_self",state:"open",questions,answers:null,closed_by_member_id:null,closed_at:null,reply_status:null,reply_message_id:null}})]});
   await ready(page);await openPersonal(page,info.project.name,"Questions");
-  await expect(page.locator(".question-row").getByRole("button",{name:"Member Owner"})).toBeVisible();
-  await page.locator(".question-row-main").click();
+  await expect(page.locator(".question-row .mention-chip").filter({hasText:"Owner"})).toBeVisible();
+  await page.locator(".question-row .ui-list-primary").click();
   await expect(page.locator(".question-source").getByRole("button",{name:"Member Owner"})).toBeVisible();
 });
 
@@ -185,7 +185,7 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await expect(page.getByText("Mention 20")).toBeVisible();
   await page.getByRole("button", {name: "Load older mentions"}).click();
   await expect(page.locator(".mentions-view li")).toHaveCount(21);
-  await page.locator(".mentions-view li").filter({hasText: "Mention 0"}).getByRole("button", {name: "Open message"}).click();
+  await page.locator(".mentions-view li").filter({hasText: "Mention 0"}).locator(".ui-list-primary").click();
   await expect(page.getByRole("heading", {name: "# global", exact: true})).toBeVisible();
 });
 
@@ -214,7 +214,7 @@ test("chips and Mentions view are accessible in both themes", async ({page, requ
   ]));
   await ready(page); await openPersonal(page, info.project.name, "Mentions");
   await expect(page.getByRole("region", {name: "Mentions"})).toContainText("Hello");
-  await expect(page.getByRole("button", {name: "Member Owner"})).toBeVisible();
+  await expect(page.locator(".mentions-view .mention-chip").filter({hasText:"Owner"})).toBeVisible();
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
     expect((await new AxeBuilder({page}).include('[aria-label="Mentions"]').analyze()).violations).toEqual([]);

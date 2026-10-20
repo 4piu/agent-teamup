@@ -1,12 +1,23 @@
 import {useEffect,useRef,useState} from "react";
 import {Avatar} from "./avatar";
+import {unreadFor} from "./composition";
 import {MentionPreview} from "./mentions";
 import type {Member,Message,RoomSnapshot} from "./types";
 import type {RoomController} from "./state";
-import {Button} from "./ui";
+import {Alert,Badge,Button,ListRow,Time,TruncatedText} from "./ui";
+
 export function MentionsView({snapshot,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
  const [messages,setMessages]=useState<Message[]>(),[next,setNext]=useState<number>(),[more,setMore]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();const current=useRef<Message[]>([]),id=snapshot.caller.member_id;
  const load=async(older=false)=>{if(!id||busy)return;setBusy(true);setError(undefined);try{const page=await controller.mentionedMessages(id,older?next:snapshot.through_sequence);const found=[...page.messages].sort((a,b)=>b.accepted_sequence-a.accepted_sequence),all=older?[...current.current,...found]:found;current.current=all;setMessages(all);setNext(page.next_at_or_before_sequence??undefined);setMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:"Could not load mentions.");}finally{setBusy(false);}};
  useEffect(()=>{void load(false);return()=>{current.current=[];}},[snapshot,controller,id]);
- return <section className="for-you mentions-view messages-region" aria-label="Mentions" tabIndex={0} aria-busy={busy}><p role="status" className="field-note">{busy?"Loading…":messages?.length===0?"No one has mentioned you yet.":"Newest first"}</p>{error&&<div className="notice error" role="alert"><p>{error}</p><Button variant="bare" onClick={()=>void load(false)}>Retry</Button></div>}<ol className="search-results">{messages?.map(m=><li key={m.id}><div className="search-result"><Avatar memberID={m.sender_member_id} size={24}/><span className="search-result-body"><span className="search-result-head"><strong>{memberByID.get(m.sender_member_id)?.display_name??m.sender_member_id}</strong><span># {snapshot.channels.find(c=>c.id===m.channel_id)?.name??"deleted channel"}</span><time>{new Date(m.created_at).toLocaleString()}</time></span><span className="for-you-excerpt"><MentionPreview message={m} members={memberByID} channels={snapshot.channels} selfID={id} controller={controller} onChannel={onChannel}/></span><Button variant="bare" type="button" onClick={()=>void open(m)}>Open message</Button></span></div></li>)}</ol>{more&&<Button variant="bare" className="load-older" disabled={busy} onClick={()=>void load(true)}>Load older mentions</Button>}</section>;
+ return <section className="for-you mentions-view messages-region" aria-label="Mentions" tabIndex={0} aria-busy={busy}>
+  <header className="list-page-header"><div><h2>Mentions</h2><p>Messages where someone mentioned you directly.</p></div></header>
+  <p role="status" className="field-note">{busy?"Loading…":messages?.length===0?"No one has mentioned you yet.":"Newest first"}</p>
+  {error&&<Alert tone="error" title="Couldn’t load mentions" detail={error} action={{label:"Retry",onClick:()=>void load(false)}}/>}
+  <ol className="search-results ui-list">{messages?.map(message=>{const sender=memberByID.get(message.sender_member_id)?.display_name??message.sender_member_id;const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??"deleted channel";return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
+    meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+    time={<Time value={message.created_at}/>} unread={unreadFor(message,id)} summary={message.content.text} onActivate={()=>void open(message)}
+    footer={message.reply_to_message_id?"Reply to a message":undefined} body={<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={id} controller={controller} onChannel={onChannel}/>}/>})}</ol>
+  {more&&<Button variant="ghost" className="load-older" disabled={busy} onClick={()=>void load(true)}>Load older mentions</Button>}
+ </section>;
 }

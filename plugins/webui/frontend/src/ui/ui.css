@@ -92,3 +92,7 @@
 /* Gallery layout helpers */
 .ui-stack{display:grid;gap:var(--space-3);max-width:32rem}.ui-list{list-style:none;margin:0;padding:0;max-width:40rem}.ui-narrow{max-width:16rem}
 .ui-gallery-avatar{display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:var(--radius-xl);background:var(--primary-soft);color:var(--primary-ink);font-size:var(--text-xs);font-weight:600}
+.ui-list-title { max-width: 100%; overflow: hidden; }
+.ui-list-primary { max-width: 100%; overflow: hidden; }
+.ui-list-primary.ui-button { color: var(--foreground); }
+.ui-list-primary.ui-button { opacity: 1; transition: none; }

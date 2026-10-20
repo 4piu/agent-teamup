@@ -8,7 +8,7 @@ import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import "./questions.css";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
-import {Button, Time} from "./ui";
+import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number}
@@ -107,7 +107,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useEffect(() => {
     if (selected || !back.current) return;
     const id = back.current; back.current = undefined;
-    listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(id)}"] .question-row-main`)?.focus();
+    listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(id)}"] .ui-list-primary`)?.focus();
   }, [selected, results]);
 
   const name = (id: string) => memberByID.get(id)?.display_name ?? id;
@@ -131,16 +131,16 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const asker = memberByID.get(message.sender_member_id);
     return <section className="questions-view messages-region" aria-labelledby="question-detail-heading">
       <div className="question-detail-bar">
-        <Button variant="bare" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
       </div>
       <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
         {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · no longer active</span>}</h3>
       <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? "deleted channel"}</span>
         <Time value={message.created_at} />
-        <Button variant="bare" type="button" className="question-link" onClick={() => void show(message)}>Open the message</Button></p>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => void show(message)}>Open the message</Button></p>
       {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
       {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
-        {message.mentions?.length?<div className="question-source"><MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/></div>:<p className="question-source">{message.content.text}</p>}
+        <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>
         <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
           store={store} variant="detail" openMessage={openMessage} />
       </>}
@@ -151,34 +151,23 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
-    <div className="segmented" role="group" aria-label="Show">
-      <Button variant="bare" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
+    <header className="list-page-header"><div><h2>Questions</h2><p>Question batches waiting for you and the ones you answered.</p></div><div className="segmented" role="group" aria-label="Show">
+      <Button variant="ghost" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <span className="question-count-badge" aria-label={`, ${results!.total} waiting`}>{results!.total}</span>}</Button>
-      <Button variant="bare" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
-    </div>
+      <Button variant="ghost" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
+    </div></header>
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
     {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}
-    {items && items.length > 0 && <ol className="question-rows" ref={listRef}>
+    {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>
       {items.map((message) => {
         const asker = memberByID.get(message.sender_member_id);
-        return <li key={message.id} data-question-id={message.id} className="question-row">
-          <Button variant="bare" type="button" className="question-row-main" onClick={() => setSelected(message)}>
-            <Avatar memberID={message.sender_member_id} size={24} />
-            <span className="question-row-body">
-              <span className="question-row-head"><strong title={name(message.sender_member_id)}>{name(message.sender_member_id)}</strong>
-                {asker?.membership === "dismissed" && <span>no longer active</span>}
-                <span># {channelName(message.channel_id) ?? "deleted channel"}</span>
-                <Time value={message.created_at} /></span>
-              <span className="question-row-summary"><span>{questionCount(message.question_batch?.questions.length ?? 0)}</span>
-                <span className="question-row-excerpt">{excerpt(message)}</span></span>
-            </span>
-          </Button>
-          {message.mentions?.length&&<span className="question-row-mentions"><MentionPreview message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/></span>}
-          <IconButton icon="message" label={`Open the message in # ${channelName(message.channel_id) ?? "deleted channel"}`} onClick={() => void show(message)} />
-        </li>;
+        const body=message.mentions?.length?<MentionPreview interactive={false} message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:excerpt(message);
+        return <ListRow key={message.id} className="question-row" dataAttributes={{"data-question-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={name(message.sender_member_id)}
+          meta={<>{asker?.membership === "dismissed"&&<span>no longer active</span>}<TruncatedText text={`# ${channelName(message.channel_id)??"deleted channel"}`}/></>}
+          time={<Time value={message.created_at}/>} summary={excerpt(message)} body={body} footer={questionCount(message.question_batch?.questions.length??0)} onActivate={()=>setSelected(message)}/>;
       })}
     </ol>}
-    {error ? <PagingError message="Couldn't load questions." details={error} retry={() => void run(Boolean(results))} />
+    {error ? <Alert tone="error" title="Couldn't load questions." detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results))}} />
       : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading…" : "More questions"} />}
     {!results && !error && <p className="empty" role="status">Loading…</p>}
   </section>;

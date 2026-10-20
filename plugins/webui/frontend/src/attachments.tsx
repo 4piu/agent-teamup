@@ -2,10 +2,10 @@ import {useEffect, useRef, useState, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useBrowserResource} from "./browser-resources";
 import {FileDownload, ImageViewer} from "./image-viewer";
-import {PagingError, ScrollMore} from "./scroll-more";
+import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
-import {Button, Dialog, FileInput, Select, Time} from "./ui";
+import {Alert, Button, Dialog, FileInput, ListRow, Select, Time} from "./ui";
 
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
   const media = item.media_type.split(";")[0].toLowerCase();
@@ -91,12 +91,12 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
   const errors = attachmentErrors(files, limits);
   if (files.length === 0 && !error) return null;
   return <div className="draft-attachments">
-    {error && <p className="validation-error" role="alert">{error} <Button variant="bare" type="button" onClick={retry}>Retry limits</Button></p>}
+    {error && <p className="validation-error" role="alert">{error} <Button variant="ghost" type="button" onClick={retry}>Retry limits</Button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span>{file.name}<small>{attachmentBytes(file.size)}</small></span></>;
       return <li key={index} data-error={limits && file.size > limits.max_attachment_bytes}>
-      {kind === "image" ? <Button variant="bare" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
+      {kind === "image" ? <Button variant="ghost" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>; })}</ul>}
@@ -122,7 +122,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}>{item.file_name} · removed</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="bare" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}>{item.file_name}</Button>
+      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}>{item.file_name}</Button>
         : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}>{item.file_name}</a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
@@ -142,6 +142,23 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
 export function AttachmentItems({items, controller, owner}: {items: Attachment[]; controller: RoomController; owner: boolean}) {
   if (items.length === 0) return null;
   return <ul className="message-attachments" aria-label="Attachments">{items.map((item) => <li key={item.id}><AttachmentItem item={item} controller={controller} owner={owner} /></li>)}</ul>;
+}
+
+function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {
+  const [image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const kind=attachmentKind(item),url=useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
+  const sender=room.snapshot?.members.find((member)=>member.id===item.sender_member_id)?.display_name??item.sender_member_id;
+  const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??"deleted channel";
+  const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
+  return <>
+    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} onActivate={activate}
+      meta={<span>{sender} · # {channel}</span>} time={<Time value={item.created_at}/>} footer={error}
+      trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
+        <IconButton icon="message" label="Show message" onClick={()=>void showMessage(item).catch(cause=>setError(cause instanceof Error?cause.message:"Could not open the message."))}/>
+        <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
+    {image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}
+    {confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}
+  </>;
 }
 
 export function AttachmentList({room, controller, channelID, showMessage}: {
@@ -179,27 +196,22 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     finally { if (request === latest.current) setBusy(false); }
   };
   useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.attachmentRevision, room.connection]);
+  useEffect(() => { if (error) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={busy}>
     <div className="attachment-list-heading"><h3>Attachments</h3>
       <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; loadedCount.current = 50; setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
-    {busy && !page && <p role="status">Loading attachments…</p>}
-    {page?.attachments.length === 0 && <p>No attachments.</p>}
-    <ul>{page?.attachments.map((item) => <li key={item.id}>
-      <AttachmentItem item={item} owner controller={controller} returnTo={region}
-        details={<p className="field-note attachment-details"><span title={room.snapshot?.members.find((member) => member.id === item.sender_member_id)?.display_name ?? item.sender_member_id}>{room.snapshot?.members.find((member) => member.id === item.sender_member_id)?.display_name ?? item.sender_member_id}
-          {!channelID && ` · # ${room.snapshot?.channels.find((channel) => channel.id === item.channel_id)?.name ?? "deleted channel"}`}</span><Time value={item.created_at} /></p>}
-        actions={<IconButton icon="message" label="Show message" onClick={async () => { try { if (await showMessage(item) === false) setError("That message is no longer in the room."); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the message."); } }} />}
-        afterRemove={() => {
+    {busy && !page && <p className="empty" role="status">Loading attachments…</p>}
+    {page?.attachments.length === 0 && <p className="empty">No attachments.</p>}
+    <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("That message is no longer in the room.");return shown;}} removed={() => {
         const shown = current.current;
         if (!shown) return;
         const next = {...shown, attachments: shown.attachments.filter((entry) => entry.id !== item.id)};
         current.current = next; setPage(next);
-      }} />
-    </li>)}</ul>
-    {error && <PagingError message={page ? "Couldn’t load more files." : "Couldn’t load files."} details={error} retry={() => void read(false)} />}
+      }} />)}</ul>
+    {error && <Alert tone="error" title={page?"Couldn’t load more files.":"Couldn’t load files."} detail={error} action={{label:"Retry",onClick:()=>void read(false)}} />}
     {page?.next_cursor && !error && <ScrollMore cursor={page.next_cursor} enabled={!busy} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
   </section>;
 }

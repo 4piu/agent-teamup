@@ -96,7 +96,7 @@ test("the inline card and the Questions detail share one draft", async ({page, r
   await form.getByRole("radio", {name: /off/}).check();
   await form.getByRole("textbox", {name: "Answer to question 3"}).fill("typed inline");
   await openQuestions(page);
-  await page.locator(".question-row-main").filter({hasText: "Remote Boss"}).click();
+  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
   const detail = inline(page);
   await expect(detail.getByRole("radio", {name: /off/})).toBeChecked();
   await expect(detail.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("typed inline");
@@ -131,7 +131,7 @@ test("a complete Submit answers once, sends one reply and moves the batch to Ans
   await openQuestions(page);
   await expect(page.getByText("No questions waiting for you.")).toBeVisible();
   await page.getByRole("button", {name: "Answered", exact: true}).click();
-  await page.locator(".question-row-main").filter({hasText: "Remote Boss"}).click();
+  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
   await expect(page.getByText("Answered by you.")).toBeVisible();
   await expect(page.getByRole("button", {name: "Open the reply"})).toBeVisible();
   await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
@@ -200,7 +200,7 @@ test("a dismissed asker gets the answers saved with an explicit no-reply outcome
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await load(page);
   await openQuestions(page);
-  await page.locator(".question-row-main").click();
+  await page.locator(".question-row .ui-list-primary").click();
   const detail = inline(page);
   await expect(page.locator(".question-inactive")).toContainText("no longer active");
   await detail.getByRole("radio", {name: /off/}).check();
@@ -330,7 +330,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await openQuestions(page);
     await expect(page.locator(".question-row")).toHaveCount(1);
     await check("list");
-    await page.locator(".question-row-main").click();
+    await page.locator(".question-row .ui-list-primary").click();
     await expect(inline(page)).toBeVisible();
     await check("detail");
   });

@@ -71,3 +71,4 @@
    conversation, not a dialog, where .primary has no style of its own. */
 .question-actions .primary { background: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-3); font: inherit; cursor: pointer; }
 .question-actions .primary:disabled { opacity: .6; cursor: not-allowed; }
+.question-choice input { width: var(--space-7); height: var(--space-7); flex: none; }

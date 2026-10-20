@@ -110,7 +110,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       {batch.reply_status === "asker_unavailable" ? "Answers saved; asker is no longer active."
         : `Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
       {batch.reply_status === "sent" && batch.reply_message_id &&
-        <Button variant="bare" type="button" className="question-link" onClick={() => openMessage(batch.reply_message_id!, message.channel_id)}>Open the reply</Button>}</p>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => openMessage(batch.reply_message_id!, message.channel_id)}>Open the reply</Button>}</p>
     : batch.state === "withdrawn" ? <p className="question-outcome">Withdrawn by {batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? message.sender_member_id)}.</p>
     : !answerer ? <p className="question-outcome">Waiting for {names(batch.answerer_member_id)}.</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">
@@ -118,7 +118,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const withdrawControls = asker && open && <div className="question-actions">
     {withdrawKey ? <>
       <span className="result-unknown" role="status">{withdrawing ? "Withdrawing…" : "Withdraw outcome unknown."}</span>
-      <Button variant="bare" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
+      <Button variant="ghost" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
       : <Button variant="destructive" type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
   </div>;
   const confirm = confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
@@ -128,7 +128,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   if (variant === "inline" && !answering) {
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={`Questions for ${names(batch.answerer_member_id)}`}>
-      <Button variant="bare" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
+      <Button variant="ghost" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
         <span>{summary}</span><span className="question-state" data-state={batch.state}>{stateLabel(batch)}</span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
@@ -181,7 +181,7 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
           {choice.recommended && <span className="question-recommended">Recommended</span>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
-          <Button variant="bare" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
+          <Button variant="ghost" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
         <Textarea className="question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
           aria-label={question.choices.length === 0 ? `Answer to question ${index + 1}` : `Your own answer to question ${index + 1}`}
           placeholder={question.choices.length === 0 ? "Answer" : "Your own answer"} onChange={(event) => update(setText(draft, question, event.target.value))} />

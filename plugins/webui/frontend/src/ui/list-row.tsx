@@ -1,5 +1,6 @@
 import type {ReactNode} from "react";
 import {Button} from "./button";
+import {TruncatedText} from "./truncated-text";
 
 /** The first line of a plain-text body, for the primary target's accessible name. */
 export const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
@@ -27,6 +28,7 @@ export interface ListRowProps {
   /** Trailing actions: siblings of the primary target, above the stretched area. */
   trailing?: ReactNode;
   className?: string;
+  dataAttributes?: Record<`data-${string}`, string | undefined>;
 }
 
 /**
@@ -34,12 +36,13 @@ export interface ListRowProps {
  * stretched over the whole row by `::after`, so a click anywhere activates it; trailing actions are siblings above that area,
  * never nested inside it. Tab reaches the primary target, then each trailing action; the row shows the focus ring.
  */
-export function ListRow({media, title, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className}: ListRowProps) {
+export function ListRow({media, title, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
   const label = summary ? `${title}: ${firstLine(summary)}` : undefined;
+  const titleNode = title.length > 40 ? <TruncatedText text={title}/> : title;
   const primary = href !== undefined
-    ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{title}</a>
-    : <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{title}</Button>;
-  return <li className={`ui-list-row${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined}>
+    ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
+    : <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>;
+  return <li className={`ui-list-row${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
     {media && <span className="ui-list-media">{media}</span>}
     <div className="ui-list-main">
       <div className="ui-list-title-line"><span className="ui-list-title">{primary}</span>{meta}</div>

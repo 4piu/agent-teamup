@@ -46,7 +46,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
       observer?.disconnect();
       if (dialog.open) dialog.close();
       const target = returnTo?.current ?? opener;
-      requestAnimationFrame(() => target?.focus());
+      requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) target?.focus(); });
     };
   }, [open]);
   useEffect(() => {

@@ -1,11 +1,12 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
-import {PagingError, ScrollMore} from "./scroll-more";
+import {ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
-import {Button, Input, Time} from "./ui";
+import {unreadFor} from "./composition";
+import {Alert, Badge, Input, ListRow, Time, TruncatedText} from "./ui";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -102,6 +103,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   }, [query, scope, scope === "channel" ? channelID : undefined, expanded]);
 
   const count = results?.messages.length ?? 0;
+  useEffect(() => { if (error) requestAnimationFrame(() => panelRef?.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error, panelRef]);
   return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
     if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); inputRef.current?.focus(); }
   }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
@@ -117,7 +119,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
-          const first = panelRef?.current?.querySelector<HTMLButtonElement>(".search-result");
+          const first = panelRef?.current?.querySelector<HTMLButtonElement>(".ui-list-primary");
           if (first) { event.preventDefault(); first.focus(); }
         } }}
         aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else close(); setQuery(event.target.value); }} />
@@ -133,19 +135,18 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
     {notice && <p className="notice warning" role="alert">{notice}</p>}
-    {results && count > 0 && <ol className="search-results" data-stale={stale} aria-busy={stale}>
+    {results && count > 0 && <ol className="search-results ui-list" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           if (await open(message) === false) setNotice("That message is no longer in the room.");
-        };const details=<><Avatar memberID={message.sender_member_id} size={24} />
-          <span className="search-result-body">
-            <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
-              <span># {channelName(message.channel_id)}</span><Time value={message.created_at} /></span>
-            {message.mentions?.length?<MentionSearchExcerpt message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format} />}
-            {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span></>;return <li key={message.id}>{message.mentions?.length?<div className="search-result"><Button variant="bare" type="button" className="search-result-open" aria-label="Open message" onClick={()=>void activate()}>Open</Button>{details}</div>:<Button variant="bare" type="button" className="search-result" onClick={()=>void activate()}>{details}</Button>}</li>;})}
+        };const sender=memberByID.get(message.sender_member_id)?.display_name??message.sender_member_id;
+        const excerpt=message.search_excerpt?.text??message.content.text;
+        return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
+          meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+          time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={excerpt} onActivate={()=>void activate()}
+          body={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format}/>} footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ")||undefined}/>;})}
     </ol>}
-    {error && <PagingError message={results && !stale ? "Couldn’t load more results." : "Couldn’t search messages."} details={error} retry={() => void run(Boolean(results?.hasMore && !stale))} />}
+    {error && <Alert tone="error" title={results&&!stale?"Couldn’t load more results.":"Couldn’t search messages."} detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
     </section>}
   </div>;

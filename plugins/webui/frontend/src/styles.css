@@ -784,3 +784,22 @@ button.attachment-name { border: 0; background: none; color: var(--primary); fon
 button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .orderable>.drag-handle { min-width: 24px; }
 input[name="agents-after-restart"] { width:24px; height:24px; flex:none; }
+
+/* Shared list-page presentation (UI-3). */
+.list-page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.list-page-header h2, .list-page-header p { margin: 0; }
+.list-page-header p { color: var(--muted-foreground); font-size: var(--text-sm); }
+.ui-list-row.search-result { display: flex; grid-template-columns: none; border: 0; border-radius: var(--radius-lg); padding: var(--space-3); cursor: default; }
+.ui-list-row.search-result:hover { background: var(--accent); }
+.attachment-list-row .attachment-size { color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; }
+.attachment-list .ui-list { max-width: none; }
+@media (max-width: 40rem) {
+  .list-page-header { display: grid; }
+  .attachment-list-row { flex-wrap: wrap; }
+  .attachment-list-row .ui-list-main { min-width: calc(100% - var(--space-10)); }
+  .attachment-list-row .ui-list-trailing { width: 100%; justify-content: flex-end; }
+}
+@media (max-width: 40rem) {
+  .attachment-list .attachment-list-row { max-width: 100%; flex-wrap: wrap; overflow: hidden; }
+  .attachment-list .attachment-list-row .ui-list-trailing { max-width: 100%; flex-wrap: wrap; }
+}

@@ -156,7 +156,7 @@ test("a human answers an agent's question batch and the real core sends exactly 
     await expect(questions.getByRole("img", {name: "1 question waiting for your answer"})).toBeVisible();
     await questions.click();
     await expect(page.locator("#messages-heading")).toHaveText("Questions");
-    await page.locator(".question-row-main").filter({hasText: "Questioner"}).click();
+    await page.locator(".question-row .ui-list-primary").filter({hasText: "Questioner"}).click();
     const form = page.getByRole("region", {name: "Questions for you"});
     await form.getByRole("radio", {name: /last_state/}).check();
     await form.getByRole("textbox", {name: "Answer to question 2"}).fill("Keep the CLI wording.");
