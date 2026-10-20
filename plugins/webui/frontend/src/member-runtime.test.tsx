@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {MemberCardBody, memberFacts, nextTurnSetting} from "./member-runtime";
+import {appName, MemberCardBody, memberFacts, nextTurnSetting} from "./member-runtime";
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
@@ -46,37 +46,38 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(text(facts["Session cost"].value)).toBe("$3.46");
     expect(text(facts["Subagents"].value)).toBe("2 running");
     expect(text(facts["Compaction"].value)).toBe("In progress");
-    expect(text(facts["Folder"].value)).toBe("/work/teamup");
+    expect(text(facts["Folder"].value)).toContain("/work/teamup");
     expect(text(facts["Branch"].value)).toBe("at-46");
-    expect(text(facts["App"].value)).toBe("Claude Code 2.1.0");
+    expect(facts["App"]).toBeUndefined();
+    expect(appName(agent(full))).toBe("Claude Code 2.1.0");
     expect(text(facts["Context"].value)).toBe("76k of 200k tokens (38%)");
-    expect(text(facts["5-hour limit"].value)).toBe("72% used, resets 2026-10-16T15:00:00Z");
+    expect(text(facts["5-hour limit"].value)).toMatch(/^72% used, resets \S+ \d+:\d\d [AP]M$/);
     expect(text(facts["Model"].value)).toBe("claude-opus-5-5 · high");
-    expect(text(facts["Kind"].value)).toBe("Agent");
+    expect(facts["Kind"]).toBeUndefined();
   });
   it("gives presence, activity and delivery, with the time observed and never a 'since'", () => {
     const facts = label(agent(null, {delivery_paused: true}));
-    expect(text(facts["Presence"].value)).toBe("Online");
-    expect(text(facts["Activity"].value)).toBe(`Working · observed ${at}`);
+    expect(facts["Presence"]).toBeUndefined();
+    expect(text(facts["Activity"].value)).toBe(`Observed ${at}`);
     expect(text(facts["Delivery"].value)).toBe("Paused");
     const offline = label(agent(null, {presence: "offline", activity: {status: "idle", reason: null, observed_at: at, historical: true}}));
-    expect(text(offline["Presence"].value)).toBe(`Offline · last observed online ${at}`);
-    expect(text(offline["Activity"].value)).toContain(`Idle · observed ${at}`);
+    expect(offline["Presence"]).toBeUndefined();
+    expect(text(offline["Activity"].value)).toBe(`Observed ${at}`);
     expect(offline["Activity"].historical).toBe(true);
     const markup = renderToStaticMarkup(<MemberCardBody member={agent(null, {presence: "offline", activity: {status: "idle", reason: null, observed_at: at, historical: true}})} />);
-    expect(markup).toContain("earlier session");
+    expect(markup).toContain("values below are from that session");
     for (const rendered of [markup, renderToStaticMarkup(<MemberCardBody member={agent(null)} />)]) expect(rendered).not.toMatch(/\bsince\b/i);
   });
   it("says nothing was observed for an online agent with no activity, and carries the reason and retry time", () => {
-    expect(text(label(agent(null, {activity: null}))["Activity"].value)).toBe("Unknown · nothing observed yet");
+    expect(label(agent(null, {activity: null}))["Activity"]).toBeUndefined();
     const blocked = agent(null, {activity: {status: "unavailable", reason: {code: "quota", summary: "Quota exhausted", retry_at: at}, observed_at: at, historical: false}});
-    expect(text(label(blocked)["Activity"].value)).toContain(`Unavailable · observed ${at}Quota exhausted · until ${at}`);
+    expect(text(label(blocked)["Activity"].value)).toBe(`Observed ${at}Quota exhausted · until ${at}`);
   });
   it("shows a person's status and no agent-only rows", () => {
     const person = agent(null, {kind: "human", control_mode: null, activity: null, human_status: {state: "away", changed_at: at} as never});
     const facts = label(person);
-    expect(text(facts["Kind"].value)).toBe("Person");
-    expect(text(facts["Status"].value)).toBe("Away");
+    expect(facts["Kind"]).toBeUndefined();
+    expect(facts["Status"]).toBeUndefined();
     for (const name of ["Activity", "Delivery", "Connector"]) expect(facts[name]).toBeUndefined();
   });
   it("never shows observation sources", () => {
@@ -87,7 +88,8 @@ describe("the profile card keeps every detail that left the row", () => {
     const facts = label(old);
     expect(facts["Branch"].historical).toBe(true);
     expect(facts["Model"].historical).toBe(false);
-    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/Branch<\/dt><dd>old<span class="fact-note"> · earlier session/);
+    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/Some values below are from an earlier session\.[\s\S]*data-historical="true"><dt>Branch<\/dt><dd>old<\/dd>/);
+    expect(renderToStaticMarkup(<MemberCardBody member={old} />).match(/earlier session/g)).toHaveLength(1);
   });
   it("names bucket and slot only when windows of one kind would share a label", () => {
     const window = (bucket: string, slot: string, kind: "weekly" | "five_hour") => ({...item, bucket_id: bucket, bucket_label: null, slot, kind,

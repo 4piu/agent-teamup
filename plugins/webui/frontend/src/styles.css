@@ -283,10 +283,6 @@ button.danger:disabled { opacity: .6; }
 .configuration-choices { border-left: .2rem solid var(--primary); padding-left: var(--space-3); }
 .details-panel pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .roster ul { display: grid; gap: var(--space-2); }
-.person { display: grid; grid-template-columns: 2.25rem 1fr; gap: var(--space-2_5); padding: var(--space-2_5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
-.person-body { min-width: 0; display: grid; gap: var(--space-1); }
-.person-body > span, .person-body > small { color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.person-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1_5); }
 /* Activity is a labelled badge: its colour always comes with its text. */
 .activity-reason { color: var(--foreground) !important; }
 .runtime { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -403,10 +399,6 @@ button.danger:disabled { opacity: .6; }
 .secondary { background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-3); cursor: pointer; }
 .composer .priority-field { font-weight: 500; }
 
-.person-head .member-actions { margin-left: auto; position: relative; }
-.person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"], .person-head .member-actions > button:not(.icon-button) {
-  position: absolute; top: 100%; right: 0; z-index: calc(var(--z-base) + 6); width: max-content; max-width: 14rem; margin: var(--space-1) 0 0; padding: var(--space-1) var(--space-2); font-size: var(--text-xs);
-  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 /* Focus moved into view never stops under the floating jump button. */
 .messages-region { scroll-padding-bottom: var(--space-14); scroll-padding-top: var(--space-2); }
 /* In a pane too short to scroll comfortably (a landscape phone), a floating
@@ -435,8 +427,6 @@ button.danger:disabled { opacity: .6; }
 .ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .ui-dialog details { margin-top: var(--space-1); }
 .ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); min-height: 1.5rem; line-height: 1.5rem; }
-.person-head { flex-wrap: nowrap; }
-.person-head > strong { min-width: 0; overflow-wrap: anywhere; }
 
 /* Owner notes, 2026-10-13 (third round). */
 /* Thinner top bar and channel header. */
@@ -451,7 +441,6 @@ button.danger:disabled { opacity: .6; }
 .composer > * { max-width: none; }
 /* Names stay on one line; a long one ends in an ellipsis (its full text is
    still the name read out and shown in the tooltip). */
-.person-head > strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* Panel headings: title on the left, actions together on the right. */
 .region-heading .heading-add { margin-left: auto; }
 /* Close only exists for the phone drawers. */
@@ -462,17 +451,12 @@ button.danger:disabled { opacity: .6; }
 .recipients-field[data-invalid="true"] { animation: shake var(--duration-shake) var(--ease); }
 .recipients-field[data-invalid="true"] .add-recipient { border-color: var(--destructive) !important; box-shadow: var(--shadow-error-ring); }
 @keyframes shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-.35rem); } 40%, 80% { transform: translateX(.35rem); } }
-.person-head { min-width: 0; }
 /* The send spinner turns; with reduced motion it stays as a partial ring. */
 .icon .spin { transform-origin: 12px 12px; animation: spin var(--duration-spin) linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .actions-anchor { display: inline-flex; gap: var(--space-0_5); }
 /* The name and its badge share a line when they fit and wrap when the panel
    is narrow; the menu keeps its own column, always inside the panel. */
-.person-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1_5); }
-.person-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-1_5); min-width: 0; }
-.person-title > strong { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.person-head .member-actions { margin-left: 0; }
 /* Seen but not yet read: an outlined avatar beside the filled "read" ones. */
 /* Seen, not read: the same picture, faded, with a dashed ring. */
 .reader.seen { border: 2px dashed var(--muted-foreground); }

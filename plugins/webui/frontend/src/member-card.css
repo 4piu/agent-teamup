@@ -1,42 +1,46 @@
-/* The members list's avatar presence dot, activity line and profile card, and
-   the usage-limit bars (AT-46). Imported by member-card.tsx; colours come from
-   the theme variables, so both themes follow. */
+/* The members list's avatar with its presence dot, the profile card behind it (a popover on a wide screen, a sheet below
+   640 px) and the usage-limit bars. Colours come from the theme variables, so both themes follow. */
 
-.member-avatar-button { position: relative; display: block; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; align-self: center; }
-.member-avatar-button:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
+.member-avatar-button.ui-button { position: relative; display: block; flex: none; width: 36px; height: 36px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: none; align-self: center; }
+.member-avatar-button.ui-button:hover { background: none; }
 .member-avatar-button .member-avatar { display: block; }
 
-/* Presence: a filled dot when connected, a hollow ring when not, so the two
-   differ by shape as well as colour; the panel-coloured halo keeps it
-   legible over any picture. */
+/* Presence: a filled dot when connected, a hollow ring when not, so the two differ by shape as well as colour; the
+   panel-coloured halo keeps it legible over any picture. */
 .presence-dot { position: absolute; right: -2px; bottom: -2px; width: .8rem; height: .8rem; box-sizing: border-box; border-radius: 50%; background: var(--presence-on); border: 2px solid var(--presence-on); box-shadow: var(--shadow-halo); }
 .presence-dot[data-online="false"] { background: var(--card); border-color: var(--presence-off); }
 
-.activity-line { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
-.activity-line .icon { width: .85rem; height: .85rem; flex: none; }
-.activity-line[data-status="busy"] { color: var(--primary-ink); font-weight: 650; }
-.activity-line[data-historical="true"] { font-style: italic; }
+.member-card.ui-popover { box-sizing: border-box; width: 22rem; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: var(--space-3); font-size: var(--text-sm); }
+.member-card-content { display: grid; gap: var(--space-2_5); min-width: 0; }
+.member-sheet-header { padding: 0 var(--space-4) var(--space-2); }
+.member-card-head { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.member-card-identity { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
+.member-card-name { font-size: var(--text-base); overflow-wrap: anywhere; }
+.member-card-description { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.member-card-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.member-card-close { flex: none; }
+.member-card-alert { font-size: var(--text-xs); }
+.member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
-.member-card { position: fixed; z-index: var(--z-modal); box-sizing: border-box; width: max-content; max-width: min(22rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
-  padding: var(--space-3) var(--space-3); background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); font-size: var(--text-xs); }
-.member-card[data-placed="false"] { visibility: hidden; }
-.member-card-head { display: flex; align-items: center; gap: var(--space-2_5); margin-bottom: var(--space-1_5); min-width: 0; }
-.member-card-head > div { min-width: 0; }
-.member-card-head strong { display: block; font-size: var(--text-base); overflow-wrap: anywhere; }
-.member-card-head p { margin: var(--space-0_5) 0 0; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.member-facts { margin: 0; }
-.member-facts .fact { grid-template-columns: 6rem minmax(0, 1fr); }
-.member-facts .fact[role="note"] dd { color: var(--foreground); }
+/* The facts: one two-column grid, the label on the left and its value on the right, with a bar above its text. */
+.member-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1_5) var(--space-4); margin: 0; font-size: var(--text-sm); }
+.member-facts .fact { display: contents; }
+.member-facts dt { color: var(--muted-foreground); }
+.member-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }
-.fact-note { color: var(--muted-foreground); font-style: italic; }
+.member-facts .fact[role="note"] dd { color: var(--foreground); }
 .member-facts .activity-reason { display: block; color: var(--foreground); }
 
-/* A usage limit: the fill runs from green (0% used) to red (100%) on one
-   hue run; the number and reset time stay beside the bar, and the bar is a
-   meter with that same text as its value. The unfilled part is the panel
-   itself, so the fill is measured against the panel in both themes. */
-.limit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-0_5) var(--space-2); }
-.limit-track { flex: none; box-sizing: border-box; width: 5rem; height: .6rem; border: 1px solid var(--muted-foreground); border-radius: 999px; background: var(--card); overflow: hidden; }
+/* A usage limit: the fill runs from green (0% used) to red (100%) on one hue run; the number and reset time sit under the
+   bar, and the bar is a meter with that same text as its value. The unfilled part is the panel itself. */
+.limit-bar { display: grid; gap: var(--space-0_5); min-width: 0; }
+.limit-track { display: block; box-sizing: border-box; width: 100%; height: .5rem; border: 1px solid var(--muted-foreground); border-radius: var(--radius-xl); background: var(--card); overflow: hidden; }
 .limit-fill { display: block; height: 100%; background: var(--primary); }
 .limit-fill[data-gradient] { background: hsl(var(--limit-hue) var(--limit-saturation) var(--limit-l)); }
-.limit-text { min-width: 0; overflow-wrap: anywhere; }
+.limit-text { min-width: 0; overflow-wrap: anywhere; color: var(--muted-foreground); font-size: var(--text-xs); }
+
+.member-card-footer { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+.member-card-footer .member-actions { display: block; }
+.member-sheet .member-card-footer { display: grid; grid-template-columns: 1fr 1fr; }
+.member-sheet .member-card-footer .ui-button { min-height: 2.75rem; width: 100%; }
+.member-sheet .ui-sheet-body { display: grid; gap: var(--space-2_5); }

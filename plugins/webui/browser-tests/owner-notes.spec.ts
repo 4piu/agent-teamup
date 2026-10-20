@@ -191,7 +191,7 @@ test("the people panel shows a glance, and its card shows the session without di
   await loadDemo(page);
   await openPeople(page);
   const claude = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
-  await expect(claude.locator(".activity-line")).toHaveText("Working");
+  await expect(claude.locator(".person-badge")).toHaveText("Working");
   for (const moved of ["claude-opus-5-5", "context", "subagents"]) await expect(claude).not.toContainText(moved);
   const card = await openMemberCard(page, claude);
   await expect(card).toContainText("claude-opus-5-5 · high");

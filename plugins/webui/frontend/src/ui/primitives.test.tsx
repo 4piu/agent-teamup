@@ -156,6 +156,13 @@ describe("Sheet", () => {
     expect(html).toMatch(/aria-labelledby="([^"]+)"/);
     expect(html).toContain("Message actions");
   });
+  it("takes a custom header in place of the plain title, labelled by the id it is given", () => {
+    const html = renderToStaticMarkup(<Sheet open={false} title="Ignored" header={(id) => <div className="custom-header"><h2 id={id}>Ada</h2><span>chips</span></div>} onClose={noop}>Body</Sheet>);
+    const id = html.match(/aria-labelledby="([^"]+)"/)![1];
+    expect(html).toContain(`<h2 id="${id}">Ada</h2>`);
+    expect(html).not.toContain("Ignored");
+    expect(html).not.toContain("ui-sheet-title");
+  });
   it("closes on a swipe down of at least the threshold, not on a short or upward drag", () => {
     expect(swipeCloses(100, 100 + swipeCloseDistance)).toBe(true);
     expect(swipeCloses(100, 100 + swipeCloseDistance - 1)).toBe(false);

@@ -260,7 +260,7 @@ test("an oversized process row is explicit and paging can advance past it",async
 
 test("the stopped card has a stale escaped process fact and macOS is explicit",async({page,request},info)=>{
  await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Members",exact:true}).click();
- const row=personRow(page,"claude-live 6b4ffc41");await expect(row.locator(".process-fact")).toContainText("Stopped · 2 processes still running · escaped · last seen 2 min ago");
+ const row=personRow(page,"claude-live 6b4ffc41");await expect(row.locator(".person-badge")).toHaveText("Paused");await expect(row.locator('.person-fact[data-kind="leftover"]')).toContainText("2 leftover processes (escaped)");
  for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.screenshot({path:info.outputPath(`process-card-${theme}-${page.viewportSize()!.width}.png`)});}
  await request.post(`${mock}/test/manager-script`,{data:[{operation_id:"worker.processes",state:"failed",terminal_code:"os_unsupported",terminal_summary:"process facts are unavailable on this operating system"}]});
  const card=await openMemberCard(page,row);await card.getByRole("button",{name:"Conversation",exact:true}).click();const panel=page.getByRole("dialog",{name:/Conversation with claude-live/});
@@ -283,7 +283,7 @@ test("an idle open conversation and its member fact advance on a room event with
   await expect(panel.locator(".t-end")).toHaveCount(2);
   await expect(panel.getByText(/^Woken by the room/)).toBeVisible();
   const row = personRow(page, worker);
-  await expect(row.locator(".last-turn-fact")).toContainText("Last turn ended · sent 2, acknowledged 1");
+  await expect(row.locator('.person-fact[data-kind="last-turn"]')).toContainText("Last turn ended · sent 2, acknowledged 1");
 });
 
 test("conversation failure retries, stopped history is labelled, and the panel is accessible and responsive", async ({page, request}, info) => {

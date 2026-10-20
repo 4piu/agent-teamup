@@ -246,7 +246,8 @@ test("the last member's menu tooltip is one layer inside the window and above ch
   const row = page.locator("#roster-panel .person").last();
   // The menu's items carry their own visible labels now; the tooltip belongs to the "⋯" button that opens it.
   const action = row.getByRole("button", {name: /^Actions for/});
-  // Keyboard focus works on both pointer and touch layouts.
+  // Keyboard focus works on both pointer and touch layouts. A focus that scrolls the pane hides the tooltip, so the row starts in view.
+  await row.scrollIntoViewIfNeeded();
   await action.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");

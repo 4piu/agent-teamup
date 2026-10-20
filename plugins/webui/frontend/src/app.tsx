@@ -4,12 +4,11 @@ import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField} from "./priority-field";
-import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
+import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
-import {ConversationOpener, ConversationPanel, LastTurnLine} from "./conversation-ui";
-import {ProcessFactLine} from "./process-ui";
-import {ActivityLine, MemberAvatar} from "./member-card";
+import {ConversationOpener, ConversationPanel} from "./conversation-ui";
+import {MemberRow} from "./member-row";
 import type {Member, Message, MessageCreateRequest, Notice, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
@@ -17,7 +16,7 @@ import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
-import {MemberMenu} from "./member-menu";
+import {MemberActionsContext, MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
 import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
@@ -464,7 +463,8 @@ export function App({controller, browserAccess}: AppProps) {
     }
   };
 
-  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
+  const messageMember = (target: Member) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
+  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><MemberActionsContext.Provider value={{room, channelName: selected?.name, onMessage: messageMember}}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -521,7 +521,9 @@ export function App({controller, browserAccess}: AppProps) {
       <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul aria-labelledby="channels-heading">
         {channelOrder.sorted(channels).map((channel) => <li key={channel.id} className="orderable channel-row" data-current={view === "channel" && channel.id === selected?.id} {...channelOrder.rowProps(channel.id)}>
-          <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
+          <ReorderActions label={channelLabel(channel.id)} order={channelOrder.menuOrder(channel.id)}>
+            <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
+          </ReorderActions>
           <Button variant="ghost" className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
@@ -744,25 +746,9 @@ export function App({controller, browserAccess}: AppProps) {
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
-      <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) => {
-        const live = liveByMember.get(member.id);
-        const condition = live ?? member;
-        return <li key={member.id} className="person orderable" {...memberOrder.rowProps(member.id)}>
-          <DragHandle label={member.display_name} busy={sidebar.busy} {...memberOrder.handleProps(member.id)} />
-          <MemberAvatar member={condition} controller={controller} />
-          <div className="person-body">
-            <div className="person-head"><span className="person-title"><strong title={member.display_name}>{member.display_name}</strong>
-              {condition.kind === "human" && condition.human_status && <span className="human-status"><i className="declared-status-dot" data-status={condition.human_status.state} aria-hidden="true" />{humanize(condition.human_status.state)}</span>}
-              </span>
-              <MemberMenu member={condition} room={room} controller={controller} channelName={selected?.name} preload={membersVisible} order={memberOrder.menuOrder(member.id)}
-                onMessage={(target) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }} /></div>
-            <ActivityLine member={condition} />
-            <ProcessFactLine member={condition} controller={controller} />
-            <LastTurnLine member={condition} controller={controller} />
-
-          </div>
-        </li>;
-      })}</ul>
+      <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
+        <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
+          reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} />)}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
     {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
@@ -785,7 +771,7 @@ export function App({controller, browserAccess}: AppProps) {
         if (target && await openSearchResult(target)) closeConversation();
       })(); }} />;
   })()}
-  </div></ConversationOpener.Provider></AvatarContext.Provider>;
+  </div></MemberActionsContext.Provider></ConversationOpener.Provider></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

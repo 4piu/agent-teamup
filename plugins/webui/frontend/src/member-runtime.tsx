@@ -1,56 +1,125 @@
-import {useEffect, useState} from "react";
-import {formatTime} from "./time-format";
-import {ConversationButton} from "./conversation-ui";
-import {connectorBuildDiffers, connectorBuildNote, humanize} from "./composition";
-import {activityText, limitHue} from "./member-card-state";
+import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
+import {Avatar} from "./avatar";
+import {connectorBuildDiffers, connectorBuildNote} from "./composition";
+import {conversationAccess, type LastTurn} from "./conversation";
+import {ConversationOpener} from "./conversation-ui";
+import {limitHue} from "./member-card-state";
+import {MemberActionsContext, MemberMenu} from "./member-menu";
+import {baseName, isManaged, lastTurnText, memberBadge} from "./member-row-state";
+import {duration} from "./process-ui";
 import type {RoomController} from "./state";
+import {fullTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerBindingSummary} from "./types";
+import {Alert, Badge, Button, IconButton, Time, TruncatedText} from "./ui";
 
 const harnessNames: Record<string, string> = {"claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", copilot: "Copilot"};
 
+/** The app and its version, as the harness reports them: "Claude Code 2.1.288". */
+export function appName(member: Pick<Member, "runtime">): string | undefined {
+  const harness = member.runtime?.harness;
+  return harness ? [harnessNames[harness.id] ?? harness.id, harness.version].filter(Boolean).join(" ") : undefined;
+}
+
 /**
- * Everything the members list used to show in each row, now in the profile
- * card behind the avatar (AT-46): presence and activity with the time Teamup
- * observed them, the model and the next turn's setting, context, usage-limit
- * bars, and the session's plan, credits, cost, subagents, compaction, branch,
- * folder, conversation title and app. Values from an earlier session say so
- * in words, since a tooltip is not reachable by keyboard or touch.
+ * A member's profile card (artboards 1 and 6): who they are and how they are doing, from what Teamup observed, with the
+ * actions at the foot. A popover on a wide screen and a sheet below 640 px put the same content in front of the person.
  */
-export function BoundMemberCardBody({member, controller}: {member: Member; controller: RoomController}) {
+export function BoundMemberCard({member, controller, titleID, onClose, part = "all"}: {member: Member; controller: RoomController; titleID?: string; onClose?: () => void;
+  /** A sheet shows the header as its own heading, then the rest as its body. */
+  part?: "all" | "header" | "rest"}) {
   const [bindings, setBindings] = useState(() => controller.runtime.current().bindings);
   useEffect(() => controller.runtime.subscribe((runtime) => setBindings(runtime.bindings)), [controller]);
-  return <><MemberCardBody member={member} effective={bindings.find((binding) => binding.member_id === member.id)?.effective_settings} />
-    <ConversationButton member={member} controller={controller} /></>;
+  const binding = bindings.find((value) => value.member_id === member.id);
+  const lastTurn = useLastTurn(controller, binding, member.id);
+  return <>
+    {part !== "rest" && <MemberCardHeader member={member} binding={binding} titleID={titleID} onClose={onClose} />}
+    {part !== "header" && <>
+      <MemberCardBody member={member} binding={binding} effective={binding?.effective_settings} last={lastTurn} />
+      <MemberCardFooter member={member} controller={controller} onDone={onClose} />
+    </>}
+  </>;
+}
+
+/** The worker's newest turn, kept fresh by the same store that feeds the row's fact line. */
+function useLastTurn(controller: RoomController, binding: WorkerBindingSummary | undefined, memberID: string): LastTurn | undefined {
+  const canTurns = useMemo(() => binding ? conversationAccess({...controller.runtime.current(), bindings: [binding]}, memberID)?.canTurns ?? false : false, [binding, controller, memberID]);
+  useEffect(() => { if (canTurns && binding) controller.lastTurns.observe(binding); }, [canTurns, binding, controller]);
+  useSyncExternalStore(controller.lastTurns.subscribe, controller.lastTurns.snapshot, controller.lastTurns.snapshot);
+  return canTurns && binding ? controller.lastTurns.get(binding.binding_id) : undefined;
+}
+
+/** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
+export function MemberCardHeader({member, binding, titleID, onClose}: {member: Member; binding?: WorkerBindingSummary; titleID?: string; onClose?: () => void}) {
+  const badge = memberBadge(member, binding);
+  const app = appName(member);
+  return <div className="member-card-head">
+    <Avatar memberID={member.id} size={40} />
+    <div className="member-card-identity">
+      <strong id={titleID} className="member-card-name">{member.display_name}</strong>
+      {member.description && <p className="member-card-description">{member.description}</p>}
+      <div className="member-card-chips">
+        <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>
+        {member.kind !== "human" && <Badge tone="outline">{[isManaged(member, binding) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ")}</Badge>}
+      </div>
+    </div>
+    {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
+  </div>;
 }
 
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
-export function MemberCardBody({member, effective}: {member: Member; effective?: WorkerBindingSummary["effective_settings"]}) {
-  const facts = memberFacts(member, effective, formatTime);
-  return <dl className="fact-grid member-facts">{facts.map((fact) =>
-    <div key={fact.label} className="fact" data-historical={fact.historical} role={fact.role}>
-      <dt>{fact.label}</dt><dd>{fact.value}{fact.historical && <span className="fact-note"> · earlier session</span>}</dd></div>)}</dl>;
+/** What shows under the header: the leftover-process alert, the one note about earlier sessions, and the facts. */
+export function MemberCardBody({member, effective, binding, last, formatTime: render}: {member: Member; effective?: WorkerBindingSummary["effective_settings"]; binding?: WorkerBindingSummary;
+  last?: LastTurn; formatTime?: (value: string) => ReactNode}) {
+  const facts = memberFacts(member, effective, render ?? ((value) => <Time value={value} />), last);
+  const leftover = leftoverAlert(binding);
+  const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
+  return <>
+    {leftover && <Alert tone="warning" title={leftover} className="member-card-alert" />}
+    {note && <p className="member-card-note">{note}</p>}
+    <dl className="member-facts">{facts.map((fact) =>
+      <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}>
+        <dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
+  </>;
 }
 
-/** The card's rows in reading order; pure, so each field can be pinned. */
-export function memberFacts(member: Member, effective: WorkerBindingSummary["effective_settings"] | undefined, formatTime: (value: string) => string): Fact[] {
+/** "1 leftover process still running: python · 2 min": the escaped processes of a worker that is no longer running. */
+export function leftoverAlert(binding: WorkerBindingSummary | undefined): string | undefined {
+  const summary = binding?.process_summary;
+  const count = (summary?.processes ?? 0) + (summary?.unclassified ?? 0);
+  if (!binding || !summary || count === 0 || (binding.binding_state === "managed" && binding.controller_state === "ready")) return undefined;
+  const oldest = summary.oldest_non_helper;
+  return `${count} leftover ${count === 1 ? "process" : "processes"} still running${oldest ? `: ${baseName(oldest.argv0)}` : ""} · ${duration(summary.scan_age_seconds)}`;
+}
+
+/** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */
+export function sessionNote(member: Member, facts: Fact[], time: (value: string) => ReactNode): ReactNode {
+  if (member.presence === "offline" && member.kind !== "human") {
+    return <>{member.last_online_at ? <>Last seen online {time(member.last_online_at)} · values below are from that session</> : "Values below are from the last session"}</>;
+  }
+  return member.kind !== "human" && facts.some((fact) => fact.historical) ? "Some values below are from an earlier session." : undefined;
+}
+
+/** Conversation (the primary action, where the manager offers it) and More actions (the member menu). */
+export function MemberCardFooter({member, controller, onDone}: {member: Member; controller: RoomController; onDone?: () => void}) {
+  const open = useContext(ConversationOpener);
+  const actions = useContext(MemberActionsContext);
+  const [available, setAvailable] = useState(() => Boolean(conversationAccess(controller.runtime.current(), member.id)));
+  useEffect(() => controller.runtime.subscribe((runtime) => setAvailable(Boolean(conversationAccess(runtime, member.id)))), [controller, member.id]);
+  const conversation = open && available && member.kind === "agent";
+  if (!conversation && !actions) return null;
+  return <div className="member-card-footer">
+    {actions && <MemberMenu member={member} room={actions.room} controller={controller} channelName={actions.channelName} triggerLabel="More actions"
+      onMessage={(target) => { onDone?.(); actions.onMessage(target); }} />}
+    {conversation && <Button className="conversation-button" onClick={() => { onDone?.(); open(member); }}>Conversation</Button>}
+  </div>;
+}
+
+/** The card's rows in reading order; pure, so each field can be pinned. `time` renders a moment (a <Time> in the card). */
+export function memberFacts(member: Member, effective: WorkerBindingSummary["effective_settings"] | undefined, time: (value: string) => ReactNode, last?: LastTurn): Fact[] {
   const runtime = member.runtime;
   const facts: Fact[] = [];
   const human = member.kind === "human";
-  facts.push({label: "Kind", value: human ? "Person" : "Agent"});
-  if (runtime?.harness) facts.push({label: "App", value: [harnessNames[runtime.harness.id] ?? runtime.harness.id, runtime.harness.version].filter(Boolean).join(" "), historical: runtime.harness.historical});
-  facts.push({label: "Presence", value: member.presence === "online" ? "Online"
-    : `Offline${member.last_online_at ? ` · last observed online ${formatTime(member.last_online_at)}` : ""}`});
-  if (human) {
-    if (member.human_status) facts.push({label: "Status", value: humanize(member.human_status.state)});
-  } else {
-    const activity = member.activity;
-    facts.push({label: "Activity", historical: activity?.historical, value: <>{activityText(activity)}
-      {activity?.observed_at ? ` · observed ${formatTime(activity.observed_at)}` : " · nothing observed yet"}
-      {activity?.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? ` · until ${formatTime(activity.reason.retry_at)}` : ""}</span>}</>});
-    facts.push({label: "Delivery", value: member.delivery_paused ? "Paused" : "Active"});
-    if (connectorBuildDiffers(member)) facts.push({label: "Connector", role: "note", value: connectorBuildNote});
-  }
   const next = nextTurnSetting(runtime, effective);
   // The observed model and the setting applied for the next turn read inline: "observed › applied" (AT-47).
   const observed = runtime?.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
@@ -61,12 +130,12 @@ export function memberFacts(member: Member, effective: WorkerBindingSummary["eff
   if (runtime?.context) {
     const {used_tokens, window_tokens} = runtime.context;
     facts.push({label: "Context", historical: runtime.context.historical, value: window_tokens
-      ? <><Bar label="Context used" percent={used_tokens / window_tokens * 100} text={`${tokens(used_tokens)} of ${tokens(window_tokens)} tokens (${Math.round(used_tokens / window_tokens * 100)}%)`} />
-      </> : `${tokens(used_tokens)} tokens`});
+      ? <Bar label="Context used" percent={used_tokens / window_tokens * 100} text={`${tokens(used_tokens)} of ${tokens(window_tokens)} tokens (${Math.round(used_tokens / window_tokens * 100)}%)`} />
+      : `${tokens(used_tokens)} tokens`});
   }
   for (const window of runtime?.limits ?? []) {
     const label = limitLabel(window, runtime!.limits);
-    facts.push({label, historical: window.historical, value: <LimitBar label={label} used={window.used_percent} resetsAt={window.resets_at} formatTime={formatTime} />});
+    facts.push({label, historical: window.historical, value: <LimitBar label={label} used={window.used_percent} resetsAt={window.resets_at} />});
   }
   if (runtime?.plan) facts.push({label: "Plan", value: runtime.plan.name, historical: runtime.plan.historical});
   if (runtime?.credits) {
@@ -77,30 +146,47 @@ export function memberFacts(member: Member, effective: WorkerBindingSummary["eff
   if (runtime?.subagents) facts.push({label: "Subagents", value: `${runtime.subagents.running} running`, historical: runtime.subagents.historical});
   if (runtime?.compaction && runtime.compaction.in_progress !== null) {
     facts.push({label: "Compaction", historical: runtime.compaction.historical, value: runtime.compaction.in_progress ? "In progress"
-      : runtime.compaction.last_finished_at ? `Last finished ${formatTime(runtime.compaction.last_finished_at)}` : "Not running"});
+      : runtime.compaction.last_finished_at ? <>Last finished {time(runtime.compaction.last_finished_at)}</> : "Not running"});
   }
   if (runtime?.branch) facts.push({label: "Branch", value: runtime.branch.name, historical: runtime.branch.historical});
-  if (runtime?.cwd) facts.push({label: "Folder", value: <code>{runtime.cwd.path}</code>, historical: runtime.cwd.historical});
+  if (runtime?.cwd) facts.push({label: "Folder", historical: runtime.cwd.historical, value: <TruncatedText text={runtime.cwd.path} middle mono copyLabel="Copy folder path" />});
   if (runtime?.title && runtime.title.text !== null) facts.push({label: "Conversation", value: runtime.title.text, historical: runtime.title.historical});
+  if (human) {
+    if (member.human_status?.automatic) facts.push({label: "Status", value: "Set automatically"});
+  } else {
+    const activity = member.activity;
+    // The status word is the card's badge; only what the badge cannot say is a row.
+    if (activity?.reason || activity?.observed_at) {
+      facts.push({label: "Activity", historical: activity.historical, value: <>
+        {activity.observed_at ? <>Observed {time(activity.observed_at)}</> : null}
+        {activity.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? <> · until {time(activity.reason.retry_at)}</> : ""}</span>}</>});
+    }
+    facts.push({label: "Delivery", value: member.delivery_paused ? "Paused" : "Active"});
+    if (connectorBuildDiffers(member)) facts.push({label: "Connector", role: "note", value: connectorBuildNote});
+    const turn = lastTurnText(last);
+    if (turn) facts.push({label: "Last turn", value: <>{turn.text.replace(/^Last turn /, "").replace(/^./, (character) => character.toUpperCase())} · {time(turn.at)}</>});
+  }
   return facts;
 }
 
-function Bar({label, percent, text, hue}: {label: string; percent: number; text: string; hue?: number}) {
+function Bar({label, percent, text, valueText, hue}: {label: string; percent: number; text: ReactNode; valueText?: string; hue?: number}) {
   const clamped = Math.min(100, Math.max(0, percent));
+  const value = valueText ?? (typeof text === "string" ? text : undefined);
   return <span className="limit-bar">
-    <span role="meter" className="limit-track" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped)} aria-valuetext={text}>
+    <span role="meter" className="limit-track" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped)} aria-valuetext={value}>
       <span className="limit-fill" data-gradient={hue !== undefined || undefined} style={{width: `${clamped}%`, ...(hue === undefined ? {} : {"--limit-hue": hue} as React.CSSProperties)}} /></span>
     <span className="limit-text">{text}</span></span>;
 }
 
-/** A usage-limit bar: the fill runs green to red with the share used; the number stays beside it. */
-export function LimitBar({label, used, resetsAt, formatTime}: {label: string; used: number; resetsAt: string | null; formatTime: (value: string) => string}) {
-  return <Bar label={label} percent={used} hue={limitHue(used)} text={limitText(used, resetsAt, formatTime)} />;
+/** A usage-limit bar: the fill runs green to red with the share used; the number and reset time sit under the bar. */
+export function LimitBar({label, used, resetsAt, formatTime: render}: {label: string; used: number; resetsAt: string | null; formatTime?: (value: string) => string}) {
+  const text = limitText(used, resetsAt, render);
+  return <Bar label={label} percent={used} hue={limitHue(used)} valueText={text} text={resetsAt ? <span title={fullTime(resetsAt)}>{text}</span> : text} />;
 }
 
-/** "72% used, resets 3:00 PM": the bar's visible text and its accessible value. */
-export function limitText(used: number, resetsAt: string | null, formatTime: (value: string) => string): string {
-  return `${Math.round(used)}% used${resetsAt ? `, resets ${formatTime(resetsAt)}` : ""}`;
+/** "72% used, resets 3:00 PM": the bar's visible text. Its accessible value is the same text. */
+export function limitText(used: number, resetsAt: string | null, render: (value: string) => string = (value) => formatTime(value)): string {
+  return `${Math.round(used)}% used${resetsAt ? `, resets ${render(resetsAt)}` : ""}`;
 }
 
 export function nextTurnSetting(runtime: Member["runtime"], effective?: WorkerBindingSummary["effective_settings"]): string | undefined {

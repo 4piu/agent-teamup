@@ -1,14 +1,15 @@
 import {expect, type Locator, type Page} from "@playwright/test";
 
-export const personRow = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
-export const memberCard = (page: Page) => page.locator(".member-card");
+export const personRow = (page: Page, name: string) => page.locator("#roster-panel .person").filter({has: page.locator(".person-name", {hasText: name})});
+export const memberCard = (page: Page) => page.locator(".member-card, .member-sheet");
 
 /** Opens a member's profile card the way the device does it: hover with a pointer, a tap on touch. */
 export async function openMemberCard(page: Page, row: Locator): Promise<Locator> {
   const trigger = row.locator(".member-avatar-button");
-  if (await page.evaluate(() => matchMedia("(hover: none)").matches)) await trigger.tap(); else await trigger.hover();
+  // Below 640 px the card is a sheet, which a tap or click opens; above it, hover opens a popover.
+  if (page.viewportSize()!.width < 640) await trigger.click(); else if (await page.evaluate(() => matchMedia("(hover: none)").matches)) await trigger.tap(); else await trigger.hover();
   await expect(memberCard(page)).toBeVisible();
-  await expect(memberCard(page)).toHaveAttribute("data-placed", "true");
+  if (page.viewportSize()!.width >= 640) await expect(memberCard(page)).toHaveAttribute("data-side", /./);
   return memberCard(page);
 }
 

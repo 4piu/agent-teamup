@@ -339,12 +339,14 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await expect(peopleDialog.getByRole("button", {name: "Close"})).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(peopleDialog.locator(":focus")).toHaveCount(1);
-  // The first stop is a member's avatar, whose focus opens its profile card; the
-  // first Escape dismisses the card and the drawer stays, the second closes the drawer.
+  // The first stop is a member's avatar. On a phone its card is a sheet, which focus does not open (Enter does); the
+  // sheet's Escape dismisses it and the drawer stays.
   await expect(peopleDialog.locator(":focus")).toHaveClass(/member-avatar-button/);
-  await expect(page.locator(".member-card")).toHaveCount(1);
+  await expect(page.locator(".member-card, .member-sheet")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".member-sheet")).toHaveCount(1);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".member-card")).toHaveCount(0);
+  await expect(page.locator(".member-card, .member-sheet")).toHaveCount(0);
   await expect(peopleDialog).toBeVisible();
   await page.keyboard.press("Escape"); await expect(people).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -366,13 +368,14 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
   // The row is a glance: the avatar with its dot, the name and the activity line;
   // the model, context, limit, subagents, compaction and pause state are in the card.
-  await expect(busy.locator(".activity-line")).toHaveText("Working");
+  await expect(busy.locator(".person-badge")).toHaveText("Working");
   await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
   const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
   let card=await openMemberCard(page,busy);
   await expect(fact(card,"Delivery")).toContainText("Paused");
-  await expect(fact(card,"Activity")).toContainText("Working");
+  await expect(card.locator(".member-card-chips")).toContainText("Working");
+  await expect(fact(card,"Activity")).toContainText("Observed");
   await expect(fact(card,"Model")).toContainText("gpt-x · high");
   await expect(fact(card,"Context")).toContainText("40%");
   await expect(fact(card,"Weekly limit")).toContainText("87% used");
@@ -386,12 +389,12 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await closeMemberCard(page);
   // An offline member shows a hollow dot and no activity line; the card has its retained last state and when it was last observed online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  await expect(offline.locator(".activity-line")).toHaveCount(0);
+  await expect(offline.locator(".person-badge")).toHaveText("Offline");
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
   card=await openMemberCard(page,offline);
   await expect(fact(card,"Activity")).toHaveAttribute("data-historical","true");
-  await expect(fact(card,"Activity")).toContainText("Idle");
-  await expect(fact(card,"Presence")).toContainText("Offline · last observed online");
+  await expect(card.locator(".member-card-chips")).toContainText("Offline");
+  await expect(card.locator(".member-card-note")).toContainText("Last seen online");
   await closeMemberCard(page);
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await clearDefaultRecipients(page);

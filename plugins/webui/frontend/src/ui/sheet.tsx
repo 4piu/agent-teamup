@@ -24,7 +24,9 @@ function wrapTab(event: ReactKeyboardEvent<HTMLElement>) {
  * `<dialog>`, so focus stays inside; it closes on Esc, on the backdrop and on a swipe down from the grab handle, and focus
  * returns to the control that opened it (or `returnTo`).
  */
-export function Sheet({open = true, title, children, onClose, returnTo, className}: {open?: boolean; title: string; children: ReactNode; onClose: () => void;
+export function Sheet({open = true, title, header, children, onClose, returnTo, className}: {open?: boolean; title: string;
+  /** A custom header in place of the plain title (an avatar beside the name, badges, a close button); it labels the sheet through the id it is given. */
+  header?: (titleID: string) => ReactNode; children: ReactNode; onClose: () => void;
   returnTo?: RefObject<HTMLElement | null>; className?: string}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleID = useId();
@@ -52,7 +54,7 @@ export function Sheet({open = true, title, children, onClose, returnTo, classNam
     <div className="ui-sheet-grab" onPointerDown={(event) => { drag.current = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); }} onPointerUp={end} onPointerCancel={() => { drag.current = undefined; }}>
       <span className="ui-sheet-handle" aria-hidden="true" />
     </div>
-    <h2 id={titleID} className="ui-sheet-title">{title}</h2>
+    {header ? header(titleID) : <h2 id={titleID} className="ui-sheet-title">{title}</h2>}
     <div className="ui-sheet-body">{children}</div>
   </dialog>;
 }

@@ -29,9 +29,9 @@ async function showMembers(page: Page) {
 const channelRows = (page: Page) => page.locator(".channels li[data-order-id]");
 const channelNames = (page: Page) => channelRows(page).locator(".channel-label");
 const memberRows = (page: Page) => page.locator("#roster-panel .person[data-order-id]");
-const memberNames = (page: Page) => memberRows(page).locator(".person-title > strong");
+const memberNames = (page: Page) => memberRows(page).locator(".person-name");
 const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
-const memberRow = (page: Page, name: string) => memberRows(page).filter({hasText: name});
+const memberRow = (page: Page, name: string) => memberRows(page).filter({has: page.locator(".person-name", {hasText: name})});
 const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
 async function channelPosition(page: Page, label: string) {
   await showChannels(page);
@@ -117,6 +117,26 @@ test("Move up and Move down in channel details and a member's menu", async ({pag
   expect((await saved(request)).document.members).toHaveLength(before.length);
 });
 
+test("on touch every row's ⋯ menu moves it up or down, and an end row says why it cannot", async ({page, request}) => {
+  test.skip(!phone(page), "touch behaviour");
+  await load(page);
+  await showChannels(page);
+  const reorder = async (label: string, move: "Move up" | "Move down") => {
+    await channelRow(page, label).getByRole("button", {name: `Reorder ${label}`}).click();
+    const sheet = page.getByRole("dialog", {name: `Reorder ${label}`});
+    await sheet.getByRole("button", {name: move, exact: true}).click({force: true});
+  };
+  await reorder("# webui", "Move up");
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  await savedRevision(request, 1, page);
+  await reorder("# global", "Move up");
+  await expect(page.getByRole("alert").filter({hasText: "It is already first."})).toBeVisible();
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
+  await reorder("# reviews", "Move down");
+  await expect(page.getByRole("alert").filter({hasText: "It is already last."})).toBeVisible();
+  expect((await saved(request)).document.revision).toBe(1);
+});
+
 test("dragging a row by its handle moves it", async ({page, request}) => {
   test.skip(phone(page), "drag is a pointer behaviour");
   await load(page);
@@ -139,16 +159,22 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const width of widths) {
       await page.setViewportSize({width, height: width === 1280 ? 900 : 800}); await showChannels(page);
       const source = channelRow(page, "# webui"), target = channelRow(page, "# ops"), handle = source.getByRole("button", {name: "Drag # webui to reorder"});
-      if (!phone(page)) await source.hover();
-      await expect(handle).toBeVisible();
-      expect(await handle.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
-      await nativeDrag(page, handle, target, false);
-      await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
-      expect((await saved(request)).puts).toHaveLength(0);
-      await page.screenshot({path: testInfo.outputPath(`drag-mid-swap-${colorScheme}-${width}.png`)});
-      await handle.dispatchEvent("dragend");
-      await expect(channelNames(page)).toHaveText(demoChannels);
-      expect((await saved(request)).puts).toHaveLength(0);
+      if (phone(page)) {
+        // Touch has no drag handle; each row's ⋯ offers Move up and Move down instead.
+        await expect(handle).toHaveCount(0);
+        await expect(source.getByRole("button", {name: "Reorder # webui"})).toBeVisible();
+      } else {
+        await source.hover();
+        await expect(handle).toBeVisible();
+        expect(await handle.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+        await nativeDrag(page, handle, target, false);
+        await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# p3b-manager", "# reviews"]);
+        expect((await saved(request)).puts).toHaveLength(0);
+        await page.screenshot({path: testInfo.outputPath(`drag-mid-swap-${colorScheme}-${width}.png`)});
+        await handle.dispatchEvent("dragend");
+        await expect(channelNames(page)).toHaveText(demoChannels);
+        expect((await saved(request)).puts).toHaveLength(0);
+      }
       if (phone(page)) await page.keyboard.press("Escape"); await showMembers(page);
       const member = memberRows(page).first(), avatar = member.locator(".member-avatar-button"), body = member.locator(".person-body"), dot = avatar.locator(".presence-dot");
       const [avatarBox, bodyBox, dotBox] = await Promise.all([avatar.boundingBox(), body.boundingBox(), dot.boundingBox()]);
@@ -261,7 +287,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(navigation.getByRole("button", {name: "For you", exact: true})).toBeVisible();
     const personalBottom = (await navigation.locator(".personal-views").boundingBox())!.y + (await navigation.locator(".personal-views").boundingBox())!.height;
     expect(personalBottom).toBeLessThan((await navigation.getByRole("heading", {name: "Channels", exact: true}).boundingBox())!.y);
-    await expect(navigation.getByRole("button", {name: /^Reorder #/})).toHaveCount(0);
+    // A pointer device reorders by dragging; touch has the ⋯ menu on every row.
+    await expect(navigation.getByRole("button", {name: /^Reorder #/})).toHaveCount(phone(page) ? await channelRows(page).count() : 0);
     const row = channelRow(page, "# ops");
     if (!phone(page)) {
       await row.hover();
@@ -293,7 +320,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     const names = await memberNames(page).allTextContents();
     const source = memberRow(page, names.at(-1)!);
     const target = memberRow(page, names[0]);
-    if (!phone(page)) await source.hover();
+    if (phone(page)) {
+      await expect(source.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`})).toHaveCount(0);
+      await page.screenshot({path: testInfo.outputPath(`member-cards-${colorScheme}-${testInfo.project.name}.png`)});
+      return;
+    }
+    await source.hover();
     const transfer = await nativeDrag(page, source.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}), target, false);
     await expect(source).toHaveAttribute("data-dragging", "true");
     expect(await source.evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("solid");

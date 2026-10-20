@@ -25,12 +25,12 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   const online = connection !== "disconnected" && member.presence === "online";
   return <div className="human-profile">
     <Popover label="Choose your status" side="top" align="start" className="status-popover" open={open} onOpenChange={setOpen}
-      trigger={<Button variant="bare" ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
+      trigger={<Button variant="ghost" ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
         disabled={!status || choices.changing} title={`${status ? labels[status.state] : "Status unavailable"} · ${online ? "Online" : "Offline"}`}>
         <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
         <span className="profile-label"><strong title={member.display_name}>{member.display_name}</strong><small>{status ? labels[status.state] : "Status unavailable"}{status?.automatic ? " (automatic)" : ""}</small></span>
       </Button>}>
-      {(["available", "busy", "away"] as const).map((state) => <Button variant="bare" type="button" key={state} aria-pressed={status?.state === state && !status.automatic}
+      {(["available", "busy", "away"] as const).map((state) => <Button variant="ghost" type="button" key={state} className="status-choice" aria-pressed={status?.state === state && !status.automatic}
         onClick={async () => { setOpen(false); await choices.choose(state); requestAnimationFrame(() => { if (document.activeElement === document.body) trigger.current?.focus(); }); }}><i className="declared-status-dot" data-status={state} aria-hidden="true" />{labels[state]}</Button>)}
       <AwaySetting {...choices} />
     </Popover>

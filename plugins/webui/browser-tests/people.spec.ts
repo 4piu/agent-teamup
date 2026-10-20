@@ -22,27 +22,25 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("an agent row shows the presence dot and an activity line; the details are in its profile card", async ({page}) => {
   await loadDemo(page);
   const claude = person(page, "Claude 98d7fe32");
-  const line = claude.locator(".activity-line");
-  await expect(line).toHaveText("Working");
-  await expect(line).toHaveAttribute("data-status", "busy");
-  await expect(line.locator("svg")).toHaveCount(1);
+  const badge = claude.locator(".person-badge");
+  await expect(badge).toHaveText("Working");
   await expect(claude.getByRole("button", {name: "Claude 98d7fe32, online"})).toBeVisible();
   await expect(claude.locator('.presence-dot[data-online="true"]')).toBeVisible();
-  // The row keeps the avatar, name and activity line; everything else moved to the card.
-  for (const moved of ["claude-opus-5-5", "2 subagents", "Web UI accessibility review", "Online", "context"]) await expect(claude).not.toContainText(moved);
+  // The row keeps the avatar, name, one status badge and one fact line; everything else is in the card.
+  for (const moved of ["claude-opus-5-5", "2 subagents", "Online", "context"]) await expect(claude).not.toContainText(moved);
+  await expect(claude.locator(".person-fact")).toContainText("Web UI accessibility review");
   const card = await openMemberCard(page, claude);
   await expect(card.locator("dd", {hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
   await expect(card.locator("dt", {hasText: /^Subagents$/})).toHaveCount(1);
   await expect(card.getByText("Web UI accessibility review", {exact: true})).toBeVisible();
   await expect(card.locator("dt", {hasText: /^Conversation$/})).toHaveCount(1);
-  await expect(card).toContainText("Presence");
-  await expect(card).toContainText("Online");
+  await expect(card.locator(".member-card-chips")).toContainText("Working");
 });
 
 test("the card lists the rest in plain words, with bars that also state their numbers", async ({page}) => {
   await loadDemo(page);
   const card = await openMemberCard(page, person(page, "Claude 98d7fe32"));
-  for (const label of ["Kind", "App", "Presence", "Activity", "Delivery", "Model", "Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Folder", "Conversation"]) {
+  for (const label of ["Activity", "Delivery", "Model", "Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Folder", "Conversation"]) {
     await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(1);
   }
   await expect(card.getByText("384.5k of 1M tokens (38%)")).toBeVisible();
@@ -50,14 +48,14 @@ test("the card lists the rest in plain words, with bars that also state their nu
   await expect(weekly).toHaveAttribute("aria-valuenow", "71");
   await expect(weekly).toHaveAttribute("aria-valuetext", /^71% used, resets /);
   await expect(card.locator(".limit-text", {hasText: /^71% used, resets /})).toBeVisible();
-  await expect(card.locator("dd", {hasText: "Claude Code 2.1.288"})).toHaveCount(1);
+  await expect(card.locator(".member-card-chips")).toContainText("Claude Code 2.1.288");
   // Teamup's observed-at wording, never "since", and no evidence sources.
-  await expect(card.locator("dd", {hasText: /^Working · observed /})).toBeVisible();
+  await expect(card.locator("dd", {hasText: /^Observed /})).toBeVisible();
   await expect(card).not.toContainText(/\bsince\b/i);
   await expect(card).not.toContainText("from hooks");
 });
 
-test("an offline member shows a hollow dot and no activity line; its retained state is in the card in words", async ({page, request}, info) => {
+test("an offline member shows a hollow dot and no fact line; its retained state is in the card in words", async ({page, request}, info) => {
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const runtime = structuredClone(snapshot.members.find((member: {display_name: string}) => member.display_name === "Claude 98d7fe32").runtime);
   for (const value of Object.values(runtime)) {
@@ -69,19 +67,18 @@ test("an offline member shows a hollow dot and no activity line; its retained st
   const offline = person(page, "claude-live 6b4ffc41");
   await expect(offline.getByRole("button", {name: "claude-live 6b4ffc41, offline"})).toBeVisible();
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
-  await expect(offline.locator(".activity-line")).toHaveCount(0);
+  await expect(offline.locator(".person-badge")).toHaveText("Paused");
   const card = await openMemberCard(page, offline);
-  await expect(card.locator("dd", {hasText: /^Offline · last observed online /})).toBeVisible();
+  await expect(card.locator(".member-card-note")).toContainText(/^Last seen online .* values below are from that session$/);
   const activity = card.locator(".fact").filter({has: page.locator("dt", {hasText: /^Activity$/})});
   await expect(activity).toHaveAttribute("data-historical", "true");
-  await expect(activity).toContainText("Idle · observed ");
-  await expect(activity).toContainText("earlier session");
+  await expect(activity).toContainText("Observed ");
   await expect(card).not.toContainText("last known");
   await page.screenshot({path: info.outputPath("retained-runtime.png")});
 });
 
 async function eachCard(page: Page, check: (card: ReturnType<typeof memberCard>, name: string) => Promise<void>) {
-  const names = await page.locator("#roster-panel .person .person-title > strong").allTextContents();
+  const names = await page.locator("#roster-panel .person .person-name").allTextContents();
   expect(names.length).toBeGreaterThan(3);
   for (const name of names) {
     const card = await openMemberCard(page, person(page, name));

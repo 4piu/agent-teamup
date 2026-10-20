@@ -8,7 +8,7 @@ import type {ReactElement, ReactNode, RefObject} from "react";
  */
 export function Popover({trigger, anchor, children, label, open, onOpenChange, side, align, className, initialFocus, finalFocus}: {trigger?: ReactElement;
   anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: (open: boolean) => void; side?: "top" | "bottom" | "left" | "right";
-  align?: "start" | "center" | "end"; className?: string; initialFocus?: RefObject<HTMLElement | null>; finalFocus?: RefObject<HTMLElement | null>}) {
+  align?: "start" | "center" | "end"; className?: string; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
   return <BasePopover.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
     {trigger && <BasePopover.Trigger render={trigger} />}
     <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionPadding={8}>

@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {DragHandle, DragSession, OrderNotice, PositionInSidebar, useReorder, type Reorder} from "./sidebar-order-ui";
+import {chooseMove, DragHandle, DragSession, OrderNotice, PositionInSidebar, reorderItems, useReorder, type Reorder} from "./sidebar-order-ui";
 import {dropIndex, moveTo, SidebarOrderStore} from "./sidebar-order";
 
 function capture(shown: string[], busy = false, saved: string[] = []) {
@@ -121,5 +121,27 @@ describe("controls and notices", () => {
     expect(markup).toContain("repeat your move");
     expect(markup).toContain('aria-label="Dismiss"');
     expect(renderToStaticMarkup(<OrderNotice kind="members" dismiss={() => undefined} />)).toBe("");
+  });
+});
+
+describe("the touch Move up / Move down menu", () => {
+  const order = (patch: Partial<Parameters<typeof reorderItems>[0]> = {}) => ({up: vi.fn(), down: vi.fn(), ...patch}) as Parameters<typeof reorderItems>[0];
+  it("lists both moves and flags only the one that cannot be made", () => {
+    expect(reorderItems(order()).map((item) => [item.label, item.unavailable])).toEqual([["Move up", false], ["Move down", false]]);
+    expect(reorderItems(order({upUnavailable: "Already first."})).map((item) => item.unavailable)).toEqual([true, false]);
+    expect(reorderItems(order({downUnavailable: "Already last."})).map((item) => item.unavailable)).toEqual([false, true]);
+  });
+  it("makes a possible move and explains an impossible one without moving", () => {
+    const middle = order();
+    expect(chooseMove(middle, "up")).toBeUndefined();
+    expect(chooseMove(middle, "down")).toBeUndefined();
+    expect(middle.up).toHaveBeenCalledTimes(1);
+    expect(middle.down).toHaveBeenCalledTimes(1);
+    const first = order({upUnavailable: "Already first."});
+    expect(chooseMove(first, "up")).toBe("Already first.");
+    expect(first.up).not.toHaveBeenCalled();
+    const last = order({downUnavailable: "Already last."});
+    expect(chooseMove(last, "down")).toBe("Already last.");
+    expect(last.down).not.toHaveBeenCalled();
   });
 });

@@ -51,9 +51,9 @@ test("keyboard focus opens the card, which the avatar's description reads, and E
   await page.keyboard.press("Tab");
   await trigger.focus();
   await expect(memberCard(page)).toBeVisible();
-  const id = (await memberCard(page).getAttribute("id"))!;
+  const id = (await memberCard(page).locator(".member-card-content").getAttribute("id"))!;
   await expect(trigger).toHaveAttribute("aria-describedby", id);
-  await expect(trigger).toHaveAccessibleDescription(/Claude 98d7fe32.*Presence.*Online.*Model.*claude-opus-5-5/s);
+  await expect(trigger).toHaveAccessibleDescription(/Claude 98d7fe32.*Working.*Model.*claude-opus-5-5/s);
   await page.keyboard.press("Escape");
   await expect(memberCard(page)).toHaveCount(0);
   await expect(trigger).not.toHaveAttribute("aria-describedby", /.+/);
@@ -67,18 +67,24 @@ test("keyboard focus opens the card, which the avatar's description reads, and E
   expect(testInfo.project.name).toBe("desktop");
 });
 
-test("a tap opens and closes the card, and a tap outside closes it", async ({page}) => {
+test("a tap opens the card as a sheet, and Close, Escape and a tap outside close it", async ({page}) => {
   test.skip(!touch(page), "tap is a touch behaviour");
   await load(page);
   const trigger = personRow(page, claude).locator(".member-avatar-button");
   await trigger.tap();
-  await expect(memberCard(page)).toBeVisible();
+  const sheet = page.locator(".member-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("button", {name: "Close", exact: true})).toBeVisible();
+  await sheet.getByRole("button", {name: "Close", exact: true}).tap();
+  await expect(sheet).toHaveCount(0);
   await trigger.tap();
-  await expect(memberCard(page)).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
   await trigger.tap();
-  await expect(memberCard(page)).toBeVisible();
-  await page.locator("#roster-heading").tap();
-  await expect(memberCard(page)).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await page.touchscreen.tap(195, 40);
+  await expect(sheet).toHaveCount(0);
 });
 
 test("Escape closes the card and leaves the open members drawer", async ({page}) => {
@@ -93,12 +99,12 @@ test("Escape closes the card and leaves the open members drawer", async ({page})
 
 test("a person's card shows the status and presence, with no agent-only rows", async ({page}) => {
   await load(page);
-  const names = await page.locator("#roster-panel .person").evaluateAll((rows) => rows.map((row) => ({name: row.querySelector(".person-title > strong")?.textContent ?? "", dot: Boolean(row.querySelector(".presence-dot")), line: Boolean(row.querySelector(".activity-line"))})));
+  const names = await page.locator("#roster-panel .person").evaluateAll((rows) => rows.map((row) => ({name: row.querySelector(".person-name")?.textContent ?? "", dot: Boolean(row.querySelector(".presence-dot")), line: Boolean(row.querySelector(".person-fact"))})));
   expect(names.every((row) => row.dot)).toBe(true);
   const human = personRow(page, "Reviewer");
-  await expect(human.locator(".activity-line")).toHaveCount(0);
+  await expect(human.locator(".person-fact")).toHaveCount(0);
   const card = await openMemberCard(page, human);
-  await expect(card.locator("dd", {hasText: /^Person$/})).toBeVisible();
+  await expect(card.locator(".member-card-chips")).not.toContainText(/BYOC|Managed/);
   for (const label of ["Activity", "Delivery", "Model", "Context"]) await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(0);
 });
 
@@ -154,7 +160,7 @@ for (const width of [390, 320]) {
       // The members drawer slides in; the picture is taken once it has settled.
       await expect.poll(() => page.locator("#roster-panel").evaluate((element) => Math.round(element.getBoundingClientRect().right - window.innerWidth))).toBeLessThanOrEqual(0);
       await page.screenshot({path: testInfo.outputPath(`list-${width}-${colorScheme}-${testInfo.project.name}.png`)});
-      const names = await page.locator("#roster-panel .person .person-title > strong").allTextContents();
+      const names = await page.locator("#roster-panel .person .person-name").allTextContents();
       for (const name of names) {
         const card = await openMemberCard(page, personRow(page, name));
         const box = (await card.boundingBox())!;

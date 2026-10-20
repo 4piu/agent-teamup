@@ -10,13 +10,13 @@
 .person.orderable > .person-body { grid-column: 2; grid-row: 1; }
 .orderable > .drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
 .orderable > .drag-handle:hover { background: none; }
-.orderable[data-dragging="true"] { z-index: calc(var(--z-base) + 3); opacity: .9; }
+/* The dragged row is opaque and lifted, so it covers its neighbours instead of mixing its label with theirs. */
+.orderable[data-dragging="true"] { z-index: calc(var(--z-base) + 3); background: var(--card); box-shadow: var(--shadow-md); }
 .orderable[data-dragging="true"] > .drag-handle { cursor: grabbing; opacity: 1; }
 .orderable > .drag-handle .icon { width: 1rem; height: 1rem; fill: currentColor; stroke: none; }
 .drag-handle[aria-disabled="true"] { cursor: default; opacity: .4; }
 .orderable:hover > .drag-handle, .orderable:focus-within > .drag-handle, .drag-handle:focus-visible { opacity: 1; }
 .orderable:hover > .drag-handle[aria-disabled="true"], .orderable:focus-within > .drag-handle[aria-disabled="true"] { opacity: .4; }
-@media (hover: none) { .orderable > .drag-handle { opacity: 1; } }
 /* The channel list scrolls (overflow clips at its padding box), so its handles
    sit in a left gutter inside that box; a handle in the panel's outer margin
    would be clipped and unreachable by the pointer. The members panel's gutter
@@ -25,6 +25,8 @@
 
 .position-control { display: grid; gap: var(--space-2); margin-block: var(--space-4); }
 .position-label { font-weight: 750; }
+/* On touch the channel row carries one ⋯ for Move up and Move down; it sits at the row's right edge. */
+.channel-row > .reorder-overflow { flex: none; margin-left: auto; }
 .position-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .position-buttons button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; }
 .position-buttons button[aria-disabled="true"] { opacity: .6; }

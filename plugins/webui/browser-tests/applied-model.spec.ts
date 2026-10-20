@@ -79,7 +79,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
     card = await openMemberCard(page, person);
     await expect(modelFact()).toContainText("opencode/big-pickle › opencode/canonical");
-    const cardAccessibility = await new AxeBuilder({page}).include(".member-card").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    const cardAccessibility = await new AxeBuilder({page}).include(".member-card, .member-sheet").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(cardAccessibility.violations).toEqual([]);
     const cardWidth = testInfo.project.name === "phone" ? "390" : "desktop";
     await card.screenshot({path: testInfo.outputPath(`next-turn-card-${colorScheme}-${cardWidth}.png`)});

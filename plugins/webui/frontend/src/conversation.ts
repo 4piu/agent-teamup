@@ -559,7 +559,7 @@ export const fullKey = (entry: Entry, item: ConversationItem, part: string) => `
 
 export interface LastTurn { turn: LogTurn; actions?: RoomActions }
 export const lastTurnMinIntervalMs = 10_000;
-const endedWords: Record<string, string> = {completed: "ended", cancelled: "cancelled", failed: "failed", timed_out: "timed out", connection_lost: "lost its connection", unmapped: "ended"};
+export const endedWords: Record<string, string> = {completed: "ended", cancelled: "cancelled", failed: "failed", timed_out: "timed out", connection_lost: "lost its connection", unmapped: "ended"};
 
 /** "Last turn ended · no room action · 2 min ago"; failed, timed out and connection lost are warnings. */
 export function lastTurnFact(last: LastTurn | undefined, now: number): {text: string; warn: boolean} | undefined {

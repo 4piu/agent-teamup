@@ -6,6 +6,7 @@
 :where(.ui-button[data-variant=default]){background:var(--primary-ink);color:var(--primary-deep-foreground)}
 :where(.ui-button[data-variant=destructive]){background:var(--error-solid);color:var(--viewer-foreground)}
 :where(:root[data-theme="dark"] .ui-button[data-variant=default]){background:var(--primary-ink);color:var(--primary-foreground)}
+@media (prefers-color-scheme:dark){:where(:root:not([data-theme="light"]) .ui-button[data-variant=default]){background:var(--primary-ink);color:var(--primary-foreground)}}
 
 .ui-menu-item{display:flex;align-items:center;gap:var(--space-2)}.ui-menu-item .icon{width:1rem;height:1rem;flex:none}.ui-menu-item[data-unavailable]{opacity:.55}.ui-menu-item[data-unavailable][data-highlighted]{background:var(--accent)}
 .ui-positioner{z-index:var(--z-toast)}

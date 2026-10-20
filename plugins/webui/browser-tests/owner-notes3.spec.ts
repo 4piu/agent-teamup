@@ -155,11 +155,11 @@ for (const edge of ["Home", "End"] as const) test(`names stay on one line and th
   const panel = (await page.locator("#roster-panel").boundingBox())!;
   for (const name of ["opencode-worker a1b2c3", "claude-live 6b4ffc41"]) {
     const row = page.locator("#roster-panel .person").filter({hasText: name});
-    const strong = row.locator(".person-title > strong");
+    const strong = row.locator(".person-name");
     expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
     await expect(strong).toHaveAttribute("title", name);
     // An offline member has no activity line; its avatar button and menu are checked.
-    const activity = row.locator(".activity-line");
+    const activity = row.locator(".person-fact");
     for (const part of [...(await activity.count() ? [activity] : []), row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);

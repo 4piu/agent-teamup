@@ -2,7 +2,7 @@ import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/
 import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {runDetectors, detectorNames, type Finding} from "./detectors";
-import {openMemberCard, personRow} from "./member-card-helpers";
+import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // The catalog (UI-7 §7.3): every surface x state on the `real` seed, at desktop 1440 and phone 390, in dark and light. For
 // each it runs the detectors, saves a screenshot, and compares the dark one with its committed baseline. At the end it writes
@@ -78,15 +78,16 @@ export const surfaces: Surface[] = [
   {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},
   {id: "search-results", scope: ".search-dropdown", open: async (page) => { const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
   {id: "roster", open: members},
-  {id: "member-card-worker", scope: ".member-card", open: (page) => card(page, worker)},
-  {id: "member-card-historical", scope: ".member-card", open: (page) => card(page, "retired-reviewer")},
-  {id: "member-card-human-long", scope: ".member-card", open: (page) => card(page, "Hooman Alexander")},
+  {id: "member-card-worker", scope: ".member-card, .member-sheet", open: (page) => card(page, worker)},
+  {id: "member-card-historical", scope: ".member-card, .member-sheet", open: (page) => card(page, "retired-reviewer")},
+  {id: "member-card-human-long", scope: ".member-card, .member-sheet", open: (page) => card(page, "Hooman Alexander")},
   {id: "settings-general", scope: modalScope, open: (page) => settings(page, "General")},
   {id: "settings-access", scope: modalScope, open: (page) => settings(page, "Access")},
   {id: "settings-attachments", scope: modalScope, open: (page) => settings(page, "Attachments")},
   {id: "settings-plugins", scope: modalScope, open: (page) => settings(page, "Plugins")},
   {id: "settings-diagnostics", scope: modalScope, open: (page) => settings(page, "Diagnostics")},
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
+  {id: "human-status-popover", scope: ".status-popover", open: async (page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); await page.getByRole("button", {name: "Your status", exact: true}).click(); await expect(page.locator(".status-popover")).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
   {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room")},
   {id: "dialog-change-model", scope: actionDialogScope, open: workerDialog("Change model")},
@@ -102,7 +103,7 @@ export const surfaces: Surface[] = [
   {id: "dialog-image-viewer", scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "state-disconnected", open: async (page) => { await page.request.post(`${mock}/test/core-down`); await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected", {timeout: 15000}); await page.waitForTimeout(500); }},
   {id: "dialog-new-channel", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "New channel"}).click(); await expect(dialog(page, "New channel")).toBeVisible(); }},
-  {id: "conversation-panel", scope: ".conversation-panel", open: async (page) => { await card(page, worker); await page.locator(".member-card").getByRole("button", {name: "Conversation", exact: true}).click(); await expect(dialog(page, /Conversation with/)).toBeVisible(); await page.waitForTimeout(800); }}
+  {id: "conversation-panel", scope: ".conversation-panel", open: async (page) => { await card(page, worker); await memberCard(page).getByRole("button", {name: "Conversation", exact: true}).click(); await expect(dialog(page, /Conversation with/)).toBeVisible(); await page.waitForTimeout(800); }}
 ];
 
 test.beforeEach(async ({page, request}) => {

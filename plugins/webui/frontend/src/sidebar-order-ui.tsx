@@ -3,7 +3,7 @@ import {Icon, IconButton} from "./icons";
 import type {MenuOrder} from "./member-menu";
 import "./sidebar-order.css";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
-import {Button} from "./ui";
+import {Button, OverflowActions} from "./ui";
 
 /** The owner's saved order and its notices, read on load, after this browser's own save and when the window gains focus. */
 export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: string} {
@@ -63,9 +63,7 @@ export class DragSession {
 export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined, saved: string[], shown: string[], busy: boolean, label: (id: string) => string): Reorder {
   const [dragging, setDragging] = useState<string>();
   const [presentation, setPresentation] = useState<string[]>();
-  const [pointerOffset, setPointerOffset] = useState(0);
   const drag = useRef<DragSession | undefined>(undefined);
-  const pointer = useRef<{id: number; startY: number; originTop: number} | undefined>(undefined);
   const focus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const element = focus.current;
@@ -96,7 +94,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     }));
   };
   const start = (id: string) => { drag.current = new DragSession(id, shown); setPresentation([...shown]); setDragging(id); };
-  const cancel = useCallback(() => { drag.current = undefined; pointer.current = undefined; setDragging(undefined); setPresentation(undefined); setPointerOffset(0); }, []);
+  const cancel = useCallback(() => { drag.current = undefined; setDragging(undefined); setPresentation(undefined); }, []);
   const commit = useCallback((valid: boolean) => {
     const session = drag.current; const next = session?.finish(valid); cancel();
     if (!next || !store || busy || !session) return;
@@ -112,7 +110,6 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     rowProps: (id) => ({
       "data-order-id": id,
       "data-dragging": dragging === id || undefined,
-      style: dragging === id && pointer.current ? {transform: `translateY(${pointerOffset}px)`} : undefined,
       onKeyDown: (event) => {
         if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); step(id, event.key === "ArrowUp" ? -1 : 1); }
       },
@@ -126,27 +123,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     handleProps: (id) => ({
       draggable: !busy,
       onDragStart: (event) => { start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id)); },
-      onDragEnd: () => { if (drag.current) cancel(); },
-      onPointerDown: (event) => {
-        if (busy || event.pointerType !== "touch") return;
-        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); if (!row) return;
-        start(id); pointer.current = {id: event.pointerId, startY: event.clientY, originTop: row.getBoundingClientRect().top}; event.currentTarget.setPointerCapture(event.pointerId);
-      },
-      onPointerMove: (event) => {
-        if (!pointer.current || pointer.current.id !== event.pointerId || !drag.current) return;
-        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); if (!row) return;
-        const current = row.getBoundingClientRect(); const baseTop = current.top - pointerOffset;
-        setPointerOffset(event.clientY - pointer.current.startY + pointer.current.originTop - baseTop);
-        const container = row.parentElement; if (!container) return; const before = rows(row); present(drag.current.move(event.clientY, before), before, container);
-      },
-      onPointerUp: (event) => {
-        if (!pointer.current || pointer.current.id !== event.pointerId) return;
-        const row = event.currentTarget.closest<HTMLElement>("[data-order-id]"); const list = row?.parentElement?.getBoundingClientRect();
-        const valid = Boolean(list && event.clientX >= list.left && event.clientX <= list.right && event.clientY >= list.top && event.clientY <= list.bottom);
-        pointer.current = undefined; commit(valid); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-      },
-      onPointerCancel: () => cancel(),
-      onLostPointerCapture: () => { if (pointer.current) cancel(); }
+      onDragEnd: () => { if (drag.current) cancel(); }
     }),
     menuOrder: (id) => {
       const at = shown.indexOf(id);
@@ -161,6 +138,34 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
 export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean} & React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean}) {
   return <IconButton className="drag-handle" icon="grip" label={`Drag ${label} to reorder`} tabIndex={-1} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
     data-tooltip="Drag to reorder, or press Alt+↑ / Alt+↓" {...rest} />;
+}
+
+/**
+ * The reorder controls of one list row (contract UI-4 §4). With a pointer, the row shows its drag handle on hover or focus.
+ * On touch there is no handle: one ⋯ button offers Move up and Move down, which do what a drag does. A move that cannot be
+ * made at the end of the list stays in the menu and says why when chosen.
+ */
+/** The two touch menu entries for one row; a move that cannot be made stays listed and flagged. */
+export function reorderItems(order: MenuOrder) {
+  return [{id: "up", label: "Move up", icon: "up" as const, unavailable: Boolean(order.upUnavailable)}, {id: "down", label: "Move down", icon: "down" as const, unavailable: Boolean(order.downUnavailable)}];
+}
+
+/** Runs the chosen move, or returns the reason it cannot be made. */
+export function chooseMove(order: MenuOrder, id: string): string | undefined {
+  const reason = id === "up" ? order.upUnavailable : order.downUnavailable;
+  if (reason) return reason;
+  (id === "up" ? order.up : order.down)();
+  return undefined;
+}
+
+export function ReorderActions({label, order, children}: {label: string; order: MenuOrder; children: React.ReactNode}) {
+  const [explain, setExplain] = useState<string>();
+  const items = reorderItems(order);
+  const choose = (id: string) => setExplain(chooseMove(order, id));
+  return <>
+    <OverflowActions label={`Reorder ${label}`} items={items} onSelect={choose} className="reorder-overflow">{children}</OverflowActions>
+    {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
+  </>;
 }
 
 /**

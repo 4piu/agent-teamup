@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {activityIcon, activityText, avatarName, CardMachine, graceMs, hoverDelayMs, limitHue, placeCard, showsActivityLine, type CardTimers} from "./member-card-state";
-import {ActivityLine, MemberAvatar} from "./member-card";
+import {avatarName, CardMachine, graceMs, hoverDelayMs, limitHue, placeCard, type CardTimers} from "./member-card-state";
+import {MemberAvatar} from "./member-card";
 import {LimitBar, limitText} from "./member-runtime";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
@@ -40,24 +40,6 @@ describe("the avatar's presence dot and name", () => {
   });
 });
 
-describe("the activity line", () => {
-  it("shows idle, working and unknown, each as an icon and a word", () => {
-    const line = (activity: Member["activity"]) => renderToStaticMarkup(<ActivityLine member={member({activity})} />);
-    expect(line({status: "idle", reason: null, observed_at: now, historical: false})).toMatch(/<svg[^>]*>.*<\/svg>Idle<\/span>/);
-    expect(line({status: "busy", reason: null, observed_at: now, historical: false})).toMatch(/<svg[^>]*>.*<\/svg>Working<\/span>/);
-    expect(line(null)).toMatch(/<svg[^>]*>.*<\/svg>Unknown<\/span>/);
-    expect(line({status: "unknown", reason: null, observed_at: null, historical: false})).toContain("Unknown");
-    expect(new Set(["idle", "busy", "waiting", "unavailable", "unknown"].map((status) => activityIcon({status, reason: null, observed_at: now, historical: false} as never))).size).toBe(5);
-    expect(activityText({status: "waiting", reason: null, observed_at: now, historical: false})).toBe("Waiting");
-    expect(activityText({status: "unavailable", reason: null, observed_at: now, historical: false})).toBe("Unavailable");
-  });
-  it("is hidden for people and for offline members", () => {
-    expect(showsActivityLine(member())).toBe(true);
-    expect(renderToStaticMarkup(<ActivityLine member={member({kind: "human", activity: null})} />)).toBe("");
-    expect(renderToStaticMarkup(<ActivityLine member={member({presence: "offline"})} />)).toBe("");
-  });
-});
-
 describe("usage-limit bars", () => {
   it("run green at 0%, yellow at 50% and red at 100% used, continuously between", () => {
     expect([limitHue(0), limitHue(50), limitHue(100)]).toEqual([120, 60, 0]);
@@ -72,7 +54,7 @@ describe("usage-limit bars", () => {
     expect(limitText(10, null, String)).toBe("10% used");
     const markup = renderToStaticMarkup(<LimitBar label="Weekly limit" used={72} resetsAt="2026-10-16T15:00:00Z" formatTime={() => "3:00 PM"} />);
     expect(markup).toContain('aria-valuetext="72% used, resets 3:00 PM"');
-    expect(markup).toContain('<span class="limit-text">72% used, resets 3:00 PM</span>');
+    expect(markup).toMatch(/<span class="limit-text"><span title="[^"]+">72% used, resets 3:00 PM<\/span><\/span>/);
     expect(markup).toContain("--limit-hue:34");
     expect(markup).toContain("width:72%");
     expect(renderToStaticMarkup(<LimitBar label="x" used={0} resetsAt={null} formatTime={String} />)).toContain("--limit-hue:120");

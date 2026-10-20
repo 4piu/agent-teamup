@@ -1,0 +1,31 @@
+/* The Members list row (artboard 1): avatar, name, one status chip, at most one fact line with its time pinned. The ⋯ menu and
+   the drag handle show on hover or keyboard focus on a pointer device; on touch the ⋯ is always shown and there is no handle. */
+.person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-2_5); padding: var(--space-2_5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.person-body { min-width: 0; display: grid; gap: var(--space-0_5); }
+.person-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1_5); min-width: 0; }
+.person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.person-badge { flex: none; }
+.person-head .member-actions { position: relative; min-width: 1.75rem; display: flex; justify-content: flex-end; }
+@media (hover: hover) {
+  .person-head .member-actions .ui-button { opacity: 0; }
+  .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { opacity: 1; }
+}
+.person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
+
+/* The fact: only its text shortens; the time stays at the right and is never cut. */
+.person-fact { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); }
+.person-fact-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-fact-dot, .person-fact-time { flex: none; white-space: nowrap; }
+.person-fact[data-warn] { color: var(--notice-warning-ink); }
+.person-fact[data-stale] .person-fact-time { font-style: italic; }
+@media (hover: none) { .person-head .member-actions .ui-button { min-width: 2.75rem; min-height: 2.75rem; } }
+
+/* The retry button of an uncertain change opens under the row's ⋯ like its status line. */
+/* A refusal or progress note hangs below its row, over the next one. */
+.person:has(.member-actions > [role="alert"], .member-actions > [role="status"], .member-actions > .member-action-retry) { position: relative; z-index: var(--z-dropdown); }
+.person-head .member-actions > .member-action-retry { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: 14rem; }
+
+/* The signed-in person's profile at the foot of the list: a ghost button holding the picture, name and status. */
+.profile-status-button.ui-button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; height: auto; min-height: 2.5rem; padding: var(--space-0_5); text-align: left; }
+.status-popover .status-choice.ui-button { justify-content: flex-start; width: 100%; height: auto; min-height: 2.25rem; gap: var(--space-2_5); padding: var(--space-2); }
+.status-popover .status-choice[aria-pressed="true"] { background: var(--primary-soft); }
