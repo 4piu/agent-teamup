@@ -115,7 +115,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
     </> : <p>The session manager is absent, stale, unavailable, not ready, or does not advertise operator worker.list v1. Worker controls are hidden.</p>}</section>
     {manager && <section aria-labelledby="add-worker-heading"><h3 id="add-worker-heading">Add a worker</h3><ManagerForms service={manager} controller={controller} disabled={disabled} /></section>}
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />)}</section>
-    <CommandHistory commands={runtime.commands} plugins={runtime.plugins} />
+    <CommandHistory commands={runtime.commands} plugins={runtime.plugins} onLoadOlder={() => void controller.runtime.loadOlderCommands()} />
   </div>;
 }
 
@@ -386,13 +386,13 @@ function RoomStatus({member}: {member: Member}) {
   </dl>;
 }
 
-export function CommandHistory({commands, plugins}: {commands: ServiceCommand[]; plugins: PluginStatus[]}) {
+export function CommandHistory({commands, plugins, onLoadOlder}: {commands: ServiceCommand[]; plugins: PluginStatus[]; onLoadOlder?:()=>void}) {
   const pluginByService = useMemo(() => new Map(plugins.filter((plugin) => plugin.service_id).map((plugin) => [plugin.service_id!, plugin.plugin_id])), [plugins]);
   return <section><h3>Service command outcomes</h3>{commands.length === 0 ? <p>No visible commands.</p> : <details className="runtime-card"><summary>{commands.length === 1 ? "1 command" : `${commands.length} commands`}</summary><ol className="command-list">{commands.map((command) => <li key={command.command_id}><strong>{command.operation_id}@{command.operation_version}</strong> · {command.state}<p>Owner: {pluginByService.get(command.service_id) ?? "unknown plugin"} ({command.service_id})</p>
     {command.result && <details><summary>Result</summary><pre>{JSON.stringify(command.result, null, 2)}</pre></details>}
     {command.operation_id === "worker.inspect" && command.state === "succeeded" && command.result && <InspectionResult result={command.result} />}
     {command.operation_id === "worker.configure-options" && command.state === "succeeded" && command.result && <ConfigurationChoices result={command.result} />}
-    <CommandOutcome command={command} /></li>)}</ol></details>}</section>;
+    <CommandOutcome command={command} /></li>)}</ol></details>}{onLoadOlder&&<button type="button" onClick={onLoadOlder}>Load older commands</button>}</section>;
 }
 
 /** What a command's terminal state means, in the same words wherever it is shown. */

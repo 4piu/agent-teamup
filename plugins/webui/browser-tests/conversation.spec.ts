@@ -3,7 +3,7 @@ import {expect, test, type Locator, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "opencode-worker a1b2c3";
 
 async function open(page: Page) {

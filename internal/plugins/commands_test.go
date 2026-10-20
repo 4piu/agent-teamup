@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -180,6 +181,90 @@ func TestServiceCommandCancellationAndQueries(t *testing.T) {
 	page, err := fixture.repository.ListServiceCommands(ctx, fixture.actor, 0, 1)
 	if err != nil || len(page.Commands) != 1 || page.Commands[0].ID != created.Command.ID || page.HasMore {
 		t.Fatalf("command page = %#v, %v", page, err)
+	}
+}
+
+func TestServiceCommandDescendingPagingKeepsAscendingBehavior(t *testing.T) {
+	fixture, host, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	ids := make([]string, 0, 3)
+	for _, key := range []string{"desc-one", "desc-two", "desc-three"} {
+		result, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"x"}`), IdempotencyKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, result.Command.ID)
+	}
+	ascending, err := fixture.repository.ListServiceCommands(ctx, fixture.actor, 0, 2)
+	if err != nil || len(ascending.Commands) != 2 || ascending.Commands[0].ID != ids[0] || !ascending.HasMore {
+		t.Fatalf("ascending=%#v err=%v", ascending, err)
+	}
+	first, err := fixture.repository.ListServiceCommandsOrdered(ctx, fixture.actor, ServiceCommandListOptions{Desc: true, Limit: 2})
+	if err != nil || len(first.Commands) != 2 || first.Commands[0].ID != ids[2] || first.Commands[1].ID != ids[1] || !first.HasMore || first.NextBeforeCreationSequence == nil {
+		t.Fatalf("descending=%#v err=%v", first, err)
+	}
+	second, err := fixture.repository.ListServiceCommandsOrdered(ctx, fixture.actor, ServiceCommandListOptions{Desc: true, BeforeSequence: *first.NextBeforeCreationSequence, Limit: 2})
+	if err != nil || len(second.Commands) != 1 || second.Commands[0].ID != ids[0] || second.HasMore {
+		t.Fatalf("second=%#v err=%v", second, err)
+	}
+}
+
+func TestServiceCommandDescendingPageAtMigratedScale(t *testing.T) {
+	fixture, host, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	if _, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"seed"}`), IdempotencyKey: "scale-seed"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := fixture.store.DB().Query("PRAGMA table_info(plugin_service_commands)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var columns []string
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, kind string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &kind, &notnull, &defaultValue, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name != "creation_sequence" && name != "command_id" && name != "idempotency_key" {
+			columns = append(columns, name)
+		}
+	}
+	rows.Close()
+	quoted := strings.Join(columns, ",")
+	statement := fmt.Sprintf("INSERT INTO plugin_service_commands(command_id,idempotency_key,%s) SELECT ?,?,%s FROM plugin_service_commands LIMIT 1", quoted, quoted)
+	tx, err := fixture.store.DB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := tx.Prepare(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := 1; index < 25000; index++ {
+		if _, err := prepared.Exec(fmt.Sprintf("cmd_%026d", index), fmt.Sprintf("scale-%d", index)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepared.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	page, err := fixture.repository.ListServiceCommandsOrdered(ctx, fixture.actor, ServiceCommandListOptions{Desc: true, Limit: 200})
+	if err != nil || len(page.Commands) != 200 || page.Commands[0].CreationSequence != 25000 || !page.HasMore {
+		t.Fatalf("page=%#v err=%v", page, err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("descending page took %s", elapsed)
+	}
+	var plan string
+	if err := fixture.store.DB().QueryRow("EXPLAIN QUERY PLAN SELECT creation_sequence FROM plugin_service_commands WHERE creation_sequence < ? ORDER BY creation_sequence DESC LIMIT 200", 25001).Scan(new(int), new(int), new(int), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(plan), "primary key") {
+		t.Fatalf("query plan %q", plan)
 	}
 }
 

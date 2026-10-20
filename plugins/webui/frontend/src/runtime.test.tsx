@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, decodeBindingSummary, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerOutdated, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
+import {correlateBindings, decodeBindingSummary, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerOutdated, managerService, mergeCommands, RuntimeController, synchronizeBindingFields} from "./runtime";
 import {canAttemptWorkerLaunch, CommandHistory, RuntimeSections, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
@@ -41,6 +41,10 @@ const command = (id: string, state: ServiceCommand["state"], result?: Record<str
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((accept) => { resolve = accept; }); return {promise, resolve}; }
+
+it("caps command memory at the newest 500 while retaining referenced rows",()=>{const rows=Array.from({length:600},(_,index)=>({...command(`cmd_${index+1}`,"succeeded"),creation_sequence:index+1}));const merged=mergeCommands([],rows,new Set(["cmd_1"]));expect(merged).toHaveLength(501);expect(merged[0].creation_sequence).toBe(600);expect(merged.some(value=>value.command_id==="cmd_1")).toBe(true);});
+
+it("loads one newest descending page, then refreshes forward from the highest held sequence",async()=>{const transport=new RuntimeTransport([],[]);transport.visibleCommands=[{...command("cmd_9","succeeded"),creation_sequence:9}];const controller=new RuntimeController(transport);await controller.open();expect(transport.calls.some(call=>call.path==="/api/v1/service-commands?order=desc&limit=200")).toBe(true);await controller.refresh();expect(transport.calls.some(call=>call.path==="/api/v1/service-commands?after_creation_sequence=9&limit=100")).toBe(true);controller.close();});
 
 it("keeps the steer capability only as a strict boolean, so anything else is not offered", () => {
   const worker = binding("bnd_1", "mem_a");
@@ -264,7 +268,7 @@ describe("runtime command observation", () => {
     await settle();
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
     transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [worker], next_cursor: null})]);
-    transport.run(1000); await action; await settle();
+    transport.run(5000); await action; await settle();
     expect(transport.calls.filter((call) => call.init?.method === "POST" && JSON.parse(String(call.init.body)).operation_id === "controller.acquire")).toHaveLength(1);
     controller.close();
   });
@@ -321,10 +325,10 @@ describe("runtime command observation", () => {
     transport.visibleCommands = [{...command("cmd_external2", "succeeded"), operation_id: operationID}];
     const next = operationID === "worker.remove" ? [] : [{...binding("bnd_1", "mem_a"), revision: 2}];
     transport.postResults = [{command: command("cmd_3", "succeeded", {bindings: next, next_cursor: null})}];
-    transport.run(2000); await settle();
+    transport.run(30000); await settle();
     expect(controller.current().bindings).toEqual(next);
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
-    transport.run(2000); await settle();
+    transport.run(30000); await settle();
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
     controller.close();
   });
@@ -368,10 +372,9 @@ describe("runtime command observation", () => {
     transport.commandResults.set("cmd_1", [command("cmd_1", "succeeded", {bindings: [{...binding("bnd_1", "mem_a"), pause_state: "pausing"}], next_cursor: null})]);
     transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [{...binding("bnd_1", "mem_a"), revision: 3, pause_state: "paused", controller_state: "none"}], next_cursor: null})]);
     const controller = new RuntimeController(transport); await controller.open(); await settle();
-    transport.run(1000); await settle();
+    controller.serviceCommandEvent("service.command.succeeded","cmd_1"); await settle();
     expect(controller.current().bindings[0].pause_state).toBe("pausing");
-    transport.run(2000); await settle();
-    transport.run(1000); await settle();
+    await controller.refreshWorkers(); await settle(); controller.serviceCommandEvent("service.command.succeeded","cmd_2"); await settle();
     expect(controller.current().bindings[0].pause_state).toBe("paused");
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
     controller.close();
@@ -384,9 +387,9 @@ describe("runtime command observation", () => {
     transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [binding("bnd_2", "mem_b")], next_cursor: null})]);
     const controller = new RuntimeController(transport); await controller.open(); await settle();
     expect(controller.current().provenanceKnown).toBe(false);
-    transport.run(1000); await settle();
+    controller.serviceCommandEvent("service.command.succeeded","cmd_1"); await settle();
     expect(controller.current().provenanceKnown).toBe(false);
-    transport.run(1000); await settle();
+    controller.serviceCommandEvent("service.command.succeeded","cmd_2"); await settle();
     expect(controller.current().bindings.map((value) => value.binding_id)).toEqual(["bnd_1", "bnd_2"]);
     expect(controller.current().provenanceKnown).toBe(true);
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
@@ -404,7 +407,7 @@ describe("runtime command observation", () => {
     expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(first.init?.headers).get("Idempotency-Key"));
     expect(posts[1].init?.body).toBe(first.init?.body);
     transport.commandResults.set("cmd_3", [command("cmd_3", "outcome_unknown")]);
-    transport.run(1000); await settle();
+    transport.run(5000); await settle();
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
     expect(controller.current().provenanceKnown).toBe(false);
     controller.close();
@@ -497,9 +500,9 @@ describe("runtime command observation", () => {
     transport.postResults = [{command: command("cmd_4", "accepted")}];
     transport.commandResults.set("cmd_4", [command("cmd_4", "dispatched"), command("cmd_4", "succeeded", {bindings: [], next_cursor: null})]);
     const controller = new RuntimeController(transport); await controller.open(); await settle();
-    transport.run(1000); await settle();
+    transport.run(5000); await settle();
     expect(controller.current().commands.find((value) => value.command_id === "cmd_4")?.state).toBe("dispatched");
-    transport.run(1000); await settle();
+    transport.run(5000); await settle();
     expect(controller.current().commands.find((value) => value.command_id === "cmd_4")?.state).toBe("succeeded");
     expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
     controller.close();
@@ -510,7 +513,7 @@ describe("runtime command observation", () => {
     const secondPlugins = deferred<{plugins: PluginStatus[]}>(); const secondServices = deferred<{services: ServiceView[]}>(); const secondCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
     const queues = new Map<string, Promise<unknown>[]>([
       ["/api/v1/plugins", [firstPlugins.promise, secondPlugins.promise]], ["/api/v1/services", [firstServices.promise, secondServices.promise]],
-      ["/api/v1/service-commands?after_creation_sequence=0&limit=100", [firstCommands.promise, secondCommands.promise]]
+      ["/api/v1/service-commands?order=desc&limit=200", [firstCommands.promise, secondCommands.promise]]
     ]);
     const timers: Array<{cancelled: boolean; callback: () => void}> = [];
     const transport: RoomTransport = {
@@ -535,7 +538,7 @@ describe("runtime command observation", () => {
 		const newPlugins = deferred<{plugins: PluginStatus[]}>(); const newServices = deferred<{services: ServiceView[]}>(); const newCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
 		const queues = new Map<string, Promise<unknown>[]>([
 			["/api/v1/plugins", [oldPlugins.promise, newPlugins.promise]], ["/api/v1/services", [oldServices.promise, newServices.promise]],
-			["/api/v1/service-commands?after_creation_sequence=0&limit=100", [oldCommands.promise, newCommands.promise]]
+			["/api/v1/service-commands?order=desc&limit=200", [oldCommands.promise, newCommands.promise]]
 		]);
 		const transport: RoomTransport = {
 			fetchJSON: async <T,>(path: string) => await queues.get(path)!.shift()! as T,

@@ -28,14 +28,6 @@ export function LastTurnLine({member, controller}: {member: Member; controller: 
   useEffect(() => controller.runtime.subscribe((runtime) => setBinding(runtime.bindings.find((value) => value.member_id === member.id))), [controller, member.id]);
   const access = useMemo(() => binding ? conversationAccess({...controller.runtime.current(), bindings: [binding]}, member.id) : undefined, [binding, controller, member.id]);
   useEffect(() => { if (access?.canTurns && binding) controller.lastTurns.observe(binding); }, [access?.canTurns, binding, controller]);
-  useEffect(() => {
-    if (!access?.canTurns || !binding) return;
-    let first = true;
-    return controller.subscribe(() => {
-      if (first) { first = false; return; }
-      controller.lastTurns.nudge(binding);
-    });
-  }, [access?.canTurns, binding, controller]);
   useSyncExternalStore(controller.lastTurns.subscribe, controller.lastTurns.snapshot, controller.lastTurns.snapshot);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
@@ -71,15 +63,6 @@ export function ConversationPanel({member, controller, selfID, nameOf, onClose, 
   const binding = access?.binding;
   // A change of the worker's own state (it started, finished or paused) is a room event worth reading again for.
   useEffect(() => { conversation?.nudge(); }, [conversation, binding?.revision, binding?.turn_state, member.activity?.status]);
-  useEffect(() => {
-    if (!conversation) return;
-    let first = true;
-    return controller.subscribe(() => {
-      if (first) { first = false; return; }
-      conversation.nudge();
-      if (binding && access?.canTurns) controller.lastTurns.nudge(binding);
-    });
-  }, [access?.canTurns, binding, controller, conversation]);
   const unavailable = runtime?.loaded && runtime.provenanceKnown && !access
     ? "The session manager does not offer this worker's conversation to you, or it does not manage this worker." : undefined;
   return <Dialog actions="none" className="conversation-panel" title={`Conversation with ${member.display_name}`} onClose={onClose} headerActions={<IconButton icon="close" label="Close" onClick={onClose} autoFocus />}>

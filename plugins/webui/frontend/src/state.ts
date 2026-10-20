@@ -2,7 +2,7 @@ import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBo
 import {unreadFor} from "./composition";
 import {ConversationController, LastTurnStore, RuntimePort, resultOf, type Clock} from "./conversation";
 import type {WorkerProcessPage} from "./types";
-import {RuntimeController} from "./runtime";
+import {managerOperation, managerService, RuntimeController} from "./runtime";
 import {AvatarStore} from "./avatar";
 import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
@@ -135,7 +135,14 @@ export class RoomController {
   readonly lastTurns: LastTurnStore;
   private readonly managerPort: RuntimePort;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport); }
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+    let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
+    this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
+      const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
+      const triggers=new Set(["worker.message","worker.message-steer","worker.message-resend","worker.message-discard","worker.message-cancel","controller.stop-task","controller.pause","controller.acquire","controller.release"]);
+      for(const command of view.commands){if(commandRevisions.get(command.command_id)===command.revision)continue;commandRevisions.set(command.command_id,command.revision);const id=command.arguments?.binding_id;if(triggers.has(command.operation_id)&&typeof id==="string")this.lastTurns.trigger(id);}
+      const held=new Set(view.commands.map(command=>command.command_id));for(const id of commandRevisions.keys())if(!held.has(id))commandRevisions.delete(id);
+    }); }
 
   /** A managed worker's conversation (AT-77), read and written through the manager lane. */
   openConversation(bindingID: string, memberID: string, clock: Clock): ConversationController {
@@ -184,6 +191,7 @@ export class RoomController {
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
     if (this.readStateTimer !== undefined) this.transport.cancelLater(this.readStateTimer);
     this.runtime.stop();
+    this.lastTurns.stop();
   }
 
   async selectChannel(channelID: string, retryInitialRead = false): Promise<void> {
@@ -708,6 +716,7 @@ export class RoomController {
         const live = parseEvent<LiveSnapshot>(event);
         if (!validLiveSnapshot(live)) throw new Error();
         this.retry = 0;
+        this.runtime.setEventStreamConnected(true);
         this.patch({live, connection: "connected", error: undefined});
       } catch {
         this.recoverStream(generation, "The room sent an invalid live snapshot.");
@@ -734,12 +743,13 @@ export class RoomController {
     source.addEventListener("durable.event", (event) => {
       if (!current() || !requireSnapshotFirst("durable.event")) return;
       try {
-        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string}>(event);
+        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?:number}>(event);
         if (!Number.isSafeInteger(document.sequence) || document.sequence < this.durableCursor) throw new Error();
         // The durable stream is at-least-once. An equal sequence is the last
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
+        if(typeof document.event_type==="string"&&document.event_type.startsWith("service.command.")&&document.resource_type==="service_command"&&typeof document.resource_id==="string")this.runtime.serviceCommandEvent(document.event_type,document.resource_id,document.resource_revision);
         if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         }
@@ -772,6 +782,7 @@ export class RoomController {
   private recoverStream(generation: number, error?: string): void {
     if (generation !== this.generation || this.stopped) return;
     this.source?.close();
+    this.runtime.setEventStreamConnected(false);
     this.source = undefined;
     // A room that sent something invalid is reported at once; a dropped
     // stream is reported only if reconnecting keeps failing.

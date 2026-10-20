@@ -1,4 +1,5 @@
 import {defineConfig, devices} from "@playwright/test";
+const port=Number(process.env.TEAMUP_MOCK_PORT??4179),origin=`http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./browser-tests",
@@ -9,7 +10,7 @@ export default defineConfig({
   // Both viewport projects share one mutable mock server; serialize them.
   workers: 1,
   use: {
-    baseURL: "http://127.0.0.1:4179/test-launch/",
+    baseURL: `${origin}/test-launch/`,
     browserName: "chromium",
     trace: "retain-on-failure"
   },
@@ -18,8 +19,8 @@ export default defineConfig({
     {name: "phone", use: {...devices["Desktop Chrome"], viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}}
   ],
   webServer: {
-    command: "node browser-tests/mock-server.mjs",
-    url: "http://127.0.0.1:4179/health",
+    command: `TEAMUP_MOCK_PORT=${port} node browser-tests/mock-server.mjs`,
+    url: `${origin}/health`,
     reuseExistingServer: false,
     timeout: 10_000
   }

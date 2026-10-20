@@ -24,7 +24,7 @@ type ServiceCommands interface {
 	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
 	ReportServiceCommandEvidence(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommandReportResult, error)
 	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
-	ListServiceCommands(context.Context, session.Session, int64, int) (plugins.ServiceCommandPage, error)
+	ListServiceCommandsOrdered(context.Context, session.Session, plugins.ServiceCommandListOptions) (plugins.ServiceCommandPage, error)
 	AbandonServiceCommand(context.Context, session.Session, string, plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error)
 	RecordServiceCommandCancel(context.Context, string, string, string, plugins.RecordServiceCommandCancelRequest) (plugins.RecordServiceCommandCancelResult, error)
 }
@@ -140,12 +140,12 @@ func (server *Server) listServiceCommands(
 		writeServiceCommandsUnavailable(writer)
 		return
 	}
-	after, limit, err := serviceCommandPagination(request)
+	options, err := serviceCommandPagination(request)
 	if err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	page, err := server.serviceCommands.ListServiceCommands(request.Context(), snapshot, after, limit)
+	page, err := server.serviceCommands.ListServiceCommandsOrdered(request.Context(), snapshot, options)
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return
@@ -155,37 +155,66 @@ func (server *Server) listServiceCommands(
 		documents = append(documents, serviceCommandToDocument(command))
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"commands": documents, "through_creation_sequence": page.ThroughSequence, "has_more": page.HasMore,
+		"commands": documents, "through_creation_sequence": page.ThroughSequence, "has_more": page.HasMore, "next_before_creation_sequence": page.NextBeforeCreationSequence,
 	})
 }
 
-func serviceCommandPagination(request *http.Request) (int64, int, error) {
-	if err := validateQuery(request, "after_creation_sequence", "limit"); err != nil {
-		return 0, 0, err
+func serviceCommandPagination(request *http.Request) (plugins.ServiceCommandListOptions, error) {
+	if err := validateQuery(request, "after_creation_sequence", "before_creation_sequence", "limit", "order"); err != nil {
+		return plugins.ServiceCommandListOptions{}, err
 	}
 	query := request.URL.Query()
-	var after int64
+	var options plugins.ServiceCommandListOptions
 	var limit int
 	var err error
+	if values, present := query["order"]; present {
+		if len(values) != 1 || (values[0] != "asc" && values[0] != "desc") {
+			return options, errors.New("invalid order")
+		}
+		options.Desc = values[0] == "desc"
+	}
 	if values, present := query["after_creation_sequence"]; present {
 		if len(values) != 1 || values[0] == "" {
-			return 0, 0, errors.New("invalid after_creation_sequence")
+			return options, errors.New("invalid after_creation_sequence")
 		}
-		after, err = strconv.ParseInt(values[0], 10, 64)
-		if err != nil || after < 0 {
-			return 0, 0, errors.New("invalid after_creation_sequence")
+		options.AfterSequence, err = strconv.ParseInt(values[0], 10, 64)
+		if err != nil || options.AfterSequence < 0 {
+			return options, errors.New("invalid after_creation_sequence")
 		}
+	}
+	if values, present := query["before_creation_sequence"]; present {
+		if len(values) != 1 || values[0] == "" {
+			return options, errors.New("invalid before_creation_sequence")
+		}
+		options.BeforeSequence, err = strconv.ParseInt(values[0], 10, 64)
+		if err != nil || options.BeforeSequence < 1 {
+			return options, errors.New("invalid before_creation_sequence")
+		}
+	}
+	if options.AfterSequence != 0 && options.BeforeSequence != 0 {
+		return options, errors.New("after_creation_sequence and before_creation_sequence are mutually exclusive")
+	}
+	if options.Desc && options.AfterSequence != 0 {
+		return options, errors.New("after_creation_sequence is not valid with descending order")
+	}
+	if !options.Desc && options.BeforeSequence != 0 {
+		return options, errors.New("before_creation_sequence requires descending order")
 	}
 	if values, present := query["limit"]; present {
 		if len(values) != 1 || values[0] == "" {
-			return 0, 0, errors.New("invalid limit")
+			return options, errors.New("invalid limit")
 		}
 		limit, err = strconv.Atoi(values[0])
-		if err != nil || limit < 1 || limit > 100 {
-			return 0, 0, errors.New("invalid limit")
+		max := 100
+		if options.Desc {
+			max = 200
+		}
+		if err != nil || limit < 1 || limit > max {
+			return options, errors.New("invalid limit")
 		}
 	}
-	return after, limit, nil
+	options.Limit = limit
+	return options, nil
 }
 
 func (server *Server) getServiceCommand(

@@ -1,5 +1,5 @@
 import {expect, type Page} from "@playwright/test";
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 /** Existing room scenarios establish real new-seam fixture trust before loading. */
 export async function openPaired(page: Page): Promise<void> {
   const fixture = await (await page.request.get(`${mock}/test/auth`)).json();

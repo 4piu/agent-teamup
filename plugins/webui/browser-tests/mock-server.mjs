@@ -69,6 +69,7 @@ let projectName = {revision: 0, alias: null};
 let formerMemberReads = 0, failFormerMemberReads = 0;
 let failMentionPages = 0;
 let agentsAfterRestart = {mode:"valid",value:"last_state",source:"default"};
+let commandRequestCount=0;
 const roomStreams = new Set();
 
 const securityHeaders = {
@@ -307,9 +308,13 @@ createServer(async (request, response) => {
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
     resetConversation(); processGeneration = 1; processPageMode = "normal"; agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};
+    commandRequestCount=0;
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/seed-command-budget" && request.method === "POST") { seedDemo(); const agents=snapshot.members.filter(member=>member.kind==="agent"); while(agents.length<6){const clone={...agents[0],id:`mem_budget_${agents.length}`,display_name:`Budget worker ${agents.length+1}`};agents.push(clone);snapshot.members.push(clone);snapshot.live.members.push(structuredClone(clone));} const bindingBase=services.bindings[0];services.bindings=agents.slice(0,6).map((member,index)=>({...bindingBase,binding_id:`bnd_budget_${index}`,member_id:member.id,revision:index+1})); const base={service_id:"svc_manager",operation_id:"worker.inspect",operation_version:1,destructive:false,arguments:{binding_id:"bnd_worker"},requester_role:"operator",state:"succeeded",revision:2,created_at:now,updated_at:now,result:{}}; services.commands=Array.from({length:20000},(_,index)=>({...base,creation_sequence:index+1,command_id:`cmd_budget_${String(index+1).padStart(18,"0")}`}));commandRequestCount=0;return json(response,{ok:true}); }
+  if (url.pathname === "/test/command-request-count" && request.method === "GET") return json(response,{count:commandRequestCount});
+  if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
   if (url.pathname === "/test/at12" && request.method === "POST") {
     const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
     if(input.plugin&&services){services.plugins=services.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
@@ -701,11 +706,14 @@ createServer(async (request, response) => {
     return json(response,{error:{code:"invalid_request"}},400);
   }
   if (request.method === "GET" && path === "/api/v1/service-commands") {
-    const after = Number(url.searchParams.get("after_creation_sequence") ?? 0);
-    const commands = (services?.commands ?? []).filter((command) => command.creation_sequence > after);
-    return json(response, {commands, through_creation_sequence: services?.commands.length ?? 0, has_more: false});
+    commandRequestCount++;
+    const all=services?.commands??[],limit=Number(url.searchParams.get("limit")??100),desc=url.searchParams.get("order")==="desc";
+    if(desc){const before=Number(url.searchParams.get("before_creation_sequence")??Infinity),eligible=all.filter(command=>command.creation_sequence<before).sort((a,b)=>b.creation_sequence-a.creation_sequence),commands=eligible.slice(0,limit),has_more=eligible.length>commands.length;return json(response,{commands,through_creation_sequence:all.at(-1)?.creation_sequence??0,has_more,next_before_creation_sequence:has_more?commands.at(-1).creation_sequence:null});}
+    const after = Number(url.searchParams.get("after_creation_sequence") ?? 0),eligible=all.filter(command=>command.creation_sequence>after).sort((a,b)=>a.creation_sequence-b.creation_sequence),commands=eligible.slice(0,limit);
+    return json(response, {commands, through_creation_sequence: commands.at(-1)?.creation_sequence??after, has_more: eligible.length>commands.length,next_before_creation_sequence:null});
   }
   if (request.method === "GET" && path.startsWith("/api/v1/service-commands/")) {
+    commandRequestCount++;
     const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
     return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
   }
@@ -714,6 +722,7 @@ createServer(async (request, response) => {
   // resend is told apart from an application retry. Unscripted POSTs answer
   // as before.
   if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
+    commandRequestCount++;
     const input = await body(request);
     const entry = {operation_id: input.operation_id, arguments: input.arguments, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
     managerPosts.push(entry);

@@ -123,9 +123,16 @@ type ServiceCommandReportResult struct {
 }
 
 type ServiceCommandPage struct {
-	Commands        []ServiceCommand `json:"commands"`
-	ThroughSequence int64            `json:"through_sequence"`
-	HasMore         bool             `json:"has_more"`
+	Commands                   []ServiceCommand `json:"commands"`
+	ThroughSequence            int64            `json:"through_sequence"`
+	HasMore                    bool             `json:"has_more"`
+	NextBeforeCreationSequence *int64           `json:"next_before_creation_sequence,omitempty"`
+}
+
+type ServiceCommandListOptions struct {
+	AfterSequence, BeforeSequence int64
+	Limit                         int
+	Desc                          bool
 }
 
 type commandContract struct {
@@ -1029,14 +1036,26 @@ func (repository *ProjectRepository) ListServiceCommands(
 	afterSequence int64,
 	limit int,
 ) (ServiceCommandPage, error) {
+	return repository.ListServiceCommandsOrdered(ctx, actor, ServiceCommandListOptions{AfterSequence: afterSequence, Limit: limit})
+}
+
+func (repository *ProjectRepository) ListServiceCommandsOrdered(ctx context.Context, actor session.Session, options ServiceCommandListOptions) (ServiceCommandPage, error) {
+	afterSequence, limit := options.AfterSequence, options.Limit
 	if afterSequence < 0 {
 		return ServiceCommandPage{}, fmt.Errorf("%w: cursor cannot be negative", ErrServiceCommandInvalid)
 	}
 	if limit == 0 {
 		limit = defaultServiceCommandListLimit
 	}
-	if limit < 1 || limit > maxServiceCommandListLimit {
-		return ServiceCommandPage{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrServiceCommandInvalid, maxServiceCommandListLimit)
+	maxLimit := maxServiceCommandListLimit
+	if options.Desc {
+		maxLimit = 200
+	}
+	if limit < 1 || limit > maxLimit {
+		return ServiceCommandPage{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrServiceCommandInvalid, maxLimit)
+	}
+	if options.BeforeSequence < 0 || (options.Desc && afterSequence != 0) || (!options.Desc && options.BeforeSequence != 0) {
+		return ServiceCommandPage{}, fmt.Errorf("%w: invalid cursor", ErrServiceCommandInvalid)
 	}
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
@@ -1058,6 +1077,48 @@ func (repository *ProjectRepository) ListServiceCommands(
 		return ServiceCommandPage{}, fmt.Errorf("%w: cursor exceeds watermark", ErrServiceCommandInvalid)
 	}
 	page := ServiceCommandPage{Commands: []ServiceCommand{}, ThroughSequence: afterSequence}
+	if options.Desc {
+		before := options.BeforeSequence
+		if before == 0 || before > watermark+1 {
+			before = watermark + 1
+		}
+		query := serviceCommandSelect + "WHERE creation_sequence < ?"
+		args := []any{before}
+		if role.actsAsAgent() {
+			query += " AND requester_scope = ?"
+			args = append(args, scope)
+		}
+		query += " ORDER BY creation_sequence DESC LIMIT ?"
+		args = append(args, limit+1)
+		rows, queryErr := repository.store.DB().QueryContext(ctx, query, args...)
+		if queryErr != nil {
+			return ServiceCommandPage{}, queryErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			command, _, scanErr := scanServiceCommand(rows)
+			if scanErr != nil {
+				return ServiceCommandPage{}, scanErr
+			}
+			page.Commands = append(page.Commands, command)
+		}
+		if err := rows.Err(); err != nil {
+			return ServiceCommandPage{}, err
+		}
+		if len(page.Commands) > limit {
+			page.HasMore = true
+			page.Commands = page.Commands[:limit]
+		}
+		if len(page.Commands) > 0 {
+			newest := page.Commands[0].CreationSequence
+			page.ThroughSequence = newest
+			if page.HasMore {
+				next := page.Commands[len(page.Commands)-1].CreationSequence
+				page.NextBeforeCreationSequence = &next
+			}
+		}
+		return page, nil
+	}
 	query := serviceCommandSelect + "WHERE creation_sequence > ? AND creation_sequence <= ?"
 	args := []any{afterSequence, watermark}
 	if role.actsAsAgent() {
@@ -1213,4 +1274,8 @@ func (host *Host) ListServiceCommands(
 	limit int,
 ) (ServiceCommandPage, error) {
 	return host.repository.ListServiceCommands(ctx, actor, afterSequence, limit)
+}
+
+func (host *Host) ListServiceCommandsOrdered(ctx context.Context, actor session.Session, options ServiceCommandListOptions) (ServiceCommandPage, error) {
+	return host.repository.ListServiceCommandsOrdered(ctx, actor, options)
 }

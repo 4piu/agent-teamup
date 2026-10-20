@@ -558,6 +558,7 @@ export const fullKey = (entry: Entry, item: ConversationItem, part: string) => `
 // ---- The last-turn fact on the member row (U2) -----------------------------------------------------------
 
 export interface LastTurn { turn: LogTurn; actions?: RoomActions }
+export const lastTurnMinIntervalMs = 10_000;
 const endedWords: Record<string, string> = {completed: "ended", cancelled: "cancelled", failed: "failed", timed_out: "timed out", connection_lost: "lost its connection", unmapped: "ended"};
 
 /** "Last turn ended · no room action · 2 min ago"; failed, timed out and connection lost are warnings. */
@@ -574,10 +575,10 @@ export function lastTurnFact(last: LastTurn | undefined, now: number): {text: st
  * the manager lane. A read that fails shows nothing: the fact is an addition to the activity line, never a guess.
  */
 export class LastTurnStore {
-  private readonly turns = new Map<string, {key: string; last?: LastTurn}>();
+  private readonly turns = new Map<string, {key: string; last?: LastTurn; binding: WorkerBindingSummary; inFlight: boolean; pending: boolean; timer?: number; lastStarted: number; generation: number}>();
   private readonly listeners = new Set<() => void>();
-  private chain: Promise<void> = Promise.resolve();
   private version = 0;
+  private stopped = false;
   constructor(private readonly port: ManagerPort, private readonly transport: RoomTransport) {}
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = (): number => this.version;
@@ -588,31 +589,36 @@ export class LastTurnStore {
   observe(binding: WorkerBindingSummary): void {
     const key = `${binding.revision}:${binding.updated_at}:${binding.turn_state}`;
     if (this.turns.get(binding.binding_id)?.key === key) return;
-    this.turns.set(binding.binding_id, {key, last: this.turns.get(binding.binding_id)?.last});
-    this.chain = this.chain.then(() => this.read(binding, key));
+    const prior=this.turns.get(binding.binding_id);
+    this.turns.set(binding.binding_id, {key,last:prior?.last,binding,inFlight:prior?.inFlight??false,pending:true,timer:prior?.timer,lastStarted:prior?.lastStarted??-Infinity,generation:prior?.generation??0});
+    this.schedule(binding.binding_id);
   }
-  /** A room/live event may complete an idle turn without changing the cached binding yet. */
-  nudge(binding: WorkerBindingSummary): void {
-    const key = `${binding.revision}:${binding.updated_at}:${binding.turn_state}:room:${++this.version}`;
-    this.turns.set(binding.binding_id, {key, last: this.turns.get(binding.binding_id)?.last});
-    this.chain = this.chain.then(() => this.read(binding, key));
+  trigger(bindingID:string):void { const state=this.turns.get(bindingID); if(!state||this.stopped)return; state.pending=true; this.schedule(bindingID); }
+  retire(bindingID:string):void { const state=this.turns.get(bindingID); if(state?.timer!==undefined)this.transport.cancelLater(state.timer); this.turns.delete(bindingID); this.changed(); }
+  stop():void { this.stopped=true; for(const state of this.turns.values()){if(state.timer!==undefined)this.transport.cancelLater(state.timer);state.generation++;} this.turns.clear(); }
+  private schedule(bindingID:string):void {
+    const state=this.turns.get(bindingID); if(!state||this.stopped||state.inFlight||!state.pending||state.timer!==undefined)return;
+    const delay=Math.max(0,lastTurnMinIntervalMs-(Date.now()-state.lastStarted));
+    if(delay>0&&typeof this.transport.later==="function"){state.timer=this.transport.later(()=>{const current=this.turns.get(bindingID);if(current)current.timer=undefined;this.schedule(bindingID);},delay);return;}
+    state.pending=false;state.inFlight=true;state.lastStarted=Date.now();const generation=++state.generation;void this.read(bindingID,generation);
   }
-  private async read(binding: WorkerBindingSummary, key: string): Promise<void> {
+  private async read(bindingID:string,generation:number): Promise<void> {
+    const initial=this.turns.get(bindingID);if(!initial)return;const binding=initial.binding;
     try {
       const turns = decodeTurns(resultOf(await this.port.call("worker.turns", {binding_id: binding.binding_id, limit: 1})));
       const turn = turns[0];
-      if (this.turns.get(binding.binding_id)?.key !== key) return;
+      if (this.stopped||this.turns.get(bindingID)?.generation!==generation) return;
       let actions: RoomActions | undefined;
       if (turn?.state === "ended" && turn.ended_at && binding.member_id && (turn.started_at ?? turn.submitted_at)) {
         actions = await fetchRoomActions(this.transport, binding.member_id, (turn.started_at ?? turn.submitted_at)!, turn.ended_at);
       }
-      this.turns.set(binding.binding_id, {key, last: turn ? {turn, actions} : undefined});
+      const state=this.turns.get(bindingID);if(state&&state.generation===generation)state.last=turn ? {turn, actions}:undefined;
     } catch (error) {
       if (error instanceof TransportResponseLostError || error instanceof LostReply) this.port.discardUncertain();
       // Try again at the next change of the binding.
-      if (this.turns.get(binding.binding_id)?.key === key) this.turns.set(binding.binding_id, {key: `failed:${key}`, last: this.turns.get(binding.binding_id)?.last});
+      // A later binding change or command event will retry.
     }
-    this.changed();
+    const state=this.turns.get(bindingID);if(!state||state.generation!==generation||this.stopped)return;state.inFlight=false;this.changed();this.schedule(bindingID);
   }
 }
 

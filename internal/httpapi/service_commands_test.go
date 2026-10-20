@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,9 @@ func (fixture *fixtureServiceCommands) ListServiceCommands(
 ) (plugins.ServiceCommandPage, error) {
 	return plugins.ServiceCommandPage{Commands: []plugins.ServiceCommand{fixture.command}, ThroughSequence: 1}, nil
 }
+func (fixture *fixtureServiceCommands) ListServiceCommandsOrdered(_ context.Context, _ session.Session, _ plugins.ServiceCommandListOptions) (plugins.ServiceCommandPage, error) {
+	return plugins.ServiceCommandPage{Commands: []plugins.ServiceCommand{fixture.command}, ThroughSequence: 1}, nil
+}
 
 func (fixture *fixtureServiceCommands) AbandonServiceCommand(_ context.Context, _ session.Session, _ string, _ plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error) {
 	return plugins.AbandonServiceCommandResult{}, plugins.ErrServiceCommandNotFound
@@ -185,6 +189,27 @@ func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) 
 	if response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
 		`{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{"echoed":"hello"}}`, operator, nil); response.Code != http.StatusUnauthorized {
 		t.Fatalf("operator report status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestServiceCommandPaginationOrderAndCursors(t *testing.T) {
+	for _, test := range []struct {
+		query string
+		ok    bool
+		desc  bool
+		limit int
+	}{
+		{"?order=desc&limit=200", true, true, 200}, {"?order=asc&after_creation_sequence=4&limit=100", true, false, 100},
+		{"?order=desc&before_creation_sequence=9&limit=201", false, false, 0}, {"?order=desc&after_creation_sequence=1", false, false, 0}, {"?before_creation_sequence=9", false, false, 0}, {"?after_creation_sequence=1&before_creation_sequence=9", false, false, 0},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/v1/service-commands"+test.query, nil)
+		options, err := serviceCommandPagination(request)
+		if (err == nil) != test.ok {
+			t.Fatalf("%s err=%v", test.query, err)
+		}
+		if test.ok && (options.Desc != test.desc || options.Limit != test.limit) {
+			t.Fatalf("%s options=%#v", test.query, options)
+		}
 	}
 }
 
