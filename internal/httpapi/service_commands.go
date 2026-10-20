@@ -191,7 +191,9 @@ func serviceCommandPagination(request *http.Request) (plugins.ServiceCommandList
 			return options, errors.New("invalid before_creation_sequence")
 		}
 	}
-	if options.AfterSequence != 0 && options.BeforeSequence != 0 {
+	_, afterPresent := query["after_creation_sequence"]
+	_, beforePresent := query["before_creation_sequence"]
+	if afterPresent && beforePresent {
 		return options, errors.New("after_creation_sequence and before_creation_sequence are mutually exclusive")
 	}
 	if options.Desc && options.AfterSequence != 0 {

@@ -579,6 +579,7 @@ export class LastTurnStore {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private stopped = false;
+  private readonly generations=new Map<string,number>();
   constructor(private readonly port: ManagerPort, private readonly transport: RoomTransport) {}
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = (): number => this.version;
@@ -590,17 +591,17 @@ export class LastTurnStore {
     const key = `${binding.revision}:${binding.updated_at}:${binding.turn_state}`;
     if (this.turns.get(binding.binding_id)?.key === key) return;
     const prior=this.turns.get(binding.binding_id);
-    this.turns.set(binding.binding_id, {key,last:prior?.last,binding,inFlight:prior?.inFlight??false,pending:true,timer:prior?.timer,lastStarted:prior?.lastStarted??-Infinity,generation:prior?.generation??0});
+    this.turns.set(binding.binding_id, {key,last:prior?.last,binding,inFlight:prior?.inFlight??false,pending:true,timer:prior?.timer,lastStarted:prior?.lastStarted??-Infinity,generation:prior?.generation??this.generations.get(binding.binding_id)??0});
     this.schedule(binding.binding_id);
   }
   trigger(bindingID:string):void { const state=this.turns.get(bindingID); if(!state||this.stopped)return; state.pending=true; this.schedule(bindingID); }
-  retire(bindingID:string):void { const state=this.turns.get(bindingID); if(state?.timer!==undefined)this.transport.cancelLater(state.timer); this.turns.delete(bindingID); this.changed(); }
+  retire(bindingID:string):void { const state=this.turns.get(bindingID); if(state?.timer!==undefined)this.transport.cancelLater(state.timer);this.generations.set(bindingID,(state?.generation??this.generations.get(bindingID)??0)+1); this.turns.delete(bindingID); this.changed(); }
   stop():void { this.stopped=true; for(const state of this.turns.values()){if(state.timer!==undefined)this.transport.cancelLater(state.timer);state.generation++;} this.turns.clear(); }
   private schedule(bindingID:string):void {
     const state=this.turns.get(bindingID); if(!state||this.stopped||state.inFlight||!state.pending||state.timer!==undefined)return;
     const delay=Math.max(0,lastTurnMinIntervalMs-(Date.now()-state.lastStarted));
     if(delay>0&&typeof this.transport.later==="function"){state.timer=this.transport.later(()=>{const current=this.turns.get(bindingID);if(current)current.timer=undefined;this.schedule(bindingID);},delay);return;}
-    state.pending=false;state.inFlight=true;state.lastStarted=Date.now();const generation=++state.generation;void this.read(bindingID,generation);
+    state.pending=false;state.inFlight=true;state.lastStarted=Date.now();const generation=++state.generation;this.generations.set(bindingID,generation);void this.read(bindingID,generation);
   }
   private async read(bindingID:string,generation:number): Promise<void> {
     const initial=this.turns.get(bindingID);if(!initial)return;const binding=initial.binding;

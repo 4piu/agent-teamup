@@ -431,9 +431,17 @@ func TestServiceCommandPublicProjectionAndAgentReadScope(t *testing.T) {
 	if err != nil || len(page.Commands) != 0 || page.ThroughSequence != 0 || page.HasMore {
 		t.Fatalf("cross-agent list = %#v, %v", page, err)
 	}
+	page, err = fixture.repository.ListServiceCommandsOrdered(context.Background(), agentB, ServiceCommandListOptions{Desc: true, Limit: 10})
+	if err != nil || len(page.Commands) != 0 || page.ThroughSequence != 0 || page.HasMore {
+		t.Fatalf("cross-agent descending list = %#v, %v", page, err)
+	}
 	page, err = fixture.repository.ListServiceCommands(context.Background(), agentA, 0, 10)
 	if err != nil || len(page.Commands) != 1 || page.Commands[0].ID != created.Command.ID {
 		t.Fatalf("requester list = %#v, %v", page, err)
+	}
+	page, err = fixture.repository.ListServiceCommandsOrdered(context.Background(), agentA, ServiceCommandListOptions{Desc: true, Limit: 10})
+	if err != nil || len(page.Commands) != 1 || page.Commands[0].ID != created.Command.ID {
+		t.Fatalf("requester descending list = %#v, %v", page, err)
 	}
 	page, err = fixture.repository.ListServiceCommands(context.Background(), fixture.actor, 0, 10)
 	if err != nil || len(page.Commands) != 1 {

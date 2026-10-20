@@ -1,8 +1,10 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
+
+it("selects only fetched binding-scoped commands as last-turn triggers",()=>{expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_a"}})).toBe("bnd_a");expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_b"}})).toBe("bnd_b");expect(lastTurnCommandBinding({operation_id:"worker.inspect",arguments:{binding_id:"bnd_a"}})).toBeUndefined();expect(lastTurnCommandBinding({operation_id:"worker.message-cancel",arguments:{turn_id:"trn_a"}})).toBeUndefined();});
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;

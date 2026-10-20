@@ -10,19 +10,20 @@ class RuntimeTransport implements RoomTransport {
   calls: Array<{path: string; init?: RequestInit}> = [];
   timers: Array<{callback: () => void; delay: number; cancelled: boolean}> = [];
   postResults: unknown[] = [];
-  commandResults = new Map<string, ServiceCommand[]>();
+  commandResults = new Map<string, Array<ServiceCommand|Promise<ServiceCommand>>>();
   visibleCommands: ServiceCommand[] = [];
+  nextBefore: number|null = null;
   constructor(public plugins: PluginStatus[], public services: ServiceView[]) {}
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.calls.push({path, init});
     if (path === "/api/v1/plugins") return {plugins: this.plugins} as T;
     if (path === "/api/v1/services") return {services: this.services} as T;
-    if (path.startsWith("/api/v1/service-commands?") ) return {commands: this.visibleCommands, through_creation_sequence: 0, has_more: false} as T;
+    if (path.startsWith("/api/v1/service-commands?") ) return {commands: this.visibleCommands, through_creation_sequence: 0, has_more: this.nextBefore!==null, next_before_creation_sequence:this.nextBefore} as T;
     if (/^\/api\/v1\/services\/[^/]+\/commands$/.test(path) && init?.method === "POST") {
       const result = this.postResults.shift(); if (result instanceof Error) throw result; if (!result) throw new Error("unexpected command post"); return result as T;
     }
     if (path.startsWith("/api/v1/service-commands/")) {
-      const id = path.slice("/api/v1/service-commands/".length); const values = this.commandResults.get(id) ?? []; const command = values.shift(); if (!command) throw new Error(`missing ${id}`); return {command} as T;
+      const id = path.slice("/api/v1/service-commands/".length); const values = this.commandResults.get(id) ?? []; const command = values.shift(); if (!command) throw new Error(`missing ${id}`); return {command:await command} as T;
     }
     if (path.startsWith("/api/v1/plugins/") && (init?.method === "POST" || init?.method === "PUT")) return {} as T;
     throw new Error(`unexpected ${path}`);
@@ -45,6 +46,15 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 it("caps command memory at the newest 500 while retaining referenced rows",()=>{const rows=Array.from({length:600},(_,index)=>({...command(`cmd_${index+1}`,"succeeded"),creation_sequence:index+1}));const merged=mergeCommands([],rows,new Set(["cmd_1"]));expect(merged).toHaveLength(501);expect(merged[0].creation_sequence).toBe(600);expect(merged.some(value=>value.command_id==="cmd_1")).toBe(true);});
 
 it("loads one newest descending page, then refreshes forward from the highest held sequence",async()=>{const transport=new RuntimeTransport([],[]);transport.visibleCommands=[{...command("cmd_9","succeeded"),creation_sequence:9}];const controller=new RuntimeController(transport);await controller.open();expect(transport.calls.some(call=>call.path==="/api/v1/service-commands?order=desc&limit=200")).toBe(true);await controller.refresh();expect(transport.calls.some(call=>call.path==="/api/v1/service-commands?after_creation_sequence=9&limit=100")).toBe(true);controller.close();});
+
+it("starts every reopen with one descending page and pages Diagnostics backward",async()=>{const transport=new RuntimeTransport([],[]);transport.visibleCommands=[{...command("cmd_9","succeeded"),creation_sequence:9}];transport.nextBefore=8;const controller=new RuntimeController(transport);await controller.open();await controller.loadOlderCommands();expect(transport.calls.some(call=>call.path==="/api/v1/service-commands?order=desc&before_creation_sequence=8&limit=200")).toBe(true);controller.close();await controller.open();expect(transport.calls.filter(call=>call.path==="/api/v1/service-commands?order=desc&limit=200")).toHaveLength(2);controller.close();});
+
+describe("service command event reads",()=>{
+  it("does one authoritative GET for terminal and unknown events",async()=>{const transport=new RuntimeTransport([],[]);transport.visibleCommands=[command("cmd_1","accepted")];const controller=new RuntimeController(transport);controller.setEventStreamConnected(true);await controller.open();transport.commandResults.set("cmd_1",[command("cmd_1","succeeded")]);transport.commandResults.set("cmd_2",[command("cmd_2","succeeded")]);controller.serviceCommandEvent("service.command.succeeded","cmd_1");controller.serviceCommandEvent("service.command.succeeded","cmd_2");await settle();expect(transport.calls.filter(call=>/^\/api\/v1\/service-commands\/cmd_[12]$/.test(call.path))).toHaveLength(2);controller.close();});
+  it("coalesces events during an exact GET into one dirty follow-up",async()=>{const transport=new RuntimeTransport([],[]);const held=deferred<ServiceCommand>();transport.visibleCommands=[command("cmd_1","accepted")];transport.commandResults.set("cmd_1",[held.promise,command("cmd_1","succeeded")]);const controller=new RuntimeController(transport);controller.setEventStreamConnected(true);await controller.open();controller.serviceCommandEvent("service.command.succeeded","cmd_1");controller.serviceCommandEvent("service.command.succeeded","cmd_1");controller.serviceCommandEvent("service.command.succeeded","cmd_1");expect(transport.calls.filter(call=>call.path.endsWith("/cmd_1"))).toHaveLength(1);held.resolve(command("cmd_1","dispatched"));await settle();expect(transport.calls.filter(call=>call.path.endsWith("/cmd_1"))).toHaveLength(2);controller.close();});
+  it("has no command timer loop while connected, even with stuck commands",async()=>{const transport=new RuntimeTransport([],[]);transport.visibleCommands=Array.from({length:50},(_,index)=>command(`cmd_${index+1}`,"dispatched"));const controller=new RuntimeController(transport);controller.setEventStreamConnected(true);await controller.open();transport.run(30000);await settle();expect(transport.calls.filter(call=>/^\/api\/v1\/service-commands\/cmd_/.test(call.path))).toHaveLength(0);expect(transport.timers.filter(timer=>!timer.cancelled&&(timer.delay===5000||timer.delay===10000))).toHaveLength(0);controller.close();});
+  it("limits disconnected fallback to four and cancels repeats on reconnect",async()=>{const transport=new RuntimeTransport([],[]);const held=Array.from({length:6},()=>deferred<ServiceCommand>());transport.visibleCommands=held.map((_,index)=>command(`cmd_${index+1}`,"dispatched"));held.forEach((read,index)=>transport.commandResults.set(`cmd_${index+1}`,[read.promise]));const controller=new RuntimeController(transport);controller.setEventStreamConnected(true);await controller.open();controller.setEventStreamConnected(false);for(let index=0;index<6;index++)transport.run(5000);await settle();expect(transport.calls.filter(call=>/^\/api\/v1\/service-commands\/cmd_/.test(call.path))).toHaveLength(4);controller.setEventStreamConnected(true);held.forEach((read,index)=>read.resolve(command(`cmd_${index+1}`,"dispatched")));await settle();expect(transport.timers.filter(timer=>!timer.cancelled&&timer.delay===5000)).toHaveLength(0);controller.close();});
+});
 
 it("keeps the steer capability only as a strict boolean, so anything else is not offered", () => {
   const worker = binding("bnd_1", "mem_a");

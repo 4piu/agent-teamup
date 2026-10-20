@@ -214,7 +214,8 @@ export class RuntimeController {
   private readonly listeners = new Set<(state: RuntimeView) => void>();
   private pollTimer?: number;
   private commandTimers = new Map<string, number>();
-  private readonly commandReads = new Map<string,{inFlight:boolean;dirty:boolean}>();
+  private readonly commandReads = new Map<string,{inFlight?:Promise<void>;dirty:boolean}>();
+  private readonly trackedCommands = new Set<string>();
   private streamConnected = false;
   private pendingCommand?: PendingCommand;
   private stopped = false;
@@ -227,8 +228,11 @@ export class RuntimeController {
   private workerRefreshRequested = false;
   private readonly terminalWorkerChanges = new Set<string>();
   private commandBeforeCursor?:number;
-  private fallbackActive=0;
+  private initialCommandLoad=true;
+  private readonly fallbackActive=new Set<string>();
   private fallbackQueue:string[]=[];
+  private readonly fallbackQueued=new Set<string>();
+  private readonly historyReferences=new Set<string>();
 
   constructor(private readonly transport: RoomTransport) {}
   current(): RuntimeView { return this.state; }
@@ -241,6 +245,10 @@ export class RuntimeController {
     this.pollTimer = undefined;
     for (const timer of this.commandTimers.values()) this.transport.cancelLater(timer);
     this.commandTimers.clear();
+    this.commandReads.clear();
+    this.trackedCommands.clear();
+    this.fallbackQueue=[];this.fallbackQueued.clear();this.fallbackActive.clear();this.commandBeforeCursor=undefined;this.initialCommandLoad=true;
+    this.historyReferences.clear();
     this.listServiceKey = undefined;
     this.listAccumulator = undefined;
     this.listContext = undefined;
@@ -259,7 +267,8 @@ export class RuntimeController {
     for (const timer of this.commandTimers.values()) this.transport.cancelLater(timer);
     this.commandTimers.clear();
     this.commandReads.clear();
-    this.fallbackQueue=[];this.fallbackActive=0;this.commandBeforeCursor=undefined;
+    this.trackedCommands.clear();this.fallbackQueue=[];this.fallbackQueued.clear();this.fallbackActive.clear();this.commandBeforeCursor=undefined;this.initialCommandLoad=true;
+    this.historyReferences.clear();
     this.listAccumulator = undefined;
     this.listContext = undefined;
     this.listServiceKey = undefined;
@@ -300,7 +309,8 @@ export class RuntimeController {
         this.fetchVisibleCommands()
       ]);
       if (!this.isCurrent(generation) || request !== this.refreshRequest) return;
-      const mergedCommands = mergeCommands(this.state.commands, commands);
+      const mergedCommands = mergeCommands(this.initialCommandLoad ? [] : this.state.commands, commands, this.referencedCommands());
+      this.initialCommandLoad=false;
       const service = managerService(pluginDocument.plugins, serviceDocument.services);
       const serviceKey = service ? `${service.service_id}:${service.enablement_revision}` : undefined;
       const serviceChanged = Boolean(serviceKey && this.listServiceKey && this.listServiceKey !== serviceKey);
@@ -316,8 +326,9 @@ export class RuntimeController {
       }
       this.patch({plugins: pluginDocument.plugins, services: serviceDocument.services, commands: mergedCommands, loading: false, loaded: true,
         ...(!service || serviceChanged ? {provenanceKnown: false, listRefreshing: false} : {})});
+      const priorIDs=new Set(this.state.commands.map(command=>command.command_id));
       for (const command of mergedCommands) {
-        if (!terminalStates.has(command.state)) this.observe(command.command_id, generation);
+        if (!terminalStates.has(command.state)&&!priorIDs.has(command.command_id)) this.trackCommand(command.command_id, generation);
         else this.refreshAfterTerminal(command, false);
       }
       if (service && this.listServiceKey !== serviceKey) {
@@ -507,8 +518,8 @@ export class RuntimeController {
       // for an older request never clears a newer one.
       const current = this.pendingCommand === pending;
       if (current) this.pendingCommand = undefined;
-      this.patch({commands: mergeCommands(this.state.commands, [response.command]), ...(current ? {uncertainCommand: undefined, admissionBusy: false, listAdmissionBusy: false} : {})});
-      if (!terminalStates.has(response.command.state)) this.observe(response.command.command_id, pending.generation);
+      this.patch({commands: mergeCommands(this.state.commands, [response.command],this.referencedCommands()), ...(current ? {uncertainCommand: undefined, admissionBusy: false, listAdmissionBusy: false} : {})});
+      if (!terminalStates.has(response.command.state)) this.trackCommand(response.command.command_id, pending.generation, true);
       else if (response.command.operation_id !== "worker.list") this.refreshAfterTerminal(response.command);
       this.flushWorkerRefresh();
       return response.command;
@@ -525,21 +536,21 @@ export class RuntimeController {
     }
   }
 
-  private observe(commandID: string, generation = this.generation): void {
-    if (!this.isCurrent(generation) || this.commandTimers.has(commandID)) return;
-    const timer = this.transport.later(() => {
-      this.commandTimers.delete(commandID);
-      if (!this.isCurrent(generation)) return;
-      if (!this.streamConnected) { this.enqueueFallback(commandID,generation); this.observe(commandID,generation); }
-      else this.fetchExact(commandID,generation);
-    }, this.streamConnected ? 10_000 : 5_000);
-    this.commandTimers.set(commandID, timer);
+  private trackCommand(commandID:string,generation=this.generation,admissionSilent=false):void {
+    if(!this.isCurrent(generation))return;this.trackedCommands.add(commandID);
+    if(!this.streamConnected)this.scheduleCommandRead(commandID,generation,5_000);
+    else if(admissionSilent)this.scheduleCommandRead(commandID,generation,10_000);
   }
+  private scheduleCommandRead(commandID:string,generation:number,delay:number):void {
+    if(this.commandTimers.has(commandID)||!this.isCurrent(generation))return;
+    this.commandTimers.set(commandID,this.transport.later(()=>{this.commandTimers.delete(commandID);if(!this.isCurrent(generation)||!this.trackedCommands.has(commandID))return;if(this.streamConnected)void this.fetchExact(commandID,generation);else this.enqueueFallback(commandID,generation);},delay));
+  }
+  private untrackCommand(commandID:string):void {this.trackedCommands.delete(commandID);const timer=this.commandTimers.get(commandID);if(timer!==undefined)this.transport.cancelLater(timer);this.commandTimers.delete(commandID);this.fallbackQueued.delete(commandID);this.fallbackQueue=this.fallbackQueue.filter(id=>id!==commandID);}
 
-  serviceCommandEvent(eventType:string,commandID:string,revision?:number):void { if(!this.state.open)return;const known=this.state.commands.find(command=>command.command_id===commandID);const terminal=["service.command.succeeded","service.command.failed","service.command.outcome_unknown","service.command.cancelled"].includes(eventType);if(known&&!terminal){const implied=eventType.slice("service.command.".length) as ServiceCommand["state"];this.patch({commands:mergeCommands(this.state.commands,[{...known,state:implied,revision:Number.isSafeInteger(revision)&&revision!>known.revision?revision!:known.revision}])});return;}this.fetchExact(commandID,this.generation); }
-  setEventStreamConnected(connected:boolean):void { this.streamConnected=connected;if(connected){for(const timer of this.commandTimers.values())this.transport.cancelLater(timer);this.commandTimers.clear();}else for(const command of this.state.commands)if(!terminalStates.has(command.state))this.observe(command.command_id); }
-  private fetchExact(commandID:string,generation:number):void { const state=this.commandReads.get(commandID)??{inFlight:false,dirty:false};if(state.inFlight){state.dirty=true;this.commandReads.set(commandID,state);return;}state.inFlight=true;state.dirty=false;this.commandReads.set(commandID,state);void this.transport.fetchJSON<{command:ServiceCommand}>(`/api/v1/service-commands/${encodeURIComponent(commandID)}`).then(response=>{if(!this.isCurrent(generation))return;this.patch({commands:mergeCommands(this.state.commands,[response.command])});this.consumeCommand(response.command);}).catch(error=>{if(this.isCurrent(generation))this.patch({error:describe(error)});}).finally(()=>{const current=this.commandReads.get(commandID);if(!current)return;current.inFlight=false;if(current.dirty&&this.isCurrent(generation)){current.dirty=false;this.fetchExact(commandID,generation);}else if(!this.isCurrent(generation))this.commandReads.delete(commandID);}); }
-  private enqueueFallback(commandID:string,generation:number):void{if(commandID&&!this.fallbackQueue.includes(commandID))this.fallbackQueue.push(commandID);while(this.fallbackActive<4&&this.fallbackQueue.length){const id=this.fallbackQueue.shift()!;this.fallbackActive++;const before=this.commandReads.get(id)?.inFlight??false;this.fetchExact(id,generation);const wait=()=>{if(this.commandReads.get(id)?.inFlight){this.transport.later(wait,50);return;}this.fallbackActive--;this.enqueueFallback("",generation);};if(before)this.fallbackActive--;else this.transport.later(wait,50);}}
+  serviceCommandEvent(eventType:string,commandID:string,revision?:number):void { if(!this.state.open)return;const timer=this.commandTimers.get(commandID);if(timer!==undefined)this.transport.cancelLater(timer);this.commandTimers.delete(commandID);const known=this.state.commands.find(command=>command.command_id===commandID);const terminal=["service.command.succeeded","service.command.failed","service.command.outcome_unknown","service.command.cancelled"].includes(eventType);if(known&&!terminal){const implied=eventType.slice("service.command.".length) as ServiceCommand["state"];this.trackCommand(commandID);this.patch({commands:mergeCommands(this.state.commands,[{...known,state:implied,revision:Number.isSafeInteger(revision)&&revision!>known.revision?revision!:known.revision}],this.referencedCommands())});return;}void this.fetchExact(commandID,this.generation); }
+  setEventStreamConnected(connected:boolean):void { this.streamConnected=connected;if(connected){for(const timer of this.commandTimers.values())this.transport.cancelLater(timer);this.commandTimers.clear();this.fallbackQueue=[];this.fallbackQueued.clear();}else for(const command of this.state.commands)if(!terminalStates.has(command.state)){this.trackedCommands.add(command.command_id);this.scheduleCommandRead(command.command_id,this.generation,5_000);} }
+  private fetchExact(commandID:string,generation:number):Promise<void> { const state=this.commandReads.get(commandID)??{dirty:false};if(state.inFlight){state.dirty=true;this.commandReads.set(commandID,state);return state.inFlight;}state.dirty=false;const run=(async()=>{do{state.dirty=false;try{const response=await this.transport.fetchJSON<{command:ServiceCommand}>(`/api/v1/service-commands/${encodeURIComponent(commandID)}`);if(!this.isCurrent(generation))return;this.patch({commands:mergeCommands(this.state.commands,[response.command],this.referencedCommands())});if(terminalStates.has(response.command.state))this.untrackCommand(commandID);else this.trackedCommands.add(commandID);this.consumeCommand(response.command);}catch(error){if(this.isCurrent(generation))this.patch({error:describe(error)});}}while(state.dirty&&this.isCurrent(generation));})();state.inFlight=run;this.commandReads.set(commandID,state);return run.finally(()=>{const current=this.commandReads.get(commandID);if(!current||current.inFlight!==run)return;current.inFlight=undefined;if(!this.isCurrent(generation))this.commandReads.delete(commandID);}); }
+  private enqueueFallback(commandID:string,generation:number):void{if(!this.isCurrent(generation)||this.streamConnected)return;if(commandID&&this.trackedCommands.has(commandID)&&!this.fallbackQueued.has(commandID)&&!this.fallbackActive.has(commandID)){this.fallbackQueued.add(commandID);this.fallbackQueue.push(commandID);}while(!this.streamConnected&&this.fallbackActive.size<4&&this.fallbackQueue.length){const id=this.fallbackQueue.shift()!;this.fallbackQueued.delete(id);if(!this.trackedCommands.has(id))continue;this.fallbackActive.add(id);void this.fetchExact(id,generation).finally(()=>{this.fallbackActive.delete(id);if(this.isCurrent(generation)&&!this.streamConnected&&this.trackedCommands.has(id))this.scheduleCommandRead(id,generation,5_000);this.enqueueFallback("",generation);});}}
 
   private consumeCommand(command: ServiceCommand): void {
     if (!terminalStates.has(command.state)) return;
@@ -586,7 +597,7 @@ export class RuntimeController {
   private async fetchVisibleCommands(): Promise<ServiceCommand[]> {
     const commands: ServiceCommand[] = [];
     let after = this.state.commands.reduce((highest,command)=>Math.max(highest,command.creation_sequence),0);
-    if(after===0){const page=await this.transport.fetchJSON<{commands:ServiceCommand[];next_before_creation_sequence?:number|null}>(`/api/v1/service-commands?order=desc&limit=200`);this.commandBeforeCursor=page.next_before_creation_sequence??undefined;return page.commands;}
+    if(this.initialCommandLoad){const page=await this.transport.fetchJSON<{commands:ServiceCommand[];next_before_creation_sequence?:number|null}>(`/api/v1/service-commands?order=desc&limit=200`);this.commandBeforeCursor=page.next_before_creation_sequence??undefined;return page.commands;}
     for (;;) {
       const page = await this.transport.fetchJSON<{commands: ServiceCommand[]; has_more: boolean}>(`/api/v1/service-commands?after_creation_sequence=${after}&limit=100`);
       commands.push(...page.commands);
@@ -596,7 +607,9 @@ export class RuntimeController {
       after = next;
     }
   }
-  async loadOlderCommands():Promise<void>{const before=this.commandBeforeCursor;if(!before)return;const page=await this.transport.fetchJSON<{commands:ServiceCommand[];next_before_creation_sequence?:number|null}>(`/api/v1/service-commands?order=desc&before_creation_sequence=${before}&limit=200`);this.commandBeforeCursor=page.next_before_creation_sequence??undefined;this.patch({commands:mergeCommands(this.state.commands,page.commands)});}
+  async loadOlderCommands():Promise<void>{const before=this.commandBeforeCursor;if(!before)return;const page=await this.transport.fetchJSON<{commands:ServiceCommand[];next_before_creation_sequence?:number|null}>(`/api/v1/service-commands?order=desc&before_creation_sequence=${before}&limit=200`);this.commandBeforeCursor=page.next_before_creation_sequence??undefined;for(const command of this.state.commands)this.historyReferences.add(command.command_id);for(const command of page.commands)this.historyReferences.add(command.command_id);this.patch({commands:mergeCommands(this.state.commands,page.commands,this.referencedCommands())});}
+  hasOlderCommands():boolean{return this.commandBeforeCursor!==undefined;}
+  private referencedCommands():Set<string>{return new Set([...this.listCommandIDs.keys(),...this.historyReferences]);}
   private schedulePoll(generation = this.generation): void {
     if (!this.isCurrent(generation) || this.pollTimer !== undefined) return;
     this.pollTimer = this.transport.later(() => { this.pollTimer = undefined; if (!this.isCurrent(generation)) return; void this.refresh(generation).finally(() => this.schedulePoll(generation)); }, 30_000);

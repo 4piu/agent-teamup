@@ -102,7 +102,7 @@
       "EventAfterSequence": {"name":"after_sequence","in":"query","schema":{"type":"integer","minimum":0},"description":"Required unless Last-Event-ID is present; if both are present they must be equal."},
       "LastEventID": {"name":"Last-Event-ID","in":"header","schema":{"type":"integer","minimum":0},"description":"May replace after_sequence; if both are present they must be equal."},
       "Limit": {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100}},
-      "ServiceCommandLimit": {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":200}},
+      "ServiceCommandLimit": {"name":"limit","in":"query","description":"At most 100 for ascending order and 200 for descending order.","schema":{"type":"integer","minimum":1,"maximum":200}},
       "AfterCreationSequence": {"name":"after_creation_sequence","in":"query","schema":{"type":"integer","minimum":0}},
       "BeforeCreationSequence": {"name":"before_creation_sequence","in":"query","schema":{"type":"integer","minimum":1}},
       "ServiceCommandOrder": {"name":"order","in":"query","schema":{"type":"string","enum":["asc","desc"],"default":"asc"}},

@@ -21,6 +21,8 @@ const inboxPageSize = 100;
 const disconnectAfterAttempts = 3;
 const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
+const lastTurnCommandOperations=new Set(["worker.message","worker.message-steer","worker.message-resend","worker.message-discard","worker.message-cancel","controller.stop-task","controller.pause","controller.acquire","controller.release"]);
+export function lastTurnCommandBinding(command:Pick<import("./types").ServiceCommand,"operation_id"|"arguments">):string|undefined {const id=command.arguments?.binding_id;return lastTurnCommandOperations.has(command.operation_id)&&typeof id==="string"?id:undefined;}
 
 
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
@@ -139,8 +141,7 @@ export class RoomController {
     let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
     this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
       const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
-      const triggers=new Set(["worker.message","worker.message-steer","worker.message-resend","worker.message-discard","worker.message-cancel","controller.stop-task","controller.pause","controller.acquire","controller.release"]);
-      for(const command of view.commands){if(commandRevisions.get(command.command_id)===command.revision)continue;commandRevisions.set(command.command_id,command.revision);const id=command.arguments?.binding_id;if(triggers.has(command.operation_id)&&typeof id==="string")this.lastTurns.trigger(id);}
+      for(const command of view.commands){if(commandRevisions.get(command.command_id)===command.revision)continue;commandRevisions.set(command.command_id,command.revision);const id=lastTurnCommandBinding(command);if(id)this.lastTurns.trigger(id);}
       const held=new Set(view.commands.map(command=>command.command_id));for(const id of commandRevisions.keys())if(!held.has(id))commandRevisions.delete(id);
     }); }
 
