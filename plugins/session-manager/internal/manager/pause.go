@@ -529,7 +529,8 @@ func (manager *NativeManager) pauseNativeIdle(ctx context.Context, binding store
 			return false, errors.New("exact Codex task state unavailable")
 		}
 		switch thread.Status.Type {
-		case "idle":
+		case "idle", "systemError":
+			// A failed thread (native systemError) runs nothing: it is quiescent, so Pause can complete.
 			return true, nil
 		case "active":
 			return false, nil

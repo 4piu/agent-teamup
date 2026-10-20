@@ -686,3 +686,27 @@ func TestRestartKeepsManagerRunningWhileResumeBarrierIsTemporarilyUnavailable(t 
 		t.Fatalf("background retry did not restore the fence: binding=%+v fence=%+v err=%v", recovered, fences.fence, err)
 	}
 }
+
+// C-22: a worker whose last turn failed (native systemError, driver status failed) runs nothing, so Pause completes
+// instead of staying pausing.
+func TestPauseCompletesForAFailedThread(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	fences := &fakePauseFence{}
+	manager.SetPauseFenceClient(fences)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("pause-failed-spawn"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	waitForCodexObserver(t, runtime.controllers[0])
+	runtime.controllers[0].mu.Lock()
+	runtime.controllers[0].readStatus = "systemError"
+	runtime.controllers[0].mu.Unlock()
+	request := MutationRequest{CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("pause-failed"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision}}
+	successfulProjection(t, manager.Mutate(authorizedContext(), request))
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || paused.PauseState != "paused" || fences.fence.State != "fenced" {
+		t.Fatalf("a failed thread kept Pause from completing: %+v fence=%+v err=%v", paused, fences.fence, err)
+	}
+}

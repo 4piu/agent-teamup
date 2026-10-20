@@ -71,26 +71,22 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 	ticker := time.NewTicker(nativeActivityPollInterval)
 	defer ticker.Stop()
 	var normal, priority *pendingCodexWake
-	// The failed-turn episode ends with this loop, and with the session it started under: a fence, a lifetime end or
-	// the connector stopping leaves no timer behind, and a session replaced after a resume starts its episode due at once.
-	generation := room.SessionGeneration()
+	// The failed-turn episode ends with this loop: a lifetime end or the connector stopping leaves no timer behind.
+	// The Pause fence does not end the loop; it suspends starts (see onResetWake and attemptWakeStart).
 	room.episode.reset()
+	room.fenceActive, room.fenceFresh = false, false
 	defer room.episode.reset()
 	wakeArrived := false
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		if current := room.SessionGeneration(); current != generation {
-			generation = current
-			room.episode.reset()
-			room.resumeNext = true
-		}
 		room.refreshNativeActivity(ctx)
 		if room.attemptWakeStart(ctx, wakeArrived) {
 			// The attempt's line renders the whole mailbox, so it covers every waiting hint.
 			normal, priority = nil, nil
 		}
+		room.fenceFresh = false
 		wakeArrived = false
 		if normal != nil && !room.IsCurrentSession(normal.wake.Generation) {
 			normal = nil
@@ -127,6 +123,9 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			// attempt. It can represent newly admitted priority mail or a
 			// reminder, not a replay of the previously refused native call.
 			wakeArrived = true
+			if wake.Reason == "reset" && room.managedDriver != nil {
+				room.onResetWake(ctx)
+			}
 			pending := &pendingCodexWake{wake: wake}
 			room.traceWake(pending, "received", "")
 			if wake.Kind == "priority" {
@@ -299,9 +298,10 @@ func (room *localRoom) readObservation(ctx context.Context) nativeObservation {
 // applyObservation feeds a read to the failed-turn episode and publishes what the member shows.
 func (room *localRoom) applyObservation(ctx context.Context, observation nativeObservation) {
 	wasNone := room.episode.state == episodeNone
-	room.episode.observe(observation, room.now(), room.retryDelay, room.resumeNext)
-	if observation.status == "failed" && wasNone {
-		room.resumeNext = false
+	room.episode.observe(observation, room.now(), room.retryDelay)
+	if wasNone && room.episode.state == episodeWaiting && room.fenceActive {
+		// Learned from a registration or reset wake while the fence was active: no timer until it is released.
+		room.episode.suspend()
 	}
 	switch {
 	case room.episode.state == episodeWaiting:

@@ -42,7 +42,8 @@ type localRoom struct {
 	// The failed-turn episode (see failure_episode.go) belongs to the wake loop, which is its only user.
 	episode         failureEpisode
 	lastObservation nativeObservation
-	resumeNext      bool
+	fenceActive     bool // the last fence read showed the delivery fence active
+	fenceFresh      bool // a reset wake just read the fence released, so the due start needs no second read
 	projectRoot     string
 	clock           func() time.Time
 	retryBounds     func() (time.Duration, time.Duration, error)

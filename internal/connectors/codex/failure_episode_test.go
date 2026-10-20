@@ -88,6 +88,15 @@ type episodeHarness struct {
 	bounds [2]time.Duration
 }
 
+func setCodexFence(wire *roomtest.Wire, state string) {
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence", roomtest.Reply{Status: 200,
+		Body: `{"fence":{"member_id":"` + codexFixtureMember + `","state":"` + state + `","revision":1}}`})
+}
+
+func (harness *episodeHarness) fenceReads() int {
+	return harness.wire.Count("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence")
+}
+
 const episodeNoMail = `{"unread_total":0,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`
 
 func newEpisodeHarness(t *testing.T) *episodeHarness {
@@ -96,6 +105,7 @@ func newEpisodeHarness(t *testing.T) *episodeHarness {
 	driver := &episodeDriver{clock: clock, status: "idle"}
 	wire := newCodexWire()
 	setCodexUnread(wire, codexOneUnread)
+	setCodexFence(wire, "released")
 	room := testSharedCodexRoom(t, wire, driver)
 	harness := &episodeHarness{t: t, room: room, driver: driver, clock: clock, wire: wire, minute: time.Minute, bounds: [2]time.Duration{time.Minute, 15 * time.Minute}}
 	room.clock = clock.now
@@ -302,12 +312,12 @@ func TestEpisodeStateMachineTransitions(t *testing.T) {
 	observe := func(status string) nativeObservation { return nativeObservation{status: status, at: start} }
 	waiting := func() *failureEpisode {
 		episode := &failureEpisode{}
-		episode.observe(failed("a", "serverOverloaded", start), start, delay, false)
+		episode.observe(failed("a", "serverOverloaded", start), start, delay)
 		return episode
 	}
 	attempting := func() *failureEpisode {
 		episode := waiting()
-		episode.observe(observe("busy"), start, delay, false)
+		episode.observe(observe("busy"), start, delay)
 		return episode
 	}
 	check := func(name string, episode *failureEpisode, state episodeState, class failureClass, n int, next time.Time) {
@@ -319,53 +329,65 @@ func TestEpisodeStateMachineTransitions(t *testing.T) {
 	later := start.Add(30 * time.Second)
 
 	episode := &failureEpisode{}
-	episode.observe(failed("a", "serverOverloaded", start), start, delay, false)
+	episode.observe(failed("a", "serverOverloaded", start), start, delay)
 	check("none to waiting", episode, episodeWaiting, classTemporary, 1, start.Add(time.Minute))
-	episode = &failureEpisode{}
-	episode.observe(failed("a", "serverOverloaded", start), later, delay, true)
-	check("resume is due at once", episode, episodeWaiting, classTemporary, 1, later)
-	episode = &failureEpisode{}
-	episode.observe(failed("a", "unauthorized", start), later, delay, true)
-	check("a permanent resume has no start", episode, episodeWaiting, classPermanent, 1, time.Time{})
+	// A suspended episode (delivery fence active) has no timer; a release makes a temporary one due, a permanent one never.
+	episode = waiting()
+	episode.suspend()
+	check("suspended keeps n and has no timer", episode, episodeWaiting, classTemporary, 1, time.Time{})
+	if !episode.nextAt.IsZero() || !episode.suspended {
+		t.Fatalf("suspended episode %+v", episode)
+	}
+	episode.observe(failed("a", "serverOverloaded", later), later, delay)
+	episode.observe(observe("unknown"), start.Add(time.Hour), delay)
 	if !episode.nextAt.IsZero() {
-		t.Fatal("permanent episode has a next attempt")
+		t.Fatal("a suspended episode was rescheduled")
+	}
+	episode.release(later)
+	check("release makes a temporary episode due now", episode, episodeWaiting, classTemporary, 1, later)
+	episode = &failureEpisode{}
+	episode.observe(failed("a", "unauthorized", start), start, delay)
+	episode.suspend()
+	episode.release(later)
+	if !episode.nextAt.IsZero() || episode.suspended {
+		t.Fatalf("a permanent release has no timer: %+v", episode)
 	}
 
 	episode = waiting()
-	episode.observe(observe("busy"), later, delay, false)
+	episode.observe(observe("busy"), later, delay)
 	check("waiting to attempting on busy", episode, episodeAttempting, classTemporary, 1, time.Time{})
 	episode = waiting()
-	if episode.observe(failed("a", "serverOverloaded", later), later, delay, false) {
+	if episode.observe(failed("a", "serverOverloaded", later), later, delay) {
 		t.Fatal("the same failure changed the episode")
 	}
 	check("waiting, failed(same)", episode, episodeWaiting, classTemporary, 1, start.Add(time.Minute))
 	episode = waiting()
-	episode.observe(failed("b", "unauthorized", later), later, delay, false)
+	episode.observe(failed("b", "unauthorized", later), later, delay)
 	check("waiting, failed(new) merges to permanent", episode, episodeWaiting, classPermanent, 2, time.Time{})
 	episode = waiting()
-	episode.observe(failed("b", "rateLimitExceeded", later), later, delay, false)
+	episode.observe(failed("b", "rateLimitExceeded", later), later, delay)
 	check("waiting, failed(new) stays temporary", episode, episodeWaiting, classTemporary, 2, later.Add(2*time.Minute))
 	episode = waiting()
-	episode.observe(observe("idle"), later, delay, false)
+	episode.observe(observe("idle"), later, delay)
 	check("waiting to none on idle", episode, episodeNone, 0, 0, time.Time{})
 
 	episode = attempting()
-	episode.observe(observe("busy"), later, delay, false)
-	episode.observe(observe("unknown"), later, delay, false)
+	episode.observe(observe("busy"), later, delay)
+	episode.observe(observe("unknown"), later, delay)
 	check("attempting ignores busy and unknown", episode, episodeAttempting, classTemporary, 1, time.Time{})
-	episode.observe(failed("a", "serverOverloaded", later), later, delay, false)
+	episode.observe(failed("a", "serverOverloaded", later), later, delay)
 	check("attempting, failed(same) returns to waiting with the same n", episode, episodeWaiting, classTemporary, 1, later.Add(time.Minute))
 	episode = attempting()
-	episode.observe(failed("b", "serverOverloaded", later), later, delay, false)
+	episode.observe(failed("b", "serverOverloaded", later), later, delay)
 	check("attempting, failed(new)", episode, episodeWaiting, classTemporary, 2, later.Add(2*time.Minute))
 	episode = attempting()
-	episode.observe(observe("idle"), later, delay, false)
+	episode.observe(observe("idle"), later, delay)
 	check("attempting to none on idle", episode, episodeNone, 0, 0, time.Time{})
 
 	// Permanent never returns to temporary within an episode.
 	episode = waiting()
-	episode.observe(failed("b", "unauthorized", later), later, delay, false)
-	episode.observe(failed("c", "serverOverloaded", later), later, delay, false)
+	episode.observe(failed("b", "unauthorized", later), later, delay)
+	episode.observe(failed("c", "serverOverloaded", later), later, delay)
 	check("permanent stays permanent", episode, episodeWaiting, classPermanent, 3, time.Time{})
 }
 
@@ -578,40 +600,115 @@ func TestStoppingTheWakeLoopCancelsTheEpisode(t *testing.T) {
 	}
 }
 
-// C-19: resume with a failed thread and unread mail starts a temporary turn at once, and none for a permanent failure.
-func TestResumeStartsATemporaryAttemptAtOnceAndNoPermanentOne(t *testing.T) {
-	for _, test := range []struct {
-		kind   string
-		starts int
-	}{{"serverOverloaded", 1}, {"unauthorized", 0}} {
-		t.Run(test.kind, func(t *testing.T) {
-			harness := newEpisodeHarness(t)
-			harness.driver.set("failed", "turn-1", test.kind)
-			harness.room.resumeNext = true // set by the wake loop when the member's session is replaced after a fence
-			started := harness.tick(time.Second, true)
-			if started != (test.starts == 1) || harness.driver.startCount() != test.starts {
-				t.Fatalf("started=%v starts=%d", started, harness.driver.startCount())
-			}
-		})
+// C-20: a fence active before a due start sends nothing, leaves n unchanged, suspends the episode and reads the fence
+// no more until a wake.
+func TestAnActiveFenceSuspendsTheEpisodeWithoutAStartOrAPoll(t *testing.T) {
+	harness := newEpisodeHarness(t)
+	setCodexFence(harness.wire, "fenced")
+	harness.driver.set("failed", "turn-1", "serverOverloaded")
+	harness.tick(time.Second, false)
+	for step := 0; step < 3; step++ {
+		harness.tick(time.Minute, false)
+	}
+	episode := harness.room.episode
+	if harness.driver.startCount() != 0 || !episode.suspended || episode.n != 1 || episode.state != episodeWaiting || !episode.nextAt.IsZero() {
+		t.Fatalf("starts=%d %+v", harness.driver.startCount(), episode)
+	}
+	if reads := harness.fenceReads(); reads != 1 {
+		t.Fatalf("fence reads = %d, want one before the due start and none while suspended", reads)
+	}
+	for step := 0; step < 100; step++ {
+		harness.tick(10*time.Minute, false)
+	}
+	if harness.fenceReads() != 1 || harness.driver.startCount() != 0 {
+		t.Fatalf("a suspended episode polled the fence (%d reads) or started (%d)", harness.fenceReads(), harness.driver.startCount())
+	}
+	if shown := harness.published(); shown.Status != "unavailable" || shown.Reason == nil || shown.Reason.RetryAt != nil {
+		t.Fatalf("suspended activity %+v", shown)
 	}
 }
 
-func TestAReplacedSessionMarksTheNextEpisodeAsAResume(t *testing.T) {
+// A failure first seen at a registration wake while the fence is active starts a suspended episode with no timer.
+func TestAFailureSeenWhileTheFenceIsActiveStartsSuspended(t *testing.T) {
 	harness := newEpisodeHarness(t)
+	setCodexFence(harness.wire, "fenced")
+	harness.room.onResetWake(context.Background())
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
-	wire := harness.wire
-	wire.Set("room", "GET", "/v1/events", codexStreamWakeReply())
-	awaitCodexInitialStream(t, harness.room)
-	original := harness.room.SessionGeneration()
+	harness.tick(time.Second, false)
+	episode := harness.room.episode
+	if !episode.suspended || episode.n != 1 || !episode.nextAt.IsZero() {
+		t.Fatalf("%+v", episode)
+	}
+	harness.tick(time.Hour, true)
+	if harness.driver.startCount() != 0 || harness.fenceReads() != 1 {
+		t.Fatalf("starts=%d fence reads=%d", harness.driver.startCount(), harness.fenceReads())
+	}
+}
+
+// C-19: a release reset wake for a fence-suspended temporary episode with unread mail sends exactly one immediate start;
+// a permanent episode sends none; a reset wake from a cold reconnect with the fence released keeps the normal delay.
+func TestReleaseResetWakeStartsOneImmediateAttemptForATemporaryEpisode(t *testing.T) {
+	harness := newEpisodeHarness(t)
+	setCodexFence(harness.wire, "fenced")
+	harness.driver.set("failed", "turn-1", "serverOverloaded")
+	harness.tick(time.Second, false)
+	harness.tick(time.Minute, false) // due: the fence read suspends the episode
+	if !harness.room.episode.suspended || harness.driver.startCount() != 0 {
+		t.Fatalf("not suspended: %+v", harness.room.episode)
+	}
+	setCodexFence(harness.wire, "released")
+	harness.room.onResetWake(context.Background())
+	if started := harness.room.attemptWakeStart(context.Background(), true); !started || harness.driver.startCount() != 1 {
+		t.Fatalf("release did not start one attempt: started=%v starts=%d", started, harness.driver.startCount())
+	}
+	harness.room.fenceFresh = false
+	if harness.fenceReads() != 2 {
+		t.Fatalf("fence reads = %d: one before the due start, one at the reset wake, none before the released start", harness.fenceReads())
+	}
+	if again := harness.tick(5*time.Second, true); again || harness.driver.startCount() != 1 {
+		t.Fatalf("a second start went out: %d", harness.driver.startCount())
+	}
+}
+
+func TestReleaseResetWakeStartsNothingForAPermanentEpisodeOrAColdReconnect(t *testing.T) {
+	harness := newEpisodeHarness(t)
+	setCodexFence(harness.wire, "fenced")
+	harness.driver.set("failed", "turn-1", "unauthorized")
+	harness.room.onResetWake(context.Background())
+	harness.tick(time.Second, false)
+	setCodexFence(harness.wire, "released")
+	harness.room.onResetWake(context.Background())
+	if harness.room.attemptWakeStart(context.Background(), true) || harness.driver.startCount() != 0 {
+		t.Fatal("a permanent episode started after release")
+	}
+
+	cold := newEpisodeHarness(t)
+	cold.driver.set("failed", "turn-1", "serverOverloaded")
+	cold.room.onResetWake(context.Background()) // a reconnect: the fence is released, nothing is suspended
+	cold.tick(time.Second, true)
+	if cold.driver.startCount() != 0 || cold.room.episode.suspended || !cold.room.episode.nextAt.Equal(cold.clock.now().Add(time.Minute)) {
+		t.Fatalf("cold reconnect bypassed the first delay: starts=%d %+v at %v", cold.driver.startCount(), cold.room.episode, cold.clock.now())
+	}
+}
+
+// Through the loop: a fence-suspended episode is released by a reset wake and starts once.
+func TestLoopReleasesASuspendedEpisodeOnAResetWake(t *testing.T) {
+	harness := newEpisodeHarness(t)
+	setCodexFence(harness.wire, "fenced")
+	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	source := make(codexChannelWakes)
 	if err := harness.room.StartWorker(func(ctx context.Context) { harness.room.mailboxWakes(ctx, source) }); err != nil {
 		t.Fatal(err)
 	}
 	waitCodex(t, func() bool { return harness.published().Status == "unavailable" }, "episode did not start")
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Reply{Status: 401})
-	_, _ = harness.room.MailboxSummary(context.Background())
-	waitCodex(t, func() bool { return harness.room.SessionGeneration() > original }, "replacement did not attach")
-	setCodexUnread(wire, codexOneUnread)
-	harness.clock.advance(6 * time.Second) // the next status read is due
-	waitCodex(t, func() bool { return harness.driver.startCount() >= 1 }, "the resumed session did not start a turn at once")
+	harness.clock.advance(2 * time.Minute)
+	waitCodex(t, func() bool { return harness.fenceReads() >= 1 }, "the due start did not read the fence")
+	if harness.driver.startCount() != 0 {
+		t.Fatal("started under an active fence")
+	}
+	setCodexFence(harness.wire, "released")
+	wake := codexTestWake(harness.room.SessionGeneration(), "normal").wake
+	wake.Reason = "reset"
+	sendCodexWake(t, source, wake)
+	waitCodex(t, func() bool { return harness.driver.startCount() == 1 }, "the release reset wake did not start one attempt")
 }

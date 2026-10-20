@@ -316,9 +316,14 @@ func (r *Repository) ManagedFenceStatus(ctx context.Context, actor ManagedServic
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var fence ManagedDeliveryFence
+	// An agent session may read only its own member's fence: the connector checks it before a wake start. Every other
+	// reader needs the manager's service authority or the operator, and the mutations stay with them.
+	ownRead := actor.Actor.Role == session.RoleAgent && actor.ServiceID == "" && actor.Actor.MemberID == memberID
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
-			return err
+		if !ownRead {
+			if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
+				return err
+			}
 		}
 		if err := requireActiveAgentMemberTx(ctx, tx, memberID); err != nil {
 			return err

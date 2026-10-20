@@ -103,6 +103,9 @@ type failureEpisode struct {
 	// mailChecked records that the due attempt found no unread mail; it runs on the next mailbox wake.
 	mailChecked bool
 	mailRetryAt time.Time
+	// suspended is set while the member's durable delivery fence (Pause) is active: no start is sent and there is no
+	// timer until a reset wake shows the fence released.
+	suspended bool
 }
 
 type delayFunc func(n int) time.Duration
@@ -111,6 +114,10 @@ func (episode *failureEpisode) reset() { *episode = failureEpisode{} }
 
 func (episode *failureEpisode) schedule(from time.Time, delay delayFunc) {
 	episode.mailChecked, episode.mailRetryAt = false, time.Time{}
+	if episode.suspended {
+		episode.nextAt = time.Time{}
+		return
+	}
 	if episode.class == classTemporary {
 		episode.nextAt = from.Add(delay(episode.n))
 	} else {
@@ -118,9 +125,8 @@ func (episode *failureEpisode) schedule(from time.Time, delay delayFunc) {
 	}
 }
 
-// observe applies one status read and reports whether the published activity may have changed. resume is set when
-// the member's delivery just resumed, so a new temporary episode is due at once.
-func (episode *failureEpisode) observe(observation nativeObservation, now time.Time, delay delayFunc, resume bool) bool {
+// observe applies one status read and reports whether the published activity may have changed.
+func (episode *failureEpisode) observe(observation nativeObservation, now time.Time, delay delayFunc) bool {
 	switch observation.status {
 	case "idle":
 		changed := episode.state != episodeNone
@@ -128,14 +134,14 @@ func (episode *failureEpisode) observe(observation nativeObservation, now time.T
 		return changed
 	case "busy":
 		if episode.state == episodeWaiting {
-			episode.state = episodeAttempting
+			episode.state, episode.suspended = episodeAttempting, false
 		}
 		return false
 	case "failed":
-		return episode.observeFailed(observation, now, delay, resume)
+		return episode.observeFailed(observation, now, delay)
 	default:
 		// Unknown is not failure: a due attempt is deferred at the same delay, never doubled.
-		if episode.state == episodeWaiting && episode.class == classTemporary && !now.Before(episode.nextAt) {
+		if episode.state == episodeWaiting && episode.class == classTemporary && !episode.suspended && !now.Before(episode.nextAt) {
 			episode.schedule(now, delay)
 			return true
 		}
@@ -143,15 +149,12 @@ func (episode *failureEpisode) observe(observation nativeObservation, now time.T
 	}
 }
 
-func (episode *failureEpisode) observeFailed(observation nativeObservation, now time.Time, delay delayFunc, resume bool) bool {
+func (episode *failureEpisode) observeFailed(observation nativeObservation, now time.Time, delay delayFunc) bool {
 	switch {
 	case episode.state == episodeNone:
 		*episode = failureEpisode{state: episodeWaiting, class: classOfFailure(observation.kind), n: 1,
 			failureID: observation.failureID, kind: observation.kind, firstSeen: observation.at}
 		episode.schedule(observation.at, delay)
-		if resume && episode.class == classTemporary {
-			episode.nextAt = now
-		}
 		return true
 	case observation.failureID == episode.failureID:
 		if episode.state == episodeAttempting {
@@ -171,6 +174,22 @@ func (episode *failureEpisode) observeFailed(observation nativeObservation, now 
 	}
 }
 
+// suspend stops the timer while the delivery fence is active; n is unchanged.
+func (episode *failureEpisode) suspend() {
+	episode.suspended, episode.nextAt = true, time.Time{}
+}
+
+// release ends a suspension: a temporary episode becomes due now, so its one immediate start can run.
+func (episode *failureEpisode) release(now time.Time) {
+	if !episode.suspended {
+		return
+	}
+	episode.suspended, episode.mailChecked, episode.mailRetryAt = false, false, time.Time{}
+	if episode.class == classTemporary {
+		episode.nextAt = now
+	}
+}
+
 // refused records a definite refusal of a wake start: the backoff grows, the failure stays the same.
 func (episode *failureEpisode) refused(now time.Time, delay delayFunc) {
 	episode.state = episodeWaiting
@@ -187,7 +206,7 @@ func (episode *failureEpisode) activity() nativeActivity {
 	reason := &connectorchat.Reason{Code: failureCodeTemporary, Summary: summary}
 	if episode.class == classPermanent {
 		reason.Code, reason.Summary = failureCodePermanent, summary+permanentFailureSuffix
-	} else {
+	} else if !episode.nextAt.IsZero() {
 		retry := episode.nextAt
 		reason.RetryAt = &retry
 	}
@@ -241,7 +260,7 @@ func (room *localRoom) publishActivity(ctx context.Context, status nativeActivit
 func (room *localRoom) attemptWakeStart(ctx context.Context, wakeArrived bool) bool {
 	episode := &room.episode
 	now := room.now()
-	if room.managedDriver == nil || episode.state != episodeWaiting || episode.class != classTemporary || now.Before(episode.nextAt) {
+	if room.managedDriver == nil || episode.state != episodeWaiting || episode.class != classTemporary || episode.suspended || now.Before(episode.nextAt) {
 		return false
 	}
 	// Only a read of the same failure licenses a start; any other status was handled when it was observed.
@@ -261,6 +280,22 @@ func (room *localRoom) attemptWakeStart(ctx context.Context, wakeArrived bool) b
 		return false
 	}
 	episode.mailChecked = false
+	// The durable delivery fence is authoritative: one read before each due start, none while suspended.
+	if room.fenceFresh {
+		room.fenceFresh = false
+	} else {
+		state, err := room.DeliveryFenceState(ctx)
+		if err != nil {
+			episode.mailRetryAt = now.Add(5 * time.Second)
+			return false
+		}
+		room.fenceActive = state != "released"
+		if room.fenceActive {
+			episode.suspend()
+			room.publishActivity(ctx, episode.activity())
+			return false
+		}
+	}
 	inputID, err := identity.Generate("inp")
 	if err != nil {
 		return false
@@ -302,3 +337,27 @@ func (room *localRoom) settleBusyRefusal(ctx context.Context) {
 }
 
 func timePointer(value time.Time) *time.Time { return &value }
+
+// onResetWake reads the member's fence once when a registration or reset wake arrives. A released fence ends a
+// suspension, so a fence-suspended temporary episode gets exactly one immediate start (the caller runs the attempt in
+// the same pass). A reset wake from a cold reconnect finds nothing suspended and changes nothing.
+func (room *localRoom) onResetWake(ctx context.Context) {
+	state, err := room.DeliveryFenceState(ctx)
+	if err != nil {
+		return
+	}
+	episode := &room.episode
+	room.fenceActive = state != "released"
+	if room.fenceActive {
+		if episode.state == episodeWaiting && episode.class == classTemporary && !episode.suspended {
+			episode.suspend()
+			room.publishActivity(ctx, episode.activity())
+		}
+		return
+	}
+	if episode.suspended {
+		episode.release(room.now())
+		room.fenceFresh = true
+		room.publishActivity(ctx, episode.activity())
+	}
+}

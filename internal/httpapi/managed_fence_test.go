@@ -86,3 +86,29 @@ WHERE service_id = ?`, fixtureServiceID); err != nil {
 		t.Fatalf("disabled service = %d %s", response.Code, response.Body.String())
 	}
 }
+
+// C-21: an agent session may read only its own member's delivery fence. Other members stay refused as before, and
+// every mutation stays with the manager and the operator.
+func TestDeliveryFenceReadIsAllowedForTheCallersOwnMemberOnly(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	own, ownID := bootstrapTestAgent(t, fixture, "fence-own-reader")
+	_, otherID := bootstrapTestAgent(t, fixture, "fence-other-reader")
+	response := fixture.request(http.MethodGet, "/v1/members/"+ownID+"/delivery-fence", "", own, nil)
+	var result chat.ManagedFenceResult
+	decodeResponse(t, response, &result)
+	if response.Code != http.StatusOK || result.Fence.MemberID != ownID || result.Fence.State != "released" {
+		t.Fatalf("own read = %d %s", response.Code, response.Body.String())
+	}
+	if response = fixture.request(http.MethodGet, "/v1/members/"+otherID+"/delivery-fence", "", own, nil); response.Code != http.StatusForbidden {
+		t.Fatalf("another member's read = %d %s", response.Code, response.Body.String())
+	}
+	for _, action := range []string{":fence-deliveries", ":release-deliveries", ":recover-deliveries"} {
+		body := `{"expected_revision":0,"operation_token":"pause-1"}`
+		if action == ":recover-deliveries" {
+			body = `{"expected_revision":1,"operation_token":"pause-1","recovery_token":"recover-1"}`
+		}
+		if response = fixture.request(http.MethodPost, "/v1/members/"+ownID+action, body, own, nil); response.Code != http.StatusForbidden {
+			t.Fatalf("own %s = %d %s", action, response.Code, response.Body.String())
+		}
+	}
+}
