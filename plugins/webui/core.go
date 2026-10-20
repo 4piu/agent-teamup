@@ -201,6 +201,9 @@ func (client *coreClient) close(ctx context.Context) error {
 	}
 	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
 	request.Header.Set(intentHeader, intentPassive)
+	// A pooled connection may belong to a room that has just stopped. net/http does not retry a DELETE on it, so the close would
+	// fail with "server closed idle connection" instead of finding no listener; a fresh connection reports the absence.
+	client.httpClient.CloseIdleConnections()
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		// No listener at the core's endpoint: the room is unavailable there
