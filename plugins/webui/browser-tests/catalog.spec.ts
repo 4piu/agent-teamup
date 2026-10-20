@@ -21,7 +21,14 @@ interface Surface { id: string; /** The surface's own root, for the detectors; t
 
 const phone = (page: Page) => page.viewportSize()!.width < 600;
 const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", {name});
-const members = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); await expect(page.locator("#roster-panel")).toBeVisible(); };
+/** Waits until the roster drawer has stopped sliding in, so a click never lands on a partly clipped row and scrolls it into view. */
+const drawerSettled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => {
+  const panel = document.querySelector("#roster-panel")!;
+  let last = panel.getBoundingClientRect().left, same = 0;
+  const frame = () => { const left = panel.getBoundingClientRect().left; same = left === last ? same + 1 : 0; last = left; if (same >= 8) resolve(); else requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}));
+const members = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); await expect(page.locator("#roster-panel")).toBeVisible(); await drawerSettled(page); };
 const channels = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); };
 const settings = async (page: Page, tab: string) => {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
