@@ -8,7 +8,8 @@ vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("r
 }));
 import {ClientRow} from "./trusted-clients-settings";
 import type {TrustedClientsStore} from "./trusted-clients";
-import {Select} from "./ui";
+import {formatTime} from "./time-format";
+import {Button,Input,Select} from "./ui";
 const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:"7" as string|null,expires_at:"2026-10-22T00:00:00Z" as string|null};
 function nodes(tree:any):any[]{if(!tree)return[];if(Array.isArray(tree))return tree.flatMap(nodes);if(typeof tree!=="object")return[];return[tree,...nodes(tree.props?.children)]}
 function fixture(row=client){
@@ -17,37 +18,37 @@ function fixture(row=client){
  const render=()=>{hooks.cursor=0;hooks.effects=[];tree=ClientRow({client:row,current:true,store});for(const node of nodes(tree)){if(node.props?.buttonRef){node.props.buttonRef.current={isConnected:true,focus}}}for(const effect of hooks.effects)effect();return tree};
  const find=(predicate:(n:any)=>boolean)=>{const n=nodes(tree).find(predicate);expect(n).toBeTruthy();return n};
  const has=(predicate:(n:any)=>boolean)=>nodes(tree).some(predicate);
- const type=(value:string)=>{find(n=>n.type==="input").props.onChange({target:{value}});render()};
+ const type=(value:string)=>{find(n=>n.type===Input).props.onChange({target:{value}});render()};
  const submit=()=>find(n=>n.type==="form").props.onSubmit({preventDefault(){}});
- const button=(label:string)=>find(n=>n.type==="button"&&n.props.children===label);
+ const button=(label:string)=>find(n=>n.type===Button&&n.props.children===label);
  const revokeIcon=()=>find(n=>n.props?.label?.startsWith("Revoke"));
  render();return{render,find,has,type,submit,button,revokeIcon,store,rename,revoke,setExpiry,focus};
 }
 beforeEach(()=>{hooks.slots=[];hooks.cursor=0;hooks.effects=[]});
 it("the name is always in a text box, and Save and Cancel appear only once it differs",()=>{
  const f=fixture();
- expect(f.find(n=>n.type==="input").props.value).toBe("Current browser");
- expect(f.has(n=>n.type==="button"&&n.props.children==="Save")).toBe(false);
- expect(f.has(n=>n.type==="button"&&n.props.children==="Cancel")).toBe(false);
+ expect(f.find(n=>n.type===Input).props.value).toBe("Current browser");
+ expect(f.has(n=>n.type===Button&&n.props.children==="Save")).toBe(false);
+ expect(f.has(n=>n.type===Button&&n.props.children==="Cancel")).toBe(false);
  expect(f.has(n=>n.props?.label?.startsWith("Rename"))).toBe(false);
  f.type("Renamed");
- expect(f.has(n=>n.type==="button"&&n.props.children==="Save")).toBe(true);
- expect(f.has(n=>n.type==="button"&&n.props.children==="Cancel")).toBe(true);
+ expect(f.has(n=>n.type===Button&&n.props.children==="Save")).toBe(true);
+ expect(f.has(n=>n.type===Button&&n.props.children==="Cancel")).toBe(true);
  f.type("Current browser");
- expect(f.has(n=>n.type==="button"&&n.props.children==="Save")).toBe(false);
+ expect(f.has(n=>n.type===Button&&n.props.children==="Save")).toBe(false);
 });
 it("a name that normalizes to the saved one skips the PUT and resets the box",()=>{
  const f=fixture();f.type(" Current browser ");f.submit();f.render();
  expect(f.rename).not.toHaveBeenCalled();
- expect(f.find(n=>n.type==="input").props.value).toBe("Current browser");
- expect(f.has(n=>n.type==="button"&&n.props.children==="Save")).toBe(false);
+ expect(f.find(n=>n.type===Input).props.value).toBe("Current browser");
+ expect(f.has(n=>n.type===Button&&n.props.children==="Save")).toBe(false);
 });
 it("Cancel restores the saved name and clears validation; a stale dismissal cannot clear a newer error",async()=>{
  const f=fixture();f.type("");f.submit();f.render();
  let notice=f.find(n=>n.props?.error?.message);const older=notice.props.error;const dismiss=notice.props.dismiss;expect(f.rename).not.toHaveBeenCalled();
  f.submit();f.render();dismiss(older);f.render();expect(f.find(n=>n.props?.error?.message).props.error).not.toBe(older);
  f.button("Cancel").props.onClick();f.render();
- expect(f.find(n=>n.type==="input").props.value).toBe("Current browser");
+ expect(f.find(n=>n.type===Input).props.value).toBe("Current browser");
  expect(nodes(f.render()).some(n=>n.props?.error)).toBe(false);
 });
 it("a changed Save retains FEFF and sends the exact name",async()=>{
@@ -62,7 +63,7 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
  const f=fixture();f.type("");f.submit();f.render();
  const notice=f.find(n=>n.props?.error?.message);const rendered=notice.type(notice.props);const close=nodes(rendered).find(n=>n.props?.label==="Dismiss error");expect(close).toBeTruthy();close.props.onClick();f.render();
  expect(f.rename).not.toHaveBeenCalled();
- expect(f.find(n=>n.type==="input").props.value).toBe("");
+ expect(f.find(n=>n.type===Input).props.value).toBe("");
 });
 
 const expireSelect=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===Select&&n.props["aria-label"]==="Expire Current browser");
@@ -71,7 +72,7 @@ it("each row has an Expire select with Never and the day presets, showing the st
  const f=fixture();const select=expireSelect(f);
  expect(select.props.value).toBe("7");
  expect(labels(select)).toEqual(["Never","After 1 day","After 7 days","After 30 days","After 90 days"]);
- expect(f.find(n=>n.props?.className==="trusted-browser-expires").props.children).toMatch(/^Expires \d{1,2} \w{3} 2026, \d\d:\d\d$/);
+ expect(f.find(n=>n.props?.className==="trusted-browser-expires").props.children).toBe(`Expires ${formatTime(client.expires_at!)}`);
  expect(f.find(n=>n.props?.className==="trusted-help").props.children).toBe("Counts from when this browser last opened the Web UI");
 });
 it("a browser set to Never says it never expires; another stored value is a current option",()=>{

@@ -1,7 +1,8 @@
+import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {Alert, Badge, dedupeNotices, FileInput, firstLine, FormRow, FormSection, ListRow, NoticeStack, OverflowActionsView, Sheet, splitMiddle, swipeCloses, swipeCloseDistance,
-  TextArea, TextField, Time, TruncatedText} from "./index";
+import {Alert, Badge, Button, dedupeNotices, FileInput, firstLine, FormRow, FormSection, Input, ListRow, NoticeStack, OverflowActionsView, Sheet, splitMiddle, swipeCloses, swipeCloseDistance,
+  Textarea, TextArea, TextField, Time, TruncatedText} from "./index";
 
 const noop = () => undefined;
 
@@ -182,5 +183,20 @@ describe("Time", () => {
   it("renders the one format with the full date as its title and a machine-readable dateTime", () => {
     const html = renderToStaticMarkup(<Time value="2026-10-20T14:28:00Z" now={Date.parse("2026-10-20T14:30:00Z")} timeZone="UTC" locale="en-GB" />);
     expect(html).toBe('<time dateTime="2026-10-20T14:28:00.000Z" title="Tuesday, 20 October 2026 at 14:28">2 min</time>');
+  });
+});
+
+describe("the migration passthroughs", () => {
+  it("Button's bare variant renders a button carrying no Button styling, so an owning stylesheet keeps its look", () => {
+    const html = renderToStaticMarkup(<Button variant="bare" className="channel-button" type="submit" aria-pressed="true">Go</Button>);
+    expect(html).toBe('<button type="submit" class="ui-button channel-button" data-variant="bare" data-size="default" aria-pressed="true">Go</button>');
+    // The base rules apply only to a Button that is not bare, so the bare one is styled by its own class alone.
+    const css = readFileSync(new URL("./ui.css", import.meta.url), "utf8");
+    expect(css).toContain(".ui-button:not([data-variant=bare]){display:inline-flex");
+    expect(css).not.toMatch(/^\.ui-button\{/m);
+  });
+  it("Input and Textarea add nothing: no wrapper, no class, every attribute and a ref", () => {
+    expect(renderToStaticMarkup(<Input type="search" aria-label="Find" defaultValue="x" />)).toBe('<input type="search" aria-label="Find" value="x"/>');
+    expect(renderToStaticMarkup(<Textarea rows={2} readOnly aria-label="Note" />)).toBe('<textarea rows="2" readOnly="" aria-label="Note"></textarea>');
   });
 });

@@ -8,7 +8,7 @@ import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {PositionInSidebar} from "./sidebar-order-ui";
-import {Dialog} from "./ui";
+import {Button, Dialog, Input, Textarea, Time} from "./ui";
 
 type Perform = (action: () => Promise<void>) => Promise<boolean>;
 
@@ -29,7 +29,7 @@ function ChannelCreation({room, controller, busy, perform}: {room: RoomView; con
     {room.channelCreation && <div className="notice warning" role="status">
       <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
-      {room.channelCreation.state === "uncertain" && <button disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</button>}
+      {room.channelCreation.state === "uncertain" && <Button variant="bare" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</Button>}
     </div>}
     <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description, instruction) => perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction))} />
   </>;
@@ -70,7 +70,7 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
             {archived && <><dt>Status</dt><dd>Archived: read-only, history kept</dd></>}
             {!channel.global && <><dt>Agents in this channel</dt><dd>{cohort.map(name).join(", ") || "None"}</dd></>}
             <dt>Instruction</dt><dd className="instruction-text">{instruction?.text || "None"}
-              {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, {new Date(instruction.updated_at).toLocaleString()}</small>}</dd>
+              {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></small>}</dd>
           </dl>}
     {channel && snapshot?.caller.role === "operator" && <AttachmentList room={room} controller={controller} channelID={channel.id} showMessage={showAttachmentMessage} />}
   </aside>;
@@ -79,10 +79,10 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
 function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>}) {
   const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [instruction, setInstruction] = useState("");
   return <form className="compact-form" aria-labelledby="new-channel-heading" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description, instruction)) { setName(""); setDescription(""); setInstruction(""); } }}>
-    <label>Name<input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
-    <label>Description<input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
-    <label>Instruction<textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
-    <button disabled={disabled || pending || !name.trim()} type="submit">Create</button>
+    <label>Name<Input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
+    <label>Description<Input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label>Instruction<Textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
+    <Button variant="bare" disabled={disabled || pending || !name.trim()} type="submit">Create</Button>
   </form>;
 }
 
@@ -166,28 +166,28 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
   };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
   return <form className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <label>Name<input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
-    <label>Description<input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
+    <label>Name<Input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
+    <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
     {metadataStale && <div className="notice warning"><p>Someone changed this channel while you were editing. Current name: {channel.name}; description: {channel.description || "none"}. Your draft is kept.</p>
-      <button type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Keep my name and description</button></div>}
-    <label>Instruction<textarea disabled={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
-    {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, {new Date(instruction.updated_at).toLocaleString()}</p>}
+      <Button variant="bare" type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Keep my name and description</Button></div>}
+    <label>Instruction<Textarea disabled={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
+    {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
     {instructionStale && <div className="notice warning"><p>Someone changed the instruction while you were editing. Current instruction: {instruction?.text || "none"}. Your draft is kept.</p>
-      <button type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Keep my instruction</button></div>}
+      <Button variant="bare" type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Keep my instruction</Button></div>}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
       {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
-        <input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> {member.display_name}</label>)}
+        <Input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> {member.display_name}</label>)}
       {cohortStale && <div className="notice warning"><p>Someone changed this channel while you were editing its agents. Current: {cohort.map(authorName).join(", ") || "none"}. Your selection is kept.</p>
-        <button type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Keep my selection</button></div>}
+        <Button variant="bare" type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Keep my selection</Button></div>}
     </fieldset>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     {saved && !changed && <p role="status" className="field-note">Saved.</p>}
     {/* Save and Cancel appear only once something differs from what is saved. */}
-    {changed && <div className="dialog-actions"><button type="button" disabled={busy} onClick={cancel}>Cancel</button>
-      <button className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</button></div>}
+    {changed && <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
+      <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</Button></div>}
     {!channel.global && <div className="danger-zone">
-      <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</button>
-      {owner && <button type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</button>}
+      <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
+      {owner && <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
     </div>}
     {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>
@@ -244,27 +244,27 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     if (pictureChanged && !await perform(() => controller.avatars.save(member.id, pictureBase.current, seed === member.id ? null : seed))) return;
     onDone();
   }}>
-    <label>Name<input autoFocus disabled={busy} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
-    <label>Description<input disabled={busy} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label>Name<Input autoFocus disabled={busy} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
+    <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>
     {/* Owner, 2026-10-13: pick a picture here; it is saved for this project's Web UI. */}
     <fieldset className="picture-field" disabled={busy}><legend>Picture</legend>
       <div className="picture-options">
         {options.map((option, index) => <label key={option} className="picture-option">
-          <input type="radio" name={pictureName} checked={seed === option} onChange={() => setSeed(option)} />
+          <Input type="radio" name={pictureName} checked={seed === option} onChange={() => setSeed(option)} />
           <AvatarImage seed={option} size={40} />
           <span className="visually-hidden">{option === member.id ? "Default picture" : option === baseSeed ? "Current picture" : `Picture ${index + 1}`}</span>
         </label>)}
       </div>
-      <button type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</button>
+      <Button variant="bare" type="button" onClick={() => setOptions(pictureOptions(member.id, seed))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
       {controller.avatars?.loadError() && <p className="validation-error" role="alert">{controller.avatars.loadError()}</p>}
     </fieldset>
     {pictureStale && <div className="notice warning"><p>Someone changed this picture while you were editing. Your choice is kept.</p>
-      <button type="button" onClick={() => { pictureBase.current = currentChoice; redrawReview((value) => value + 1); }}>Keep my choice over the current picture</button></div>}
+      <Button variant="bare" type="button" onClick={() => { pictureBase.current = currentChoice; redrawReview((value) => value + 1); }}>Keep my choice over the current picture</Button></div>}
     {stale && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
-      <button type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</button></div>}
+      <Button variant="bare" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={busy || (stale && metadataChanged) || (pictureStale && pictureChanged)} type="submit">Save</button></div>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || (stale && metadataChanged) || (pictureStale && pictureChanged)} type="submit">Save</Button></div>
   </form>;
 }
 
@@ -286,19 +286,19 @@ export function RemoveMemberForm({member, controller, onDone}: {member: Member; 
   const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}));
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
-  if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><button type="button" autoFocus onClick={onDone}>Close</button></div></>;
+  if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onDone}>Close</Button></div></>;
   return <>
     <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. {member.kind === "agent" && member.control_mode === "managed" ? "Its managed worker is stopped and cleaned up. " : ""}Joining again later makes a new member.</p>
     <p>Its own conversation history in its app is kept.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
     {error && <p className="validation-error" role="alert">{error}</p>}
     <div className="dialog-actions">
-      <button type="button" autoFocus disabled={busy} onClick={onDone}>Cancel</button>
-      <button type="button" className="danger" disabled={busy} onClick={() => {
+      <Button variant="outline" type="button" autoFocus disabled={busy} onClick={onDone}>Cancel</Button>
+      <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => {
         const body = dismissalRequest(submitted, request.revision, request.key);
         setSubmitted(body);
         void perform(() => controller.dismissMember(member.id, body)).then((done) => { if (done) onDone(); });
-      }}>{submitted ? "Retry removal" : "Remove from room"}</button>
+      }}>{submitted ? "Retry removal" : "Remove from room"}</Button>
     </div>
   </>;
 }

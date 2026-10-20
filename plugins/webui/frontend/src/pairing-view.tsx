@@ -4,6 +4,8 @@ import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./transport";
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
+import {Button, Input} from "./ui";
+import {formatTime} from "./time-format";
 
 type Props = {entry: ProjectEntry; initialError?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
@@ -47,7 +49,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     try {await operation();}
     catch (reason) {
       const reset = reason instanceof HTTPError ? (reason.document as {error?: {reset_at?: string}})?.error?.reset_at : undefined;
-      setError(reset ? `Pairing is locked until ${new Date(reset).toLocaleTimeString()}.` : authMessage(reason, "Could not connect. Try again."));
+      setError(reset ? `Pairing is locked until ${formatTime(reset)}.` : authMessage(reason, "Could not connect. Try again."));
     } finally {busy.current = false;setPending(false);}
   };
   const submit = () => {
@@ -81,25 +83,25 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
   if (proofLocator) return <main className="pairing-page"><section className="pairing-form" aria-label="Return to project">
     <h1>Teamup</h1>
     {error && <p role="alert" className="pairing-error">{error}</p>}
-    <button type="button" disabled={pending} onClick={retryProof}>{pending ? "Connecting…" : "Try again"}</button>
+    <Button variant="bare" type="button" disabled={pending} onClick={retryProof}>{pending ? "Connecting…" : "Try again"}</Button>
   </section></main>;
   if (access) return <DeviceNaming access={access} defaultName={defaultName} notice={notice} onComplete={onComplete} />;
   return <main className="pairing-page"><form className="pairing-form" onSubmit={event => {event.preventDefault();submit();}}>
     <h1>Teamup</h1>
     {!receipt && <>
       <label htmlFor="pairing-code">Enter code</label>
-      <input ref={codeInput} id="pairing-code" className="pairing-code-input" aria-label="Enter code" placeholder="XXXX-XXXX" autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
+      <Input ref={codeInput} id="pairing-code" className="pairing-code-input" aria-label="Enter code" placeholder="XXXX-XXXX" autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
         aria-invalid={!!codeError || undefined} aria-describedby={codeError ? "pairing-code-help pairing-code-error" : "pairing-code-help"} value={code}
         onChange={event => {setCode(event.target.value);setCodeError("");}} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}}
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
       <p id="pairing-code-help" className="pairing-help">Enter the eight-character code shown by Teamup, for example XXXX-XXXX.</p>
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
-      <button type="submit" disabled={pending}>{pending ? "Verifying…" : "Verify"}</button>
+      <Button variant="bare" type="submit" disabled={pending}>{pending ? "Verifying…" : "Verify"}</Button>
     </>}
-    {receipt && <button type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</button>}
-    {error === uncertainPairing && <button type="button" disabled={pending} onClick={returnToProject}>Return to project</button>}
-    {initialError && !receipt && <button type="button" disabled={pending} onClick={returnToProject}>Try returning to project</button>}
-    {receipt && error && <button type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>Use current code</button>}
+    {receipt && <Button variant="bare" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</Button>}
+    {error === uncertainPairing && <Button variant="bare" type="button" disabled={pending} onClick={returnToProject}>Return to project</Button>}
+    {initialError && !receipt && <Button variant="bare" type="button" disabled={pending} onClick={returnToProject}>Try returning to project</Button>}
+    {receipt && error && <Button variant="bare" type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>Use current code</Button>}
     {notice && <p role="status" className="pairing-help">{notice}</p>}
     {error && <p role="alert" className="pairing-error">{error}</p>}
   </form></main>;
@@ -153,15 +155,15 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     <h1>Name this device</h1>
     <form className="device-name-form" onSubmit={event => {event.preventDefault();void save();}}>
       <label htmlFor="device-name">Browser name</label>
-      <input ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
+      <Input ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
         aria-describedby={error ? "device-name-error" : undefined} disabled={pending || blocked} />
-      <button disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</button>
+      <Button variant="bare" type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</Button>
     </form>
-    <button type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? "Continue" : "Continue with default"}</button>
-    {uncertain && <button disabled={pending || blocked} onClick={() => void checkSaved()}>Check saved name</button>}
-    {store.errors.list && <p role="alert" className="pairing-error">{store.errors.list.message} <button disabled={pending || blocked} onClick={() => void store.load()}>Read names again</button></p>}
+    <Button variant="bare" type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? "Continue" : "Continue with default"}</Button>
+    {uncertain && <Button variant="bare" disabled={pending || blocked} onClick={() => void checkSaved()}>Check saved name</Button>}
+    {store.errors.list && <p role="alert" className="pairing-error">{store.errors.list.message} <Button variant="bare" disabled={pending || blocked} onClick={() => void store.load()}>Read names again</Button></p>}
     {error && <p id="device-name-error" role="alert" className="pairing-error">{error}</p>}
-    {blocked && <p ref={repair} role="alert" className="pairing-error">{access.error || "Connecting…"} {access.state === "network" ? <button onClick={() => access.retry()}>Try again</button> : <a href={access.entry.publicPrefix}>Open project address</a>}</p>}
+    {blocked && <p ref={repair} role="alert" className="pairing-error">{access.error || "Connecting…"} {access.state === "network" ? <Button variant="bare" onClick={() => access.retry()}>Try again</Button> : <a href={access.entry.publicPrefix}>Open project address</a>}</p>}
     {notice && <p role="status" className="pairing-help">{notice}</p>}
   </section></main>;
 }

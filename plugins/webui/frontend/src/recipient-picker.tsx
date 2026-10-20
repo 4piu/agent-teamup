@@ -1,6 +1,7 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
 import type {Member} from "./types";
+import {Button, Input} from "./ui";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
@@ -109,16 +110,16 @@ export function RecipientPicker(props: Props) {
   if (!ids.length) return;
   returnFocus.current = true;current.onSelect(ids, id === "*");close("selection");
  };
- const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <button type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><span className="recipient-name">{member.display_name}</span></button>)}</div>;
+ const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <Button variant="bare" type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><span className="recipient-name">{member.display_name}</span></Button>)}</div>;
  return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!props.open}
   onFocusCapture={event => {
    const target = event.target as HTMLElement;focusedChoice.current = target.dataset.recipientId ?? null;
    const list = target.closest(".recipient-choices");
    if (list) {const at=target.getBoundingClientRect(), box=list.getBoundingClientRect();if(at.top<box.top)list.scrollTop-=box.top-at.top;else if(at.bottom>box.bottom)list.scrollTop+=at.bottom-box.bottom;}
   }}>
-  <input ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
+  <Input ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
    onKeyDown={event => {if(event.key === "Enter") {event.stopPropagation();if(!event.nativeEvent.isComposing)event.preventDefault();}}} />
-  <div className="recipient-choices">{choices.everyone && <button type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</button>}
+  <div className="recipient-choices">{choices.everyone && <Button variant="bare" type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</Button>}
    {group("In channel",choices.inChannel)}{group("Not in channel",choices.notInChannel)}
    {!choices.everyone && !choices.inChannel.length && !choices.notInChannel.length && <p role="status">No matches</p>}
   </div>

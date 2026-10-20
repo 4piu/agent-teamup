@@ -9,7 +9,7 @@ import type {RoomController} from "./state";
 import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
 import "./dialog-results.css";
-import {Dialog, Select} from "./ui";
+import {Button, Dialog, Input, Select} from "./ui";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -188,12 +188,12 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         never jumps from a loading line to the form. */}
     {closed ? <>
       <p title={closed.detail}>{closed.line}</p>
-      <div className="dialog-actions"><button type="button" autoFocus onClick={onClose}>Close</button>{"restart" in closed&&closed.restart&&runtime&&<ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/>}</div>
+      <div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onClose}>Close</Button>{"restart" in closed&&closed.restart&&runtime&&<ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/>}</div>
     </> : <>
     <div className="segmented" role="group" aria-label="How to add" data-locked={entry.locked}>
-      <button type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</button>
+      <Button variant="bare" type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</Button>
       <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
-        <button type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</button></span>
+        <Button variant="bare" type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</Button></span>
     </div>
     {adoptOutdated?.restart&&runtime&&<div className="notice warning"><p title={adoptOutdated.detail}>{adoptOutdated.line}</p><ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/></div>}
     <form className="compact-form" onSubmit={async (event) => {
@@ -226,7 +226,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
       {mode === "start" && app?.model_selection === "catalog" && <label>Model<Select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
         <option value="" disabled={!app.default_model}>{app.default_model ? `Default (${app.default_model})` : "Choose a model"}</option>
         {app.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</Select></label>}
-      {mode === "start" && app?.model_selection === "explicit" && <label>Model<input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
+      {mode === "start" && app?.model_selection === "explicit" && <label>Model<Input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
         required={!app.default_model} placeholder={app.default_model ?? "Model ID"} /></label>}
       {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<Select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
         <option value="">Default{app?.default_reasoning_effort ? ` (${app.default_reasoning_effort})` : ""}</option>
@@ -237,8 +237,8 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
             the previous app's page can only reach the list it belonged to. */}
         <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
           selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
-      <label>Name (optional)<input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
-      <label>Description (optional)<input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
+      <label>Name (optional)<Input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
+      <label>Description (optional)<Input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
       </fieldset>
       {shownResult && <div role={shownResult.role} className={shownResult.className ? `dialog-result ${shownResult.className}` : "dialog-result"}>
         <p>{shownResult.text}</p>
@@ -246,22 +246,22 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         {shownResult.dismissible && admission.state === "admitted" &&
           <IconButton icon="close" label="Dismiss error" onClick={() => setDismissed(admission.commandID)} />}</div>}
       {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
-        <button type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</button></div>}
+        <Button variant="bare" type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</Button></div>}
       {error && <p className="validation-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         {/* Closing never cancels a sent operation, so once one has left
             the dismiss reads Close (Codex-PM's review of 5ff1c686). */}
-        <button type="button" onClick={onClose}>{admission.state === "idle" ? "Cancel" : "Close"}</button>
+        <Button variant="outline" type="button" onClick={onClose}>{admission.state === "idle" ? "Cancel" : "Close"}</Button>
         {/* The primary shows only when it can act (contract D4): Start or
             Adopt while the entry is editable, Add another after success,
             and none while an add is pending, lost or unknown (Close only).
             Add another sends nothing; keyed apart from the submit, so the
             click never becomes a submit. */}
-        {entry.addAnother ? <button key="add-another" className="primary" type="button" onClick={addAnother}>Add another</button>
+        {entry.addAnother ? <Button variant="default" key="add-another" className="primary" type="button" onClick={addAnother}>Add another</Button>
           // The reason sits on a wrapper: a disabled button shows no tooltip in every browser.
           : !entry.locked && <span key="submit" className="disabled-reason" title={formProblem}>
-            <button className="primary" type="submit" disabled={Boolean(formProblem)}>
-              {mode === "start" ? "Start" : "Adopt"}</button></span>}
+            <Button variant="default" className="primary" type="submit" disabled={Boolean(formProblem)}>
+              {mode === "start" ? "Start" : "Adopt"}</Button></span>}
       </div>
     </form>
     </>}

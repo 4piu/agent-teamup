@@ -44,6 +44,8 @@ import {PanelResizer, usePanelWidths} from "./resizer";
 import "./tokens.css";
 import "./accent-presets.css";
 import "./styles.css";
+import {Button, Input, Textarea} from "./ui";
+import {formatDay, formatTime, fullTime} from "./time-format";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -524,19 +526,19 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
     </header>
 
-    {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
+    {(channelsOpen || rosterOpen) && <Button variant="bare" className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
 	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label="Room navigation" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
 	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
-        <li><button type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</button>
-        </li><li><button type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</button></li>
-        <li><button type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+        <li><Button variant="bare" type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
+        </li><li><Button variant="bare" type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
+        <li><Button variant="bare" type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
-          {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</button></li>
+          {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</Button></li>
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
@@ -545,7 +547,7 @@ export function App({controller, browserAccess}: AppProps) {
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul aria-labelledby="channels-heading">
         {channelOrder.sorted(channels).map((channel) => <li key={channel.id} className="orderable channel-row" data-current={view === "channel" && channel.id === selected?.id} {...channelOrder.rowProps(channel.id)}>
           <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
-          <button className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
+          <Button variant="bare" className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
@@ -554,10 +556,10 @@ export function App({controller, browserAccess}: AppProps) {
             }}>
             <span><span className="channel-label">{channel.global ? "# global" : `# ${channel.name}`}</span>
               </span>
-          </button>
-          {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <button type="button" className="unread-badge channel-unread-action"
+          </Button>
+          {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="bare" type="button" className="unread-badge channel-unread-action"
             aria-label={`Jump to first unread in # ${channel.name}: ${room.inbox?.byChannel[channel.id]} unread messages`}
-            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</button>}
+            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <IconButton className="channel-edit" icon="edit" label={permissions?.roomAdministration ? `Edit # ${channel.name}` : `About # ${channel.name}`} aria-haspopup="dialog"
             onClick={(event) => { const opener = event.currentTarget; setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
@@ -579,9 +581,9 @@ export function App({controller, browserAccess}: AppProps) {
       <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
-          {pending.state === "uncertain" && <button type="button" onClick={async () => {
+          {pending.state === "uncertain" && <Button variant="bare" type="button" onClick={async () => {
             try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(cause instanceof Error ? cause.message : "Exact retry failed."); }
-          }}>Retry exact request in original channel</button>}
+          }}>Retry exact request in original channel</Button>}
         </div>)}
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       </div>}
@@ -606,7 +608,7 @@ export function App({controller, browserAccess}: AppProps) {
           if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setReadingFocused(false);
         }}
         ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); checkUnreadBoundary(); measureTopControls(); }} tabIndex={0}>
-        {room.hasMore && <div className="history-paging"><button className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
+        {room.hasMore && <div className="history-paging"><Button variant="bare" className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
           const focused = document.activeElement === button;
           await controller.loadOlder();
@@ -615,7 +617,7 @@ export function App({controller, browserAccess}: AppProps) {
           });
         }}>
           {room.loadingOlder ? "Loading…" : controller.olderError ? "Retry" : "Load older messages"}
-        </button>{controller.olderError && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
+        </Button>{controller.olderError && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
           Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
@@ -627,8 +629,8 @@ export function App({controller, browserAccess}: AppProps) {
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
           : <ol className="message-list">{room.messages.map((message, index) => {
               const previous = room.messages[index - 1];
-              const day = dayLabel(message.created_at);
-              const newDay = !previous || dayLabel(previous.created_at) !== day;
+              const day = formatDay(message.created_at);
+              const newDay = !previous || formatDay(previous.created_at) !== day;
               // A continuation hides the header, so only when it would repeat
               // it: the same sender and the same recipients (owner, 2026-10-13).
               const continued = !newDay && previous?.sender_member_id === message.sender_member_id &&
@@ -638,7 +640,7 @@ export function App({controller, browserAccess}: AppProps) {
                 {room.unreadEntry?.id === message.id && room.unreadEntry.channelID === selected?.id && <div className="unread-divider">New messages</div>}
                 <MessageRow message={message} senderName={memberName(memberByID, message.sender_member_id)}
                   recipientNames={message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ")}
-                  continued={continued} time={shortTime(message.created_at)} fullTime={formatTime(message.created_at)}
+                  continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
                   receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
@@ -656,7 +658,7 @@ export function App({controller, browserAccess}: AppProps) {
       {room.unreadEntry && room.unreadEntry.channelID === selected?.id && (unreadError && unreadError.entry.id === room.unreadEntry.id && unreadError.entry.channelID === selected.id
         ? <div className="unread-floating unread-navigation-error" style={{top: unreadTop}}>
           {!unreadError.hidden && <span role="alert">{unreadError.message}</span>}
-          {unreadError.retry && <button type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadError.entry.channelID)}>Retry</button>}
+          {unreadError.retry && <Button variant="bare" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadError.entry.channelID)}>Retry</Button>}
           {!unreadError.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             if (unreadError.retry) {
@@ -716,13 +718,13 @@ export function App({controller, browserAccess}: AppProps) {
         <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markAddressing(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+          {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
-          <button type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</button>
+          <Button variant="bare" type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
-        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><button key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></button>)}</div>}
-        <textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content}
+        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="bare" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
+        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
           onBlur={()=>setMentionOpen(false)} onChange={(event) => { const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
@@ -756,8 +758,8 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
-            <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
+            <Button variant="bare" type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</Button>
+            <Button variant="bare" type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</Button>
           </div>}
         </div>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
@@ -796,7 +798,7 @@ export function App({controller, browserAccess}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-    {(runtimeOpen || channelDialog) && <button type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
+    {(runtimeOpen || channelDialog) && <Button variant="bare" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
@@ -953,10 +955,10 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
     <ul>{notices.map((notice) => <li key={notice.id}>
       <p>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</p>
       <blockquote>{notice.body.excerpt}</blockquote>
-      <button type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
+      <Button variant="bare" type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
         setError(undefined);
         try { await controller.dismissNotice(notice.id); } catch (cause) { setError(cause instanceof Error ? cause.message : "Dismiss failed."); }
-      }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</button>
+      }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</Button>
     </li>)}</ul>
   </section>;
 }
@@ -1099,16 +1101,3 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }
 function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
-function shortTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(date);
-}
-function dayLabel(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? "Unknown day" : new Intl.DateTimeFormat(undefined, {dateStyle: "full"}).format(date);
-}
-function formatTime(value?: string): string {
-  if (!value) return "unknown time";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"}).format(date);
-}

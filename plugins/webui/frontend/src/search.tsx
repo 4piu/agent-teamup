@@ -5,6 +5,7 @@ import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
+import {Button, Input, Time} from "./ui";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -112,7 +113,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       pending.current = undefined;
       void run(false);
     }}>
-      <input ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
+      <Input ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
@@ -123,8 +124,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">
-        <label><input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
-        <label><input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
+        <label><Input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
+        <label><Input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
@@ -139,10 +140,10 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         };const details=<><Avatar memberID={message.sender_member_id} size={24} />
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
-              <span># {channelName(message.channel_id)}</span><time dateTime={message.created_at}>{when(message.created_at)}</time></span>
+              <span># {channelName(message.channel_id)}</span><Time value={message.created_at} /></span>
             {message.mentions?.length?<MentionSearchExcerpt message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format} />}
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span></>;return <li key={message.id}>{message.mentions?.length?<div className="search-result"><button type="button" className="search-result-open" aria-label="Open message" onClick={()=>void activate()}>Open</button>{details}</div>:<button type="button" className="search-result" onClick={()=>void activate()}>{details}</button>}</li>;})}
+          </span></>;return <li key={message.id}>{message.mentions?.length?<div className="search-result"><Button variant="bare" type="button" className="search-result-open" aria-label="Open message" onClick={()=>void activate()}>Open</Button>{details}</div>:<Button variant="bare" type="button" className="search-result" onClick={()=>void activate()}>{details}</Button>}</li>;})}
     </ol>}
     {error && <PagingError message={results && !stale ? "Couldn’t load more results." : "Couldn’t search messages."} details={error} retry={() => void run(Boolean(results?.hasMore && !stale))} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
@@ -169,7 +170,3 @@ export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: st
   return <span className="search-excerpt">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
 
-function when(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"}).format(date);
-}

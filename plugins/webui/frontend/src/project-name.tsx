@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
+import {Button, Input} from "./ui";
 
 /**
  * The top bar's title: the project's alias, or "Teamup". It also names the
@@ -54,14 +55,14 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
   const loadError = store.loadError();
   return <fieldset><legend>Project name</legend>
     <form className="compact-form project-name-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <input aria-label="Project name" disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} />
+      <Input aria-label="Project name" disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} />
       {tooLong && <p id="project-name-length" className="validation-error">{length} characters; the limit is 128.</p>}
       {stale && <div className="notice warning"><p>Someone renamed the project while you were editing. Current name: {settings.alias ?? "none"}. Your draft is kept.</p>
-        <button type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</button></div>}
+        <Button variant="bare" type="button" onClick={() => { setBase(settings.alias); setError(undefined); }}>Keep my name over the current one</Button></div>}
       {loadError && !error && <p className="validation-error" role="alert">{loadError}</p>}
       {error && <p className="validation-error" role="alert">{error}</p>}
-      {dirty && <div className="dialog-actions"><button className="secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
-        <button className="primary" type="submit" disabled={busy || stale || tooLong}>Save</button></div>}
+      {dirty && <div className="dialog-actions"><Button variant="outline" className="secondary" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
+        <Button variant="default" className="primary" type="submit" disabled={busy || stale || tooLong}>Save</Button></div>}
     </form>
   </fieldset>;
 }

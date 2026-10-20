@@ -3,7 +3,7 @@ import {ConversationOpener} from "./conversation-ui";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
 import {IconButton, type IconName} from "./icons";
-import {Menu, type MenuItem, Dialog} from "./ui";
+import {Button, Dialog, Input, Menu, Select, type MenuItem} from "./ui";
 import {correlateBindings, managerOperation, managerPluginID, managerService, managerUnavailable, WorkerActionRefusal, workerGates, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import "./dialog-results.css";
@@ -133,7 +133,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {pending && <p role="status">{pending.message}</p>}
     {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&
       <p role="status">Checking the latest worker details before applying your change…</p>}
-    {pending?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</button>}
+    {pending?.state === "uncertain" && <Button variant="bare" type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry the same change</Button>}
     {/* Dismissible (rule 23); the next action clears it too. */}
     {error && <p role="alert" className="member-action-error"><span title={error.detail}>{error.line}</span><IconButton icon="close" label="Dismiss" onClick={() => setError(undefined)} /></p>}
     {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
@@ -304,20 +304,20 @@ export function ModelListResult({refused, loading, listError, dismissed, dismiss
   // A local rejection belongs to the current attempt, so it replaces the
   // older service command's terminal result rather than competing with it.
   if (listError && dismissedLocalAttempt !== listError.attemptID) return <div className="validation-error" role="alert"><p>Could not load the model list: {listError.message}</p>
-    <span className="dialog-result-actions"><button type="button" onClick={onTryAgain}>Try again</button>
+    <span className="dialog-result-actions"><Button variant="outline" type="button" onClick={onTryAgain}>Try again</Button>
       <IconButton icon="close" label="Dismiss model list error" onClick={() => onDismissLocal(listError.attemptID)} /></span></div>;
   if (!refused || loading || dismissed === refused.commandID) return null;
   return <div className={`dialog-result ${refused.state === "failed" ? "result-failure" : "result-unknown"}`} role="alert">
     <p>{refused.state === "failed" ? `Could not load the model list: ${refused.reason}` : "The model list result is unknown."}</p>
     {/* Try again and dismiss stay together when the row wraps. */}
-    <span className="dialog-result-actions"><button type="button" onClick={onTryAgain}>Try again</button>
+    <span className="dialog-result-actions"><Button variant="outline" type="button" onClick={onTryAgain}>Try again</Button>
       <IconButton icon="close" label="Dismiss model list error" onClick={() => onDismiss(refused.commandID)} /></span></div>;
 }
 
 export function ChangeModelResult({command, onClose}: {command: ServiceCommand; onClose: () => void}) {
   if (!["succeeded", "failed", "cancelled", "outcome_unknown"].includes(command.state)) return <>
     <p role="status">Applying the model change…</p>
-    <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button></div>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onClose}>Close</Button></div>
   </>;
   if (command.state === "succeeded") {
     const effective = command.result?.effective_settings as Record<string, unknown> | null | undefined;
@@ -325,13 +325,13 @@ export function ChangeModelResult({command, onClose}: {command: ServiceCommand; 
     return <><p className={model ? "dialog-result result-success" : "validation-error"} role={model ? "status" : "alert"}>{model
       ? <>Model set to <strong>{model}</strong>. It applies from the worker&apos;s next turn.</>
       : "The model change succeeded, but its confirmed model was not returned."}</p>
-      <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button></div></>;
+      <div className="dialog-actions"><Button variant="outline" type="button" onClick={onClose}>Close</Button></div></>;
   }
   const unknown = command.state === "outcome_unknown";
   return <><p className={`dialog-result ${unknown ? "result-unknown" : "result-failure"}`} role="alert">{unknown
     ? "The model change result is unknown; check People and Settings › Diagnostics before trying again."
     : `Could not change the model: ${command.terminal_summary ?? command.terminal_code ?? "the manager refused"}`}</p>
-    <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button></div></>;
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onClose}>Close</Button></div></>;
 }
 
 /** The model and effort for future turns, chosen from the worker's own list. */
@@ -381,7 +381,7 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
   // The per-open refresh can remove this binding while its dialog is open.
   // Keep a visible explanation, not a missing-binding render failure.
   if (!binding || !service) return <><p role="alert">This agent's managed details are no longer available. Close this dialog and check its menu.</p>
-    <div className="dialog-actions"><button type="button" onClick={onDone}>Close</button></div></>;
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Close</Button></div></>;
   const submittedCommand = submitted ? runtime.commands.find((command) => command.command_id === submitted) : undefined;
   if (submittedCommand) return <ChangeModelResult command={submittedCommand} onClose={onDone} />;
   return <form className="compact-form" onSubmit={async (event) => {
@@ -394,16 +394,16 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     <p>Applies to its next turns; the conversation and its history stay the same.</p>
     {runtime.waitingForList?.bindingID === binding.binding_id && <p role="status">Checking the latest worker details before applying your change…</p>}
     {loading ? <p role="status">Loading the model list…</p> : choices
-      ? <div className="model-list-choice"><label>Model<select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
+      ? <div className="model-list-choice"><label>Model<Select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
           {!models.some((entry) => entry.model === model) && <option value={model}>{model || "Choose a model"}</option>}
-          {models.map((entry) => <option key={entry.model} value={entry.model}>{entry.display_name ?? entry.model}</option>)}</select></label>
+          {models.map((entry) => <option key={entry.model} value={entry.model}>{entry.display_name ?? entry.model}</option>)}</Select></label>
         <IconButton icon="refresh" label="Refresh model list" disabled={reading || list.state === "pending" || !idle} onClick={refresh} /></div>
-      : <label>Model<input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model ID" /></label>}
-    {efforts.length > 0 && <label>Effort<select value={effort} onChange={(event) => setEffort(event.target.value)}>
-      <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>}
+      : <label>Model<Input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model ID" /></label>}
+    {efforts.length > 0 && <label>Effort<Select value={effort} onChange={(event) => setEffort(event.target.value)}>
+      <option value="">Keep the current effort</option>{efforts.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>}
     <ModelListResult refused={refused} loading={loading} listError={listError} dismissed={dismissed} dismissedLocalAttempt={dismissedLocalAttempt}
       onTryAgain={refresh} onDismiss={setDismissed} onDismissLocal={setDismissedLocalAttempt} />
     {error && <p className="validation-error" role="alert" title={error.detail}>{error.line}</p>}
-    <div className="dialog-actions"><button type="button" onClick={onDone}>Cancel</button><button className="primary" type="submit" disabled={busy || !model}>Change model</button></div>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" type="submit" disabled={busy || !model}>Change model</Button></div>
   </form>;
 }

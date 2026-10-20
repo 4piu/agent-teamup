@@ -6,6 +6,7 @@ import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
+import {Button} from "./ui";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -95,7 +96,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
-    {foldable && <button type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
+    {foldable && <Button variant="bare" type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
         const toggle = event.currentTarget;
         const article = toggle.closest("article");
@@ -106,7 +107,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         if (!expanded) article?.focus({preventScroll: true});
         else requestAnimationFrame(() => toggle.scrollIntoView({block: "nearest"}));
       }}>
-      {expanded ? "Show less" : "Show more"}</button>}
+      {expanded ? "Show less" : "Show more"}</Button>}
     {questions}
     {attachments}
     {reactions ?? reactionUI.row}
@@ -123,9 +124,9 @@ export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionCo
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      ? <><Button variant="bare" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
       : reply.state === "known" && onShowOriginal
-      ? <button type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</button>
+      ? <Button variant="bare" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
       : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
   </blockquote>;
 }

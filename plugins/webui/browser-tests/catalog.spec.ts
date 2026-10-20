@@ -1,0 +1,141 @@
+import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/test";
+import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
+import {openPaired} from "./auth-helpers";
+import {runDetectors, detectorNames, type Finding} from "./detectors";
+import {openMemberCard, personRow} from "./member-card-helpers";
+
+// The catalog (UI-7 §7.3): every surface x state on the `real` seed, at desktop 1440 and phone 390, in dark and light. For
+// each it runs the detectors, saves a screenshot, and compares the dark one with its committed baseline. At the end it writes
+// contact sheets and one detector report, so a review looks at the sheets and the report, not hundreds of files.
+// Run it with `npm run test:browser:catalog` (its own port, 4188; TEAMUP_MOCK_PORT changes only the port).
+
+const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4188);
+const mock = `http://127.0.0.1:${port}`;
+const out = "test-results/catalog";
+const themes = ["dark", "light"] as const;
+const worker = "opencode-worker a1b2c3";
+
+const modalScope = "dialog[open], [role=dialog][aria-modal=\"true\"]";
+interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; open: (page: Page) => Promise<void> }
+
+const phone = (page: Page) => page.viewportSize()!.width < 600;
+const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", {name});
+const members = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); await expect(page.locator("#roster-panel")).toBeVisible(); };
+const channels = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); };
+const settings = async (page: Page, tab: string) => {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = dialog(page, "Settings");
+  await expect(panel).toBeVisible();
+  await panel.getByRole("tab", {name: tab, exact: true}).click();
+  await page.waitForTimeout(300);
+};
+const card = async (page: Page, name: string) => { await members(page); await openMemberCard(page, personRow(page, name)); };
+const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
+/** Scrolls one of the seed's awkward messages into view. */
+const message = (id: string) => async (page: Page) => { const row = page.locator(`[data-message-id="${id}"]`); await row.scrollIntoViewIfNeeded(); await expect(row).toBeVisible(); await page.waitForTimeout(200); };
+const workerMenu = async (page: Page) => { await members(page); await page.getByRole("button", {name: `Actions for ${worker}`}).click(); };
+const workerDialog = (item: string) => async (page: Page) => { await workerMenu(page); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
+
+export const surfaces: Surface[] = [
+  {id: "room-global", open: roomMessages},
+  {id: "room-long-channel", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click(); await roomMessages(page); }},
+  {id: "room-for-you", open: async (page) => { await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click(); await page.waitForTimeout(500); }},
+  {id: "room-mentions", open: async (page) => { await channels(page); await page.getByRole("button", {name: "Mentions", exact: true}).click(); await page.waitForTimeout(500); }},
+  {id: "room-questions", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.waitForTimeout(500); }},
+  {id: "room-long-message", open: message("msg_real_long")},
+  {id: "room-image-attachment", open: message("msg_real_image")},
+  {id: "room-urgent-and-low", open: message("msg_real_urgent")},
+  {id: "room-reply-chain", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# webui", exact: true}).click(); await roomMessages(page); await page.waitForTimeout(300); }},
+  {id: "room-eight-recipients", open: message("msg_real_eight")},
+  {id: "composer-urgent", open: async (page) => { await page.getByLabel("Priority").selectOption("urgent"); await page.waitForTimeout(200); }},
+  {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},
+  {id: "search-results", scope: ".search-dropdown", open: async (page) => { const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("release"); await page.waitForTimeout(800); }},
+  {id: "roster", open: members},
+  {id: "member-card-worker", scope: ".member-card", open: (page) => card(page, worker)},
+  {id: "member-card-historical", scope: ".member-card", open: (page) => card(page, "retired-reviewer")},
+  {id: "member-card-human-long", scope: ".member-card", open: (page) => card(page, "Hooman Alexander")},
+  {id: "settings-general", scope: modalScope, open: (page) => settings(page, "General")},
+  {id: "settings-access", scope: modalScope, open: (page) => settings(page, "Access")},
+  {id: "settings-attachments", scope: modalScope, open: (page) => settings(page, "Attachments")},
+  {id: "settings-plugins", scope: modalScope, open: (page) => settings(page, "Plugins")},
+  {id: "settings-diagnostics", scope: modalScope, open: (page) => settings(page, "Diagnostics")},
+  {id: "member-menu", scope: ".ui-popup", open: workerMenu},
+  {id: "dialog-remove-worker", scope: modalScope, open: workerDialog("Remove from room")},
+  {id: "dialog-change-model", scope: modalScope, open: workerDialog("Change model")},
+  {id: "dialog-add-agent", scope: modalScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click(); await expect(dialog(page, /Add agent/)).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "dialog-image-viewer", scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "state-disconnected", open: async (page) => { await page.request.post(`${mock}/test/core-down`); await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected", {timeout: 15000}); await page.waitForTimeout(500); }},
+  {id: "dialog-new-channel", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "New channel"}).click(); await expect(dialog(page, "New channel")).toBeVisible(); }},
+  {id: "conversation-panel", scope: modalScope, open: async (page) => { await card(page, worker); await page.locator(".member-card").getByRole("button", {name: "Conversation", exact: true}).click(); await expect(dialog(page, /Conversation with/)).toBeVisible(); await page.waitForTimeout(800); }}
+];
+
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-real`);
+  // A fixed clock, so "2 min" and "Mon 14:02" are the same in every run and the baselines hold.
+  await page.clock.install({time: new Date("2026-10-12T12:30:00Z")});
+  await page.clock.resume();
+});
+
+const safe = (value: string) => value.replace(/[^a-z0-9-]+/gi, "-");
+for (const surface of surfaces) for (const theme of themes) {
+  test(`${surface.id} ${theme}`, async ({page}, info: TestInfo) => {
+    await openPaired(page);
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await surface.open(page);
+    await page.waitForTimeout(250);
+    const tag = `${info.project.name}-${theme}-${surface.id}`;
+    mkdirSync(`${out}/shots`, {recursive: true});
+    mkdirSync(`${out}/findings`, {recursive: true});
+    await page.screenshot({path: `${out}/shots/${tag}.png`});
+    const findings = await runDetectors(page, surface.scope ?? "body");
+    writeFileSync(`${out}/findings/${tag}.json`, JSON.stringify({surface: surface.id, project: info.project.name, theme, findings}, null, 1));
+    if (theme === "dark") await expect(page).toHaveScreenshot(`${surface.id}.png`);
+  });
+}
+
+// ---- The contact sheets and the detector report: written once, after every surface ---------------------------------------
+
+const sheetSize = 6;
+const heading = (text: string) => text.replace(/-/g, " ");
+const dataURI = (path: string) => `data:image/png;base64,${readFileSync(path).toString("base64")}`;
+
+test("contact sheets and the detector report", async ({page}, info) => {
+  test.setTimeout(180_000);
+  const shots = readdirSync(`${out}/shots`).filter((name) => name.startsWith(`${info.project.name}-`)).sort();
+  mkdirSync(`${out}/sheets`, {recursive: true});
+  for (const theme of themes) {
+    const names = shots.filter((name) => name.startsWith(`${info.project.name}-${theme}-`));
+    for (let start = 0, sheet = 1; start < names.length; start += sheetSize, sheet++) {
+      const group = names.slice(start, start + sheetSize);
+      const columns = info.project.name.startsWith("phone") ? 6 : 3;
+      const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:12px;background:#222;color:#eee;font:14px sans-serif}
+        .grid{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:12px}figure{margin:0}figcaption{padding:4px 0}img{width:100%;display:block;border:1px solid #555}</style>
+        <h1 style="font-size:16px;margin:0 0 8px">${info.project.name} · ${theme} · sheet ${sheet}</h1><div class="grid">${group.map((name) => `<figure><figcaption>${heading(name.replace(`${info.project.name}-${theme}-`, "").replace(".png", ""))}</figcaption><img src="${dataURI(`${out}/shots/${name}`)}"></figure>`).join("")}</div>`;
+      await page.setViewportSize({width: info.project.name.startsWith("phone") ? 2400 : 1800, height: 800});
+      await page.setContent(html);
+      await page.screenshot({path: `${out}/sheets/${info.project.name}-${theme}-${String(sheet).padStart(2, "0")}.png`, fullPage: true});
+    }
+  }
+  // The detector report: every finding, by surface, with a count per detector.
+  const reports = readdirSync(`${out}/findings`).filter((name) => name.startsWith(`${info.project.name}-`)).sort()
+    .map((name) => JSON.parse(readFileSync(`${out}/findings/${name}`, "utf8")) as {surface: string; project: string; theme: string; findings: Finding[]});
+  const lines = [`# Detector report: ${info.project.name}`, ""];
+  const totals = Object.fromEntries(detectorNames.map((name) => [name, 0])) as Record<string, number>;
+  for (const report of reports) for (const finding of report.findings) totals[finding.detector]++;
+  lines.push("| detector | findings |", "|---|---|", ...detectorNames.map((name) => `| ${name} | ${totals[name]} |`), "");
+  for (const report of reports.filter((item) => item.findings.length > 0)) {
+    lines.push(`## ${report.surface} (${report.theme})`, "");
+    const seen = new Set<string>();
+    for (const finding of report.findings) {
+      const line = `- **${finding.detector}** \`${finding.selector}\` ${finding.text ? `"${finding.text}" ` : ""}: ${finding.note}`;
+      if (!seen.has(line)) { seen.add(line); lines.push(line); }
+    }
+    lines.push("");
+  }
+  writeFileSync(`${out}/report-${info.project.name}.md`, lines.join("\n"));
+  writeFileSync(`${out}/report-${info.project.name}.json`, JSON.stringify({totals, surfaces: reports.map((report) => ({surface: report.surface, theme: report.theme, count: report.findings.length}))}, null, 1));
+  expect(shots.length).toBeGreaterThan(0);
+});

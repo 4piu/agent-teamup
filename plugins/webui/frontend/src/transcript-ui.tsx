@@ -7,7 +7,9 @@ import {RenderedHTML} from "./message-row";
 import {duration, ProcessesSection} from "./process-ui";
 import type {RoomController} from "./state";
 import type {Member, WorkerBindingSummary} from "./types";
-import {buildRows, cancelRestore, enterSends, firstWords, processCount, queuedItems, scrollPlan, sendLabel, toolSummary, TurnEndAnnouncer, whenText, workingNow,
+import {Button, Textarea, Time} from "./ui";
+import {formatTime} from "./time-format";
+import {buildRows, cancelRestore, enterSends, firstWords, processCount, queuedItems, scrollPlan, sendLabel, toolSummary, TurnEndAnnouncer, workingNow,
   type QueuedItem, type Row} from "./transcript";
 
 // The managed worker's conversation drawn as a chat transcript (contract AT-83 §3, §4, §6). The rows, the Queued strip and the
@@ -119,7 +121,7 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const area = useRef<HTMLTextAreaElement>(null);
-  const rows = useMemo(() => buildRows(state.entries, state.history, {selfID, nameOf, workerName: member.display_name, formatTime: whenText, roomActions: state.roomActions}),
+  const rows = useMemo(() => buildRows(state.entries, state.history, {selfID, nameOf, workerName: member.display_name, formatTime: formatTime, roomActions: state.roomActions}),
     [state.entries, state.history, state.roomActions, selfID, nameOf, member.display_name]);
   const queued = useMemo(() => queuedItems(state.entries, (id) => id && id === selfID ? "You" : (id && nameOf(id)) || "Someone"), [state.entries, selfID, nameOf]);
   const working = workingNow(state.entries);
@@ -152,10 +154,10 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
 
   return <>
     {state.status === "loading" && <p role="status" className="conversation-note">Loading the conversation…</p>}
-    {state.status === "error" && <div className="conversation-note" data-kind="warn" role="alert"><p>{state.error}</p><button type="button" onClick={() => void conversation.refresh()}>Try again</button></div>}
+    {state.status === "error" && <div className="conversation-note" data-kind="warn" role="alert"><p>{state.error}</p><Button variant="bare" type="button" onClick={() => void conversation.refresh()}>Try again</Button></div>}
     {state.refreshError && <p className="conversation-note" data-kind="warn" role="status">Could not refresh: {state.refreshError}</p>}
     {state.nextCursor && <div className="conversation-more">
-      <button type="button" disabled={state.loadingOlder} onClick={() => void conversation.loadOlder()}>{state.loadingOlder ? "Loading earlier…" : "Load earlier"}</button>
+      <Button variant="bare" type="button" disabled={state.loadingOlder} onClick={() => void conversation.loadOlder()}>{state.loadingOlder ? "Loading earlier…" : "Load earlier"}</Button>
       {state.olderError && <p role="alert" className="conversation-error">{state.olderError}</p>}</div>}
     <div className="transcript-frame">
       <div className="transcript-scroll" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={`Conversation with ${member.display_name}`}>
@@ -163,7 +165,7 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
           {state.history.available ? `No turns yet. Send ${member.display_name} a direct message below to start one.` : "No turns are recorded here yet."}</p>}
         <ol className="transcript" ref={list}>{rows.map((row) => <TranscriptRow key={row.id} row={row} state={state} conversation={conversation} member={member} onShowMessage={onShowMessage} />)}</ol>
       </div>
-      {away && <button type="button" className="jump-latest primary" onClick={jump}>Jump to latest</button>}
+      {away && <Button variant="default" type="button" className="jump-latest primary" onClick={jump}>Jump to latest</Button>}
     </div>
     <div className="visually-hidden" role="status">{announcement}</div>
     {(working || processes > 0) && <div className="transcript-now">
@@ -181,7 +183,7 @@ function ProcessesNow({binding, count, controller}: {binding: WorkerBindingSumma
   const id = useId();
   const age = binding.process_summary ? `checked ${duration(binding.process_summary.scan_age_seconds)} ago` : "";
   return <div className="processes-now">
-    <button type="button" className="processes-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{count} {count === 1 ? "process" : "processes"} still running{age ? ` · ${age}` : ""}</button>
+    <Button variant="bare" type="button" className="processes-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{count} {count === 1 ? "process" : "processes"} still running{age ? ` · ${age}` : ""}</Button>
     {open && <div id={id}><ProcessesSection bindingID={binding.binding_id} controller={controller} /></div>}
   </div>;
 }
@@ -196,7 +198,7 @@ function TranscriptRow({row, state, conversation, member, onShowMessage}: {row: 
     case "sender": return <SenderBubble row={row} />;
     case "assistant": return <AssistantBubble row={row} state={state} conversation={conversation} member={member} />;
     case "tools": return <ToolGroup row={row} state={state} conversation={conversation} />;
-    case "note": return <li className="t-line" data-row-id={row.id} data-tone={row.tone}><span>{row.text}{row.at ? ` · ${whenText(row.at)}` : ""}</span></li>;
+    case "note": return <li className="t-line" data-row-id={row.id} data-tone={row.tone}><span>{row.text}{row.at ? ` · ${formatTime(row.at)}` : ""}</span></li>;
     case "end": return <EndDivider row={row} onShowMessage={onShowMessage} />;
   }
 }
@@ -206,7 +208,7 @@ function EventLine({row}: {row: Extract<Row, {kind: "event"}>}) {
   const id = useId();
   if (!row.raw) return <li className="t-line" data-row-id={row.id}><span>{row.label}</span></li>;
   return <li className="t-line" data-row-id={row.id}>
-    <button type="button" className="t-disclosure" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{row.label}</button>
+    <Button variant="bare" type="button" className="t-disclosure" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{row.label}</Button>
     {open && <pre id={id} className="t-raw">{row.raw}</pre>}
   </li>;
 }
@@ -214,8 +216,8 @@ function EventLine({row}: {row: Extract<Row, {kind: "event"}>}) {
 function SenderBubble({row}: {row: Extract<Row, {kind: "sender"}>}) {
   return <li className="t-row" data-side="sender" data-row-id={row.id}>
     <div className="t-bubble" data-self={row.self || undefined}>
-      <span className="visually-hidden">{row.author}{row.at ? `, ${whenText(row.at)}` : ""}: </span>
-      <div className="t-meta" aria-hidden="true"><strong>{row.author}</strong>{row.at && <time dateTime={row.at}>{whenText(row.at)}</time>}</div>
+      <span className="visually-hidden">{row.author}{row.at ? `, ${formatTime(row.at)}` : ""}: </span>
+      <div className="t-meta" aria-hidden="true"><strong>{row.author}</strong>{row.at && <Time value={row.at} />}</div>
       {row.unmatched && <p className="t-label">Message as delivered</p>}
       {row.steered && <p className="t-label">Steered into this turn</p>}
       <p className="t-text">{row.text.text || "The text of this message is not available."}</p>
@@ -236,7 +238,7 @@ function Full({entry, item, part, excerpt, state, conversation, children}: {entr
         : full?.state === "unavailable" ? <span role="alert">History unavailable: {full.summary}</span>
         : <>
           {full?.state === "failed" && <span role="alert">{full.message} </span>}
-          <button type="button" onClick={more}>Show full</button> <span className="item-size">{excerpt.bytes} bytes</span></>}</p>}
+          <Button variant="bare" type="button" onClick={more}>Show full</Button> <span className="item-size">{excerpt.bytes} bytes</span></>}</p>}
   </>;
 }
 
@@ -244,7 +246,7 @@ function AssistantBubble({row, state, conversation, member}: {row: Extract<Row, 
   return <li className="t-row" data-side="worker" data-row-id={row.id}>
     <span className="t-avatar"><Avatar memberID={member.id} size={28} /></span>
     <div className="t-bubble">
-      <span className="visually-hidden">{member.display_name}{row.at ? `, ${whenText(row.at)}` : ""}: </span>
+      <span className="visually-hidden">{member.display_name}{row.at ? `, ${formatTime(row.at)}` : ""}: </span>
       <Full entry={row.entry} item={row.item} part="text" excerpt={row.text} state={state} conversation={conversation}>{(text) => <Markdown text={text} />}</Full>
     </div>
   </li>;
@@ -261,7 +263,7 @@ function ToolGroup({row, state, conversation}: {row: Extract<Row, {kind: "tools"
   const id = useId();
   if (row.items.length === 1) return <li className="t-tools" data-row-id={row.id}><ToolRow entry={row.entry} item={row.items[0]} state={state} conversation={conversation} /></li>;
   return <li className="t-tools" data-row-id={row.id}>
-    <button type="button" className="t-disclosure t-group" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{row.items.length} tool calls</button>
+    <Button variant="bare" type="button" className="t-disclosure t-group" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{row.items.length} tool calls</Button>
     {open && <ul id={id} className="t-tool-list">{row.items.map((item) => <li key={item.id}><ToolRow entry={row.entry} item={item} state={state} conversation={conversation} /></li>)}</ul>}
   </li>;
 }
@@ -273,12 +275,12 @@ function ToolRow({entry, item, state, conversation}: {entry: Entry; item: Conver
   const id = useId();
   const summary = toolSummary(item);
   return <div className="t-tool" data-icon={summary.icon}>
-    <button type="button" className="t-disclosure t-tool-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <Button variant="bare" type="button" className="t-disclosure t-tool-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <span className="t-glyph" aria-hidden="true">{toolGlyph[summary.icon]}</span>
       <strong>{item.tool?.name ?? "Tool"}</strong>
       {summary.preview && <code className="t-preview">{summary.preview}</code>}
       {summary.status && <span className="t-status">{summary.status}</span>}
-    </button>
+    </Button>
     {open && <div id={id} className="t-tool-body">
       {item.tool?.arguments && <><span className="item-label">Arguments</span>
         <Full entry={entry} item={item} part="arguments" excerpt={item.tool.arguments} state={state} conversation={conversation}>{(text) => <pre>{text}</pre>}</Full></>}
@@ -299,8 +301,8 @@ function EndDivider({row, onShowMessage}: {row: Extract<Row, {kind: "end"}>; onS
 }
 
 function RoomActionLinks({actions, onShowMessage}: {actions: RoomActions; onShowMessage: (messageID: string, channelID?: string) => void}) {
-  const links = [...actions.sent.map((item, index) => <button type="button" className="question-link" key={`sent-${item.messageID}`} onClick={() => onShowMessage(item.messageID, item.channelID)}>sent message {index + 1}</button>),
-    ...actions.acknowledged.map((item, index) => <button type="button" className="question-link" key={`ack-${item.messageID}`} onClick={() => onShowMessage(item.messageID)}>acknowledged message {index + 1}</button>)];
+  const links = [...actions.sent.map((item, index) => <Button variant="bare" type="button" className="question-link" key={`sent-${item.messageID}`} onClick={() => onShowMessage(item.messageID, item.channelID)}>sent message {index + 1}</Button>),
+    ...actions.acknowledged.map((item, index) => <Button variant="bare" type="button" className="question-link" key={`ack-${item.messageID}`} onClick={() => onShowMessage(item.messageID)}>acknowledged message {index + 1}</Button>)];
   if (links.length === 0) return null;
   return <span className="t-actions">{links.map((link, index) => <span key={link.key}>{index ? ", " : ""}{link}</span>)}</span>;
 }
@@ -323,14 +325,14 @@ function QueuedStrip({items, state, conversation, onRemoved, onSteer}: {items: Q
         <p className="queued-text">{item.text.text || "The text of this message is not available."}</p>
         <p className="turn-note"><span className="queued-state">{item.line}</span>{item.state === "uncertain" ? ". Send again may deliver it twice; Discard drops it." : ""}</p>
         <div className="turn-actions">
-          {onSteer && item === head && item.state === "waiting" && <button type="button" className="primary" disabled={action?.busy} aria-label={`Steer: ${named}`} onClick={() => onSteer(item)}>Steer</button>}
-          {item.state === "waiting" && <button type="button" disabled={action?.busy} aria-label={`Cancel message: ${named}`} onClick={() => void conversation.cancel(item.turnID).then((done) => { if (done) onRemoved(item); })}>Cancel</button>}
+          {onSteer && item === head && item.state === "waiting" && <Button variant="default" type="button" className="primary" disabled={action?.busy} aria-label={`Steer: ${named}`} onClick={() => onSteer(item)}>Steer</Button>}
+          {item.state === "waiting" && <Button variant="bare" type="button" disabled={action?.busy} aria-label={`Cancel message: ${named}`} onClick={() => void conversation.cancel(item.turnID).then((done) => { if (done) onRemoved(item); })}>Cancel</Button>}
           {item.state === "uncertain" && <>
-            <button type="button" className="primary" disabled={action?.busy} aria-label={`Send again: ${named}`} onClick={() => void conversation.resend(item.turnID).then((done) => { if (done) onRemoved(); })}>Send again</button>
-            <button type="button" disabled={action?.busy} aria-label={`Discard message: ${named}`} onClick={() => void conversation.discard(item.turnID).then((done) => { if (done) onRemoved(); })}>Discard</button></>}
+            <Button variant="default" type="button" className="primary" disabled={action?.busy} aria-label={`Send again: ${named}`} onClick={() => void conversation.resend(item.turnID).then((done) => { if (done) onRemoved(); })}>Send again</Button>
+            <Button variant="bare" type="button" disabled={action?.busy} aria-label={`Discard message: ${named}`} onClick={() => void conversation.discard(item.turnID).then((done) => { if (done) onRemoved(); })}>Discard</Button></>}
           {action?.busy && <span role="status">Working…</span>}
         </div>
-        {action?.error && <p role="alert" className="conversation-error"><span>{action.error}</span> <button type="button" onClick={() => conversation.dismissActionError(item.turnID)}>Dismiss</button></p>}
+        {action?.error && <p role="alert" className="conversation-error"><span>{action.error}</span> <Button variant="bare" type="button" onClick={() => conversation.dismissActionError(item.turnID)}>Dismiss</Button></p>}
       </li>;
     })}</ul>
   </section>;
@@ -356,7 +358,7 @@ function Composer({conversation, state, member, controller, binding, draft, setD
   };
   return <form className="conversation-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
     <label htmlFor={`${hintID}-text`}>Direct message to {member.display_name}</label>
-    <textarea id={`${hintID}-text`} ref={area} rows={3} value={draft} readOnly={locked} aria-disabled={locked || undefined} aria-describedby={hintID}
+    <Textarea id={`${hintID}-text`} ref={area} rows={3} value={draft} readOnly={locked} aria-disabled={locked || undefined} aria-describedby={hintID}
       onChange={(event) => { if (!locked) setDraft(event.target.value); }}
       onKeyDown={(event) => { if (enterSends(event.nativeEvent, coarse)) { event.preventDefault(); void send(); } }} />
     <p id={hintID} className="conversation-hint">Goes to {member.display_name} only. It is not a room message{limit !== undefined && bytes > limit * 0.9 ? `; ${bytes} of ${limit} bytes` : ""}.
@@ -366,9 +368,9 @@ function Composer({conversation, state, member, controller, binding, draft, setD
     {composer.error && <p role="alert" className="conversation-error">{composer.error}</p>}
     <div className="conversation-composer-actions">
       {composer.uncertain ? <>
-        <button type="button" className="primary" onClick={() => void conversation.retrySend().then((sent) => { if (sent) { setDraft(""); area.current?.focus(); } })}>Retry the same message</button>
-        <button type="button" onClick={() => conversation.forgetSend()}>Check the conversation instead</button></>
-        : <button type="submit" className="primary" disabled={!canSend}>{composer.sending ? "Sending…" : sendLabel(binding?.turn_state)}</button>}
+        <Button variant="default" type="button" className="primary" onClick={() => void conversation.retrySend().then((sent) => { if (sent) { setDraft(""); area.current?.focus(); } })}>Retry the same message</Button>
+        <Button variant="bare" type="button" onClick={() => conversation.forgetSend()}>Check the conversation instead</Button></>
+        : <Button variant="default" type="submit" className="primary" disabled={!canSend}>{composer.sending ? "Sending…" : sendLabel(binding?.turn_state)}</Button>}
     </div>
   </form>;
 }

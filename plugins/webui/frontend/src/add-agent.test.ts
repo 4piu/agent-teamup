@@ -118,7 +118,7 @@ it("every operation-defining control is frozen while the add is pending, unknown
   for (const [state, admission, commands] of frozen) {
     const markup = formMarkup(admission, commands);
     for (const [name, control] of entryControls) expect(disabled(markup, control), `${name} when ${state}`).toBe(true);
-    expect(disabled(markup, /<button type="button">(Cancel|Close)<\/button>/), `Close when ${state}`).toBe(false);
+    expect(disabled(markup, /<button type="button"[^>]*>(Cancel|Close)<\/button>/), `Close when ${state}`).toBe(false);
   }
 });
 
@@ -130,10 +130,10 @@ it("the entry is editable again only after a refusal, a failure or Add another",
 });
 
 it("the dismiss reads Close once an add has been sent, since closing cancels nothing", () => {
-  expect(formMarkup({state: "idle"})).toContain('<button type="button">Cancel</button>');
+  expect(formMarkup({state: "idle"})).toMatch(/<button type="button"[^>]*>Cancel<\/button>/);
   for (const [state, admission, commands] of [...frozen, ...open.slice(1)]) {
     const markup = formMarkup(admission, commands);
-    expect(markup, state).toContain('<button type="button">Close</button>');
+    expect(markup, state).toMatch(/<button type="button"[^>]*>Close<\/button>/);
     expect(markup, state).not.toContain(">Cancel</button>");
   }
 });
@@ -145,12 +145,12 @@ it("pending, lost and unknown adds offer Close only, with no Start", () => {
     const markup = formMarkup(admission, commands);
     expect(markup, state).not.toMatch(/<button[^>]*type="submit"/);
     expect(markup, state).not.toContain(">Add another</button>");
-    expect(markup, state).toContain('<button type="button">Close</button>');
+    expect(markup, state).toMatch(/<button type="button"[^>]*>Close<\/button>/);
   }
   const succeeded = formMarkup(admitted, [command("succeeded")]);
   expect(succeeded).not.toMatch(/<button[^>]*type="submit"/);
   expect(succeeded).toContain(">Add another</button>");
-  for (const [state, admission, commands] of open) expect(formMarkup(admission, commands), state).toMatch(/<button class="primary" type="submit"[^>]*>Start<\/button>/);
+  for (const [state, admission, commands] of open) expect(formMarkup(admission, commands), state).toMatch(/<button type="submit" class="ui-button primary"[^>]*>Start<\/button>/);
 });
 
 it("only a definite failure has a dismiss control", () => {

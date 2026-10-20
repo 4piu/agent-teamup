@@ -40,3 +40,10 @@ export function fullTime(value: string | number | Date, options: TimeOptions = {
   if (!Number.isFinite(at)) return String(value);
   return new Intl.DateTimeFormat(options.locale, {timeZone: options.timeZone, dateStyle: "full", timeStyle: "short"}).format(at);
 }
+
+/** The heading of a day in a conversation ("Tuesday, 20 October 2026"). It names a day, not a moment, so it is not a time. */
+export function formatDay(value: string | number | Date, options: Pick<TimeOptions, "timeZone" | "locale"> = {}): string {
+  const at = toMillis(value);
+  if (!Number.isFinite(at)) return "Unknown day";
+  return new Intl.DateTimeFormat(options.locale, {timeZone: options.timeZone, dateStyle: "full"}).format(at);
+}

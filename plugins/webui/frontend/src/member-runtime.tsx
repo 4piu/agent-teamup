@@ -1,4 +1,5 @@
 import {useEffect, useState} from "react";
+import {formatTime} from "./time-format";
 import {ConversationButton} from "./conversation-ui";
 import {connectorBuildDiffers, connectorBuildNote, humanize} from "./composition";
 import {activityText, limitHue} from "./member-card-state";
@@ -25,7 +26,7 @@ export function BoundMemberCardBody({member, controller}: {member: Member; contr
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 export function MemberCardBody({member, effective}: {member: Member; effective?: WorkerBindingSummary["effective_settings"]}) {
-  const facts = memberFacts(member, effective, shortWhen);
+  const facts = memberFacts(member, effective, formatTime);
   return <dl className="fact-grid member-facts">{facts.map((fact) =>
     <div key={fact.label} className="fact" data-historical={fact.historical} role={fact.role}>
       <dt>{fact.label}</dt><dd>{fact.value}{fact.historical && <span className="fact-note"> · earlier session</span>}</dd></div>)}</dl>;
@@ -117,17 +118,6 @@ function limitLabel(window: RuntimeLimitWindow, all: RuntimeLimitWindow[]): stri
   const kind = window.kind === "five_hour" ? "5-hour limit" : window.kind === "weekly" ? "Weekly limit" : `${window.window_minutes}-minute limit`;
   const shared = all.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
   return shared ? `${kind} (${window.bucket_label ?? window.bucket_id} ${window.slot})` : kind;
-}
-
-/** A short time for a narrow panel: the time today, the weekday this week, else the date. */
-function shortWhen(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return value;
-  const now = new Date();
-  const time = new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(date);
-  if (date.toDateString() === now.toDateString()) return time;
-  if (Math.abs(date.valueOf() - now.valueOf()) < 6 * 86_400_000) return `${new Intl.DateTimeFormat(undefined, {weekday: "short"}).format(date)} ${time}`;
-  return new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"}).format(date);
 }
 
 function tokens(count: number): string {

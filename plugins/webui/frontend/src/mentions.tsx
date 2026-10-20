@@ -4,6 +4,7 @@ import type {Channel, Member, Mention, Message} from "./types";
 import type {RoomController} from "./state";
 import {plainMarkdownExcerpt, renderMarkdown} from "./markdown";
 import {MemberCardPopover} from "./member-card";
+import {Button} from "./ui";
 
 export interface DraftMention {start:number;length:number;kind:"member"|"channel";id:string}
 export const pointLength = (text:string) => Array.from(text).length;
@@ -52,9 +53,9 @@ export function MentionChip({mention,stored,members,channels,selfID,controller,o
   const retry=()=>{setOpen(true);void loader.current?.retry();};
   const closeCard=useCallback(()=>setOpen(false),[]);
   const accessible=mention.kind==="member"?`Member ${label.slice(1)}`:`Channel ${label}`;
-  return <span className="mention-anchor"><button ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</button>
+  return <span className="mention-anchor"><Button variant="bare" ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</Button>
     {typeof card==="object"&&controller&&<MemberCardPopover member={card} controller={controller} anchor={anchor} open={open} onClose={closeCard}/>}
-    {open&&(card==="loading"||card==="failed")&&<span className="mention-card" role="status">{card==="loading"?"Loading…":<><strong>{mention.name??"Former member"}</strong><small>Former member</small><span>Couldn’t load member.</span><button type="button" onClick={retry}>Retry</button></>}</span>}
+    {open&&(card==="loading"||card==="failed")&&<span className="mention-card" role="status">{card==="loading"?"Loading…":<><strong>{mention.name??"Former member"}</strong><small>Former member</small><span>Couldn’t load member.</span><Button variant="bare" type="button" onClick={retry}>Retry</Button></>}</span>}
   </span>;
 }
 

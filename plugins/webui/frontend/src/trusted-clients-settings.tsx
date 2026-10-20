@@ -4,11 +4,12 @@ import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
-import {Select} from "./ui";
+import {Button, Input, Select, Time} from "./ui";
+import {formatTime, type TimeOptions} from "./time-format";
 
 type Notice = {message: string};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
-  return error && <p role="alert"><span>{error.message}</span><IconButton icon="close" label="Dismiss error" onClick={() => dismiss(error)} />{retry && <button type="button" onClick={retry}>Try again</button>}</p>;
+  return error && <p role="alert"><span>{error.message}</span><IconButton icon="close" label="Dismiss error" onClick={() => dismiss(error)} />{retry && <Button variant="bare" type="button" onClick={retry}>Try again</Button>}</p>;
 }
 
 /** The expiry presets: one select, Never or a number of days. Each browser has its own; the default seeds new ones. */
@@ -29,12 +30,11 @@ export async function saveExpiry(save: (days: string | null) => Promise<void>, v
   catch (reason) { return reason instanceof Error ? reason.message : "Could not save the expiry."; }
 }
 
-const expiryFormat = {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"} as const;
 /** "Expires 24 Oct 2026, 18:20", "Never expires", or a plain note when the date is too far ahead to show. timeZone is for tests. */
-export function expiryText(client: Pick<TrustedClient, "expire_after_days" | "expires_at">, timeZone?: string): string {
+export function expiryText(client: Pick<TrustedClient, "expire_after_days" | "expires_at">, options: Pick<TimeOptions, "now" | "timeZone" | "locale"> = {}): string {
   if (client.expire_after_days === null || client.expire_after_days === undefined) return "Never expires";
   if (!client.expires_at) return "Expiry too far ahead to show";
-  return `Expires ${new Date(client.expires_at).toLocaleString("en-GB", {...expiryFormat, timeZone})}`;
+  return `Expires ${formatTime(client.expires_at, options)}`;
 }
 export const expiryHelp = "Counts from when this browser last opened the Web UI";
 export const defaultExpiryHelp = "Applies to browsers paired from now on";
@@ -74,7 +74,7 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   const copyable = Boolean(code && !code.locked && code.code);
   const shown = code?.locked ? "Locked" : code ? code.code ?? "Unavailable" : "…";
   const text = countdown?.text();
-  const absolute = code ? `${code.locked ? "Reopens" : "Expires"} ${new Date(code.locked ? code.reset_at : code.expires_at).toLocaleTimeString()}` : undefined;
+  const absolute = code ? `${code.locked ? "Reopens" : "Expires"} ${formatTime(code.locked ? code.reset_at : code.expires_at)}` : undefined;
   return <div className="pairing-code-block">
     <strong className="pairing-code-label">Pairing code</strong>
     <div className="pairing-code-row">
@@ -186,11 +186,11 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   };
   return <li data-client-id={client.id}><div className="trusted-browser-row">
     <form className="trusted-browser-name-form" onSubmit={event => {event.preventDefault();void saveName();}}>
-      <input aria-label={`Name for ${client.name}`} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
-      {dirty && <><button disabled={pending}>Save</button><button type="button" disabled={pending} onClick={cancelName}>Cancel</button></>}
+      <Input aria-label={`Name for ${client.name}`} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
+      {dirty && <><Button variant="bare" type="submit" disabled={pending}>Save</Button><Button variant="bare" type="button" disabled={pending} onClick={cancelName}>Cancel</Button></>}
     </form>
     {current && <small className="trusted-browser-current">This browser</small>}
-    <span className="trusted-browser-times"><time dateTime={client.created_at} title={`Added ${new Date(client.created_at).toLocaleString()}`}>Added {new Date(client.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</time><time dateTime={client.last_used_at} title={`Last used ${new Date(client.last_used_at).toLocaleString()}`}>Used {new Date(client.last_used_at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</time></span>
+    <span className="trusted-browser-times">Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /></span>
     <IconButton buttonRef={revokeButton} icon="trash" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
   </div>
     <div className="trusted-browser-expiry">
@@ -199,7 +199,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
       <span className="trusted-browser-expires" title={expiryHelp}>{expiryText(client)}</span>
       <small className="trusted-help">{expiryHelp}</small>
     </div>
-    {mode === "revoke" && <div className="trusted-revoke-confirm" role="group" aria-label={`Confirm revoke ${client.name}`}><span>{current ? "Revoke this browser and pair again?" : `Revoke ${client.name}?`}</span><button disabled={pending} onClick={() => void revoke()}>Revoke</button><button disabled={pending} onClick={cancelRevoke}>Cancel</button></div>}
+    {mode === "revoke" && <div className="trusted-revoke-confirm" role="group" aria-label={`Confirm revoke ${client.name}`}><span>{current ? "Revoke this browser and pair again?" : `Revoke ${client.name}?`}</span><Button variant="bare" disabled={pending} onClick={() => void revoke()}>Revoke</Button><Button variant="bare" disabled={pending} onClick={cancelRevoke}>Cancel</Button></div>}
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
   </li>;
 }

@@ -9,6 +9,7 @@ import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
 import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider} from "./browser-storage";
+import {Button} from "./ui";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
   const [, update] = useState(0);
@@ -30,7 +31,7 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
   return <div className="authenticated-frame"><BrowserStorageNotice locatorNotice={notice}/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
       <p role={access.state === "activating" ? "status" : "alert"}>{access.state === "activating" ? "Connecting…" : access.error}</p>
-      {access.state === "network" && <button onClick={() => access.retry()}>Try again</button>}
+      {access.state === "network" && <Button variant="bare" onClick={() => access.retry()}>Try again</Button>}
       <a href={access.entry.publicPrefix}>Open project address</a>
     </div></div>}</div>;
 }

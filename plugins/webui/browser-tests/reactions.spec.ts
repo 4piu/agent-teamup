@@ -54,6 +54,8 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     for (const colorScheme of ["light", "dark"] as const) for (const width of [1280, 390, 320]) {
       await page.emulateMedia({colorScheme}); await page.setViewportSize({width, height: 900});
       if (width === 390 && ["chips", "pending", "error", "archived"].includes(name)) await page.waitForTimeout(220); // the 180ms drawer transition
+      // A Button's colours transition on a theme change; axe must read the settled colours, not the ones in between.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
       if (colorScheme === "light" && width === 1280) expect((await new AxeBuilder({page}).include(axeTarget).analyze()).violations, name).toEqual([]);
       await target.screenshot({path: testInfo.outputPath(`${name}-${colorScheme}-${width}.png`)});
     }

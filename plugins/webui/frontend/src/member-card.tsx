@@ -7,6 +7,7 @@ import {BoundMemberCardBody} from "./member-runtime";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
 import "./member-card.css";
+import {Button} from "./ui";
 
 const realTimers = {set: (run: () => void, ms: number) => window.setTimeout(run, ms), clear: (handle: unknown) => window.clearTimeout(handle as number)};
 
@@ -57,7 +58,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
   }, [open, member]);
 
   return <>
-    <button ref={button} type="button" className="member-avatar-button" aria-label={avatarName(member)} aria-haspopup="true" aria-expanded={open}
+    <Button variant="bare" ref={button} type="button" className="member-avatar-button" aria-label={avatarName(member)} aria-haspopup="true" aria-expanded={open}
       aria-describedby={open ? id : undefined}
       onPointerDown={(event) => { pointer.current = event.pointerType; }}
       onPointerEnter={(event) => machine.hoverEnter(event.pointerType)} onPointerLeave={(event) => machine.hoverLeave(event.pointerType)}
@@ -65,7 +66,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
       onClick={() => { machine.activate(pointer.current); pointer.current = "mouse"; }}>
       <Avatar memberID={member.id} size={36} />
       <i className="presence-dot" data-online={member.presence === "online"} aria-hidden="true" />
-    </button>
+    </Button>
     {open && createPortal(
       <div ref={card} id={id} className="member-card" role="group" data-placed={position ? "true" : "false"}
         style={position ?? {left: 0, top: 0}} onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}>

@@ -113,8 +113,11 @@ test("Instruction shows who last updated it, and emptying it saves a clear", asy
   const dialog = page.getByRole("dialog", {name: "# global", exact: true});
   const note = dialog.locator(".field-note").filter({hasText: "Last updated by Owner"});
   await expect(note).toContainText("Last updated by Owner");
-  const expectedDate = await page.evaluate((date) => new Date(date).toLocaleString(), instruction.updated_at);
-  await expect(note).toContainText(expectedDate);
+  // The time is in the one app format (UI-1 §4): its machine-readable value is the stored one, and its title is the full date.
+  const when = note.locator("time");
+  await expect(when).toHaveAttribute("datetime", new Date(instruction.updated_at).toISOString());
+  const fullDate = await page.evaluate((date) => new Intl.DateTimeFormat(undefined, {dateStyle: "full", timeStyle: "short"}).format(new Date(date)), instruction.updated_at);
+  await expect(when).toHaveAttribute("title", fullDate);
   const writes = channelWrites(page);
   await dialog.getByRole("textbox", {name: "Instruction", exact: true}).fill("");
   await dialog.getByRole("button", {name: "Save", exact: true}).click();

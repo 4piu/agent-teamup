@@ -40,8 +40,11 @@ describe("the expiry presets", () => {
 
 describe("the expiry shown for a browser", () => {
   it("is the date and time it expires, or Never expires", () => {
-    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, "UTC")).toBe("Expires 24 Oct 2026, 18:20");
-    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, "Asia/Tokyo")).toBe("Expires 25 Oct 2026, 03:20");
+    const now = Date.parse("2026-10-20T10:00:00Z");
+    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 24 Oct");
+    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, {timeZone: "Asia/Tokyo", locale: "en-GB", now})).toBe("Expires 25 Oct");
+    expect(expiryText({expire_after_days: "90", expires_at: "2027-01-18T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 18 Jan 2027");
+    expect(expiryText({expire_after_days: "1", expires_at: "2026-10-20T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 18:20");
     expect(expiryText({expire_after_days: null, expires_at: null})).toBe("Never expires");
   });
   it("says so when a duration is too far ahead to show a date", () => {

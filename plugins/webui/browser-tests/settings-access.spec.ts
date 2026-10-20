@@ -135,7 +135,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
   expect(JSON.parse(puts[0])).not.toHaveProperty("name");
   await expect(select).toHaveValue("30");
-  await expect(panel.getByText(/^Expires \d{1,2} \w{3} \d{4}, \d\d:\d\d$/)).toBeVisible();
+  await expect(panel.getByText(/^Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/)).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
   const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
   await expect(panel.getByText("Applies to browsers paired from now on")).toBeVisible();
@@ -207,7 +207,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await mine.selectOption("30");
     await expect(mine).toHaveValue("30");
     await expect(other).toHaveValue("never");
-    await expect(panel.getByText(/^Expires \d{1,2} \w{3} \d{4}, \d\d:\d\d$/)).toHaveCount(1);
+    await expect(panel.getByText(/^Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/)).toHaveCount(1);
     await expect(panel.getByText("Never expires")).toHaveCount(1);
     const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
     await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in \d+:\d\d$/);

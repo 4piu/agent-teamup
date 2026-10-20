@@ -1,15 +1,15 @@
 import {useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {awayChoices} from "./human-status";
-import {Popover} from "./ui";
+import {Button, Popover, Select} from "./ui";
 import type {ConnectionState, HumanStatusState, Member} from "./types";
 
 export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
 const labels = {available: "Available", busy: "Busy", away: "Away"};
 export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set">) {
-  return <label title="Without keyboard, pointer or focus activity">Set me away after <select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
+  return <label title="Without keyboard, pointer or focus activity">Set me away after <Select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
     {awayChoices.map((value) => <option key={value} value={value}>{value === 0 ? "Off" : `${value} minutes`}</option>)}
-  </select></label>;
+  </Select></label>;
 }
 
 // Decision: a two-line Discord-style profile opens status choices above it.
@@ -25,13 +25,13 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   const online = connection !== "disconnected" && member.presence === "online";
   return <div className="human-profile">
     <Popover label="Choose your status" side="top" align="start" className="status-popover" open={open} onOpenChange={setOpen}
-      trigger={<button ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
+      trigger={<Button variant="bare" ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
         disabled={!status || choices.changing} title={`${status ? labels[status.state] : "Status unavailable"} · ${online ? "Online" : "Offline"}`}>
         <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
         <span className="profile-label"><strong title={member.display_name}>{member.display_name}</strong><small>{status ? labels[status.state] : "Status unavailable"}{status?.automatic ? " (automatic)" : ""}</small></span>
-      </button>}>
-      {(["available", "busy", "away"] as const).map((state) => <button type="button" key={state} aria-pressed={status?.state === state && !status.automatic}
-        onClick={async () => { setOpen(false); await choices.choose(state); requestAnimationFrame(() => { if (document.activeElement === document.body) trigger.current?.focus(); }); }}><i className="declared-status-dot" data-status={state} aria-hidden="true" />{labels[state]}</button>)}
+      </Button>}>
+      {(["available", "busy", "away"] as const).map((state) => <Button variant="bare" type="button" key={state} aria-pressed={status?.state === state && !status.automatic}
+        onClick={async () => { setOpen(false); await choices.choose(state); requestAnimationFrame(() => { if (document.activeElement === document.body) trigger.current?.focus(); }); }}><i className="declared-status-dot" data-status={state} aria-hidden="true" />{labels[state]}</Button>)}
       <AwaySetting {...choices} />
     </Popover>
   </div>;

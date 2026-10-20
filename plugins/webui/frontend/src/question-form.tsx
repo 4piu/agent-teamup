@@ -4,7 +4,7 @@ import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import "./questions.css";
-import {Dialog} from "./ui";
+import {Button, Dialog, Input, Textarea} from "./ui";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
@@ -110,7 +110,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       {batch.reply_status === "asker_unavailable" ? "Answers saved; asker is no longer active."
         : `Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
       {batch.reply_status === "sent" && batch.reply_message_id &&
-        <button type="button" className="question-link" onClick={() => openMessage(batch.reply_message_id!, message.channel_id)}>Open the reply</button>}</p>
+        <Button variant="bare" type="button" className="question-link" onClick={() => openMessage(batch.reply_message_id!, message.channel_id)}>Open the reply</Button>}</p>
     : batch.state === "withdrawn" ? <p className="question-outcome">Withdrawn by {batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? message.sender_member_id)}.</p>
     : !answerer ? <p className="question-outcome">Waiting for {names(batch.answerer_member_id)}.</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">
@@ -118,8 +118,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const withdrawControls = asker && open && <div className="question-actions">
     {withdrawKey ? <>
       <span className="result-unknown" role="status">{withdrawing ? "Withdrawing…" : "Withdraw outcome unknown."}</span>
-      <button type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</button></>
-      : <button type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</button>}
+      <Button variant="bare" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
+      : <Button variant="destructive" type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
   </div>;
   const confirm = confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
     onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>;
@@ -128,8 +128,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   if (variant === "inline" && !answering) {
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={`Questions for ${names(batch.answerer_member_id)}`}>
-      <button type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-        <span>{summary}</span><span className="question-state" data-state={batch.state}>{stateLabel(batch)}</span></button>
+      <Button variant="bare" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
+        <span>{summary}</span><span className="question-state" data-state={batch.state}>{stateLabel(batch)}</span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
         {outcome}{withdrawControls}{noticeLine}
@@ -148,8 +148,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
         <p className="question-pending result-unknown" role="status">
           {sending ? "Submitting…" : pending.length === 1 ? "Submission outcome unknown." : `${pending.length} submissions with unknown outcome.`}
           {!keepsAfterReload && " This browser can't keep it after a reload."}</p>
-        <div className="question-actions"><button type="button" className="primary" disabled={sending}
-          onClick={() => void run(() => retryPending(store, controller, message.id))}>Retry exact submission</button></div>
+        <div className="question-actions"><Button variant="default" type="button" className="primary" disabled={sending}
+          onClick={() => void run(() => retryPending(store, controller, message.id))}>Retry exact submission</Button></div>
         {withdrawControls}
       </>
       : <AnswerForm formID={formID} batch={batch} draft={draft} update={update} />}
@@ -157,7 +157,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       {!keepsAfterReload && Object.keys(draft).length > 0 && <p className="question-storage field-note">This browser can't keep these answers after a reload.</p>}
       <div className="question-actions">
         <span className="disabled-reason" title={channelArchived ? "This channel is archived." : undefined}>
-          <button type="button" className="primary" disabled={sending || channelArchived} onClick={submit}>Submit answers</button></span>
+          <Button variant="default" type="button" className="primary" disabled={sending || channelArchived} onClick={submit}>Submit answers</Button></span>
       </div>
       {withdrawControls}
     </>}
@@ -175,14 +175,14 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
       return <fieldset key={question.id} className="question">
         <legend><span className="question-number">{index + 1}.</span> <span className="question-prompt">{question.prompt}</span></legend>
         {question.choices.map((choice, choiceIndex) => <label key={choice.id} className="question-choice">
-          <input type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
+          <Input type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
             checked={answer.choice_ids.includes(choice.id)} onChange={(event) => update(choose(draft, question, choice.id, event.target.checked))} />
           <span className="question-label">{choice.label}</span>
           {choice.recommended && <span className="question-recommended">Recommended</span>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
-          <button type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</button>}
-        <textarea className="question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
+          <Button variant="bare" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
+        <Textarea className="question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
           aria-label={question.choices.length === 0 ? `Answer to question ${index + 1}` : `Your own answer to question ${index + 1}`}
           placeholder={question.choices.length === 0 ? "Answer" : "Your own answer"} onChange={(event) => update(setText(draft, question, event.target.value))} />
       </fieldset>;

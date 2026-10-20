@@ -1,4 +1,5 @@
 import type {ButtonHTMLAttributes, ReactNode, Ref} from "react";
+import {Button} from "./ui/button";
 
 /**
  * Inline stroke icons (24-unit grid, currentColor), so the Web UI needs no
@@ -82,7 +83,7 @@ function joinRefs<T>(...refs: Array<Ref<T> | undefined>): Ref<T> | undefined {
  * native title that keyboard users never see.
  */
 export function IconButton({icon, label, text, buttonRef, ref, className, type = "button", ...rest}: IconButtonProps) {
-  return <button ref={joinRefs(buttonRef, ref)} type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
+  return <Button ref={joinRefs(buttonRef, ref)} variant="bare" type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={label} {...rest}>
     <Icon name={icon} />{text !== undefined && <span className="icon-text" aria-hidden="true">{text}</span>}
-  </button>;
+  </Button>;
 }

@@ -1,4 +1,5 @@
 import {useEffect, useRef} from "react";
+import {Button} from "./ui";
 
 // Decision: observe the end of the list in its actual scroll container.
 // Serves: automatic paging without another click (owner, 2026-10-14).
@@ -30,5 +31,5 @@ export function ScrollMore({cursor, enabled, load, label}: {cursor?: string | nu
 export function PagingError({message, details, retry}: {message: string; details: string; retry: () => void}) {
   const row = useRef<HTMLParagraphElement>(null);
   useEffect(() => { row.current?.scrollIntoView({block: "nearest"}); }, [message, details]);
-  return <p ref={row} className="validation-error paging-error" role="alert" title={details}>{message} <button type="button" className="paging-retry" onClick={retry}>Retry</button></p>;
+  return <p ref={row} className="validation-error paging-error" role="alert" title={details}>{message} <Button variant="bare" type="button" className="paging-retry" onClick={retry}>Retry</Button></p>;
 }

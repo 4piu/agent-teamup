@@ -7,6 +7,11 @@ export const Radio=forwardRef<HTMLInputElement,ChoiceProps>(function Radio(props
 export const Checkbox=forwardRef<HTMLInputElement,ChoiceProps>(function Checkbox(props,ref){return <Choice ref={ref} type="checkbox" {...props}/>;});
 export const Switch=forwardRef<HTMLInputElement,ChoiceProps>(function Switch({className="",...props},ref){return <label className={`ui-switch ${className}`.trim()}><input ref={ref} type="checkbox" role="switch" {...props}/><span aria-hidden="true"/><b>{props.label}</b></label>;});
 
+/** A text, number or search input with no chrome of its own: for a control an owning stylesheet already lays out (the search box, a picker's filter). */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) { return <input ref={ref} {...props} />; });
+/** A textarea with no chrome of its own, for the same reason. */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) { return <textarea ref={ref} {...props} />; });
+
 interface FieldChrome { /** Omit it only when the control is named some other way (`aria-label`, `aria-labelledby`). */ label?: string; /** Show the label to assistive technology only. */ hideLabel?: boolean; help?: ReactNode; error?: ReactNode }
 
 /** The label, the control and its help or error, wired together: `htmlFor`, `aria-describedby`, `aria-invalid`. */

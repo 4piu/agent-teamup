@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {HTTPError,TransportResponseLostError,type RoomTransport} from "./transport";
-import {Radio} from "./ui";
+import {Button, Radio} from "./ui";
 
 export type AgentsAfterRestartValue="off"|"last_state"|"on";
 type Current={state:"valid";value:AgentsAfterRestartValue;source:"config"|"default"}|{state:"invalid";stored:unknown};
@@ -41,7 +41,7 @@ export function AgentsAfterRestartControl({store}:{store:AgentsAfterRestartStore
     {state.kind==="older"&&<p className="notice warning">Needs a newer Teamup server. Use <code>teamup server agents-after-restart</code> in a terminal.</p>}
     {state.kind==="invalid"&&<p className="notice warning">The stored setting is invalid (<code>{storedJSON(state.stored)}</code>, shown as JSON). Choose a value to replace it.</p>}
     {"notice" in state&&state.notice&&<p className="notice warning">{state.notice}</p>}
-    {state.kind==="error"&&<p className="validation-error" role="alert">{state.message} <button type="button" onClick={()=>void store.load()}>Retry</button></p>}
+    {state.kind==="error"&&<p className="validation-error" role="alert">{state.message} <Button variant="bare" type="button" onClick={()=>void store.load()}>Retry</Button></p>}
     {prior&&<div role="radiogroup" aria-label="Managed agents after server restart">
       {([['off','Off','Managed agents stay stopped. They start only when you start them.'],['last_state','Last state','Agents that were set to run come back. Paused and stopped agents stay as they were.'],['on','On','Every active, unpaused managed agent starts when the server starts.']] as const).map(([value,label,help])=><Radio key={value} name="agents-after-restart" checked={choice===value} onChange={()=>{setChoice(value);void store.save(value);}}
         label={<><strong>{label}{value==="last_state"&&state.kind==="valid"&&state.source==="default"?" (default)":""}</strong><small>{help}</small></>} />)}

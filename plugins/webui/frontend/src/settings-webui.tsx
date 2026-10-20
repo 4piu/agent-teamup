@@ -2,7 +2,7 @@ import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
 import {AgentsAfterRestartControl, type AgentsAfterRestartStore} from "./agents-after-restart";
-import {Checkbox, Radio} from "./ui";
+import {Checkbox, Input, Radio} from "./ui";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -29,7 +29,7 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
       </div>
       <div role="radiogroup" aria-labelledby="accent-label" className="appearance-group"><span id="accent-label" className="appearance-label">Accent colour</span>
         <div className="accent-swatches">{accentPresets.map((preset) => <label key={preset.id} className="accent-swatch" data-accent={preset.id}>
-          <input type="radio" name="accent" checked={accent.accent === preset.id} onChange={() => accent.set(preset.id)} />
+          <Input type="radio" name="accent" checked={accent.accent === preset.id} onChange={() => accent.set(preset.id)} />
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
       </div>
     </fieldset>

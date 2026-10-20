@@ -3,6 +3,7 @@ import {Icon, IconButton} from "./icons";
 import type {MenuOrder} from "./member-menu";
 import "./sidebar-order.css";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
+import {Button} from "./ui";
 
 /** The owner's saved order and its notices, read on load, after this browser's own save and when the window gains focus. */
 export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: string} {
@@ -173,8 +174,8 @@ export function PositionInSidebar({order}: {order: MenuOrder}) {
   return <div className="position-control" role="group" aria-labelledby={labelID}>
     <span id={labelID} className="position-label">Position in sidebar</span>
     <div className="position-buttons">
-      <button type="button" className="secondary" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)}><Icon name="up" />Move up</button>
-      <button type="button" className="secondary" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)}><Icon name="down" />Move down</button>
+      <Button variant="outline" type="button" className="secondary" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)}><Icon name="up" />Move up</Button>
+      <Button variant="outline" type="button" className="secondary" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)}><Icon name="down" />Move down</Button>
     </div>
     {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
   </div>;

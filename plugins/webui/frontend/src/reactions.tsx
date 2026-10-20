@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {EmojiPickerBody} from "./emoji-picker";
 import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
-import {Popover, PopoverClose, Dialog} from "./ui";
+import {Button, Dialog, Popover, PopoverClose} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
 
 
@@ -16,8 +16,8 @@ type PendingReaction = {emoji: string; add: boolean; key: string};
 export function ReactionError({failure, archived, pending, retry, dismiss}: {failure: PendingReaction & {message: string}; archived: boolean; pending: boolean;
   retry: () => void; dismiss: () => void}) {
   return <p className="reaction-error" role="alert"><span title={failure.message}>Couldn&apos;t {failure.add ? "add" : "remove"} {failure.emoji}.</span>
-    <button type="button" disabled={archived || pending} onClick={retry}>Retry</button>
-    <button type="button" onClick={dismiss}>Dismiss</button></p>;
+    <Button variant="bare" type="button" disabled={archived || pending} onClick={retry}>Retry</Button>
+    <Button variant="bare" type="button" onClick={dismiss}>Dismiss</Button></p>;
 }
 
 export function hasReactionRow(message: Message, failed = false): boolean {
@@ -51,14 +51,14 @@ export function useMessageReactions(message: Message, controller: RoomController
   const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: crypto.randomUUID()});
   const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
       {items.map((item) => <span className="reaction-chip-wrap" key={item.emoji}>
-        <button type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
+        <Button variant="bare" type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
           disabled={archived || Boolean(pending)} onClick={() => choose(item.emoji, !item.reacted_by_caller)}>
           <span aria-hidden="true">{item.emoji}</span> <span>{item.count}</span>
-        </button>
-        <button type="button" className="reaction-detail-button" aria-label={`See who reacted ${item.emoji}`} onClick={() => setDetail(item)}>Who</button>
+        </Button>
+        <Button variant="bare" type="button" className="reaction-detail-button" aria-label={`See who reacted ${item.emoji}`} onClick={() => setDetail(item)}>Who</Button>
       </span>)}
-      {(message.reactions?.more_emoji ?? 0) > 0 && <button type="button" className="reaction-more" onClick={(event) => setPicker(event.currentTarget)}>
-        +{message.reactions!.more_emoji} more</button>}
+      {(message.reactions?.more_emoji ?? 0) > 0 && <Button variant="bare" type="button" className="reaction-more" onClick={(event) => setPicker(event.currentTarget)}>
+        +{message.reactions!.more_emoji} more</Button>}
       {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
     : null;
@@ -100,8 +100,8 @@ function ReactionPicker({message, controller, archived, pending, anchor, choose,
   return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" className="reaction-popover" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
     <PopoverClose render={<IconButton icon="close" label="Close" className="reaction-popover-close" />} />
     {summaries.length > 0 && <section><h3>On this message</h3><div className="reaction-dialog-current">
-      {summaries.map((item) => <button type="button" key={item.emoji} onClick={() => showDetail(item)}>{item.emoji} {item.count}</button>)}
-    </div>{summaryCursor && <button type="button" disabled={summaryBusy} onClick={() => void (async () => {
+      {summaries.map((item) => <Button variant="bare" type="button" key={item.emoji} onClick={() => showDetail(item)}>{item.emoji} {item.count}</Button>)}
+    </div>{summaryCursor && <Button variant="bare" type="button" disabled={summaryBusy} onClick={() => void (async () => {
       setSummaryBusy(true); setSummaryError(undefined);
       try { const page = await controller.reactions(message.id, undefined, summaryCursor) as ReactionSummaryListPage;
         if (page.sequence !== summarySequence) { const fresh = await controller.reactions(message.id) as ReactionSummaryListPage;
@@ -113,7 +113,7 @@ function ReactionPicker({message, controller, archived, pending, anchor, choose,
           catch (restart) { setSummaryError(restart instanceof Error ? restart.message : "Could not refresh reactions."); }
         } else setSummaryError(cause instanceof Error ? cause.message : "Could not load more reactions.");
       } finally { setSummaryBusy(false); }
-    })()}>{summaryBusy ? "Loading…" : "More reactions"}</button>}
+    })()}>{summaryBusy ? "Loading…" : "More reactions"}</Button>}
     {summaryError && <p role="alert">Couldn&apos;t load more reactions.</p>}</section>}
     {archived ? <p>This channel is archived. Reactions are read-only.</p>
       : <EmojiPickerBody searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
@@ -146,9 +146,9 @@ function ReactionDetail({messageID, summary, controller, close}: {messageID: str
       <strong>{member.display_name}</strong>{member.membership !== "active" && <span> ({member.membership})</span>}</li>)}</ul>}
       {loaded && members.length === 0 && <p>No reactions.</p>}
       {busy && <p role="status">Loading reactions…</p>}
-      {error && <p role="alert">Couldn&apos;t load reactions. <button type="button" onClick={() => void load(false)}>Try again</button></p>}
-      {cursor && !error && <button type="button" disabled={busy} onClick={() => void load(true)}>{busy ? "Loading…" : "More reactors"}</button>}
+      {error && <p role="alert">Couldn&apos;t load reactions. <Button variant="bare" type="button" onClick={() => void load(false)}>Try again</Button></p>}
+      {cursor && !error && <Button variant="bare" type="button" disabled={busy} onClick={() => void load(true)}>{busy ? "Loading…" : "More reactors"}</Button>}
     </div>
-    <div className="dialog-actions"><button type="button" onClick={close}>Close</button></div>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={close}>Close</Button></div>
   </Dialog>;
 }

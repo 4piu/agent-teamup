@@ -1,7 +1,7 @@
 import {createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import {conversationAccess, lastTurnFact, type Clock, type ConversationController, type ConversationState} from "./conversation";
 import {IconButton} from "./icons";
-import {Dialog} from "./ui";
+import {Button, Dialog} from "./ui";
 import {useHeldRuntime} from "./member-menu";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
@@ -19,7 +19,7 @@ export function ConversationButton({member, controller}: {member: Member; contro
   const [available, setAvailable] = useState(() => Boolean(conversationAccess(controller.runtime.current(), member.id)));
   useEffect(() => controller.runtime.subscribe((runtime) => setAvailable(Boolean(conversationAccess(runtime, member.id)))), [controller, member.id]);
   if (!open || !available || member.kind !== "agent") return null;
-  return <button type="button" className="conversation-button" onClick={() => open(member)}>Conversation</button>;
+  return <Button variant="bare" type="button" className="conversation-button" onClick={() => open(member)}>Conversation</Button>;
 }
 
 /** The activity line's last-turn fact for a managed worker (U2), refreshed when its binding changes. */

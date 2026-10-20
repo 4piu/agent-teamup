@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
-import {Dialog} from "./ui";
+import {Button, Dialog} from "./ui";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
   return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
@@ -39,7 +39,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       <IconButton icon="minus" label="Zoom out" disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
       <output aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
       <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
-      <button type="button" disabled={unavailable} onClick={fit}>Fit</button>
+      <Button variant="bare" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
       <FileDownload url={url} name={name} />
       <IconButton buttonRef={closeButton} icon="close" label="Close image" onClick={close} />
     </div>

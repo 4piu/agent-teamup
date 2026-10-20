@@ -1,12 +1,13 @@
 import {useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject} from "react";
 import {pickerSections, searchEmoji, sectionInView, type PickerSection} from "./emoji-sections";
+import {Button, Input} from "./ui";
 
 export interface EmojiChoice { choose: (emoji: string, own: boolean) => void; own: (emoji: string) => boolean; disabled: boolean }
 
 function EmojiButton({item: [emoji, name], ...pick}: {item: readonly [string, string]} & EmojiChoice) {
   const own = pick.own(emoji);
-  return <li><button type="button" aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pick.disabled}
-    onClick={() => pick.choose(emoji, own)}>{emoji}</button></li>;
+  return <li><Button variant="bare" type="button" aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pick.disabled}
+    onClick={() => pick.choose(emoji, own)}>{emoji}</Button></li>;
 }
 
 /** Every section in full: a labelled group with a visible heading and all of its emoji (no paging). */
@@ -53,10 +54,10 @@ export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTML
     setActive(index);
   };
   return <>
-    <label className="emoji-search">Find an emoji<input ref={searchRef} type="search" value={query} autoFocus onChange={(event) => setQuery(event.target.value)} /></label>
+    <label className="emoji-search">Find an emoji<Input ref={searchRef} type="search" value={query} autoFocus onChange={(event) => setQuery(event.target.value)} /></label>
     {!searching && <div className="emoji-categories" role="group" aria-label="Emoji categories">
-      {pickerSections.map((section, index) => <button key={section.name} type="button" aria-label={section.name} data-tooltip={section.name} aria-current={index === active ? "true" : undefined}
-        onClick={() => jump(index)}><span aria-hidden="true">{section.glyph}</span></button>)}
+      {pickerSections.map((section, index) => <Button variant="bare" key={section.name} type="button" aria-label={section.name} data-tooltip={section.name} aria-current={index === active ? "true" : undefined}
+        onClick={() => jump(index)}><span aria-hidden="true">{section.glyph}</span></Button>)}
     </div>}
     <div className="emoji-scroller" ref={scroller} onScroll={update} tabIndex={-1}>
       {searching ? <EmojiResults matches={matches} {...pick} /> : <EmojiSections sections={pickerSections} ids={ids} refs={refs} {...pick} />}

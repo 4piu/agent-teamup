@@ -4,7 +4,7 @@ import {Readable} from "node:stream";
 import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
-import {demoRoom} from "./demo-room.mjs";
+import {demoRoom, realRoom, longArgv, longCwd} from "./demo-room.mjs";
 import {searchExcerpt} from "./mock-search.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -315,6 +315,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/seed-command-budget" && request.method === "POST") { seedDemo(); const agents=snapshot.members.filter(member=>member.kind==="agent"); while(agents.length<6){const clone={...agents[0],id:`mem_budget_${agents.length}`,display_name:`Budget worker ${agents.length+1}`};agents.push(clone);snapshot.members.push(clone);snapshot.live.members.push(structuredClone(clone));} const bindingBase=services.bindings[0];services.bindings=agents.slice(0,6).map((member,index)=>({...bindingBase,binding_id:`bnd_budget_${index}`,member_id:member.id,revision:index+1})); const base={service_id:"svc_manager",operation_id:"worker.inspect",operation_version:1,destructive:false,arguments:{binding_id:"bnd_worker"},requester_role:"operator",state:"succeeded",revision:2,created_at:now,updated_at:now,result:{}}; services.commands=Array.from({length:20000},(_,index)=>({...base,creation_sequence:index+1,command_id:`cmd_budget_${String(index+1).padStart(18,"0")}`,...(index%1000===0?{state:"dispatched",revision:2,result:undefined}:{})}));commandRequestCount=0;return json(response,{ok:true}); }
   if (url.pathname === "/test/command-request-count" && request.method === "GET") return json(response,{count:commandRequestCount});
   if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
+  if (url.pathname === "/test/seed-real" && request.method === "POST") { seedReal(); return json(response, {ok: true}); }
   if (url.pathname === "/test/at12" && request.method === "POST") {
     const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
     if(input.plugin&&services){services.plugins=services.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
@@ -369,13 +370,7 @@ createServer(async (request, response) => {
     } else if (input.action === "reset") resetConversation();
     else if (input.action === "long") longConversation = true;
     else if (input.action === "steer-mode") steerMode = String(input.mode);
-    else if (input.action === "running") {
-      const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
-      conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
-        {id:"run_prompt",kind:"prompt",text:{text:"raw",truncated:false,bytes:3},display_text:{text:"Run the long migration",truncated:false,bytes:22}},
-        {id:"run_reply",kind:"assistant",text:{text:"Starting the **migration** now.\n\n<b>not bold</b>",truncated:false,bytes:50}},
-        {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
-    } else if (input.action === "room-actions-fail") roomActionsFail = true;
+    else if (input.action === "running") addRunningEntry(); else if (input.action === "room-actions-fail") roomActionsFail = true;
     return json(response, {ok:true});
   }
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
@@ -917,6 +912,12 @@ function serviceCommand(input) {
       item:{id:args.item_id,kind:"assistant",text:{text:"The checklist is complete and every required gate passed.",truncated:false,bytes:58}},too_large:null,unavailable:null}; break;
     case "worker.processes": {
       const row=(pid,argv,relation="descendant",klass="process")=>({pid,start_time:"2026-10-12T11:50:00Z",elapsed_seconds:600,argv:{text:argv,truncated:false,full_bytes:argv.length},cwd:{text:"/work/agent-teamup",truncated:false,full_bytes:18},relation,class:klass});
+      if(processPageMode==="real"){
+        const real=(pid,argv,relation="descendant",klass="process",elapsed=5400)=>({pid,start_time:"2026-10-12T10:30:00Z",elapsed_seconds:elapsed,argv:{text:argv,truncated:argv.length>200,full_bytes:argv.length},cwd:{text:longCwd,truncated:false,full_bytes:longCwd.length},relation,class:klass});
+        result={scan_id:"scan-real",scanned_at:"2026-10-12T11:59:40Z",os:"linux",baseline_version:"opencode-1",rows:[real(401,longArgv),real(402,"node /home/hooman/Documents/Project/agent-teamup/plugins/webui/node_modules/vitest/vitest.mjs run --reporter=verbose","descendant","process",900),real(403,"go test -count=1 -run TestEverythingInTheWorld ./internal/connectors/...","descendant","process",300),
+          real(404,"python3 -m http.server 8000 --directory /tmp/very-long-directory-name-for-a-scratch-server","escaped","process",86400),real(405,"/usr/bin/tail -f /var/log/some/long/path/to/a/logfile-with-a-long-name-0123456789.log","descendant","unclassified",7200),real(406,"sleep 3600","descendant","process",60),
+          real(407,"opencode helper --stdio","descendant","helper",5400)],unreadable:0,totals:{processes:5,unclassified:1,helpers:1},next_cursor:null,has_more:false,classification_summary:"1 process escaped its worker and is still running"};break;
+      }
       const second=args.cursor==="process-page-2";
       const oversized=processPageMode==="oversized"&&!second;
       result={scan_id:`scan-demo-${processGeneration}`,scanned_at:new Date().toISOString(),os:"linux",baseline_version:"opencode-1",rows:oversized?[]:second?[row(303,"vite --host")]:[row(301,processGeneration===1?"go test ./...":"python latest.py"),row(302,"opencode helper","descendant","helper")],unreadable:2,
@@ -999,6 +1000,13 @@ const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_
   created_at:conversationTime(0),submitted_at:conversationTime(0),started_at:conversationTime(1),ended_at:conversationTime(2),...extra});
 const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
 let conversationEntries = [];
+function addRunningEntry() {
+  const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
+  conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
+    {id:"run_prompt",kind:"prompt",text:{text:"raw",truncated:false,bytes:3},display_text:{text:"Run the long migration",truncated:false,bytes:22}},
+    {id:"run_reply",kind:"assistant",text:{text:"Starting the **migration** now.\n\n<b>not bold</b>",truncated:false,bytes:50}},
+    {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
+}
 let longConversation = false;
 let steerMode = "accept";
 let roomActionsFail = false;
@@ -1038,6 +1046,21 @@ const defaultCandidatePages = {
 };
 
 let paginate = false;
+/** The `real` seed (UI-7): the demo room made awkward, with a running conversation and one queued message. */
+function seedReal() {
+  seedDemo();
+  const room = realRoom();
+  services = {...room.runtime, commands: []};
+  publishSnapshot(room.snapshot);
+  history = room.history;
+  inbox = room.inbox;
+  attachmentFiles = new Map(room.attachments.map(({base64, ...entry}) => [entry.id, {...entry, bytes: Buffer.from(base64, "base64")}]));
+  processPageMode = "real";
+  addRunningEntry();
+  const queued = logTurn("trn_real_queued", {state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,created_at:conversationTime(9),text_bytes:46,
+    display_text:{text:"After that, please run the full gate once more.",truncated:false,bytes:46}});
+  conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[queued],native:null,notes:[],at:conversationTime(9)});
+}
 function seedDemo() {
   paginate = true;
   const room = demoRoom();
@@ -1047,3 +1070,4 @@ function seedDemo() {
   inbox = room.inbox;
 }
 if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "demo") seedDemo();
+if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "real") seedReal();

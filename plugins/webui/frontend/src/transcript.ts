@@ -5,13 +5,6 @@ import type {WorkerBindingSummary} from "./types";
 // controller's newest-first entries into oldest-first rows, the Queued strip's items, the working/process lines and the
 // composer's key rule, and the panel (transcript-ui.tsx) only draws them.
 
-export function whenText(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return value;
-  const time = new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(date);
-  return date.toDateString() === new Date().toDateString() ? time : `${new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"}).format(date)}, ${time}`;
-}
-
 export interface RowContext {
   selfID?: string;
   nameOf(memberID: string): string | undefined;

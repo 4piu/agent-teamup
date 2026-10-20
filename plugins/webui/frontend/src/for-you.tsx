@@ -3,6 +3,7 @@ import {Avatar} from "./avatar";
 import type {RoomController} from "./state";
 import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
 import {MentionPreview} from "./mentions";
+import {Button, Time} from "./ui";
 
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
@@ -56,7 +57,7 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
     <p className="field-note">Messages you sent, received, or that directly reply to yours, across all channels. Open one to read or reply.</p>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
-    {error && <div className="notice error" role="alert"><p>{error}</p><button type="button" onClick={() => void run(false)}>Retry</button></div>}
+    {error && <div className="notice error" role="alert"><p>{error}</p><Button variant="bare" type="button" onClick={() => void run(false)}>Retry</Button></div>}
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     <ol className="search-results">
       {results?.messages.map((message) => {const activate=async()=>{
@@ -67,13 +68,13 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
           <span className="search-result-body">
             <span className="search-result-head"><strong>{memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id}</strong>
               <span># {snapshot.channels.find((channel) => channel.id === message.channel_id)?.name ?? "deleted channel"}</span>
-              <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
+              <Time value={message.created_at} />
               {message.priority === "urgent" && <span>Urgent</span>}{message.priority === "low" && <span>Low</span>}</span>
             <span className="for-you-excerpt">{message.mentions?.length?<MentionPreview message={message} members={memberByID} channels={snapshot.channels} selfID={snapshot.caller.member_id} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}</span>
             {(message.attachments?.length ?? 0) > 0 && <small>{message.attachments!.length} attachments</small>}
-          </span></>;return <li key={message.id} data-for-you-id={message.id}>{message.mentions?.length?<div className="search-result"><button type="button" className="search-result-open" onClick={()=>void activate()} aria-label="Open message">Open</button>{details}</div>:<button type="button" className="search-result" onClick={()=>void activate()}>{details}</button>}</li>;})}
+          </span></>;return <li key={message.id} data-for-you-id={message.id}>{message.mentions?.length?<div className="search-result"><Button variant="bare" type="button" className="search-result-open" onClick={()=>void activate()} aria-label="Open message">Open</Button>{details}</div>:<Button variant="bare" type="button" className="search-result" onClick={()=>void activate()}>{details}</Button>}</li>;})}
     </ol>
-    {results?.hasMore && <button type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</button>}
+    {results?.hasMore && <Button variant="bare" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</Button>}
   </section>;
 }
 
