@@ -78,6 +78,14 @@ test.beforeEach(async ({page, request}) => {
   await page.clock.resume();
 });
 
+/** Waits until no scroll position has moved for eight frames, so a smooth scroll into view cannot make a baseline differ. */
+const settleScroll = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => {
+  const state = () => JSON.stringify([...document.querySelectorAll("*")].filter((element) => element.scrollTop > 0).map((element) => Math.round(element.scrollTop)));
+  let last = state(), same = 0;
+  const frame = () => { const now = state(); same = now === last ? same + 1 : 0; last = now; if (same >= 8) resolve(); else requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}));
+
 const safe = (value: string) => value.replace(/[^a-z0-9-]+/gi, "-");
 for (const surface of surfaces) for (const theme of themes) {
   test(`${surface.id} ${theme}`, async ({page}, info: TestInfo) => {
@@ -86,6 +94,7 @@ for (const surface of surfaces) for (const theme of themes) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await surface.open(page);
     await page.waitForTimeout(250);
+    await settleScroll(page);
     const tag = `${info.project.name}-${theme}-${surface.id}`;
     mkdirSync(`${out}/shots`, {recursive: true});
     mkdirSync(`${out}/findings`, {recursive: true});
