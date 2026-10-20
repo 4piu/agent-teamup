@@ -309,7 +309,9 @@ export class RuntimeController {
         this.fetchVisibleCommands()
       ]);
       if (!this.isCurrent(generation) || request !== this.refreshRequest) return;
-      const mergedCommands = mergeCommands(this.initialCommandLoad ? [] : this.state.commands, commands, this.referencedCommands());
+      const initialCommandLoad=this.initialCommandLoad;
+      const priorIDs=new Set((initialCommandLoad?[]:this.state.commands).map(command=>command.command_id));
+      const mergedCommands = mergeCommands(initialCommandLoad ? [] : this.state.commands, commands, this.referencedCommands());
       this.initialCommandLoad=false;
       const service = managerService(pluginDocument.plugins, serviceDocument.services);
       const serviceKey = service ? `${service.service_id}:${service.enablement_revision}` : undefined;
@@ -326,10 +328,9 @@ export class RuntimeController {
       }
       this.patch({plugins: pluginDocument.plugins, services: serviceDocument.services, commands: mergedCommands, loading: false, loaded: true,
         ...(!service || serviceChanged ? {provenanceKnown: false, listRefreshing: false} : {})});
-      const priorIDs=new Set(this.state.commands.map(command=>command.command_id));
       for (const command of mergedCommands) {
         if (!terminalStates.has(command.state)&&!priorIDs.has(command.command_id)) this.trackCommand(command.command_id, generation);
-        else this.refreshAfterTerminal(command, false);
+        if (terminalStates.has(command.state)) this.refreshAfterTerminal(command, false);
       }
       if (service && this.listServiceKey !== serviceKey) {
         this.listServiceKey = serviceKey;
