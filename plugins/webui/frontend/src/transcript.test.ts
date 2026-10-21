@@ -82,6 +82,18 @@ describe("the rows", () => {
     const rows = rowsOf([entry(T1, {native: native("n1", [{id: "e", kind: "error", text: text("boom")}, {id: "c", kind: "cancelled"}, {id: "m", kind: "empty_reply", derived: true}])})]);
     expect(rows.filter((row) => row.kind === "note")).toMatchObject([{tone: "warn", text: "boom"}, {tone: "muted", text: "The turn was cancelled."}, {tone: "muted", text: "No reply was recorded for this turn."}]);
   });
+  it("says how many earlier steps of a turn the manager left out, once, before its steps", () => {
+    const omitted = (count: number | undefined) => {
+      const kept = native("n1", [tool("t1"), {id: "r", kind: "assistant", text: text("done")}]);
+      return rowsOf([entry(T1, {native: {...kept, omitted_items: count, started_at: T0}})]);
+    };
+    const rows = omitted(7);
+    expect(rows.filter((row) => row.kind === "note")).toMatchObject([{tone: "muted", text: "7 earlier steps not shown"}]);
+    expect(kinds(rows).slice(0, 2)).toEqual(["note", "tools"]);
+    expect(omitted(1).filter((row) => row.kind === "note")).toMatchObject([{text: "1 earlier step not shown"}]);
+    expect(omitted(0).filter((row) => row.kind === "note")).toEqual([]);
+    expect(omitted(undefined).filter((row) => row.kind === "note")).toEqual([]);
+  });
   it("keeps rejected and cancelled records as muted lines, and puts history-unavailable first", () => {
     const rows = rowsOf([
       entry("c", {source: "log_only", native: null, turns: [turn("trn_c", {state: "cancelled_before_submit", reject_reason: "cancelled_by_author"})]}),

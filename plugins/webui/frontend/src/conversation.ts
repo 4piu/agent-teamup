@@ -30,6 +30,8 @@ export interface NativeTurn {
   ended_at?: string;
   running: boolean;
   native_terminal?: string;
+  /** How many of the turn's earliest steps the manager left out so the page fits; the kept steps are the newest. */
+  omitted_items?: number;
   notes?: string[];
 }
 export interface ControlEvent { kind: string; at: string; result: string }

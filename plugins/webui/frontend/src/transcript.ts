@@ -101,6 +101,8 @@ export function buildRows(entries: Entry[], history: ConversationState["history"
     if (entry.trigger === "wake") rows.push({kind: "event", id: `${key}:event`, label: `Woken by the room${at}`, raw: raw || undefined});
     else if (entry.trigger === "onboarding") rows.push({kind: "event", id: `${key}:event`, label: `Setup${at}`, raw: raw || undefined});
     else if (entry.trigger === "self") rows.push({kind: "event", id: `${key}:event`, label: `Started by ${context.workerName}${at}`, raw: raw || undefined});
+    if (native.omitted_items) rows.push({kind: "note", id: `${key}:omitted`, tone: "muted", at: native.started_at ?? entry.at,
+      text: `${native.omitted_items} earlier ${native.omitted_items === 1 ? "step" : "steps"} not shown`});
     let promptIndex = 0;
     let tools: ConversationItem[] = [];
     const flush = () => { if (tools.length) { rows.push({kind: "tools", id: `${key}:tools:${tools[0].id}`, entry, items: tools}); tools = []; } };
