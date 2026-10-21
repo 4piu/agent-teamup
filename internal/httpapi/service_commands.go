@@ -15,6 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/protocol/limits"
 )
 
 type ServiceCommands interface {
@@ -30,7 +31,7 @@ type ServiceCommands interface {
 }
 
 const (
-	maxServiceCommandBodyBytes       = plugins.MaxServiceCommandJSONBytes + 8<<10
+	maxServiceCommandBodyBytes       = limits.MaxServiceCommandReportRequestBytes
 	maxServiceCommandSubmitBodyBytes = plugins.MaxServiceCommandRequestBytes + 8<<10
 )
 

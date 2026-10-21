@@ -160,9 +160,12 @@ func (manager *NativeManager) sendReport(ctx context.Context, tuple store.Operat
 		_ = manager.store.AcknowledgeReport(ctx, tuple.Key, application)
 		return
 	}
-	// A 400 invalid_request can never succeed on a resend: the report is replaced once, then stopped (never retried blindly).
+	// A report the room refuses as invalid or too large (400 invalid_request, 413 content_too_large), or that is too large
+	// to send at all, can never succeed on a resend: it is replaced once, then stopped (never retried blindly).
 	var refusal *teamup.ResponseError
-	if errors.As(err, &refusal) && refusal.Status == http.StatusBadRequest && refusal.Code == "invalid_request" {
+	refusedForGood := errors.Is(err, teamup.ErrReportTooLarge) ||
+		errors.As(err, &refusal) && (refusal.Status == http.StatusBadRequest && refusal.Code == "invalid_request" || refusal.Status == http.StatusRequestEntityTooLarge && refusal.Code == "content_too_large")
+	if refusedForGood {
 		outcome, rejectErr := manager.store.RejectReport(ctx, tuple.Key, time.Now())
 		switch {
 		case rejectErr != nil:
@@ -171,7 +174,7 @@ func (manager *NativeManager) sendReport(ctx context.Context, tuple store.Operat
 			manager.wakeReconciler()
 			return
 		case outcome == store.ReportRejectedTerminal:
-			fmt.Fprintf(os.Stderr, "teamup-session-manager: report %s for command %s was refused by the room (%s) and is not sent again\n", tuple.Key, tuple.CommandID, refusal.Code)
+			fmt.Fprintf(os.Stderr, "teamup-session-manager: report %s for command %s was refused by the room (%v) and is not sent again\n", tuple.Key, tuple.CommandID, err)
 			return
 		}
 	}

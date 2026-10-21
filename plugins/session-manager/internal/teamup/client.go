@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/localapi"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/protocol/limits"
 )
 
 const (
@@ -390,6 +391,10 @@ type Report struct {
 	Obligation *ObligationHandover
 }
 
+// ErrReportTooLarge is returned, without sending anything, for a report whose request body is over the limit the room
+// reads; no resend of that body can succeed.
+var ErrReportTooLarge = errors.New("report request is larger than the room accepts")
+
 // ReportResult posts a report and returns the core's application of it
 // (applied, duplicate, late_evidence or conflict_recorded). A 200 receipt for
 // the same key acknowledges it, and so does a 409 resource_conflict that
@@ -462,6 +467,9 @@ func (client *Client) postCommandReport(ctx context.Context, commandID string, r
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return "", err
+	}
+	if len(encoded) > limits.MaxServiceCommandReportRequestBytes {
+		return "", ErrReportTooLarge
 	}
 	var receipt struct {
 		Report struct {

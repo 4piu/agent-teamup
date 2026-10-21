@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/protocol/limits"
 	"io"
 	"net/http"
 	"reflect"
@@ -375,5 +376,23 @@ func TestClientReadsAWorstCaseMessageCommandOnlyWithinTheConfiguredLimit(t *test
 	}
 	if err := claim(16384, 1<<20); err == nil {
 		t.Fatal("a response beyond the configured limit was read")
+	}
+}
+
+// A report whose request body is over the limit the room reads is never sent: nothing larger than the limit leaves the
+// manager, and the error says why.
+func TestAnOversizedReportIsRefusedBeforeAnythingIsSent(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("must not be called")
+	})}}
+	big := map[string]string{"filler": strings.Repeat("x", limits.MaxServiceCommandReportRequestBytes)}
+	if _, err := client.ReportResult(context.Background(), "cmd_target", Report{Key: "rpt_ord_cmd_target", Kind: "ordinary", Outcome: "succeeded", Result: big}); !errors.Is(err, ErrReportTooLarge) || sent != 0 {
+		t.Fatalf("error = %v, requests = %d", err, sent)
 	}
 }
