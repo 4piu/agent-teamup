@@ -396,3 +396,29 @@ func TestAnOversizedReportIsRefusedBeforeAnythingIsSent(t *testing.T) {
 		t.Fatalf("error = %v, requests = %d", err, sent)
 	}
 }
+
+// A result one byte over the result limit is refused before sending even though the request around it is far under the
+// request limit; a result exactly at the limit is sent.
+func TestAResultOverTheResultLimitIsNotSentEvenWhenTheRequestIsUnderItsLimit(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		sent++
+		return response(http.StatusOK, `{"command":{},"report":{"report_key":"rpt_ord_cmd_target","application":"applied","replayed":false}}`), nil
+	})}}
+	// {"f":"<x>"} is 8 bytes around the filler.
+	resultOf := func(total int) map[string]string { return map[string]string{"f": strings.Repeat("x", total-8)} }
+	over := resultOf(limits.MaxServiceCommandJSONBytes + 1)
+	if encoded, _ := json.Marshal(over); len(encoded) != limits.MaxServiceCommandJSONBytes+1 {
+		t.Fatalf("fixture is %d bytes", len(encoded))
+	}
+	if _, err := client.ReportResult(context.Background(), "cmd_target", Report{Key: "rpt_ord_cmd_target", Kind: "ordinary", Outcome: "succeeded", Result: over}); !errors.Is(err, ErrReportTooLarge) || sent != 0 {
+		t.Fatalf("over the limit: error = %v, requests = %d", err, sent)
+	}
+	if application, err := client.ReportResult(context.Background(), "cmd_target", Report{Key: "rpt_ord_cmd_target", Kind: "ordinary", Outcome: "succeeded", Result: resultOf(limits.MaxServiceCommandJSONBytes)}); err != nil || application != "applied" || sent != 1 {
+		t.Fatalf("at the limit: %q %v requests = %d", application, err, sent)
+	}
+}

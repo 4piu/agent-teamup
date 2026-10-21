@@ -391,8 +391,8 @@ type Report struct {
 	Obligation *ObligationHandover
 }
 
-// ErrReportTooLarge is returned, without sending anything, for a report whose request body is over the limit the room
-// reads; no resend of that body can succeed.
+// ErrReportTooLarge is returned, without sending anything, for a report whose result is over the result limit or whose
+// request body is over the limit the room reads; no resend of that body can succeed.
 var ErrReportTooLarge = errors.New("report request is larger than the room accepts")
 
 // ReportResult posts a report and returns the core's application of it
@@ -453,6 +453,14 @@ func (client *Client) postCommandReport(ctx context.Context, commandID string, r
 	}
 	switch report.Outcome {
 	case "succeeded":
+		// The room measures the result's own JSON, not the request around it, against the result limit.
+		result, err := json.Marshal(report.Result)
+		if err != nil {
+			return "", err
+		}
+		if len(result) > limits.MaxServiceCommandJSONBytes {
+			return "", ErrReportTooLarge
+		}
 		body["result"] = report.Result
 	case "failed", "outcome_unknown":
 		body["failure_code"], body["failure_summary"] = report.Code, report.Summary
