@@ -27,6 +27,8 @@ async function openWithProcessesExpanded(page: Page) {
 test("the panel never scrolls as a whole, in the worst combination", async ({page, request}) => {
   await request.post(`${mock}/test/process-page`, {data: {mode: "many"}});
   await request.post(`${mock}/test/managed-conversation`, {data: {action: "running-long"}});
+  // The contract's desktop size is 1440×900; the phone project keeps its own 390×844.
+  if (page.viewportSize()!.width >= 600) await page.setViewportSize({width: 1440, height: 900});
   const panel = await openWithProcessesExpanded(page);
   const message = panel.getByRole("textbox", {name: `Direct message to ${claude}`});
   const send = panel.locator("form.conversation-composer button[type=submit]");
@@ -36,6 +38,12 @@ test("the panel never scrolls as a whole, in the worst combination", async ({pag
     await expect(panel.getByText(`Queued message ${index}:`, {exact: false}).first()).toBeVisible();
   }
   await message.fill(Array.from({length: 200}, (_, index) => `line ${index} of a long draft`).join("\n"));
+  // The tallest permitted composer: the textarea at its computed maximum, 40dvh (360 px at a 900 px height).
+  await message.evaluate((element) => { element.style.height = "9999px"; });
+  const viewportHeight = page.viewportSize()!.height;
+  const textareaHeight = await message.evaluate((element) => element.getBoundingClientRect().height);
+  expect(textareaHeight).toBeCloseTo(viewportHeight * 0.4, 0);
+  if (viewportHeight === 900) expect(Math.round(textareaHeight)).toBe(360);
   const measures = await panel.evaluate((dialog) => {
     const box = dialog.getBoundingClientRect();
     const region = (selector: string) => {
@@ -73,7 +81,7 @@ test("the mock refuses a route the real proxy does not allow, and serves room ac
   }, [method, `${base}${path}`]);
   const refused = await call("GET", "api/v1/deliveries");
   expect(refused.status).toBe(404);
-  expect(refused.text).toContain("route is not available to the browser");
+  expect(refused.text).toBe("route is not available to the browser\n");
   expect((await call("GET", "api/v1/session:use")).status).toBe(404); // listed for POST only
   expect((await call("GET", "api/v1/members/mem_1/room-actions/extra")).status).toBe(404);
   expect((await call("GET", "api/v1/members/mem_1/room-actions?from_us=1&to_us=2")).status).toBe(200);

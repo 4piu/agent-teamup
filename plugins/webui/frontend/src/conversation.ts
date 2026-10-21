@@ -270,7 +270,7 @@ export function roomActionText(actions: RoomActions | undefined): string | undef
   return [actions.sent.length ? `sent ${actions.sent.length}` : "", actions.acknowledged.length ? `acknowledged ${actions.acknowledged.length}` : ""].filter(Boolean).join(", ");
 }
 
-/** The worker's room actions inside one window of time, counted. A failed read is "unknown", never "none". */
+/** The worker's room actions inside one window of time, counted. A failed read returns undefined, never an empty result: the row then adds no clause. */
 export async function fetchRoomActions(transport: RoomTransport, memberID: string, from: string, to: string): Promise<RoomActions | undefined> {
   const fromMicros = Date.parse(from) * 1000, toMicros = Date.parse(to) * 1000;
   if (!Number.isFinite(fromMicros) || !Number.isFinite(toMicros)) return undefined;
