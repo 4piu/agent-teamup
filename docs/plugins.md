@@ -412,6 +412,13 @@ must use `sandbox` `danger-full-access` and `approval_policy` `never`, and must
 set `model` and `reasoning_effort` together or omit both; these rules are
 checked when the settings load.
 
+Starting several Claude workers at the same instant can make some of them fail. The
+session manager therefore starts Claude workers at least `managed_claude_launch_gap_ms` apart, one launch after another
+in the order they were asked. The key is optional in the same settings file; the default is `3000` (3 seconds), and the
+range is `0` to `60000`, where `0` starts them without waiting. Owner Resumes and automatic restarts after a server start
+share the gap, so the fourth of four Resumes waits about nine seconds by default. The value is read when the service
+starts, so changing it takes effect after the same disable and re-enable, or server restart, as the other settings.
+
 Without a `teamup_binary` override, managed workers use this room's installed
 core, `.teamup/bin/teamup-core`; Teamup does not search `PATH` for a `teamup`
 executable. When a managed Copilot launch fails, the worker command result

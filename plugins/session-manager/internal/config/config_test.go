@@ -556,3 +556,60 @@ func TestProcessObservationMaximumPreviewSettings(t *testing.T) {
 		t.Fatal("oversized argv preview accepted")
 	}
 }
+
+// C-5: the Claude launch gap defaults to 3 s, accepts 0 to 60000 ms, and refuses anything else, including a string.
+func TestClaudeLaunchGapDefaultsAndBounds(t *testing.T) {
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{}}
+	if got, err := document.ClaudeLaunchGap(); err != nil || got != 3*time.Second {
+		t.Fatalf("default = %v %v", got, err)
+	}
+	for ms, want := range map[int]time.Duration{0: 0, 1500: 1500 * time.Millisecond, 60000: time.Minute} {
+		value := ms
+		document.ManagedClaudeLaunchGapMs = &value
+		if got, err := document.ClaudeLaunchGap(); err != nil || got != want {
+			t.Fatalf("%d ms = %v %v", ms, got, err)
+		}
+		if err := document.Validate(); err != nil {
+			t.Fatalf("%d ms refused: %v", ms, err)
+		}
+	}
+	for _, ms := range []int{-1, 60001} {
+		value := ms
+		document.ManagedClaudeLaunchGapMs = &value
+		if err := document.Validate(); err == nil {
+			t.Fatalf("%d ms accepted", ms)
+		}
+	}
+}
+
+func TestClaudeLaunchGapIsReadFromThePluginPrivateJSON(t *testing.T) {
+	load := func(body string) (Document, error) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	document, err := load(`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":0,"profiles":{}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := document.ClaudeLaunchGap(); err != nil || got != 0 {
+		t.Fatalf("an explicit 0 = %v %v", got, err)
+	}
+	if document, err = load(`{"format_version":1,"state_path":"state.sqlite3","profiles":{}}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := document.ClaudeLaunchGap(); got != 3*time.Second {
+		t.Fatalf("a missing key = %v", got)
+	}
+	for _, body := range []string{
+		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":-1,"profiles":{}}`,
+		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":60001,"profiles":{}}`,
+		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":"3000","profiles":{}}`,
+	} {
+		if _, err := load(body); err == nil {
+			t.Fatalf("accepted: %s", body)
+		}
+	}
+}

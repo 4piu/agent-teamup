@@ -239,8 +239,11 @@ type NativeManager struct {
 	recoveryAuthorities RecoveryAuthorityClient
 	// controlCore is the core's service-control surface; nil disables the
 	// dismissal control path (unit tests without a core).
-	controlCore       ControlCoreClient
-	launchLifetime    *launchLifetime
+	controlCore    ControlCoreClient
+	launchLifetime *launchLifetime
+	// launchGate spaces Claude launches; it is built from the configured gap on first use, or set by a test.
+	launchGateOnce    sync.Once
+	launchGate        *launchGate
 	commandFlightMu   sync.Mutex
 	commandFlights    map[string]*commandFlight
 	restartOnce       sync.Once

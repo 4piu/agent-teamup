@@ -31,6 +31,11 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	if err != nil {
 		return failure("internal_error", "the worker profile could not be recorded")
 	}
+	slot, err := manager.claudeLaunchGate().acquire(ctx)
+	if err != nil {
+		return failure("cancelled", "the Claude launch was cancelled while it waited for its turn")
+	}
+	defer slot.release()
 	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: claude.AdapterID, AdapterVersion: managedAdapterVersion,
@@ -69,6 +74,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	slot.started()
 	controller, err := manager.claudeRuntime.LaunchNew(launchCtx, acquisition.authority, profile, sessionID, mcpConfig)
 	acquisition.launchError = err
 	cancelLaunch()
@@ -306,6 +312,13 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 			manager.ownershipBeforeNativeLaunch(acquisition.bindingID, acquisition.commandID, acquisition.owner)
 		}
 	}()
+	// Wait for this launch's turn before anything is reserved: the worker stays idle while it waits, so a Pause or a stop
+	// in the meantime simply wins, and the reservation below then refuses.
+	slot, err := manager.claudeLaunchGate().acquire(ctx)
+	if err != nil {
+		return failure("cancelled", "the Claude launch was cancelled while it waited for its turn")
+	}
+	defer slot.release()
 	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
 		return storeFailure(err)
@@ -355,6 +368,7 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	launchAttempted = true
+	slot.started()
 	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, acquisition.authority, profile, binding.NativeLocator, mcpConfig)
 	acquisition.launchError = err
 	cancelLaunch()

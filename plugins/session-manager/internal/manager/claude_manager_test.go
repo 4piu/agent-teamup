@@ -433,8 +433,9 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
+	noGap := 0 // these tests are not about launch spacing; the gate has its own tests
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
+		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"), ManagedClaudeLaunchGapMs: &noGap,
 		Profiles: map[string]config.Profile{"claude": {
 			Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
 			Workspace: t.TempDir(), Model: "haiku", ReasoningEffort: "low",

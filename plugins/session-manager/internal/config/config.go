@@ -61,6 +61,9 @@ type Document struct {
 	ProcessScanIntervalSeconds int `json:"process_scan_interval_seconds,omitempty"`
 	ProcessArgvPreviewBytes    int `json:"process_argv_preview_bytes,omitempty"`
 	ProcessCWDPreviewBytes     int `json:"process_cwd_preview_bytes,omitempty"`
+	// ManagedClaudeLaunchGapMs is the least time between two Claude worker launches, in milliseconds. Absent means the
+	// default; zero means no gap.
+	ManagedClaudeLaunchGapMs *int `json:"managed_claude_launch_gap_ms,omitempty"`
 	// Workspace is derived from the canonical service config directory. It is
 	// never accepted from plugin-private JSON.
 	Workspace string `json:"-"`
@@ -219,6 +222,9 @@ func (document Document) Validate() error {
 	}
 	if document.ProcessScanIntervalSeconds < 0 || document.ProcessScanIntervalSeconds > 3600 || document.ProcessArgvPreviewBytes < 0 || document.ProcessArgvPreviewBytes > 16384 || document.ProcessCWDPreviewBytes < 0 || document.ProcessCWDPreviewBytes > 16384 {
 		return errors.New("process observation settings are outside supported bounds")
+	}
+	if _, err := document.ClaudeLaunchGap(); err != nil {
+		return err
 	}
 	for id, profile := range document.Profiles {
 		if !profileIDPattern.MatchString(id) {
@@ -475,6 +481,25 @@ func (document Document) ReconciliationBackoff() (time.Duration, time.Duration, 
 		return 0, 0, errors.New("reconciliation_max_backoff must be at least reconciliation_initial_backoff")
 	}
 	return initial, maximum, nil
+}
+
+// Claude launch spacing: several workers resumed together all ask the same account to refresh its session at once, and
+// the refresh fails for some of them. A few seconds apart avoids that.
+const (
+	DefaultClaudeLaunchGap = 3 * time.Second
+	MaximumClaudeLaunchGap = 60 * time.Second
+)
+
+// ClaudeLaunchGap returns the configured least time between two Claude launches, or the default. Zero means no gap.
+func (document Document) ClaudeLaunchGap() (time.Duration, error) {
+	if document.ManagedClaudeLaunchGapMs == nil {
+		return DefaultClaudeLaunchGap, nil
+	}
+	gap := time.Duration(*document.ManagedClaudeLaunchGapMs) * time.Millisecond
+	if *document.ManagedClaudeLaunchGapMs < 0 || gap > MaximumClaudeLaunchGap {
+		return 0, errors.New("managed_claude_launch_gap_ms must be between 0 and 60000")
+	}
+	return gap, nil
 }
 
 // DefaultTurnLogMaxTurnsPerWorker keeps about a week of busy-worker history
