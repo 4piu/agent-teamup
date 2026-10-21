@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestEventModelMigrationSeedsDeletedTailAndBackfillsCommands(t *testing.T) {
@@ -69,6 +71,68 @@ VALUES(50,'evt_00000000000000000000000050','private.deleted',1,50,'system','room
 	if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 29)}); !errors.Is(err, ErrDatabaseNewer) {
 		t.Fatalf("prior binary on 0030 = %v, want ErrDatabaseNewer", err)
 	}
+}
+
+func TestEventModelMigrationBackfillsRepresentativeCommandVolume(t *testing.T) {
+	path := privateDBPath(t)
+	old, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 29)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := old.DB()
+	insertFinalityService(t, db)
+	const commands = 5000
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandInsert, err := tx.Prepare(`INSERT INTO plugin_service_commands(command_id,service_id,service_session_id,
+operation_id,operation_version,operation_destructive,arguments_json,result_schema_json,
+requester_role,requester_scope,idempotency_key,request_digest_sha256,state,created_at_us,updated_at_us)
+VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),'accepted',1,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventInsert, err := tx.Prepare(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,
+committed_at_us,actor_role,affected_entity_type,affected_entity_id,operation,payload_json)
+VALUES(?,?,'service.command.accepted',1,?,'system','service_command',?,'echo',json_object('service_id',?))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := 1; index <= commands; index++ {
+		commandID := fmt.Sprintf("cmd_%026d", index)
+		if _, err := commandInsert.Exec(commandID, finalityService, finalitySession, fmt.Sprintf("key-%d", index)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eventInsert.Exec(index, fmt.Sprintf("evt_%026d", index), index, commandID, finalityService); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := commandInsert.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := eventInsert.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	upgraded := openMigrationTestStore(t, testProjectA, path)
+	defer upgraded.Close()
+	if elapsed := time.Since(started); elapsed >= 15*time.Second {
+		t.Fatalf("0030 migration elapsed %v, want well inside 30s open budget", elapsed)
+	}
+	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM plugin_service_commands
+WHERE accepted_event_sequence IS NOT creation_sequence`, 0)
+	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM plugin_service_commands
+WHERE accepted_event_sequence IS NOT NULL`, commands)
+	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM durable_events
+WHERE target_service_id='`+finalityService+`'`, commands)
 }
 
 func TestProjectSequenceAllocatorSerializesCommittedWriters(t *testing.T) {

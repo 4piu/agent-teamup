@@ -15,13 +15,15 @@ SET target_service_id = json_extract(payload_json, '$.service_id')
 WHERE event_type = 'service.command.accepted'
   AND json_type(payload_json, '$.service_id') = 'text';
 UPDATE plugin_service_commands
-SET accepted_event_sequence = (
-    SELECT sequence FROM durable_events
+SET accepted_event_sequence = first.sequence
+FROM (
+    SELECT affected_entity_id AS command_id, min(sequence) AS sequence
+    FROM durable_events
     WHERE event_type = 'service.command.accepted'
       AND affected_entity_type = 'service_command'
-      AND affected_entity_id = plugin_service_commands.command_id
-    ORDER BY sequence LIMIT 1
-);
+    GROUP BY affected_entity_id
+) AS first
+WHERE first.command_id = plugin_service_commands.command_id;
 
 CREATE TABLE project_sequence (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
