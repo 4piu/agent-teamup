@@ -947,6 +947,9 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			t.Fatalf("pull-only route submitted a native wake: %#v", records)
 		}
 		second := stringField(t, admittedMessage(t, room.send("pull-2", "normal", "pull second", memberID), memberID), "id")
+		if handled := fixture.waitEvent("alpha", "wake_handled"); handled.Kind != "normal" || handled.Boundary != "" {
+			t.Fatalf("second pull-only wake handled as %#v", handled)
+		}
 		inbox := fixture.readInbox("alpha")
 		if ids := inboxIDs(t, inbox); len(ids) != 2 || ids[0] != first || ids[1] != second {
 			t.Fatalf("pull-only inbox=%#v", inbox)
