@@ -48,6 +48,8 @@ type Reader struct {
 	configDir func() string
 	// wrap lets a test observe the reads; nil in production.
 	wrap func(io.ReaderAt) io.ReaderAt
+	// onScan, when set by a test, is called once for every backward scan of a transcript.
+	onScan func()
 }
 
 var _ history.Reader = (*Reader)(nil)
@@ -239,6 +241,8 @@ type openFile struct {
 	r    io.ReaderAt
 	size int64
 	file *os.File
+	// onScan is the reader's scan hook, nil in production.
+	onScan func()
 }
 
 func (o *openFile) close() { _ = o.file.Close() }
@@ -302,7 +306,7 @@ func (r *Reader) open(t history.Target) (*openFile, *history.Unavailable) {
 	if r.wrap != nil {
 		ra = r.wrap(f)
 	}
-	return &openFile{r: ra, size: st.Size(), file: f}, nil
+	return &openFile{r: ra, size: st.Size(), file: f, onScan: r.onScan}, nil
 }
 
 func readFailed(err error) *history.Unavailable {
@@ -670,6 +674,9 @@ type turnStartResult struct {
 // operation is returned instead, with absorbed set. since, when set, ends the scan at the first turn start older than it
 // (checked after the line itself), except that an absorbing turn is always reached, however long it has run.
 func findTurnStarts(ctx context.Context, f *openFile, keys []string, since time.Time) (map[string]*turnStartResult, error) {
+	if f.onScan != nil {
+		f.onScan()
+	}
 	sc := newScanner(f.r, f.size, false)
 	type state struct {
 		kb       []byte

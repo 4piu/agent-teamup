@@ -620,4 +620,19 @@ func TestFindManyAnswersLikeFindWithOneScan(t *testing.T) {
 	if many >= single {
 		t.Fatalf("FindMany read %d bytes, four Finds read %d: it did not scan once", many, single)
 	}
+	// The scan itself is pinned directly: one backward pass for all keys, four for four separate Finds.
+	var scans atomic.Int64
+	r.onScan = func() { scans.Add(1) }
+	if _, err := r.FindMany(ctx, target, keys, time.Time{}); err != nil || scans.Load() != 1 {
+		t.Fatalf("FindMany made %d backward scans for %d keys: %v", scans.Load(), len(keys), err)
+	}
+	scans.Store(0)
+	for _, key := range keys {
+		if _, err := r.Find(ctx, target, key, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scans.Load() != int64(len(keys)) {
+		t.Fatalf("the hook counted %d scans for %d separate Finds", scans.Load(), len(keys))
+	}
 }
