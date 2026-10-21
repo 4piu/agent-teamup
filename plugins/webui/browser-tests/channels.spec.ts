@@ -145,9 +145,20 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "New channel"}).click();
   const create = page.getByRole("dialog", {name: "New channel"});
-  await create.getByRole("textbox", {name: "Name"}).fill("   ");
-  await create.getByRole("button", {name: "Create", exact: true}).click();
-  await expect(create.getByRole("alert")).toHaveText("Enter a channel name.");
+  // A missing and a blank name take the same path: one alert, no request, focus still inside the dialog (contract A5).
+  let creates = 0;
+  await page.route("**/api/v1/channels", (route) => { if (route.request().method() === "POST") creates++; return route.continue(); });
+  for (const entered of ["", "   "]) {
+    await create.getByRole("textbox", {name: "Name"}).fill(entered);
+    await create.getByRole("button", {name: "Create", exact: true}).click();
+    await expect(create.getByRole("alert")).toHaveCount(1);
+    await expect(create.getByRole("alert")).toHaveText("Enter a channel name.");
+    expect(await create.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    await create.getByRole("button", {name: "Cancel", exact: true}).focus();
+    await create.getByRole("textbox", {name: "Name"}).focus();
+  }
+  expect(creates).toBe(0);
+  await page.unroute("**/api/v1/channels");
   await create.getByRole("button", {name: "Cancel", exact: true}).click();
   await openChannel(page, "webui");
   const details = await openDetails(page);

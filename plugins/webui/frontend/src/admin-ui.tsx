@@ -91,7 +91,7 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
 function CreateChannel({disabled, pending, submit, onCancel}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>; onCancel: () => void}) {
   const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [instruction, setInstruction] = useState("");
   return <form className="compact-form" aria-labelledby="new-channel-heading" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description, instruction)) { setName(""); setDescription(""); setInstruction(""); } }}>
-    <label>Name<Input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
+    <label>Name<Input maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<Input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
     <label>Instruction<Textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onCancel}>Cancel</Button>
