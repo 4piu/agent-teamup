@@ -822,6 +822,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -916,6 +917,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1001,6 +1003,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1083,6 +1086,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1163,6 +1167,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1243,6 +1248,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1324,6 +1330,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }
@@ -1405,6 +1412,7 @@
               "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
               "started_at": {"type": "string", "format": "date-time"}, "ended_at": {"type": "string", "format": "date-time"},
               "running": {"type": "boolean"}, "native_terminal": {"type": "string", "minLength": 1},
+              "omitted_items": {"type": "integer", "minimum": 0},
               "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
         }
       }

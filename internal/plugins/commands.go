@@ -19,10 +19,11 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/protocol/limits"
 )
 
 const (
-	MaxServiceCommandJSONBytes = 256 << 10
+	MaxServiceCommandJSONBytes = limits.MaxServiceCommandJSONBytes
 	// MaxServiceCommandRequestBytes bounds the arguments a command is submitted
 	// with: a text of at most max_message_bytes (never above its ceiling) that
 	// JSON escapes to six bytes per byte, plus the fixed fields around it. Each

@@ -145,6 +145,9 @@ type Turn struct {
 	NativeTerminal string `json:"native_terminal,omitempty"`
 	// Notes are labels the view shows: derived_boundary, reply_answers_inputs_together.
 	Notes []string `json:"notes,omitempty"`
+	// OmittedItems is how many of the turn's earlier items the page leaves out because the turn alone does not fit
+	// the result limit. Zero (absent) means every item is shown.
+	OmittedItems int `json:"omitted_items,omitempty"`
 }
 
 // Page is one page of turns, newest first.

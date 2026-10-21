@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
+	"github.com/4piu/agent-teamup/protocol/limits"
 )
 
 // Store is the part of the manager's store the read operations use.
@@ -247,8 +248,104 @@ type HistoryState struct {
 	Unavailable *history.Unavailable `json:"unavailable,omitempty"`
 }
 
-// Conversation returns a page of the merged view.
+// Conversation returns a page of the merged view whose complete JSON fits the core's result limit.
+//
+// Decision: fit the page by re-reading the native history with a smaller limit, not by cutting the page afterwards.
+// Serves: every turn is shown exactly once, because the reader's own cursor always follows the last turn presented.
+// Evidence: a Claude page of 20 turns was 0.9 to 2 MB against a 256 KiB limit, and the core's refusal left the command
+// open for ever. Alternative: trim the page after the read, which skips the turns it drops. Cost: up to five reads
+// (20, 10, 5, 2, 1) for an oversized page, about 55 ms each.
+// A single turn that still does not fit has its previews shortened (16 KiB down to 1 KiB), and then keeps only its
+// newest items that fit, with the count of earlier items left out in omitted_items.
 func (s Service) Conversation(ctx context.Context, bindingID string, limit int, cursor string) (ConversationPage, error) {
+	if limit == 0 {
+		limit = history.DefaultPageTurns
+	}
+	for {
+		page, err := s.conversationPage(ctx, bindingID, limit, cursor)
+		if err != nil || fitsResultLimit(page) {
+			return page, err
+		}
+		if limit > 1 {
+			limit /= 2
+			continue
+		}
+		break
+	}
+	// One turn (and its log-only neighbours) is still too big: shorten its previews, then drop its oldest items.
+	var page ConversationPage
+	for preview := s.preview(); ; preview /= 2 {
+		if preview < minimumPreviewBytes {
+			preview = minimumPreviewBytes
+		}
+		shorter := s
+		shorter.PreviewBytes = preview
+		var err error
+		if page, err = shorter.conversationPage(ctx, bindingID, 1, cursor); err != nil || fitsResultLimit(page) {
+			return page, err
+		}
+		if preview == minimumPreviewBytes {
+			return fitByOmittingItems(page), nil
+		}
+	}
+}
+
+// minimumPreviewBytes is the smallest item preview tried before items are omitted.
+const minimumPreviewBytes = 1 << 10
+
+func encodedSize(page ConversationPage) int {
+	data, err := json.Marshal(page)
+	if err != nil {
+		return 1 << 30
+	}
+	return len(data)
+}
+
+func fitsResultLimit(page ConversationPage) bool {
+	return encodedSize(page) <= limits.MaxServiceCommandJSONBytes
+}
+
+// fitByOmittingItems keeps, in the page's turns, the newest items that fit and counts the earlier ones in omitted_items.
+// It drops from the turn that holds the most item bytes first, and never empties a turn.
+func fitByOmittingItems(page ConversationPage) ConversationPage {
+	for attempts := 0; attempts < 64 && !fitsResultLimit(page); attempts++ {
+		excess := encodedSize(page) - limits.MaxServiceCommandJSONBytes + 64 // room for the omitted_items field itself
+		largest, bytes := -1, 0
+		for index := range page.Entries {
+			native := page.Entries[index].Native
+			if native == nil || len(native.Items) < 2 {
+				continue
+			}
+			total := 0
+			for _, item := range native.Items {
+				if data, err := json.Marshal(item); err == nil {
+					total += len(data)
+				}
+			}
+			if total > bytes {
+				largest, bytes = index, total
+			}
+		}
+		if largest < 0 {
+			return page
+		}
+		native := page.Entries[largest].Native
+		trimmed := *native
+		dropped, freed := 0, 0
+		for dropped < len(trimmed.Items)-1 && freed < excess {
+			if data, err := json.Marshal(trimmed.Items[dropped]); err == nil {
+				freed += len(data) + 1
+			}
+			dropped++
+		}
+		trimmed.Items = append([]history.Item(nil), trimmed.Items[dropped:]...)
+		trimmed.OmittedItems += dropped
+		page.Entries[largest].Native = &trimmed
+	}
+	return page
+}
+
+func (s Service) conversationPage(ctx context.Context, bindingID string, limit int, cursor string) (ConversationPage, error) {
 	binding, err := s.Store.Get(ctx, bindingID)
 	if err != nil {
 		return ConversationPage{}, err
