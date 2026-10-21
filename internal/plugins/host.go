@@ -115,6 +115,7 @@ type Host struct {
 
 	lifecycleMu sync.Mutex
 	mu          sync.Mutex
+	changeMu    sync.Mutex
 	draining    bool
 	// transitions marks a plugin whose start, restart, enable, disable or
 	// recovery is in flight. It is taken without waiting; lifecycleMu still

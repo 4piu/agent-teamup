@@ -62,34 +62,41 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 	}
 	declared := append([]PublishedResource(nil), process.publishedResources...)
 	limits := host.repository.Settings()
-	now := host.now().UTC()
-	bucket := host.changeBuckets[serviceID]
-	if bucket.updated.IsZero() {
-		bucket.tokens = float64(limits.ServiceChangeBurst)
-		bucket.updated = now
-	}
-	bucket.tokens += now.Sub(bucket.updated).Seconds() * float64(limits.ServiceChangeRatePerS)
-	if bucket.tokens > float64(limits.ServiceChangeBurst) {
-		bucket.tokens = float64(limits.ServiceChangeBurst)
-	}
-	bucket.updated = now
-	if bucket.tokens < float64(len(request.Changes)) {
-		missing := float64(len(request.Changes)) - bucket.tokens
-		retry := int(missing / float64(limits.ServiceChangeRatePerS))
-		if float64(retry)*float64(limits.ServiceChangeRatePerS) < missing {
-			retry++
-		}
-		host.changeBuckets[serviceID] = bucket
-		host.mu.Unlock()
-		return ServiceChangesResult{}, &ServiceChangeRateLimited{RetryAfter: retry}
-	}
-	bucket.tokens -= float64(len(request.Changes))
-	host.changeBuckets[serviceID] = bucket
 	host.mu.Unlock()
-	return host.repository.publishServiceChanges(ctx, auth, declared, request)
+	return host.repository.publishServiceChangesAdmitted(ctx, auth, declared, request, func() error {
+		host.changeMu.Lock()
+		defer host.changeMu.Unlock()
+		now := host.now().UTC()
+		bucket := host.changeBuckets[serviceID]
+		if bucket.updated.IsZero() {
+			bucket.tokens = float64(limits.ServiceChangeBurst)
+			bucket.updated = now
+		}
+		bucket.tokens += now.Sub(bucket.updated).Seconds() * float64(limits.ServiceChangeRatePerS)
+		if bucket.tokens > float64(limits.ServiceChangeBurst) {
+			bucket.tokens = float64(limits.ServiceChangeBurst)
+		}
+		bucket.updated = now
+		if bucket.tokens < float64(len(request.Changes)) {
+			missing := float64(len(request.Changes)) - bucket.tokens
+			retry := int(missing / float64(limits.ServiceChangeRatePerS))
+			if float64(retry)*float64(limits.ServiceChangeRatePerS) < missing {
+				retry++
+			}
+			host.changeBuckets[serviceID] = bucket
+			return &ServiceChangeRateLimited{RetryAfter: retry}
+		}
+		bucket.tokens -= float64(len(request.Changes))
+		host.changeBuckets[serviceID] = bucket
+		return nil
+	})
 }
 
 func (repository *ProjectRepository) publishServiceChanges(ctx context.Context, auth ServiceSession, declarations []PublishedResource, request ServiceChangesRequest) (ServiceChangesResult, error) {
+	return repository.publishServiceChangesAdmitted(ctx, auth, declarations, request, nil)
+}
+
+func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.Context, auth ServiceSession, declarations []PublishedResource, request ServiceChangesRequest, admit func() error) (ServiceChangesResult, error) {
 	if len(request.Changes) < 1 || len(request.Changes) > 100 {
 		return ServiceChangesResult{}, ErrServiceChangeInvalid
 	}
@@ -151,6 +158,14 @@ func (repository *ProjectRepository) publishServiceChanges(ctx context.Context, 
 		}
 		if active > declaration.MaxActive {
 			return ServiceChangesResult{}, ErrResourceQuotaExceeded
+		}
+	}
+	// Charge only after every refusal condition has been checked while the
+	// repository lock and write transaction keep the validated fence, ready
+	// state and quota stable through application.
+	if admit != nil {
+		if err := admit(); err != nil {
+			return ServiceChangesResult{}, err
 		}
 	}
 	results := make([]ServiceChangeResult, len(request.Changes))

@@ -769,6 +769,77 @@ func TestServiceChangeRateBucketChargesEveryChange(t *testing.T) {
 	}
 }
 
+func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	fixture.repository.settings.ServiceChangeBurst = 3
+	fixture.repository.settings.ServiceChangeRatePerS = 1
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
+		t.Fatal(err)
+	}
+	tokens := func() float64 {
+		t.Helper()
+		host.changeMu.Lock()
+		defer host.changeMu.Unlock()
+		bucket := host.changeBuckets[document.ServiceID]
+		if bucket.updated.IsZero() {
+			return float64(fixture.repository.settings.ServiceChangeBurst)
+		}
+		return bucket.tokens
+	}
+	assertFree := func(name string, request ServiceChangesRequest, serviceID string, want error) {
+		t.Helper()
+		if _, err := host.PublishServiceChanges(context.Background(), credential, serviceID, request); !errors.Is(err, want) {
+			t.Fatalf("%s error = %v, want %v", name, err, want)
+		}
+		if got := tokens(); got != 3 {
+			t.Fatalf("%s left %v tokens, want 3", name, got)
+		}
+	}
+	assertFree("400", ServiceChangesRequest{}, document.ServiceID, ErrServiceChangeInvalid)
+	assertFree("422", ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "undeclared", ResourceID: "x", Revision: 1}}}, document.ServiceID, ErrResourceTypeUndeclared)
+	assertFree("403", ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "x", Revision: 1}}}, generatePluginTestID(t, "svc", 0x77), ErrServiceChangeFence)
+
+	host.mu.Lock()
+	process := host.processes[projectRepositoryPluginID]
+	process.publication.Ready = false
+	host.mu.Unlock()
+	assertFree("409", ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "x", Revision: 1}}}, document.ServiceID, ErrServiceNotReady)
+	host.mu.Lock()
+	process.publication.Ready = true
+	host.mu.Unlock()
+
+	valid := ServiceChangesRequest{Changes: []ServiceChange{
+		{ResourceType: "binding", ResourceID: "a", Revision: 1},
+		{ResourceType: "binding", ResourceID: "b", Revision: 1},
+	}}
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, valid); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens(); got != 1 {
+		t.Fatalf("valid batch left %v tokens, want 1", got)
+	}
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{
+		{ResourceType: "binding", ResourceID: "c", Revision: 1},
+		{ResourceType: "binding", ResourceID: "d", Revision: 1},
+	}}); err == nil {
+		t.Fatal("two-change batch passed with one token")
+	} else {
+		var limited *ServiceChangeRateLimited
+		if !errors.As(err, &limited) || limited.RetryAfter != 1 {
+			t.Fatalf("rate error = %v", err)
+		}
+	}
+	if got := tokens(); got != 1 {
+		t.Fatalf("429 left %v tokens, want unchanged 1", got)
+	}
+}
+
 func TestReadyMissingPublishedReadOperationHasNoLifecycleEffects(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	configurePublishedBindingManifest(t, fixture)

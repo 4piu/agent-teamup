@@ -5,8 +5,9 @@ import "sort"
 
 // Resource describes the public resource carried by a durable event.
 type Resource struct {
-	Type     string
-	IDPrefix string
+	Type         string
+	IDPrefix     string
+	VariableType bool
 }
 
 // Public is the complete registry of public durable event types. Keep entries
@@ -41,7 +42,7 @@ var public = map[string]Resource{
 	"service.command.outcome_unknown": {Type: "service_command", IDPrefix: "cmd"},
 	"service.command.succeeded":       {Type: "service_command", IDPrefix: "cmd"},
 	"service.enablement.updated":      {Type: "service", IDPrefix: "svc"},
-	"service.resource.updated":        {Type: "resource", IDPrefix: ""},
+	"service.resource.updated":        {VariableType: true},
 	"service.resources.reset":         {Type: "service", IDPrefix: "svc"},
 	"service.runtime.updated":         {Type: "service", IDPrefix: "svc"},
 }

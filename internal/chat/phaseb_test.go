@@ -228,6 +228,23 @@ func TestPublicEventProjectionIncludesServiceEnablementChanges(t *testing.T) {
 	}
 }
 
+func TestServiceResourceProjectionUsesTheDeclaredResourceType(t *testing.T) {
+	serviceID, _ := identity.Generate("svc")
+	revision, generation := int64(4), int64(2)
+	event, ok := projectPublicEvent(storedPublicEvent{
+		source: "resource", sequence: 1, committedAtUS: time.Now().UnixMicro(),
+		directServiceID:   sql.NullString{String: serviceID, Valid: true},
+		resourceType:      sql.NullString{String: "binding", Valid: true},
+		resourceID:        sql.NullString{String: "bnd_declared", Valid: true},
+		resourceRevision:  sql.NullInt64{Int64: revision, Valid: true},
+		serviceGeneration: sql.NullInt64{Int64: generation, Valid: true},
+		tombstone:         sql.NullBool{Bool: false, Valid: true},
+	})
+	if !ok || event.EventType != "service.resource.updated" || event.ResourceType != "binding" || event.ResourceID != "bnd_declared" {
+		t.Fatalf("service resource event = %#v visible=%t", event, ok)
+	}
+}
+
 func TestServiceCommandEnvelopeIncludesTargetService(t *testing.T) {
 	serviceID, _ := identity.Generate("svc")
 	commandID, _ := identity.Generate("cmd")
