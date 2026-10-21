@@ -350,6 +350,10 @@ func (source queryStore) BindingRemoval(context.Context, string) (*store.Removal
 	return nil, nil
 }
 
+func (source queryStore) RecoveryStates(context.Context, []string) (map[string]*store.Recovery, error) {
+	return map[string]*store.Recovery{}, nil
+}
+
 // The core issues effect authority to exactly the commands that create a room
 // effect; the handler refuses a creating command without it and any other
 // command with it, before reserving anything.

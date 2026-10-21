@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,10 +13,12 @@ import (
 )
 
 type queryFixture struct {
-	bindings  []store.Binding
-	wantAfter string
-	next      string
-	err       error
+	recoveries    map[string]*store.Recovery
+	recoveryCalls *int
+	bindings      []store.Binding
+	wantAfter     string
+	next          string
+	err           error
 }
 
 func (fixture queryFixture) Get(_ context.Context, id string) (store.Binding, error) {
@@ -121,4 +124,35 @@ func TestListOffersSteerOnlyForCodexBindings(t *testing.T) {
 
 func (fixture queryFixture) BindingRemoval(context.Context, string) (*store.RemovalView, error) {
 	return nil, nil
+}
+
+func (fixture queryFixture) RecoveryStates(_ context.Context, ids []string) (map[string]*store.Recovery, error) {
+	if fixture.recoveryCalls != nil {
+		*fixture.recoveryCalls++
+	}
+	return fixture.recoveries, nil
+}
+
+// The list asks for the recovery of its whole page in one call, and a binding without one shows null; inspect carries it
+// too. A projection made without the query (a mutation receipt) is null.
+func TestListAndInspectCarryTheOutstandingRecoveryFromOneQuery(t *testing.T) {
+	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
+	other := "bnd_" + strings.Repeat("b", 26)
+	failed := &store.Recovery{State: "failed", Code: "provider_unavailable", Summary: "Claude: OAuth session expired", At: now.Format(time.RFC3339Nano)}
+	calls := 0
+	fixture := queryFixture{recoveryCalls: &calls, recoveries: map[string]*store.Recovery{testBinding: failed}, bindings: []store.Binding{
+		{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", Revision: 3, BindingState: "managed", CreatedAt: now, UpdatedAt: now},
+		{ID: other, OriginCommandID: testCommand, ProfileID: "default", Revision: 3, BindingState: "managed", CreatedAt: now, UpdatedAt: now}}}
+	list, err := List(context.Background(), fixture, ListInput{Limit: 10})
+	if err != nil || calls != 1 || len(list.Bindings) != 2 || list.Bindings[0].Recovery == nil || *list.Bindings[0].Recovery != *failed || list.Bindings[1].Recovery != nil {
+		t.Fatalf("list = %+v calls=%d err=%v", list.Bindings, calls, err)
+	}
+	id := testBinding
+	inspected, err := Inspect(context.Background(), fixture, InspectInput{BindingID: &id})
+	if err != nil || inspected.Recovery == nil || inspected.Recovery.Summary != failed.Summary {
+		t.Fatalf("inspect = %+v err=%v", inspected.Recovery, err)
+	}
+	if receipt := fixture.bindings[0].Projection(); receipt.Recovery != nil {
+		t.Fatalf("a mutation receipt carries a recovery: %+v", receipt.Recovery)
+	}
 }

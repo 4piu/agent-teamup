@@ -93,6 +93,17 @@ type PublicBinding struct {
 	Availability         Availability `json:"availability"`
 	Timestamps           Timestamps   `json:"timestamps"`
 	LastFailure          *Failure     `json:"last_failure"`
+	// Recovery is the failed automatic restart still outstanding for this binding, or nil. Only the list and inspect reads fill it.
+	Recovery *Recovery `json:"recovery"`
+}
+
+// Recovery is the outcome of the one automatic restart a binding got, while it is still the latest word on the binding.
+type Recovery struct {
+	// State is "failed" for a definite failure and "uncertain" when the attempt's outcome is unknown.
+	State   string `json:"state"`
+	Code    string `json:"code"`
+	Summary string `json:"summary"`
+	At      string `json:"at"`
 }
 
 func (b Binding) Projection() PublicBinding {

@@ -13,6 +13,7 @@ type QueryStore interface {
 	GetByOrigin(context.Context, string) (store.Binding, error)
 	List(context.Context, string, int) ([]store.Binding, string, error)
 	BindingRemoval(context.Context, string) (*store.RemovalView, error)
+	RecoveryStates(context.Context, []string) (map[string]*store.Recovery, error)
 }
 
 // InspectResult is one binding's projection plus its removal detail, null
@@ -45,6 +46,8 @@ type BindingSummary struct {
 	LastFailureAt            *string                   `json:"last_failure_at"`
 	ProcessSummary           *processfacts.Summary     `json:"process_summary,omitempty"`
 	ConversationCapabilities ConversationCapabilities  `json:"conversation_capabilities"`
+	// Recovery is the failed automatic restart still outstanding for the binding, or null.
+	Recovery *store.Recovery `json:"recovery"`
 }
 
 type ConversationCapabilities struct {
@@ -99,7 +102,13 @@ func Inspect(ctx context.Context, source QueryStore, input InspectInput) (Inspec
 	if err != nil {
 		return InspectResult{}, err
 	}
-	return InspectResult{PublicBinding: binding.Projection(), Removal: removal}, nil
+	recovery, err := source.RecoveryStates(ctx, []string{binding.ID})
+	if err != nil {
+		return InspectResult{}, err
+	}
+	projection := binding.Projection()
+	projection.Recovery = recovery[binding.ID]
+	return InspectResult{PublicBinding: projection, Removal: removal}, nil
 }
 
 func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, error) {
@@ -112,6 +121,14 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 		}
 	}
 	bindings, next, err := source.List(ctx, after, input.Limit)
+	if err != nil {
+		return ListResult{}, err
+	}
+	ids := make([]string, len(bindings))
+	for i, binding := range bindings {
+		ids[i] = binding.ID
+	}
+	recoveries, err := source.RecoveryStates(ctx, ids)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -141,6 +158,7 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 			LastAcquiredAt: formatTime(binding.LastAcquiredAt), LastReleasedAt: formatTime(binding.LastReleasedAt),
 			LastOnlineAt: formatTime(binding.LastOnlineAt), LastFailureAt: formatTime(binding.LastFailureAt),
 			ConversationCapabilities: ConversationCapabilities{Steer: binding.AdapterID == "codex-app-server"},
+			Recovery:                 recoveries[binding.ID],
 		})
 	}
 	if next != "" {

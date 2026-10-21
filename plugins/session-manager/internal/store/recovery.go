@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // ListRecoveryCandidates returns offline desired-running bindings whose one
@@ -150,4 +151,61 @@ func serviceContextValues(value *ServiceContext) (string, int64, int64, bool) {
 		return "", 0, 0, false
 	}
 	return value.ServiceID, value.EnablementRevision, value.IntentionalStopCount, true
+}
+
+// RecoveryStates answers, for the given bindings, whether the one automatic restart each got is still the latest word on
+// it. It is one query for all of them, however many there are. The journal table is read in full for those bindings: it
+// has no index but its primary key, and holds a few rows per binding per day.
+//
+// A binding is in the answer, with the failed attempt, when the newest manager_recovery controller.acquire journal for its
+// current source acquisition ended failed or outcome_unknown and no later acquire or release journal succeeded. "Later"
+// is the journals' own order: target revision, then journal ID. The journal's updated_at is for display only. A binding
+// with nothing outstanding is absent.
+func (s *Store) RecoveryStates(ctx context.Context, bindingIDs []string) (map[string]*Recovery, error) {
+	out := map[string]*Recovery{}
+	if len(bindingIDs) == 0 {
+		return out, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(bindingIDs)), ",")
+	args := make([]any, len(bindingIDs))
+	for i, id := range bindingIDs {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT j.binding_id,j.operation,j.origin,j.terminal,j.failure_code,j.failure_summary,j.updated_at,
+COALESCE(j.source_acquisition_id,''),COALESCE(b.desired_source_acquisition_id,'')
+FROM journals j JOIN bindings b ON b.id=j.binding_id
+WHERE j.binding_id IN (`+marks+`) AND j.operation IN ('controller.acquire','controller.release')
+ORDER BY j.binding_id,j.target_revision,j.command_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bindingID, operation, origin, terminal, code, summary, updated, source, desired string
+		if err := rows.Scan(&bindingID, &operation, &origin, &terminal, &code, &summary, &updated, &source, &desired); err != nil {
+			return nil, err
+		}
+		switch {
+		case origin == JournalOriginManagerRecovery && operation == "controller.acquire" && source == desired:
+			// The newest recovery attempt of this source acquisition decides: failed is outstanding; anything else is not.
+			delete(out, bindingID)
+			if terminal == "failed" || terminal == "outcome_unknown" {
+				state := "failed"
+				if terminal == "outcome_unknown" {
+					state = "uncertain"
+				}
+				if summary == "" {
+					summary = "the automatic restart did not complete"
+				}
+				if code == "" {
+					code = "state_unknown"
+				}
+				out[bindingID] = &Recovery{State: state, Code: code, Summary: summary, At: updated}
+			}
+		case terminal == "succeeded":
+			// A later successful acquire or release (an owner's Resume, or a release that found nothing to do) settles it.
+			delete(out, bindingID)
+		}
+	}
+	return out, rows.Err()
 }
