@@ -221,7 +221,7 @@ func verifyProjectBinding(ctx context.Context, db *sql.DB, projectID string) (bo
 func hasUnboundApplicationRows(ctx context.Context, db *sql.DB) (bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_schema
 WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
-  AND name NOT IN ('project_metadata', 'schema_migrations')
+  AND name NOT IN ('project_metadata', 'schema_migrations', 'project_sequence')
   AND name NOT IN ('messages_fts', 'messages_fts_data', 'messages_fts_idx', 'messages_fts_docsize', 'messages_fts_config')`)
 	if err != nil {
 		return false, fmt.Errorf("inspect unbound application tables: %w", err)

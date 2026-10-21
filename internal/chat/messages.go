@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/messagewire"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 const (
@@ -757,18 +758,18 @@ func (r *Repository) appendMessageAcceptedEvent(
 	if correlationID != "" {
 		correlation = correlationID
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO durable_events(
-event_id, event_type, schema_version, committed_at_us, actor_role, actor_member_id,
+	sequence, err := storage.AllocateProjectSequence(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
+sequence, event_id, event_type, schema_version, committed_at_us, actor_role, actor_member_id,
 affected_entity_type, affected_entity_id, operation, idempotency_key, correlation_id, payload_json
-) VALUES(?, 'message.accepted', 1, ?, ?, ?, 'message', ?, 'message.create', ?, ?, ?)`,
-		eventID, committedAtUS, actor.Role, actor.MemberID, messageID,
+) VALUES(?, ?, 'message.accepted', 1, ?, ?, ?, 'message', ?, 'message.create', ?, ?, ?)`,
+		sequence, eventID, committedAtUS, actor.Role, actor.MemberID, messageID,
 		idempotencyKey, correlation, string(payload))
 	if err != nil {
 		return 0, fmt.Errorf("append message accepted event: %w", err)
-	}
-	sequence, err := result.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("read message accepted sequence: %w", err)
 	}
 	r.wroteEvent = true
 	return sequence, nil

@@ -299,20 +299,20 @@ func (r *Repository) appendEventSequence(
 	if role == string(session.RoleService) && actor.ServiceID != "" {
 		serviceID = actor.ServiceID
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO durable_events(
-event_id, event_type, schema_version, committed_at_us, actor_role,
+	sequence, err := storage.AllocateProjectSequence(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
+sequence, event_id, event_type, schema_version, committed_at_us, actor_role,
 actor_member_id, actor_service_id, affected_entity_type, affected_entity_id, affected_revision,
 operation, payload_json
-) VALUES(?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		eventID, eventType, r.now().UnixMicro(), role, memberID, serviceID,
+) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sequence, eventID, eventType, r.now().UnixMicro(), role, memberID, serviceID,
 		entityType, entityID, revision, eventType, string(payloadJSON),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("append %s event: %w", eventType, err)
-	}
-	sequence, err := result.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("read %s event sequence: %w", eventType, err)
 	}
 	r.wroteEvent = true
 	return sequence, nil

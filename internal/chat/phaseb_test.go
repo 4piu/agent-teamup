@@ -110,6 +110,13 @@ affected_entity_type, affected_entity_id, payload_json
 		unknownEventID, room.clock.Now().UnixMicro(), room.boot.Human.ID); err != nil {
 		t.Fatal(err)
 	}
+	// These deliberately injected legacy/private rows bypass the production
+	// insert helper, so advance the allocator exactly as a committed writer
+	// would before testing the public watermark.
+	if _, err := room.store.DB().Exec(`UPDATE project_sequence
+SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`); err != nil {
+		t.Fatal(err)
+	}
 
 	first, err := room.repo.ListPublicEvents(room.ctx, int64(start), 2)
 	if err != nil {

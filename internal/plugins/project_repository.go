@@ -646,12 +646,16 @@ func (repository *ProjectRepository) appendEnablementEvent(
 	if actor.ActingMemberID != "" {
 		memberID = actor.ActingMemberID
 	}
+	sequence, err := storage.AllocateProjectSequence(ctx, tx)
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
-event_id, event_type, schema_version, committed_at_us, actor_role,
+sequence, event_id, event_type, schema_version, committed_at_us, actor_role,
 actor_member_id, affected_entity_type, affected_entity_id, affected_revision,
 operation, payload_json
-) VALUES(?, 'service.enablement.updated', 1, ?, 'operator', ?, 'service', ?, ?, 'replace', ?)`,
-		eventID, now.UnixMicro(), memberID, enablement.ServiceID, enablement.Revision, string(payload))
+) VALUES(?, ?, 'service.enablement.updated', 1, ?, 'operator', ?, 'service', ?, ?, 'replace', ?)`,
+		sequence, eventID, now.UnixMicro(), memberID, enablement.ServiceID, enablement.Revision, string(payload))
 	if err != nil {
 		return fmt.Errorf("append plugin enablement event: %w", err)
 	}

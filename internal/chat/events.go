@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 const (
@@ -66,9 +67,9 @@ func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, 
 		return PublicEventPage{}, fmt.Errorf("begin durable event read: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck
-	var watermark int64
-	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&watermark); err != nil {
-		return PublicEventPage{}, fmt.Errorf("read durable event watermark: %w", err)
+	watermark, err := storage.ProjectSequenceWatermark(ctx, tx)
+	if err != nil {
+		return PublicEventPage{}, err
 	}
 	if afterSequence > watermark {
 		return PublicEventPage{}, ErrCursorBeyondWatermark
@@ -84,7 +85,9 @@ WHERE e.sequence > ? AND e.sequence <= ? ORDER BY e.sequence LIMIT ?`, afterSequ
 	if err != nil {
 		return PublicEventPage{}, fmt.Errorf("read durable events: %w", err)
 	}
+	rawCount := 0
 	for rows.Next() {
+		rawCount++
 		var raw storedPublicEvent
 		if err := rows.Scan(&raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
@@ -100,6 +103,9 @@ WHERE e.sequence > ? AND e.sequence <= ? ORDER BY e.sequence LIMIT ?`, afterSequ
 	}
 	if err := closeRows(rows, "durable events"); err != nil {
 		return PublicEventPage{}, err
+	}
+	if rawCount < limit {
+		page.ThroughSequence = watermark
 	}
 	page.HasMore = page.ThroughSequence < watermark
 	if err := tx.Commit(); err != nil {

@@ -324,6 +324,10 @@ affected_entity_type, affected_entity_id, operation, payload_json
 'session', 'ses_00000000000000000000000000', 'private.close', '{}')`, time.Now().UTC().UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fixture.store.DB().Exec(`UPDATE project_sequence
+SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`); err != nil {
+		t.Fatal(err)
+	}
 	var through int64
 	if err := fixture.store.DB().QueryRow("SELECT max(sequence) FROM durable_events").Scan(&through); err != nil {
 		t.Fatal(err)

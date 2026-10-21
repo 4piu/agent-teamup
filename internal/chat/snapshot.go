@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // ReadDurableSnapshot returns one transactionally consistent durable room
@@ -28,8 +30,9 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 	if err != nil {
 		return DurableSnapshot{}, err
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&snapshot.ThroughSequence); err != nil {
-		return DurableSnapshot{}, fmt.Errorf("read snapshot watermark: %w", err)
+	snapshot.ThroughSequence, err = storage.ProjectSequenceWatermark(ctx, tx)
+	if err != nil {
+		return DurableSnapshot{}, err
 	}
 
 	memberRows, err := tx.QueryContext(ctx, memberSelect+" WHERE m.status='active' ORDER BY m.created_at_us, m.member_id")

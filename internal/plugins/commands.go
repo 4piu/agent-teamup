@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 const (
@@ -566,12 +567,16 @@ func (repository *ProjectRepository) appendServiceCommandEvent(
 	if command.CorrelationID != "" {
 		correlation = command.CorrelationID
 	}
+	sequence, err := storage.AllocateProjectSequence(ctx, tx)
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
-event_id, event_type, schema_version, committed_at_us, actor_role,
+sequence, event_id, event_type, schema_version, committed_at_us, actor_role,
 actor_member_id, affected_entity_type, affected_entity_id, affected_revision,
 operation, idempotency_key, correlation_id, payload_json
-) VALUES(?, ?, 1, ?, ?, ?, 'service_command', ?, ?, ?, ?, ?, ?)`,
-		eventID, eventType, now.UnixMicro(), actor.role, memberID, command.ID, command.Revision,
+) VALUES(?, ?, ?, 1, ?, ?, ?, 'service_command', ?, ?, ?, ?, ?, ?)`,
+		sequence, eventID, eventType, now.UnixMicro(), actor.role, memberID, command.ID, command.Revision,
 		command.OperationID, command.IdempotencyKey, correlation, string(payload))
 	if err != nil {
 		return fmt.Errorf("append %s event: %w", eventType, err)
