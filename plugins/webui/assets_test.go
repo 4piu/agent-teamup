@@ -35,8 +35,10 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	}
 	// Minification is free to rename the authenticated-path expression; the
 	// stable endpoint suffix is the contract carried by the embedded bundle.
-	if presence := []byte("browser-presence"); !bytes.Contains(script, presence) {
-		t.Fatalf("room shell omitted the authenticated presence stream %q", presence)
+	for _, launcherEndpoint := range [][]byte{[]byte("browser-presence"), []byte("browser-session:alive")} {
+		if !bytes.Contains(script, launcherEndpoint) {
+			t.Fatalf("room shell omitted launcher endpoint %q", launcherEndpoint)
+		}
 	}
 	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {

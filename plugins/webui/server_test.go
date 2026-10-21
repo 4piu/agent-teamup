@@ -166,7 +166,7 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(writer, fmt.Sprintf(`{"message":{"id":"msg_safe"},"idempotency_replayed":%t}`, replay))
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/events":
-		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" {
+		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" || request.URL.Query().Has("tab") {
 			http.Error(writer, "bad stream", http.StatusBadRequest)
 			return
 		}
@@ -637,7 +637,7 @@ func TestCoreSSEFlushes(t *testing.T) {
 	}
 	open := func() stream {
 		ctx, cancel := context.WithCancel(context.Background())
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", nil)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -664,12 +664,95 @@ func TestCoreSSEFlushes(t *testing.T) {
 	_ = opened.response.Body.Close()
 }
 
+func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
+	fixture := newCoreFixture(t)
+	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	running := startTestLauncher(t, fixture, Options{Now: func() time.Time { return now }, TabLease: 180 * time.Second})
+	cookie, _ := signInBrowser(t, running)
+	openEvents := func(tab string) *http.Response {
+		request := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab="+tab, cookie, nil)
+		request.Header.Set("Origin", running.origin)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(response.Body).ReadString('\n')
+		if err != nil || line != "event: live.snapshot\n" {
+			t.Fatalf("events = %q, %v", line, err)
+		}
+		return response
+	}
+	var replaced []*http.Response
+	for range 5 {
+		replaced = append(replaced, openEvents("0123456789abcdef0123456789abcdef"))
+		waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
+	}
+	third := openEvents("fedcba9876543210fedcba9876543210")
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	presenceRequest := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil).WithContext(ctx)
+	presenceRequest.Header.Set("Origin", running.origin)
+	presence, err := http.DefaultClient.Do(presenceRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(presence.Body).ReadString('\n'); err != nil || line != "event: browser.presence\n" {
+		t.Fatalf("presence = %q, %v", line, err)
+	}
+	now = now.Add(181 * time.Second)
+	running.instance.reapTabLeases(now)
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 && !running.instance.tabLive() })
+	for _, response := range replaced {
+		_ = response.Body.Close()
+	}
+	_ = third.Body.Close()
+	_ = presence.Body.Close()
+}
+
+func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{})
+	cookie, csrf := signInBrowser(t, running)
+	for _, route := range []string{"/browser-presence", "/browser-presence?tab=BAD", "/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
+		request := browserRequest(t, http.MethodGet, running.baseURL+route, cookie, nil)
+		request.Header.Set("Origin", running.origin)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusBadRequest {
+			t.Errorf("GET %s = %s", route, response.Status)
+		}
+	}
+	if fixture.streams.Load() != 0 {
+		t.Fatalf("invalid tabs registered %d core streams", fixture.streams.Load())
+	}
+	alive := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:alive", cookie, strings.NewReader(`{"tab":"0123456789abcdef0123456789abcdef"}`))
+	alive.Header.Set("Origin", running.origin)
+	alive.Header.Set("Content-Type", "application/json")
+	alive.Header.Set("X-Teamup-CSRF", csrf)
+	response, err := http.DefaultClient.Do(alive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var document struct {
+		Renew int64 `json:"renew_after_ms"`
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&document) != nil || document.Renew != 30_000 {
+		t.Fatalf("alive = %s %#v", response.Status, document)
+	}
+}
+
 func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 	cookie, _ := signInBrowser(t, running)
 
-	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence", cookie, nil)
+	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil)
 	wrongOrigin.Header.Set("Origin", "http://127.0.0.1:1")
 	response, err := http.DefaultClient.Do(wrongOrigin)
 	if err != nil {
@@ -681,7 +764,7 @@ func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	_ = response.Body.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1251,7 +1334,7 @@ func TestLiveTabPulsesActivity(t *testing.T) {
 		t.Fatalf("activity sent with no tab connected: %d", fixture.activities.Load())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1460,7 +1543,7 @@ func TestShutdownEndsProxiedEventStreams(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{ShutdownTimeout: 10 * time.Second})
 	cookie, _ := signInBrowser(t, running)
-	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", nil)
+	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1622,7 +1705,7 @@ func TestTwoProjectsBehindHTTPSPathProxy(t *testing.T) {
 		}
 
 		// The core event stream flows through the proxy.
-		request, err := http.NewRequest(http.MethodGet, authenticated+"api/v1/events?after_sequence=0", nil)
+		request, err := http.NewRequest(http.MethodGet, authenticated+"api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,6 +3,8 @@ import {BrowserAccess, authDenied} from "./browser-session";
 import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
 const entry={projectID:"p",publicPrefix:"/p/"}, path=`/p/c/${"n".repeat(43)}/`;
 const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"a".repeat(32)}`,csrf_token:"csrf"}));
+const alive=()=>new Response(JSON.stringify({renew_after_ms:30000}));
+const withAlive=(regular:ReturnType<typeof vi.fn<typeof fetch>>)=>vi.fn<typeof fetch>((input,init)=>String(input).endsWith("browser-session:alive")?Promise.resolve(alive()):regular(input,init));
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>{resolve=done;});return{promise,resolve};};
 describe("browser activation gate",()=>{
  it("coalesces startup, gates room calls, and never activates from passive waits",async()=>{
@@ -52,25 +54,25 @@ it("a malformed activation success cannot open the private gate",async()=>{
 
 it("a stale stream check cannot deny or block a newer ready generation",async()=>{
  const old=deferred<Response>(),fresh=deferred<Response>();
- const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success()).mockReturnValueOnce(fresh.promise);
+ const regular=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success()).mockReturnValueOnce(fresh.promise),fetcher=withAlive(regular);
  const access=new BrowserAccess(entry,path,fetcher);await access.start();
- const previous=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
+ const previous=access.checkStream();await vi.waitFor(()=>expect(regular).toHaveBeenCalledTimes(2));
  access.visibility(false);access.visibility(true);await access.wait();
- const current=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(4));
+ const current=access.checkStream();await vi.waitFor(()=>expect(regular).toHaveBeenCalledTimes(4));
  old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await previous;expect(access.state).toBe("ready");
  expect(access.checkStream()).toBe(current);
  fresh.resolve(new Response(JSON.stringify({error:{code:"expired"}}),{status:401}));await current;expect(access.state).toBe("denied");
 });
 
 it("passive network errors do not revoke a ready gate and checks remain singleflight",async()=>{
- const answer=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);
+ const answer=deferred<Response>();const regular=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise),fetcher=withAlive(regular);
  const access=new BrowserAccess(entry,path,fetcher);await access.start();const first=access.checkStream();expect(access.checkStream()).toBe(first);
- await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));answer.resolve(new Response("offline",{status:503}));await first;expect(access.state).toBe("ready");await access.wait();
+ await vi.waitFor(()=>expect(regular).toHaveBeenCalledTimes(2));answer.resolve(new Response("offline",{status:503}));await first;expect(access.state).toBe("ready");await access.wait();
 });
 
 it("a held old401 cannot retire a successful newer activation even without a new check",async()=>{
- const old=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success());
- const access=new BrowserAccess(entry,path,fetcher);await access.start();const checking=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
+ const old=deferred<Response>();const regular=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success()),fetcher=withAlive(regular);
+ const access=new BrowserAccess(entry,path,fetcher);await access.start();const checking=access.checkStream();await vi.waitFor(()=>expect(regular).toHaveBeenCalledTimes(2));
  access.visibility(false);access.visibility(true);await access.wait();old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await checking;expect(access.state).toBe("ready");await access.wait();
 });
 
@@ -188,4 +190,16 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
   const {fetcher,calls}=scripted("offline","hang");const access=new BrowserAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
   const before=changed.mock.calls.length;access.dispose();await vi.advanceTimersByTimeAsync(30_000);expect(fetcher).toHaveBeenCalledTimes(1);expect(changed).toHaveBeenCalledTimes(before);expect(calls).toHaveLength(1);
  }));
+it("renews one page tab on startup and the returned interval while hidden",async()=>{
+ vi.useFakeTimers();
+ try {
+  const fetcher=vi.fn<typeof fetch>((input)=>Promise.resolve(String(input).endsWith("browser-session:alive")?new Response(JSON.stringify({renew_after_ms:1200})):success()));
+  const access=new BrowserAccess(entry,path,fetcher);await access.start();access.visibility(false);
+  await vi.advanceTimersByTimeAsync(0);
+  const first=fetcher.mock.calls.find(call=>String(call[0]).endsWith("browser-session:alive"));
+  expect(first?.[1]).toMatchObject({method:"POST",body:JSON.stringify({tab:access.tabID})});expect(access.tabID).toMatch(/^[0-9a-f]{32}$/);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(fetcher.mock.calls.filter(call=>String(call[0]).endsWith("browser-session:alive"))).toHaveLength(2);
+  const reloaded=new BrowserAccess(entry,path,fetcher);expect(reloaded.tabID).not.toBe(access.tabID);access.dispose();reloaded.dispose();
+ } finally {vi.useRealTimers();}
 });

@@ -186,6 +186,11 @@ createServer(async (request, response) => {
     if (!client.activated) return authError(response,"activation_required");
     if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== origin || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
     client.last_used_at = new Date().toISOString();
+    if (local === "browser-session:alive" && request.method === "POST") {
+      const input = await body(request);
+      if (!/^[0-9a-f]{32}$/.test(input.tab ?? "")) return json(response,{error:{code:"invalid_request"}},400);
+      return json(response,{renew_after_ms:30000});
+    }
     client.streams.add(response);request.on("close",()=>client.streams.delete(response));
     if (local === "pairing-code" && Date.now() >= Date.parse(project.expires_at)) {project.expires_at = new Date(Date.now() + 600000).toISOString();project.failures = 0;}
     if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,window_ms:600000,remaining_ms:Math.max(0,Date.parse(project.expires_at)-Date.now()),failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
@@ -439,6 +444,7 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/app.js") return asset(response, "app.js", "text/javascript; charset=utf-8");
   if (request.method === "GET" && path === "/app.css") return asset(response, "app.css", "text/css; charset=utf-8");
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
+  if (request.method === "POST" && path === "/browser-session:alive") return json(response, {renew_after_ms:30000});
   if (coreDown && path.startsWith("/api/")) {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
   }

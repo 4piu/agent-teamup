@@ -1,5 +1,6 @@
 export interface BrowserSession {
   csrfToken: string;
+  tabID?: string;
   wait: () => Promise<(error: unknown) => void>;
   refused: (error: unknown) => void;
   checkStream: () => Promise<void>;
@@ -146,7 +147,8 @@ export function sessionEvents(path: string, session: BrowserSession, reconnect =
   const open = async () => {
     try {
       await session.wait(); if (closed) return;
-      native = new EventSource(path);
+      const tabPath = session.tabID ? `${path}${path.includes("?") ? "&" : "?"}tab=${encodeURIComponent(session.tabID)}` : path;
+      native = new EventSource(tabPath);
       for (const [type, listener] of listeners) native.addEventListener(type, listener as EventListener);
       native.onopen = () => {retry = 0;stream.onopen?.();};
       native.onmessage = () => stream.onmessage?.();

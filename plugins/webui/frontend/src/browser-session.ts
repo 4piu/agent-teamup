@@ -19,6 +19,7 @@ const invalidActivation = "The browser activation response was invalid.";
 // while the tab is hidden (activation is idempotent on the server, which only records the time).
 // An episode is one run of attempts: the first, then at most one silent retry 1 s later, ending ready, network or denied.
 export class BrowserAccess implements BrowserSession {
+  readonly tabID = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
   csrfToken = "";
   state: AccessState = "activating";
   error = "";
@@ -34,6 +35,7 @@ export class BrowserAccess implements BrowserSession {
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Set<EventSourceLike>();
   private checking?: {generation: number; task: Promise<void>};
+  private leaseTimer?: ReturnType<typeof setTimeout>;
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
@@ -74,7 +76,7 @@ export class BrowserAccess implements BrowserSession {
         const response = await launcherJSON<{project_id: string; client_id: string; csrf_token: string}>(this.fetcher, `${this.path}browser-session:activate`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: controller.signal});
         if (generation !== this.generation || this.stopped) return;
         if (!response || response.project_id !== this.entry.projectID || typeof response.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(response.client_id) || typeof response.csrf_token !== "string" || !response.csrf_token) {this.fail(false); return;}
-        this.csrfToken = response.csrf_token; this.state = "ready"; this.settle(); this.publish();
+        this.csrfToken = response.csrf_token; this.state = "ready"; this.settle(); this.publish(); this.scheduleLease(0);
       } catch (error) {
         if (generation !== this.generation || this.stopped) return;
         if (authDenied(error)) this.deny(error); else this.fail(true);
@@ -110,16 +112,34 @@ export class BrowserAccess implements BrowserSession {
   refused(error: unknown): void {if (authDenied(error)) this.deny(error);}
   dispose(): void {
     if (this.stopped) return;
-    this.stopped = true;this.generation++;this.cancelAttempt();this.settle();
+    this.stopped = true;this.generation++;this.cancelAttempt();this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
     for (const stream of this.streams) stream.close();this.streams.clear();
   }
   deny(error?: unknown): void {
     if (this.stopped) return;
-    this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();
+    this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
     this.error = error instanceof HTTPError ? (error.document as {error?: {message?: string}})?.error?.message ?? "Pair this browser again from the project address." : "This browser is no longer trusted. Pair it again.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
   track(stream: EventSourceLike): () => void {if (this.stopped) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}
+  private scheduleLease(milliseconds: number): void {
+    if (this.stopped) return;
+    if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
+    this.leaseTimer = setTimeout(() => {this.leaseTimer = undefined;void this.renewLease();}, milliseconds);
+  }
+  private async renewLease(): Promise<void> {
+    if (this.stopped || this.state === "denied") return;
+    let next = 30_000;
+    try {
+      const response = await launcherJSON<{renew_after_ms: number}>(this.fetcher, `${this.path}browser-session:alive`, {
+        method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID})
+      });
+      if (Number.isFinite(response?.renew_after_ms) && response.renew_after_ms > 0) next = response.renew_after_ms;
+    } catch (error) {
+      if (authDenied(error)) {this.deny(error);return;}
+    }
+    this.scheduleLease(next);
+  }
   // A passive browser-session probe always says activation_required:true.
   // Only an activated-only launcher answer can diagnose lost run activation.
   checkStream(): Promise<void> {

@@ -186,7 +186,7 @@ func TestRenameRevokeAndSelfRevoke(t *testing.T) {
 	// The phone's open presence stream ends at revocation; the laptop stays usable.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	presence := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence", phone, nil).WithContext(ctx)
+	presence := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", phone, nil).WithContext(ctx)
 	presenceResponse, err := http.DefaultClient.Do(presence)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func TestRenameRevokeAndSelfRevoke(t *testing.T) {
 	if line, err := presenceReader.ReadString('\n'); err != nil || line != "event: browser.presence\n" {
 		t.Fatalf("presence = %q %v", line, err)
 	}
-	events := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", phone, nil).WithContext(ctx)
+	events := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", phone, nil).WithContext(ctx)
 	eventsResponse, err := http.DefaultClient.Do(events)
 	if err != nil {
 		t.Fatal(err)

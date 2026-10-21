@@ -73,7 +73,7 @@ it("keeps independent transport bases for fetch, multipart and events while the 
   const {createBrowserTransport} = await import("./transport");
   const paths: string[] = [];
   const fetcher = vi.fn(async (path: string) => {paths.push(path);return new Response('{"ok":true}');});
-  const session = {csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}};
+  const session = {csrfToken:"token",tabID:"0123456789abcdef0123456789abcdef",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}};
   class XHR {
     upload = {};status = 200;responseText = '{"ok":true}';onload?:()=>void;
     open(_method: string, path: string) {paths.push(path);}
@@ -94,7 +94,7 @@ it("keeps independent transport bases for fetch, multipart and events while the 
     await first.fetchJSON("/api/v1/attachments", {method:"POST",body});
     const one = first.events("/api/v1/events?after=9"), two = second.events("/api/v1/events?after=8");
     await Promise.resolve();await Promise.resolve();
-    expect(paths).toEqual([`${a}api/v1/snapshot`,`${b}trusted-clients`,`${a}api/v1/attachments`,`${a}api/v1/events?after=9`,`${b}api/v1/events?after=8`]);
+    expect(paths).toEqual([`${a}api/v1/snapshot`,`${b}trusted-clients`,`${a}api/v1/attachments`,`${a}api/v1/events?after=9&tab=${session.tabID}`,`${b}api/v1/events?after=8&tab=${session.tabID}`]);
     expect(document.baseURI).toBe("http://localhost/public/");one.close();two.close();
   } finally {vi.unstubAllGlobals();}
 });

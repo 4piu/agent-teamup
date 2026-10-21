@@ -217,8 +217,8 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI did not attach one online human: body=%s err=%v", snapshotBody, err)
 	}
 
-	firstStream := openWebUIPresence(t, client, baseURL, origin)
-	secondStream := openWebUIPresence(t, client, baseURL, origin)
+	firstStream := openWebUIPresence(t, client, baseURL, origin, "0123456789abcdef0123456789abcdef")
+	secondStream := openWebUIPresence(t, client, baseURL, origin, "fedcba9876543210fedcba9876543210")
 	if err := firstStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if err := json.Unmarshal(secondSnapshotBody, &secondSnapshot); err != nil || secondSnapshot.Caller.MemberID == "" {
 		t.Fatalf("decode second snapshot: %v body=%s", err, secondSnapshotBody)
 	}
-	presence := openWebUIPresence(t, secondClient, secondBase, secondOrigin)
+	presence := openWebUIPresence(t, secondClient, secondBase, secondOrigin, "0123456789abcdef0123456789abcdef")
 
 	// S1 D2: the room stops while this tab is open (here by an explicit down;
 	// an unused room idles out the same way). Browser reads then fail through
@@ -567,9 +567,9 @@ func snapshotMemberOnline(members []struct {
 	return false
 }
 
-func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin string) io.ReadCloser {
+func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin, tab string) io.ReadCloser {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence", nil)
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence?tab="+tab, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

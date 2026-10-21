@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,8 @@ const (
 // until its context ends (Ctrl-C) or an explicit stop.
 type Options struct {
 	HeartbeatInterval time.Duration
+	// TabLease bounds streams whose browser page can no longer renew them.
+	TabLease time.Duration
 	// ActivityInterval paces the use pulses sent while a tab is connected.
 	ActivityInterval time.Duration
 	ShutdownTimeout  time.Duration
@@ -66,6 +69,9 @@ type Options struct {
 func (options *Options) defaults() {
 	if options.HeartbeatInterval <= 0 {
 		options.HeartbeatInterval = 30 * time.Second
+	}
+	if options.TabLease <= 0 {
+		options.TabLease = 180 * time.Second
 	}
 	if options.ActivityInterval <= 0 {
 		options.ActivityInterval = minimumIdleTimeout / 3
@@ -150,6 +156,7 @@ type launcher struct {
 	stopCancel      context.CancelFunc
 	heartbeatOnce   sync.Once
 	heartbeatCancel context.CancelFunc
+	tabLeases       map[string]*tabLease
 
 	// authMu guards browser trust: the cached trust document, this run's
 	// activations and their CSRF tokens, use times, the request registry and
@@ -189,6 +196,7 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake), public: public,
 		cookieName: browserCookieNamePrefix + bootstrap.ProjectID, secureCookie: public != nil && public.scheme == "https",
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
+		tabLeases: map[string]*tabLease{},
 		activated: map[string]string{}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{},
 		realClock: realClock, output: output,
 	}, nil
@@ -256,6 +264,7 @@ func (launcher *launcher) start() (<-chan error, error) {
 	launcher.activityCancel = activityCancel
 	launcher.mu.Unlock()
 	go launcher.activityLoop(activityContext)
+	go launcher.tabLeaseLoop(activityContext)
 	if launcher.realClock {
 		go launcher.pairingLoop()
 	}
@@ -398,8 +407,10 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.browserSession(writer, request)
 	case request.Method == http.MethodPost && localPath == "/browser-session:activate" && query:
 		launcher.activateBrowser(writer, request)
-	case request.Method == http.MethodGet && localPath == "/browser-presence" && query:
+	case request.Method == http.MethodGet && localPath == "/browser-presence":
 		launcher.browserPresence(writer, request)
+	case request.Method == http.MethodPost && localPath == "/browser-session:alive" && query:
+		launcher.browserSessionAlive(writer, request)
 	case request.Method == http.MethodGet && localPath == "/trusted-clients" && query:
 		launcher.serveTrustedClients(writer, request)
 	case request.Method == http.MethodGet && localPath == "/pairing-code" && query:
@@ -471,6 +482,13 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		return
 	}
 	defer grant.done()
+	tab, ok := browserTab(request)
+	if !ok {
+		http.Error(writer, "invalid browser tab", http.StatusBadRequest)
+		return
+	}
+	streamContext, release := launcher.claimTabStream(grant.ctx, grant.clientID, tab, false)
+	defer release()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
 		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
@@ -484,7 +502,7 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 	_, _ = io.WriteString(writer, "event: browser.presence\ndata: {}\n\n")
 	flusher.Flush()
 	select {
-	case <-grant.ctx.Done():
+	case <-streamContext.Done():
 	case <-launcher.stop:
 	}
 }
@@ -502,6 +520,136 @@ func isJSON(value string) bool {
 
 func sameToken(left, right string) bool {
 	return len(left) == len(right) && subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
+}
+
+var browserTabPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+type tabStream struct{ cancel context.CancelFunc }
+type tabLease struct {
+	expires        time.Time
+	room, presence *tabStream
+}
+
+func browserTab(request *http.Request) (string, bool) {
+	values := request.URL.Query()["tab"]
+	returnValue := ""
+	if len(values) == 1 {
+		returnValue = values[0]
+	}
+	return returnValue, len(values) == 1 && browserTabPattern.MatchString(returnValue)
+}
+
+func withoutTabQuery(values url.Values) url.Values {
+	copy := make(url.Values, len(values))
+	for name, entries := range values {
+		copy[name] = append([]string(nil), entries...)
+	}
+	copy.Del("tab")
+	return copy
+}
+
+func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab string, room bool) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	stream := &tabStream{cancel: cancel}
+	key := clientID + "\x00" + tab
+	launcher.mu.Lock()
+	lease := launcher.tabLeases[key]
+	if lease == nil {
+		lease = &tabLease{}
+		launcher.tabLeases[key] = lease
+	}
+	lease.expires = launcher.options.Now().Add(launcher.options.TabLease)
+	if room {
+		if lease.room != nil {
+			lease.room.cancel()
+		}
+		lease.room = stream
+	} else {
+		if lease.presence != nil {
+			lease.presence.cancel()
+		}
+		lease.presence = stream
+	}
+	launcher.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		launcher.mu.Lock()
+		if current := launcher.tabLeases[key]; current != nil {
+			if room && current.room == stream {
+				current.room = nil
+			}
+			if !room && current.presence == stream {
+				current.presence = nil
+			}
+		}
+		launcher.mu.Unlock()
+	}
+}
+
+func (launcher *launcher) renewTab(clientID, tab string) {
+	key := clientID + "\x00" + tab
+	launcher.mu.Lock()
+	lease := launcher.tabLeases[key]
+	if lease == nil {
+		lease = &tabLease{}
+		launcher.tabLeases[key] = lease
+	}
+	lease.expires = launcher.options.Now().Add(launcher.options.TabLease)
+	launcher.mu.Unlock()
+}
+
+func (launcher *launcher) reapTabLeases(now time.Time) {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	for key, lease := range launcher.tabLeases {
+		if lease.expires.IsZero() || now.Before(lease.expires) {
+			continue
+		}
+		if lease.room != nil {
+			lease.room.cancel()
+		}
+		if lease.presence != nil {
+			lease.presence.cancel()
+		}
+		delete(launcher.tabLeases, key)
+	}
+}
+
+func (launcher *launcher) tabLeaseLoop(ctx context.Context) {
+	ticker := time.NewTicker(launcher.options.TabLease / 6)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			launcher.reapTabLeases(launcher.options.Now())
+		}
+	}
+}
+
+func (launcher *launcher) browserSessionAlive(writer http.ResponseWriter, request *http.Request) {
+	grant, ok := launcher.authorizeBrowser(writer, request, true, true)
+	if !ok {
+		return
+	}
+	defer grant.done()
+	if !isJSON(request.Header.Get("Content-Type")) {
+		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "The browser tab renewal is invalid.", nil)
+		return
+	}
+	var document struct {
+		Tab string `json:"tab"`
+	}
+	if !decodeBrowserJSON(writer, request, &document) {
+		return
+	}
+	if !browserTabPattern.MatchString(document.Tab) {
+		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "The browser tab renewal is invalid.", nil)
+		return
+	}
+	launcher.renewTab(grant.clientID, document.Tab)
+	writeBrowserJSON(writer, map[string]int64{"renew_after_ms": (launcher.options.TabLease / 6).Milliseconds()})
 }
 
 func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Request, localPath string) {
@@ -528,6 +676,17 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if isSSE && !launcher.sameOrigin(request, true) {
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
+	}
+	var releaseTab func()
+	if isSSE {
+		tab, valid := browserTab(request)
+		if !valid {
+			http.Error(writer, "invalid browser tab", http.StatusBadRequest)
+			return
+		}
+		request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
+		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, true)
+		defer releaseTab()
 	}
 	// Multipart messages stream to core, which owns configured file/count
 	// limits. Applying the JSON cap here would silently lower those limits.

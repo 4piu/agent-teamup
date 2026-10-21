@@ -33,3 +33,31 @@ test("attachment limits load and permit a file send even while live events fail"
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect(page.locator('[data-message-id="msg_upload_1"]')).toContainText("proof.log");
 });
+
+test("one page generation shares a tab lease and reload creates a new one", async ({page}) => {
+  const requests: {url: string; body: unknown}[] = [];
+  page.on("request", request => {
+    if (/browser-presence|api\/v1\/events|browser-session:alive/.test(request.url())) {
+      requests.push({url: request.url(), body: request.postData() ? request.postDataJSON() : null});
+    }
+  });
+  await openPaired(page);
+  await expect.poll(() => requests.filter(item => item.url.includes("browser-session:alive")).length).toBeGreaterThan(0);
+  await expect.poll(() => requests.filter(item => item.url.includes("api/v1/events")).length).toBeGreaterThan(0);
+  const firstPresence = requests.find(item => item.url.includes("browser-presence"));
+  const firstEvents = requests.find(item => item.url.includes("api/v1/events"));
+  const firstAlive = requests.find(item => item.url.includes("browser-session:alive"));
+  const tab = new URL(firstEvents!.url).searchParams.get("tab");
+  expect(tab).toMatch(/^[0-9a-f]{32}$/);
+  expect(new URL(firstPresence!.url).searchParams.get("tab")).toBe(tab);
+  expect(firstAlive!.body).toEqual({tab});
+
+  requests.length = 0;
+  await page.reload();
+  await expect.poll(() => requests.filter(item => item.url.includes("browser-session:alive")).length).toBeGreaterThan(0);
+  await expect.poll(() => requests.filter(item => item.url.includes("api/v1/events")).length).toBeGreaterThan(0);
+  const reloaded = new URL(requests.find(item => item.url.includes("api/v1/events"))!.url).searchParams.get("tab");
+  expect(reloaded).toMatch(/^[0-9a-f]{32}$/);
+  expect(reloaded).not.toBe(tab);
+  expect(requests.find(item => item.url.includes("browser-session:alive"))!.body).toEqual({tab: reloaded});
+});
