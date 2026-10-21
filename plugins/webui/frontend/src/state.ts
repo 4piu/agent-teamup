@@ -81,6 +81,9 @@ function parseEvent<T>(event: MessageEvent<string>): T {
   return JSON.parse(event.data) as T;
 }
 
+/** Durable events that describe a service's lifecycle or its published resources, not the room (E1 C-14): explicit no-ops. */
+const serviceStateEvents: ReadonlySet<string> = new Set(["service.resource.updated", "service.resources.reset", "service.runtime.updated"]);
+
 export class RoomController {
   private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
@@ -756,6 +759,8 @@ export class RoomController {
         if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         }
+        // Service lifecycle and resource-register events (contract E1) are for plugin consumers: the room view has nothing to re-read.
+        if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.

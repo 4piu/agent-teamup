@@ -181,6 +181,24 @@ describe("RoomController synchronization", () => {
     expect(controller.current().messageChange?.reason).toBe("live");
   });
 
+  it.each(["service.resource.updated", "service.resources.reset", "service.runtime.updated"])("%s is a no-op: it advances the cursor and schedules no refetch (E1 C-14)", async (type) => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 7, event_type: type, resource_type: "service", resource_id: "svc_x", resource_revision: 1});
+    expect(transport.timers).toHaveLength(0);
+    // The cursor moved to 7, so the same sequence again is a duplicate and a real invalidation at it has nothing new to apply.
+    source.emit("durable.event", {sequence: 7, event_type: "message.accepted"});
+    expect(transport.timers).toHaveLength(0);
+    expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(1);
+    // A room event after it still refetches, so the no-op did not disable invalidation.
+    source.emit("durable.event", {sequence: 8, event_type: "message.accepted"});
+    expect(transport.timers).toHaveLength(1);
+  });
+
   it("marks a reconnect's history as a resync, never as a live arrival", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(2), page(1), snapshot(5), page(4)];
