@@ -111,12 +111,15 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 }
 
 func (observer *rolloutObserver) observe() nativeActivity {
-	if observer.path == "" {
-		path, err := observer.locate()
-		if err != nil {
-			return unknownActivity()
-		}
+	path, err := observer.locate()
+	switch {
+	case err == nil && path != observer.path:
+		// A newer rollout for the thread replaces the one being followed;
+		// start over with the bounded tail scan of the new file.
 		observer.path = path
+		observer.reset()
+	case err != nil && observer.path == "":
+		return unknownActivity()
 	}
 	info, err := os.Stat(observer.path)
 	if err != nil || !info.Mode().IsRegular() {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const maxCodexSessionMetaBytes = 1 << 20
@@ -67,25 +68,39 @@ func validateCodexRootThread(subject string) error {
 	return errors.New("Codex session source is not a supported root conversation")
 }
 
-// codexRolloutPath finds the one persisted native rollout for a thread. Zero
-// or several matches are reported rather than guessed.
+// codexRolloutPath finds the persisted native rollout for a thread. Codex names
+// a rollout either "...-<thread>.jsonl" or "...-<subject>_<thread>.jsonl"; when
+// several files carry the thread, the newest by modification time wins and the
+// lexically greatest name breaks a tie, so a later file replaces an older one.
 func codexRolloutPath(subject string) (string, error) {
 	home, err := codexStateHome()
 	if err != nil {
 		return "", err
 	}
-	pattern := filepath.Join(home, "sessions", "*", "*", "*", "*-"+subject+".jsonl")
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return "", fmt.Errorf("locate Codex session metadata: %w", err)
+	var matches []string
+	for _, name := range []string{"*-" + subject + ".jsonl", "*-" + subject + "_*.jsonl"} {
+		found, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", name))
+		if err != nil {
+			return "", fmt.Errorf("locate Codex session metadata: %w", err)
+		}
+		matches = append(matches, found...)
 	}
-	if len(matches) == 0 {
+	var best string
+	var bestTime time.Time
+	for _, match := range matches {
+		info, err := os.Stat(match)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		modified := info.ModTime()
+		if best == "" || modified.After(bestTime) || modified.Equal(bestTime) && filepath.Base(match) > filepath.Base(best) {
+			best, bestTime = match, modified
+		}
+	}
+	if best == "" {
 		return "", errors.New("Codex session metadata was not found")
 	}
-	if len(matches) != 1 {
-		return "", errors.New("Codex session metadata is ambiguous")
-	}
-	return matches[0], nil
+	return best, nil
 }
 
 func codexStateHome() (string, error) {

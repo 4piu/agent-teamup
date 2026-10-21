@@ -227,28 +227,73 @@ func TestRolloutPollIsThrottled(t *testing.T) {
 	}
 }
 
-func TestCodexRolloutPathRequiresExactlyOneFile(t *testing.T) {
+func writeRolloutFile(t *testing.T, home, day, name, content string, modified time.Time) string {
+	t.Helper()
+	directory := filepath.Join(home, "sessions", "2026", "10", day)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCodexRolloutPathTakesTheNewestMatchingFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
 	subject := "123e4567-e89b-12d3-a456-426614174000"
+	base := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
 	if _, err := codexRolloutPath(subject); err == nil {
 		t.Fatal("missing rollout was located")
 	}
-	for _, day := range []string{"04", "05"} {
-		directory := filepath.Join(home, "sessions", "2026", "10", day)
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(directory, "rollout-x-"+subject+".jsonl"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := codexRolloutPath(subject)
-		if day == "04" && err != nil {
-			t.Fatalf("single rollout: %v", err)
-		}
-		if day == "05" && err == nil {
-			t.Fatal("ambiguous rollouts were accepted")
-		}
+	writeRolloutFile(t, home, "04", "rollout-x-other-thread.jsonl", "", base.Add(time.Hour))
+	older := writeRolloutFile(t, home, "04", "rollout-x-"+subject+".jsonl", "", base)
+	if got, err := codexRolloutPath(subject); err != nil || got != older {
+		t.Fatalf("single rollout: %q %v", got, err)
+	}
+	newer := writeRolloutFile(t, home, "05", "rollout-x-"+subject+"_a.jsonl", "", base.Add(time.Minute))
+	if got, err := codexRolloutPath(subject); err != nil || got != newer {
+		t.Fatalf("newest by modification time: %q %v", got, err)
+	}
+	// Equal times: the lexically greatest name wins.
+	tied := writeRolloutFile(t, home, "05", "rollout-y-"+subject+".jsonl", "", base.Add(time.Minute))
+	if got, err := codexRolloutPath(subject); err != nil || got != tied {
+		t.Fatalf("tie: %q %v", got, err)
+	}
+	// A name that only contains the thread after another suffix is not a match.
+	writeRolloutFile(t, home, "06", "rollout-z-"+subject+"-copy.jsonl", "", base.Add(time.Hour))
+	if got, err := codexRolloutPath(subject); err != nil || got != tied {
+		t.Fatalf("unrelated suffix: %q %v", got, err)
+	}
+}
+
+// An old unsuffixed rollout ends in a failed turn; Codex now writes a newer suffixed one that is idle. With no further
+// writes to either file the observer must still move to the newer file.
+func TestRolloutObserverMovesToANewerIdleFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	subject := "123e4567-e89b-12d3-a456-426614174000"
+	base := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	line := func(kind, turn, extra string, at time.Time) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":%q,"turn_id":%q%s}}`+"\n", at.Format(time.RFC3339Nano), kind, turn, extra)
+	}
+	failed := line("task_started", "t0", "", base) + line("task_complete", "t0", `,"error":{"message":"boom"}`, base.Add(time.Second))
+	writeRolloutFile(t, home, "04", "rollout-x-"+subject+".jsonl", failed, base)
+	observer := newRolloutObserver(subject)
+	now := base.Add(time.Hour)
+	if activity, _ := observer.poll(now); activity.Reason == nil || activity.Reason.Code != "unknown_failure" {
+		t.Fatalf("first status = %+v", activity)
+	}
+	idle := line("task_started", "t1", "", base.Add(time.Minute)) + line("task_complete", "t1", "", base.Add(2*time.Minute))
+	writeRolloutFile(t, home, "05", "rollout-x-"+subject+"_a.jsonl", idle, base.Add(time.Minute))
+	now = now.Add(rolloutPollInterval)
+	if activity, _ := observer.poll(now); activity.Status != "idle" {
+		t.Fatalf("after the newer file appeared: %q", activity.Status)
 	}
 }
 
