@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
@@ -225,7 +228,7 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 			}
 			if result.value.IsError {
 				code := string(result.value.FailureCode())
-				return "", &onboardingError{code: code, summary: "Claude could not complete managed onboarding"}
+				return "", &onboardingError{code: code, summary: claudeFailureSummary(result.value.Text)}
 			}
 			terminal = true
 		case <-ctx.Done():
@@ -234,6 +237,34 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		}
 	}
 	return member, nil
+}
+
+// maxClaudeFailureExcerpt bounds the part of Claude's own failure text kept in a failure summary.
+const maxClaudeFailureExcerpt = 200
+
+// claudeFailureSummary is the summary of a failed Claude onboarding: "Claude: " and the first line of Claude's result text,
+// at most maxClaudeFailureExcerpt bytes at a character boundary with control characters removed. An empty excerpt keeps the
+// fixed text.
+func claudeFailureSummary(text string) string {
+	const fixed = "Claude could not complete managed onboarding"
+	line, _, _ := strings.Cut(strings.TrimSpace(strings.ToValidUTF8(text, "")), "\n")
+	line = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
+	if len(line) > maxClaudeFailureExcerpt {
+		cut := maxClaudeFailureExcerpt
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = strings.TrimSpace(line[:cut])
+	}
+	if line == "" {
+		return fixed
+	}
+	return "Claude: " + line
 }
 
 func claudeOnboardingText(sessionID string) string {
