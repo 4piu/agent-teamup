@@ -16,7 +16,7 @@ import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
-import {MemberActionsContext, MemberMenu} from "./member-menu";
+import {MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
 import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
@@ -464,7 +464,7 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const messageMember = (target: Member) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
-  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><MemberActionsContext.Provider value={{room, channelName: selected?.name, onMessage: messageMember}}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -771,7 +771,7 @@ export function App({controller, browserAccess}: AppProps) {
         if (target && await openSearchResult(target)) closeConversation();
       })(); }} />;
   })()}
-  </div></MemberActionsContext.Provider></ConversationOpener.Provider></AvatarContext.Provider>;
+  </div></ConversationOpener.Provider></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

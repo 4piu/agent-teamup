@@ -41,8 +41,7 @@
 .limit-fill[data-gradient] { background: hsl(var(--limit-hue) var(--limit-saturation) var(--limit-l)); }
 .limit-text { min-width: 0; overflow-wrap: anywhere; color: var(--muted-foreground); font-size: var(--text-xs); }
 
-.member-card-footer { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
-.member-card-footer .member-actions { display: block; }
-.member-sheet .member-card-footer { display: grid; grid-template-columns: 1fr 1fr; }
+.member-card-footer { display: flex; justify-content: flex-end; align-items: center; }
+.member-card-footer .conversation-button { margin-top: 0; }
 .member-sheet .member-card-footer .ui-button { min-height: 2.75rem; width: 100%; }
 .member-sheet .ui-sheet-body { display: grid; gap: var(--space-2_5); }

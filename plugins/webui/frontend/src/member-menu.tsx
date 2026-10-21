@@ -1,4 +1,4 @@
-import {createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject} from "react";
+import {useCallback, useContext, useEffect, useRef, useState, type RefObject} from "react";
 import {ConversationOpener} from "./conversation-ui";
 import {adminBodies, roomPermissions} from "./admin";
 import {MemberDetailsForm, RemoveMemberForm} from "./admin-ui";
@@ -22,12 +22,6 @@ interface MenuAction {
   run: () => void;
 }
 
-/**
- * What a menu opened away from the members list (the profile card's "More actions") needs from the room: the room itself,
- * the open channel for "Message", and what a message action does to the composer. The members list passes these as props.
- */
-export interface MemberActionsContextValue { room: RoomView; channelName?: string; onMessage: (member: Member) => void }
-export const MemberActionsContext = createContext<MemberActionsContextValue | undefined>(undefined);
 
 /** The two moves a list row offers; the reason a move is unavailable, if it is. */
 export interface MenuOrder { up: () => void; down: () => void; upUnavailable?: string; downUnavailable?: string }
@@ -48,9 +42,7 @@ const actionError = (cause: unknown): ActionError => cause instanceof WorkerActi
  * not apply right now stays visible, greyed out, and explains why when
  * chosen; a consequential one is confirmed in a dialog first.
  */
-export function MemberMenu({member, room, controller, onMessage, channelName, preload = false, order, triggerLabel}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
-  /** A labelled button as the trigger (the card's "More actions") instead of the ⋯ icon. */
-  triggerLabel?: string;
+export function MemberMenu({member, room, controller, onMessage, channelName, preload = false, order}: {member: Member; room: RoomView; controller: RoomController; onMessage: (member: Member) => void;
   /** Move up / Move down in the owner's order of this list; absent where the member is not in it. */
   order?: MenuOrder;
   /** The open channel: a message goes there, readable by the whole room. */
@@ -138,8 +130,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {self && actions.length === 1
       ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
       : <Menu className="member-menu" onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
-        trigger={triggerLabel ? <Button ref={opener} variant="outline" className="member-more-actions">{triggerLabel}</Button>
-          : <IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} />} />}
+        trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} />} />}
     {pending && <p role="status">{pending.message}</p>}
     {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&
       <p role="status">Checking the latest worker details before applying your change…</p>}

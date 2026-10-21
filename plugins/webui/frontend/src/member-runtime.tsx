@@ -4,7 +4,6 @@ import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {conversationAccess, type LastTurn} from "./conversation";
 import {ConversationOpener} from "./conversation-ui";
 import {limitHue} from "./member-card-state";
-import {MemberActionsContext, MemberMenu} from "./member-menu";
 import {baseName, isManaged, lastTurnText, memberBadge} from "./member-row-state";
 import {duration} from "./process-ui";
 import type {RoomController} from "./state";
@@ -100,18 +99,15 @@ export function sessionNote(member: Member, facts: Fact[], time: (value: string)
   return member.kind !== "human" && facts.some((fact) => fact.historical) ? "Some values below are from an earlier session." : undefined;
 }
 
-/** Conversation (the primary action, where the manager offers it) and More actions (the member menu). */
+/** Conversation, the card's one action, where the manager offers it; every other action is in the member's row menu. */
 export function MemberCardFooter({member, controller, onDone}: {member: Member; controller: RoomController; onDone?: () => void}) {
   const open = useContext(ConversationOpener);
-  const actions = useContext(MemberActionsContext);
   const [available, setAvailable] = useState(() => Boolean(conversationAccess(controller.runtime.current(), member.id)));
   useEffect(() => controller.runtime.subscribe((runtime) => setAvailable(Boolean(conversationAccess(runtime, member.id)))), [controller, member.id]);
   const conversation = open && available && member.kind === "agent";
-  if (!conversation && !actions) return null;
+  if (!conversation) return null;
   return <div className="member-card-footer">
-    {actions && <MemberMenu member={member} room={actions.room} controller={controller} channelName={actions.channelName} triggerLabel="More actions"
-      onMessage={(target) => { onDone?.(); actions.onMessage(target); }} />}
-    {conversation && <Button className="conversation-button" onClick={() => { onDone?.(); open(member); }}>Conversation</Button>}
+    <Button className="conversation-button" onClick={() => { onDone?.(); open(member); }}>Conversation</Button>
   </div>;
 }
 
