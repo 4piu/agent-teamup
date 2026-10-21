@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -856,31 +857,38 @@ func TestConcurrentServiceChangeAdmissionChargesOnlyTheCommittedBatch(t *testing
 	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
 		t.Fatal(err)
 	}
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	for _, id := range []string{"concurrent-a", "concurrent-b"} {
-		go func(id string) {
-			<-start
-			_, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: id, Revision: 1}}})
-			errs <- err
-		}(id)
+	admitted, release := make(chan struct{}), make(chan struct{})
+	var hold sync.Once
+	host.afterServiceChangeAdmission = func() {
+		hold.Do(func() { close(admitted); <-release })
 	}
-	close(start)
-	accepted, limited := 0, 0
-	for range 2 {
-		err := <-errs
-		var rate *ServiceChangeRateLimited
-		switch {
-		case err == nil:
-			accepted++
-		case errors.As(err, &rate):
-			limited++
-		default:
-			t.Fatalf("concurrent result = %v", err)
-		}
+	first := make(chan error, 1)
+	go func() {
+		_, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "concurrent-a", Revision: 1}}})
+		first <- err
+	}()
+	select {
+	case <-admitted:
+	case <-time.After(time.Second):
+		t.Fatal("first batch did not reach the held post-admission write")
 	}
-	if accepted != 1 || limited != 1 {
-		t.Fatalf("accepted=%d limited=%d", accepted, limited)
+	second := make(chan error, 1)
+	go func() {
+		_, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "concurrent-b", Revision: 1}}})
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		t.Fatalf("second batch completed before the first commit: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("first batch = %v", err)
+	}
+	var rate *ServiceChangeRateLimited
+	if err := <-second; !errors.As(err, &rate) {
+		t.Fatalf("overlapping second batch = %v, want rate limit", err)
 	}
 	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "same-time-probe", Revision: 1}}}); err == nil {
 		t.Fatal("capacity remained after one committed one-change batch")
@@ -889,6 +897,42 @@ func TestConcurrentServiceChangeAdmissionChargesOnlyTheCommittedBatch(t *testing
 		if !errors.As(err, &rate) || rate.RetryAfter != 1 {
 			t.Fatalf("same-time capacity probe = %v", err)
 		}
+	}
+}
+
+func TestServiceChangeCommitFailureRefundsRealBucket(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	fixture.repository.settings.ServiceChangeBurst = 1
+	fixture.repository.settings.ServiceChangeRatePerS = 1
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	originalNow := fixture.repository.now
+	var fail sync.Once
+	fixture.repository.now = func() time.Time {
+		fail.Do(cancel)
+		return originalNow()
+	}
+	request := ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "commit-failure", Revision: 1}}}
+	if _, err := host.PublishServiceChanges(ctx, credential, document.ServiceID, request); err == nil {
+		t.Fatal("canceled post-admission write unexpectedly committed")
+	}
+	fixture.repository.mu.Lock()
+	bucket := host.changeBuckets[document.ServiceID]
+	fixture.repository.mu.Unlock()
+	if bucket.updated.IsZero() || !bucket.updated.Equal(fixture.now) || bucket.tokens != 1 {
+		t.Fatalf("failed commit bucket = %+v, want one token at %s", bucket, fixture.now)
+	}
+	fixture.repository.now = originalNow
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, request); err != nil {
+		t.Fatalf("refunded capacity could not publish at the same fake time: %v", err)
 	}
 }
 

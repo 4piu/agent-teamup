@@ -112,6 +112,9 @@ type Host struct {
 	// selection change after capture and a kill that never takes effect.
 	afterLaunchCapture func()
 	terminateProcess   func(*exec.Cmd) error
+	// afterServiceChangeAdmission is a package-test scheduling seam. Production
+	// leaves it nil; it runs after a bucket debit and before repository commit.
+	afterServiceChangeAdmission func()
 
 	lifecycleMu sync.Mutex
 	mu          sync.Mutex
@@ -126,7 +129,9 @@ type Host struct {
 	recoveryAttempts map[string]int
 	recoveryPending  map[string]bool
 	recoveryEpoch    map[string]uint64
-	changeBuckets    map[string]serviceChangeBucket
+	// changeBuckets is read and written only while repository.mu is held. That
+	// lock spans admission through the service-resource commit or refund.
+	changeBuckets map[string]serviceChangeBucket
 }
 
 type ownedProcess struct {

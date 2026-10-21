@@ -86,6 +86,9 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 		}
 		bucket.tokens -= float64(len(request.Changes))
 		host.changeBuckets[serviceID] = bucket
+		if host.afterServiceChangeAdmission != nil {
+			host.afterServiceChangeAdmission()
+		}
 		return func(committed bool) {
 			if committed {
 				return
