@@ -19,16 +19,18 @@ import (
 
 type fakeManagedClaudeController struct {
 	fakeProcess
-	sessionID   string
-	submits     int
-	commandID   string
-	text        string
-	closed      int
-	done        chan struct{}
-	exitOnce    sync.Once
-	active      bool
-	submitErr   error
-	resultErr   error
+	sessionID string
+	submits   int
+	commandID string
+	text      string
+	closed    int
+	done      chan struct{}
+	exitOnce  sync.Once
+	active    bool
+	submitErr error
+	resultErr error
+	// resultText, when set, makes the terminal result an error whose text is this.
+	resultText  string
 	waitIdleErr error
 	closeErr    error
 	// receiptOverride replaces the queued receipt; blockResult makes the
@@ -60,6 +62,9 @@ func (controller *fakeManagedClaudeController) WaitResult(ctx context.Context, c
 	}
 	if controller.resultErr != nil {
 		return claude.Result{}, controller.resultErr
+	}
+	if controller.resultText != "" {
+		return claude.Result{MessageID: commandID, SessionID: controller.sessionID, LifecycleState: "completed", IsError: true, Text: controller.resultText}, nil
 	}
 	return claude.Result{MessageID: commandID, SessionID: controller.sessionID, LifecycleState: "completed"}, nil
 }
@@ -155,6 +160,7 @@ type fakeClaudeRuntime struct {
 	nextMember     string
 	nextSubmitErr  error
 	nextResultErr  error
+	nextResultText string
 }
 
 func (runtime *fakeClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -187,21 +193,21 @@ func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ RegisteredBindi
 	if sessionID != runtime.sessionID || mcpConfig != runtime.mcpConfig {
 		return nil, context.Canceled
 	}
-	controller := &fakeManagedClaudeController{sessionID: sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	controller := &fakeManagedClaudeController{sessionID: sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr, resultText: runtime.nextResultText}
 	if runtime.onLaunch != nil {
 		runtime.onLaunch(controller)
 	}
-	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
+	runtime.nextSubmitErr, runtime.nextResultErr, runtime.nextResultText = nil, nil, ""
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
 }
 func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error) {
 	runtime.launchedResume++
-	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr, resultText: runtime.nextResultText}
 	if runtime.onLaunch != nil {
 		runtime.onLaunch(controller)
 	}
-	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
+	runtime.nextSubmitErr, runtime.nextResultErr, runtime.nextResultText = nil, nil, ""
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
 }
@@ -474,5 +480,17 @@ func TestClaudeDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing.
 	}))
 	if acquired.BindingID != spawned.BindingID || acquired.ProfileID != directProfileID || runtime.launchedResume != 1 {
 		t.Fatalf("direct Claude binding was not reacquired exactly: %+v", acquired)
+	}
+}
+
+// C-2: a Claude onboarding that ends in an error keeps the first line of Claude's own text in the failure summary.
+func TestClaudeOnboardingFailureCarriesClaudesReason(t *testing.T) {
+	manager, _, runtime := claudeManagerFixture(t)
+	runtime.nextResultText = "Failed to authenticate: OAuth session expired and could not be refreshed\nplease log in again"
+	outcome := manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("claude-oauth"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" || outcome.Summary != "Claude: Failed to authenticate: OAuth session expired and could not be refreshed" {
+		t.Fatalf("outcome = %+v", outcome)
 	}
 }

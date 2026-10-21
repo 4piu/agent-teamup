@@ -216,7 +216,10 @@ func TestLaunchGateReleaseWithoutLaunchUsesNoSlot(t *testing.T) {
 	}
 	first.release()
 	first.started() // after release it does nothing
-	second, err := gate.acquire(context.Background())
+	// The fake clock never moves by itself, so a wait would run into this deadline instead of hanging the test.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	second, err := gate.acquire(ctx)
 	if err != nil || clock.timersMade() != 0 {
 		t.Fatalf("second waited: err=%v timers=%d", err, clock.timersMade())
 	}
