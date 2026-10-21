@@ -1,11 +1,65 @@
-import {expect, test} from "@playwright/test";
+import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const claude = "claude-live 6b4ffc41";
 const worker = "opencode-worker a1b2c3";
 
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
+
+async function openWithProcessesExpanded(page: Page) {
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  const card = await openMemberCard(page, personRow(page, claude));
+  await card.getByRole("button", {name: "Conversation", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: `Conversation with ${claude}`});
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", {name: /processes still running/}).click();
+  await expect(panel.getByRole("region", {name: "Processes"}).getByText(/--testNamePattern=case-9/)).toBeVisible();
+  return panel;
+}
+
+// The dialog itself never scrolls. With the worst combination on screen (long working-now text, ten expanded processes, a
+// populated queued strip and the composer at its tallest) the composer stays in view, the transcript overflows, and each
+// bounded region that overflows scrolls on its own.
+test("the panel never scrolls as a whole, in the worst combination", async ({page, request}) => {
+  await request.post(`${mock}/test/process-page`, {data: {mode: "many"}});
+  await request.post(`${mock}/test/managed-conversation`, {data: {action: "running-long"}});
+  const panel = await openWithProcessesExpanded(page);
+  const message = panel.getByRole("textbox", {name: `Direct message to ${claude}`});
+  const send = panel.locator("form.conversation-composer button[type=submit]");
+  for (let index = 1; index <= 6; index++) {
+    await message.fill(`Queued message ${index}: please look at this after the current turn, and keep it short`);
+    await send.click();
+    await expect(panel.getByText(`Queued message ${index}:`, {exact: false}).first()).toBeVisible();
+  }
+  await message.fill(Array.from({length: 200}, (_, index) => `line ${index} of a long draft`).join("\n"));
+  const measures = await panel.evaluate((dialog) => {
+    const box = dialog.getBoundingClientRect();
+    const region = (selector: string) => {
+      const element = dialog.querySelector(selector) as HTMLElement | null;
+      if (!element) return undefined;
+      const before = element.scrollTop;
+      element.scrollTop = element.scrollHeight;
+      const scrolled = element.scrollTop > before;
+      return {overflows: element.scrollHeight > element.clientHeight, scrolled, overflowY: getComputedStyle(element).overflowY};
+    };
+    const composer = (dialog.querySelector("form.conversation-composer") as HTMLElement).getBoundingClientRect();
+    return {scrollHeight: dialog.scrollHeight, clientHeight: dialog.clientHeight, top: box.top, bottom: box.bottom, viewport: innerHeight,
+      composerTop: composer.top, composerBottom: composer.bottom, now: region(".transcript-now"), processes: region(".process-list"), queued: region(".queued-strip"), transcript: region(".transcript-scroll")};
+  });
+  expect(measures.scrollHeight).toBe(measures.clientHeight);
+  expect(measures.bottom).toBeLessThanOrEqual(measures.viewport + 1);
+  expect(measures.composerTop).toBeGreaterThanOrEqual(measures.top);
+  expect(measures.composerBottom).toBeLessThanOrEqual(measures.bottom + 1);
+  expect(measures.transcript?.overflows).toBe(true);
+  for (const region of [measures.now, measures.processes, measures.queued]) {
+    expect(region).toBeDefined();
+    if (region!.overflows) { expect(region!.overflowY).toMatch(/auto|scroll/); expect(region!.scrolled).toBe(true); }
+  }
+});
 
 // The mock refuses what the real proxy refuses, so a call the proxy would turn away fails here too; /test hooks are exempt.
 test("the mock refuses a route the real proxy does not allow, and serves room actions", async ({page}) => {
