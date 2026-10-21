@@ -790,9 +790,13 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return false, len(segments) == 1
 		case "events":
 			return len(segments) == 1, len(segments) == 1
+		// Decision: a worker conversation reads one member's room actions, GET only.
+		// Serves: the end row's sent and acknowledged counts. Evidence: the proxy refused
+		// the read, so every row showed its counts as unknown. Alternative: a wider
+		// members/* allowance (unneeded authority); cost: one more allowlist entry.
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal" || segments[2] == "question-batches")) ||
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal" || segments[2] == "question-batches" || segments[2] == "room-actions")) ||
 				(len(segments) == 4 && ((segments[2] == "inbox" && segments[3] == "summary") || (segments[2] == "notices" && segments[3] != "")))
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
