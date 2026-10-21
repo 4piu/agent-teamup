@@ -8,6 +8,107 @@ test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/seed-demo`);
 });
 
+async function forceDisconnected(page: import("@playwright/test").Page) {
+  let reconnect = false;
+  const fail = (route: import("@playwright/test").Route) => reconnect ? route.continue() : route.abort("failed");
+  await page.route("**/api/v1/events?*", fail);
+  await openPaired(page);
+  await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+  return () => { reconnect = true; };
+}
+
+test("C-2: Retry completes only when the replacement stream delivers its first valid live snapshot", async ({page}) => {
+  const reconnect = await forceDisconnected(page);
+  const requests: string[] = [];
+  page.on("request", request => requests.push(new URL(request.url()).pathname));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/snapshot", async route => { await held; await route.continue(); }, {times: 1});
+  reconnect();
+  await page.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect(page.getByText("Reconnecting…", {exact: true})).toBeVisible();
+  release();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  expect(requests.filter(path => path.endsWith("/api/v1/snapshot"))).toHaveLength(1);
+  expect(requests.filter(path => path.endsWith("/api/v1/events"))).toHaveLength(1);
+});
+
+for (const failure of ["snapshot", "history", "pre-snapshot stream"] as const) {
+  test(`C-3: ${failure} failure settles the explicit Retry and leaves it available`, async ({page}) => {
+    const reconnect = await forceDisconnected(page);
+    const pattern = failure === "snapshot" ? "**/api/v1/snapshot" : failure === "history" ? "**/api/v1/messages?*" : "**/api/v1/events?*";
+    await page.route(pattern, route => route.abort("failed"), {times: 1});
+    reconnect();
+    await page.getByRole("button", {name: "Retry", exact: true}).click();
+    await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeEnabled();
+    await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+  });
+}
+
+for (const clicks of [1, 2] as const) {
+  test(`C-7: ${clicks === 1 ? "one click" : "a double click"} owns one snapshot, history and stream request while scrolled back`, async ({page}) => {
+    const reconnect = await forceDisconnected(page);
+    await page.locator("#message-scroller").evaluate(node => { node.scrollTop = 0; });
+    const counts = {snapshot: 0, history: 0, stream: 0};
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith("/api/v1/snapshot")) counts.snapshot++;
+      if (url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("channel_id")) counts.history++;
+      if (url.pathname.endsWith("/api/v1/events")) counts.stream++;
+    });
+    const retry = page.getByRole("button", {name: "Retry", exact: true});
+    reconnect();
+    if (clicks === 1) await retry.click();
+    else await retry.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+    expect(counts).toEqual({snapshot: 1, history: 1, stream: 1});
+  });
+}
+
+test("C-9: a held limits read shows loading and disables an attachment send until the limits arrive", async ({page}) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/project/limits", async route => { await held; await route.continue(); });
+  await openPaired(page);
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "held.txt", mimeType: "text/plain", buffer: Buffer.from("held")});
+  await expect(page.getByText("Checking file limits…", {exact: true})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  release();
+  await expect(page.getByText("Checking file limits…", {exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
+});
+
+test("C-10: a failed limits read exposes one clean Retry and Retry performs exactly one read", async ({page}) => {
+  let reads = 0;
+  await page.route("**/api/v1/project/limits", async route => {
+    reads++;
+    await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "fixture_secret", message: "raw cause must stay hidden"}})});
+  });
+  await openPaired(page);
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "retry.txt", mimeType: "text/plain", buffer: Buffer.from("retry")});
+  const alert = page.getByRole("alert").filter({hasText: "Couldn't check file limits."});
+  await expect(alert).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("raw cause must stay hidden");
+  const beforeRetry = reads;
+  await alert.getByRole("button", {name: "Retry", exact: true}).click();
+  await expect.poll(() => reads).toBe(beforeRetry + 1);
+  await expect(alert).toBeVisible();
+});
+
+for (const limits of ["loading", "failed"] as const) {
+  test(`C-12: a message without attachments sends while limits are ${limits}`, async ({page, request}) => {
+    let release: (() => void) | undefined;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/v1/project/limits", route => limits === "loading" ? held.then(() => route.continue()) : route.abort("failed"), {times: 1});
+    await openPaired(page);
+    await page.getByRole("textbox", {name: "Message", exact: true}).fill(`No attachment, limits ${limits}`);
+    await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
+    await page.getByRole("button", {name: "Send message", exact: true}).click();
+    await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe(`No attachment, limits ${limits}`);
+    release?.();
+  });
+}
+
 test("a user retry is visible while its snapshot is pending", async ({page}) => {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

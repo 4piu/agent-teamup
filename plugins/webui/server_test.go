@@ -682,17 +682,9 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 		}
 		return response
 	}
-	var replaced []*http.Response
-	for range 5 {
-		replaced = append(replaced, openEvents("0123456789abcdef0123456789abcdef"))
-		waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
-	}
-	third := openEvents("fedcba9876543210fedcba9876543210")
-	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 })
-
-	openPresence := func() (*http.Response, context.CancelFunc) {
+	openPresence := func(tab string) (*http.Response, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
-		request := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil).WithContext(ctx)
+		request := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab="+tab, cookie, nil).WithContext(ctx)
 		request.Header.Set("Origin", running.origin)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -705,24 +697,44 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 		}
 		return response, cancel
 	}
-	presence, cancelPresence := openPresence()
-	defer cancelPresence()
-	replacementPresence, cancelReplacement := openPresence()
-	defer cancelReplacement()
-	running.instance.mu.Lock()
-	tabs := running.instance.liveTabs
-	running.instance.mu.Unlock()
-	if tabs != 1 {
-		t.Fatalf("replacement presence liveTabs = %d", tabs)
+	const firstTab = "0123456789abcdef0123456789abcdef"
+	const secondTab = "fedcba9876543210fedcba9876543210"
+	liveTabCount := func() int {
+		running.instance.mu.Lock()
+		defer running.instance.mu.Unlock()
+		return running.instance.liveTabs
 	}
+	var responses []*http.Response
+	firstEvents := openEvents(firstTab)
+	responses = append(responses, firstEvents)
+	firstPresence, cancelFirstPresence := openPresence(firstTab)
+	defer cancelFirstPresence()
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 && liveTabCount() == 1 })
+
+	replacementEvents := openEvents(firstTab)
+	responses = append(responses, replacementEvents)
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
+	replacementPresence, cancelReplacement := openPresence(firstTab)
+	defer cancelReplacement()
+	tabs := liveTabCount()
+	if tabs != 1 {
+		t.Fatalf("replacement liveTabs = %d", tabs)
+	}
+
+	secondEvents := openEvents(secondTab)
+	responses = append(responses, secondEvents)
+	secondPresence, cancelSecondPresence := openPresence(secondTab)
+	defer cancelSecondPresence()
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 && liveTabCount() == 2 })
+
 	scheduler.fireCurrent()
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 && !running.instance.tabLive() })
-	for _, response := range replaced {
+	for _, response := range responses {
 		_ = response.Body.Close()
 	}
-	_ = third.Body.Close()
-	_ = presence.Body.Close()
+	_ = firstPresence.Body.Close()
 	_ = replacementPresence.Body.Close()
+	_ = secondPresence.Body.Close()
 }
 
 type tabTestTimer struct {
