@@ -104,6 +104,133 @@ func TestCodexActivityRebuildUsesPagedHistoryBeforePublishingIdle(t *testing.T) 
 	}
 }
 
+func TestCodexActivityRebuildRequiresReadableCompletedRolloutForIdle(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("activity-history-table"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	manager.mu.Lock()
+	control := manager.controls[created.BindingID]
+	manager.mu.Unlock()
+	rebuild := func(turns []codex.NativeTurn, historyErr error) store.Binding {
+		t.Helper()
+		controller.mu.Lock()
+		controller.readStatus = "idle"
+		controller.readTurns = []codex.Turn{}
+		controller.listTurns = turns
+		controller.listTurnsErr = historyErr
+		controller.mu.Unlock()
+		control.mu.Lock()
+		control.activityRebuilt = false
+		control.openTurnID = ""
+		control.activityEpoch++
+		control.mu.Unlock()
+		if !manager.reconcileCodexUnknown(created.BindingID, control) || !manager.reconcileCodexAuthoritativeRead(created.BindingID, control) {
+			t.Fatal("activity rebuild did not store")
+		}
+		binding, err := state.Get(authorizedContext(), created.BindingID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return binding
+	}
+	if got := rebuild(nil, errors.New("rollout unreadable")); got.TurnState != "unknown" {
+		t.Fatalf("unreadable rollout published %q, want unknown", got.TurnState)
+	}
+	if got := rebuild([]codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}, nil); got.TurnState != "idle" {
+		t.Fatalf("completed rollout published %q, want idle", got.TurnState)
+	}
+}
+
+func TestSecondDifferentCodexTurnStartInvalidatesBeforeRebuild(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("second-start"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool { return binding.TurnState == "working" })
+
+	second := "00000000-0000-7000-8000-000000000099"
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	controller.mu.Lock()
+	controller.readTurns = []codex.Turn{}
+	controller.listTurns = []codex.NativeTurn{{ID: second, Status: "inProgress"}}
+	controller.afterRead = func() { close(readStarted); <-releaseRead }
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": second, "status": "inProgress"}})
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("conflicting start did not begin rebuild")
+	}
+	unknown, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || unknown.Revision <= working.Revision || unknown.TurnState != "unknown" {
+		t.Fatalf("conflicting start was not linearized as unknown: %+v err=%v", unknown, err)
+	}
+	close(releaseRead)
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > unknown.Revision && binding.TurnState == "working"
+	})
+}
+
+func TestHeldIdleRebuildCannotOverwriteNewerTurnStart(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("held-rebuild-start-race"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	manager.mu.Lock()
+	control := manager.controls[created.BindingID]
+	manager.mu.Unlock()
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.readTurns = []codex.Turn{}
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}
+	controller.afterRead = func() { close(readStarted); <-releaseRead }
+	controller.mu.Unlock()
+	control.mu.Lock()
+	control.activityRebuilt = false
+	control.openTurnID = ""
+	control.activityEpoch++
+	control.mu.Unlock()
+	if !manager.reconcileCodexUnknown(created.BindingID, control) {
+		t.Fatal("could not enter unknown before rebuild")
+	}
+	done := make(chan bool, 1)
+	go func() { done <- manager.reconcileCodexAuthoritativeRead(created.BindingID, control) }()
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("rebuild read did not block")
+	}
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	close(releaseRead)
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("stale rebuild stopped the retained observer")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stale rebuild did not return")
+	}
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool { return binding.TurnState == "working" })
+	if working.AvailabilityCode != "busy" {
+		t.Fatalf("newer start did not win the held rebuild: %+v", working)
+	}
+}
+
 func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T) {
 	_, state, controller, _, pausing := pausingCodexTask(t)
 	baselineWaits := codexObserverWaits(controller)

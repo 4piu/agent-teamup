@@ -754,6 +754,7 @@ func TestAttachableCodexObserverFailsUnknownThenRecoversFromStructuredRead(t *te
 	controller.mu.Lock()
 	controller.readErr = nil
 	controller.readStatus = "idle"
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}
 	controller.mu.Unlock()
 	controller.emitNotification("thread/status/changed", map[string]any{"threadId": nativeThread})
 	recovered := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {

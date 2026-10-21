@@ -293,18 +293,20 @@ type NativeManager struct {
 }
 
 type managedControl struct {
-	mu              sync.Mutex
-	owner           *store.ControlRelease
-	exit            *nativeExitProof
-	controller      CodexController
-	plane           CodexControlPlane
-	observeExternal bool
-	threadID        string
-	workspace       string
-	sandbox         string
-	accountContext  string
-	openTurnID      string
-	activityRebuilt bool
+	mu               sync.Mutex
+	owner            *store.ControlRelease
+	exit             *nativeExitProof
+	controller       CodexController
+	plane            CodexControlPlane
+	observeExternal  bool
+	threadID         string
+	workspace        string
+	sandbox          string
+	accountContext   string
+	openTurnID       string
+	activityRebuilt  bool
+	activityEpoch    uint64
+	activityObserver codexNotificationObserver
 }
 
 type managedClaudeControl struct {
