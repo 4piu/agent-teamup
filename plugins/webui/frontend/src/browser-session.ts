@@ -5,10 +5,19 @@ export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
   return ["unauthenticated", "expired", "activation_required"].includes((error.document as {error?: {code?: string}})?.error?.code ?? "");
 }
-// Decision: a gate outside React owns activation, not component effects.
-// Serves: visible-return activation finishes before acknowledgments/uploads.
-// Evidence: App has independent visibility effects. Alternative: activating in
-// App races them. Cost: one generation and shared promise per visible return.
+/** One activation attempt is abandoned after this long and counts as a network failure. */
+export const activationTimeoutMs = 10_000;
+/** After one failed attempt a single silent retry follows this long later; only a second failure shows the overlay. */
+export const activationRetryDelayMs = 1_000;
+export const unreachableMessage = "Can't reach the room.";
+const invalidActivation = "The browser activation response was invalid.";
+// Decision: a gate outside React owns activation, not component effects, and it is never left "activating" for ever.
+// Serves: visible-return activation finishes before acknowledgments/uploads, and a trusted browser goes straight to the app.
+// Evidence: the old gate dropped an answer or failure that arrived while the tab was hidden (case A to C) and had no bound on
+// a POST that never answers (case D), so the "Connecting…" overlay could stay until a reload. Alternative: activating in App
+// races the independent visibility effects. Cost: one generation and shared promise per episode, and an answer can be applied
+// while the tab is hidden (activation is idempotent on the server, which only records the time).
+// An episode is one run of attempts: the first, then at most one silent retry 1 s later, ending ready, network or denied.
 export class BrowserAccess implements BrowserSession {
   csrfToken = "";
   state: AccessState = "activating";
@@ -16,6 +25,10 @@ export class BrowserAccess implements BrowserSession {
   private generation = 0;
   private visible: boolean;
   private gate: Promise<void> = Promise.resolve();
+  private settle: () => void = () => {};
+  private retried = false;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private abort?: AbortController;
   private stopped = false;
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Set<EventSourceLike>();
@@ -23,31 +36,53 @@ export class BrowserAccess implements BrowserSession {
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
-  async start(): Promise<void> {if (this.generation === 0) this.activate(); await this.wait();}
+  async start(): Promise<void> {if (this.generation === 0) this.episode(); await this.wait();}
+  /**
+   * Hiding changes nothing: an attempt in flight finishes and its answer is applied. A return to visible while ready or in
+   * network starts one silent episode; while an episode is running (an attempt in flight, or its 1 s pause) the return
+   * coalesces into it. "network" is stable: only a return or Try again starts a new episode.
+   */
   visibility(visible: boolean): void {
     if (this.visible === visible || this.stopped) return;
     this.visible = visible;
-    if (!visible) {this.generation++; return;}
-    this.activate();
+    if (visible && (this.state === "ready" || this.state === "network")) this.episode();
   }
-  retry(): void {if (!this.stopped && this.state === "network" && this.visible) this.activate();}
-  private activate(): void {
-    const generation = ++this.generation;
-    this.state = "activating"; this.error = "";
-    const task = (async () => {
+  retry(): void {if (!this.stopped && this.state === "network") this.episode();}
+  private clearRetry(): void {if (this.retryTimer !== undefined) {clearTimeout(this.retryTimer); this.retryTimer = undefined;}}
+  private episode(): void {
+    this.generation++;
+    this.state = "activating"; this.error = ""; this.retried = false;
+    this.gate = new Promise<void>(resolve => {this.settle = resolve;});
+    this.attempt();
+    this.publish();
+  }
+  private attempt(): void {
+    const generation = this.generation;
+    const controller = new AbortController();
+    this.abort = controller;
+    const timeout = setTimeout(() => controller.abort(), activationTimeoutMs);
+    void (async () => {
       try {
-        const response = await launcherJSON<{project_id: string; client_id: string; csrf_token: string}>(this.fetcher, `${this.path}browser-session:activate`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-        if (generation !== this.generation || this.stopped || (!this.visible && generation !== 1)) return;
-        if (!response || response.project_id !== this.entry.projectID || typeof response.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(response.client_id) || typeof response.csrf_token !== "string" || !response.csrf_token) throw new Error("The browser activation response is invalid.");
-        this.csrfToken = response.csrf_token; this.state = "ready"; this.publish();
+        const response = await launcherJSON<{project_id: string; client_id: string; csrf_token: string}>(this.fetcher, `${this.path}browser-session:activate`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: controller.signal});
+        if (generation !== this.generation || this.stopped) return;
+        if (!response || response.project_id !== this.entry.projectID || typeof response.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(response.client_id) || typeof response.csrf_token !== "string" || !response.csrf_token) {this.fail(false); return;}
+        this.csrfToken = response.csrf_token; this.state = "ready"; this.settle(); this.publish();
       } catch (error) {
         if (generation !== this.generation || this.stopped) return;
-        if (authDenied(error)) this.deny(error);
-        else {this.state = "network"; this.error = "Could not connect. Try again."; this.publish();}
-        throw error;
+        if (authDenied(error)) this.deny(error); else this.fail(true);
+      } finally {
+        clearTimeout(timeout);
       }
     })();
-    this.gate = task; void task.catch(() => {}); this.publish();
+  }
+  /** A failed attempt: one silent retry for a transient failure, then the overlay. A malformed answer is not transient. */
+  private fail(transient: boolean): void {
+    if (transient && !this.retried) {
+      this.retried = true;
+      this.retryTimer = setTimeout(() => {this.retryTimer = undefined; this.attempt();}, activationRetryDelayMs);
+      return;
+    }
+    this.state = "network"; this.error = unreachableMessage; this.settle(); this.publish();
   }
   async wait(): Promise<(error: unknown) => void> {
     for (;;) {
@@ -66,12 +101,12 @@ export class BrowserAccess implements BrowserSession {
   refused(error: unknown): void {if (authDenied(error)) this.deny(error);}
   dispose(): void {
     if (this.stopped) return;
-    this.stopped = true;this.generation++;
+    this.stopped = true;this.generation++;this.clearRetry();this.abort?.abort();this.settle();
     for (const stream of this.streams) stream.close();this.streams.clear();
   }
   deny(error?: unknown): void {
     if (this.stopped) return;
-    this.stopped = true; this.generation++; this.state = "denied";
+    this.stopped = true; this.generation++; this.state = "denied"; this.clearRetry(); this.abort?.abort(); this.settle();
     this.error = error instanceof HTTPError ? (error.document as {error?: {message?: string}})?.error?.message ?? "Pair this browser again from the project address." : "This browser is no longer trusted. Pair it again.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }

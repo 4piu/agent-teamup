@@ -1,6 +1,6 @@
 import {describe, it, expect, vi} from "vitest";
 import {BrowserAccess, authDenied} from "./browser-session";
-import {HTTPError, TransportResponseLostError} from "./transport";
+import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
 const entry={projectID:"p",publicPrefix:"/p/"}, path=`/p/c/${"n".repeat(43)}/`;
 const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"a".repeat(32)}`,csrf_token:"csrf"}));
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>{resolve=done;});return{promise,resolve};};
@@ -10,17 +10,21 @@ describe("browser activation gate",()=>{
   const a=access.start(), b=access.start(), privateCall=access.wait().then(()=>{room++;});expect(room).toBe(0);expect(fetcher).toHaveBeenCalledTimes(1);
   answer.resolve(success());await Promise.all([a,b,privateCall]);expect(room).toBe(1);await access.wait();expect(fetcher).toHaveBeenCalledTimes(1);expect(access.csrfToken).toBe("csrf");
  });
- it("rapid hide/show generations cannot release a newer gate from an old completion",async()=>{
-  const first=deferred<Response>(),second=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);const access=new BrowserAccess(entry,path,fetcher);await access.start();
+ it("rapid hide/show keeps one activation in flight and an old completion is applied, not dropped (AT-122 D2, C-10)",async()=>{
+  const first=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(first.promise);const access=new BrowserAccess(entry,path,fetcher);await access.start();
   access.visibility(false);access.visibility(true);access.visibility(false);access.visibility(true);let released=false;const waiting=access.wait().then(()=>{released=true;});
-  first.resolve(success());await first.promise;await Promise.resolve();expect(access.state).toBe("activating");expect(released).toBe(false);
-  second.resolve(success());await waiting;expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(3);
-  access.visibility(true);await access.wait();expect(fetcher).toHaveBeenCalledTimes(3);
+  await Promise.resolve();expect(fetcher).toHaveBeenCalledTimes(2);expect(access.state).toBe("activating");expect(released).toBe(false);
+  first.resolve(success());await waiting;expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
  });
- it("only launcher auth denials retire streams; network loss remains explicit retry",async()=>{
-  expect(authDenied(new HTTPError(401,{error:{code:"unauthenticated"}}))).toBe(true);expect(authDenied(new HTTPError(401,{error:{code:"other"}}))).toBe(false);expect(authDenied(new TransportResponseLostError())).toBe(false);
-  const fetcher=vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(success());const access=new BrowserAccess(entry,path,fetcher);await expect(access.start()).rejects.toThrow();expect(access.state).toBe("network");expect(fetcher).toHaveBeenCalledTimes(1);access.retry();await access.wait();expect(access.state).toBe("ready");
-  const close=vi.fn();access.track({close,addEventListener:()=>{},onopen:null,onerror:null,onmessage:null});access.refused(new HTTPError(401,{error:{code:"expired"}}));expect(close).toHaveBeenCalledOnce();expect(access.state).toBe("denied");await expect(access.wait()).rejects.toThrow();
+ it("only launcher auth denials retire streams; a network loss is retried once silently, then explicit",async()=>{
+  vi.useFakeTimers();
+  try {
+    expect(authDenied(new HTTPError(401,{error:{code:"unauthenticated"}}))).toBe(true);expect(authDenied(new HTTPError(401,{error:{code:"other"}}))).toBe(false);expect(authDenied(new TransportResponseLostError())).toBe(false);
+    const fetcher=vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(success());const access=new BrowserAccess(entry,path,fetcher);const starting=access.start();const settled=expect(starting).rejects.toThrow("Can't reach the room.");
+    await vi.advanceTimersByTimeAsync(0);expect(access.state).toBe("activating");expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);await settled;expect(access.state).toBe("network");expect(fetcher).toHaveBeenCalledTimes(2);access.retry();await access.wait();expect(access.state).toBe("ready");
+    const close=vi.fn();access.track({close,addEventListener:()=>{},onopen:null,onerror:null,onmessage:null});access.refused(new HTTPError(401,{error:{code:"expired"}}));expect(close).toHaveBeenCalledOnce();expect(access.state).toBe("denied");await expect(access.wait()).rejects.toThrow();
+  } finally {vi.useRealTimers();}
  });
  it("lost launcher activation is checked by activated-only endpoint, not passive proof",async()=>{
   const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockResolvedValueOnce(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate again"}}),{status:401}));const access=new BrowserAccess(entry,path,fetcher);await access.start();await access.checkStream();expect(access.state).toBe("denied");expect(fetcher.mock.calls[1][0]).toBe(`${path}pairing-code`);expect(fetcher).toHaveBeenCalledTimes(2);
@@ -31,8 +35,8 @@ describe("initial hidden page",()=>{
  it("activates startup exactly once without waiting for visibility, then checks visible return",async()=>{
   const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=new BrowserAccess(entry,path,fetcher,false);await access.start();expect(access.state).toBe("ready");await access.wait();expect(fetcher).toHaveBeenCalledTimes(1);access.visibility(true);await access.wait();expect(fetcher).toHaveBeenCalledTimes(2);
  });
- it("does not apply a visible-generation completion that arrives after hiding",async()=>{
-  const answer=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);const access=new BrowserAccess(entry,path,fetcher);await access.start();access.visibility(false);access.visibility(true);access.visibility(false);answer.resolve(success());await answer.promise;await Promise.resolve();expect(access.state).toBe("activating");await expect(access.wait()).rejects.toThrow("pending");
+ it("applies a completion that arrives after hiding (AT-122 D2)",async()=>{
+  const answer=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);const access=new BrowserAccess(entry,path,fetcher);await access.start();access.visibility(false);access.visibility(true);access.visibility(false);answer.resolve(success());await access.wait();expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
  });
 });
 
@@ -68,4 +72,118 @@ it("a held old401 cannot retire a successful newer activation even without a new
  const old=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(old.promise).mockResolvedValueOnce(success());
  const access=new BrowserAccess(entry,path,fetcher);await access.start();const checking=access.checkStream();await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
  access.visibility(false);access.visibility(true);await access.wait();old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await checking;expect(access.state).toBe("ready");await access.wait();
+});
+
+// AT-122: a trusted browser goes straight to the app. Each of the four ways the gate could stay "activating" for ever (the cases
+// the diagnosis called A to D) now ends ready or network, and the overlay needs a failed retry, not a slow start.
+type Step = "ok" | "hang" | "offline" | number;
+function scripted(...steps: Step[]) {
+  const calls: {signal?: AbortSignal; open: boolean}[] = [];
+  let inFlight = 0, maxInFlight = 0;
+  const fetcher = vi.fn<typeof fetch>((_input, init) => {
+    const call = {signal: init?.signal ?? undefined, open: true};calls.push(call);const step = steps[calls.length - 1] ?? "ok";
+    inFlight++;maxInFlight = Math.max(maxInFlight, inFlight);
+    const done = () => {if (call.open) {call.open = false;inFlight--;}};
+    if (step === "hang") return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => {done();reject(new DOMException("aborted", "AbortError"));}));
+    if (step === "offline") {done();return Promise.reject(new TypeError("Load failed"));}
+    done();return Promise.resolve(typeof step === "number" ? new Response(JSON.stringify({error: {code: "unavailable"}}), {status: step}) : success());
+  });
+  return {fetcher, calls, maxInFlight: () => maxInFlight};
+}
+const flush = () => vi.advanceTimersByTimeAsync(0);
+const states = (access: BrowserAccess) => {const seen: string[] = [];access.subscribe(() => seen.push(access.state));return seen;};
+async function withClock(run: () => Promise<void>) {vi.useFakeTimers();try {await run();} finally {vi.useRealTimers();}}
+
+describe("a gate that never strands a trusted browser (AT-122)",()=>{
+ it("C-2 case A: a hide during the first activation, then its answer, ends ready",()=>withClock(async()=>{
+  const {fetcher}=scripted("hang");const answered=deferred<Response>();fetcher.mockReset();fetcher.mockReturnValueOnce(answered.promise);
+  const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});access.visibility(false);
+  answered.resolve(success());await flush();expect(access.state).toBe("ready");await access.wait();expect(fetcher).toHaveBeenCalledTimes(1);
+ }));
+ it("C-3 case B: a return interrupted by another hide, then its answer, ends ready",()=>withClock(async()=>{
+  const first=deferred<Response>(),second=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});first.resolve(success());await flush();expect(access.state).toBe("ready");
+  access.visibility(false);access.visibility(true);expect(access.state).toBe("activating");access.visibility(false);second.resolve(success());await flush();expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
+ }));
+ it("C-4 case C: a network failure while hidden is retried by its episode, a visible return during the pause coalesces, and success ends ready",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});access.visibility(false);await flush();
+  expect(access.state).toBe("activating");expect(fetcher).toHaveBeenCalledTimes(1);
+  access.visibility(true);await flush();expect(fetcher).toHaveBeenCalledTimes(1);expect(access.state).toBe("activating");
+  await vi.advanceTimersByTimeAsync(1000);expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(5000);expect(fetcher).toHaveBeenCalledTimes(2);
+ }));
+ it("C-4: a failure while hidden is also retried by itself 1 s later, with no visible event",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,false);void access.start().catch(()=>{});await flush();
+  expect(access.state).toBe("activating");await vi.advanceTimersByTimeAsync(1000);expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
+ }));
+ it("C-5 case D: a POST that never answers is abandoned at 10 s, retried at 11 s, and a second hang is network at 21 s",()=>withClock(async()=>{
+  const {fetcher,calls}=scripted("hang","hang");const access=new BrowserAccess(entry,path,fetcher,true);const seen=states(access);const starting=access.start();const settled=expect(starting).rejects.toThrow("Can't reach the room.");
+  await vi.advanceTimersByTimeAsync(9999);expect(access.state).toBe("activating");expect(calls[0].signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);expect(calls[0].signal?.aborted).toBe(true);expect(access.state).toBe("activating");expect(fetcher).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1000);expect(fetcher).toHaveBeenCalledTimes(2);expect(access.state).toBe("activating");
+  await vi.advanceTimersByTimeAsync(9999);expect(access.state).toBe("activating");
+  await vi.advanceTimersByTimeAsync(1);await settled;expect(access.state).toBe("network");expect(access.error).toBe("Can't reach the room.");expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(seen).toEqual(["activating","network"]);
+ }));
+ it("C-7: one failed attempt then a successful retry never reaches network",()=>withClock(async()=>{
+  const {fetcher}=scripted(503,"ok");const access=new BrowserAccess(entry,path,fetcher,true);const seen=states(access);const starting=access.start();
+  await vi.advanceTimersByTimeAsync(1000);await starting;expect(access.state).toBe("ready");expect(seen).not.toContain("network");expect(seen.at(-1)).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(2);
+ }));
+ it("C-8: a denial is final: no retry, and the message is the launcher's",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({error:{code:"expired",message:"This browser was unused too long and must be paired again."}}),{status:401}));
+  const access=new BrowserAccess(entry,path,fetcher,true);await expect(access.start()).rejects.toThrow();await vi.advanceTimersByTimeAsync(30_000);
+  expect(access.state).toBe("denied");expect(access.error).toBe("This browser was unused too long and must be paired again.");expect(fetcher).toHaveBeenCalledTimes(1);
+ }));
+ it("C-9: Try again from network starts exactly one activation, and a second press while it runs starts none",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","offline","hang");const access=new BrowserAccess(entry,path,fetcher,true);const starting=access.start();const settled=expect(starting).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(1000);await settled;expect(access.state).toBe("network");expect(fetcher).toHaveBeenCalledTimes(2);
+  access.retry();access.retry();await flush();expect(fetcher).toHaveBeenCalledTimes(3);expect(access.state).toBe("activating");
+ }));
+ it("a visible return from network starts a new episode of its own (the next return, not a loop)",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","offline","ok");const access=new BrowserAccess(entry,path,fetcher,false);void access.start().catch(()=>{});
+  await vi.advanceTimersByTimeAsync(1000);expect(access.state).toBe("network");await vi.advanceTimersByTimeAsync(60_000);expect(fetcher).toHaveBeenCalledTimes(2);
+  access.visibility(true);await flush();expect(access.state).toBe("ready");expect(fetcher).toHaveBeenCalledTimes(3);
+ }));
+ it("C-11: a request queued before attempt 1 fails stays pending through the pause and proceeds after attempt 2, never seeing attempt 1's failure",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});
+  const outcomes:string[]=[];const queued=access.wait().then(()=>outcomes.push("proceeded"),(error:Error)=>outcomes.push(`failed: ${error.message}`));
+  await vi.advanceTimersByTimeAsync(999);expect(fetcher).toHaveBeenCalledTimes(1);expect(outcomes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);await queued;expect(outcomes).toEqual(["proceeded"]);expect(access.state).toBe("ready");
+ }));
+ it("C-11: a room stream opened before attempt 1 fails waits behind the whole episode",()=>withClock(async()=>{
+  const {fetcher}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});
+  const opened:string[]=[];vi.stubGlobal("EventSource",class{constructor(readonly url:string){opened.push(url);}close(){}addEventListener(){}onopen=null;onerror=null;onmessage=null;});
+  try {
+   const errors=vi.fn();const stream=sessionEvents(`${path}events`,access);stream.onerror=errors;
+   await vi.advanceTimersByTimeAsync(999);expect(opened).toEqual([]);expect(errors).not.toHaveBeenCalled();
+   await vi.advanceTimersByTimeAsync(1);expect(opened).toEqual([`${path}events`]);expect(errors).not.toHaveBeenCalled();stream.close();
+  } finally {vi.unstubAllGlobals();}
+ }));
+ it("C-12: dispose or deny leaves no pending fetch or timer and publishes nothing later",()=>withClock(async()=>{
+  for (const end of ["dispose","deny"] as const) {
+   const {fetcher,calls}=scripted("hang","hang");const access=new BrowserAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
+   expect(calls[0].open).toBe(true);const before=changed.mock.calls.length;
+   if(end==="dispose")access.dispose();else access.deny();
+   await flush();const after=end==="deny"?before+1:before;
+   expect(calls[0].signal?.aborted).toBe(true);expect(calls[0].open).toBe(false);expect(vi.getTimerCount()).toBe(0);
+   await vi.advanceTimersByTimeAsync(60_000);expect(fetcher).toHaveBeenCalledTimes(1);expect(changed).toHaveBeenCalledTimes(after);
+  }
+  // The same while the 1 s pause is pending.
+  const {fetcher}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});await flush();expect(vi.getTimerCount()).toBe(1);
+  access.dispose();expect(vi.getTimerCount()).toBe(0);await vi.advanceTimersByTimeAsync(5000);expect(fetcher).toHaveBeenCalledTimes(1);
+ }));
+ it("C-10: rapid visibility changes never put a second POST in flight",()=>withClock(async()=>{
+  const {fetcher,maxInFlight}=scripted("hang","hang","hang","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});
+  for(let index=0;index<10;index++){access.visibility(false);access.visibility(true);}
+  await vi.advanceTimersByTimeAsync(40_000);expect(maxInFlight()).toBe(1);
+ }));
+ it("a return while ready re-activates silently once, and requests wait for it",()=>withClock(async()=>{
+  const answer=deferred<Response>();const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);const access=new BrowserAccess(entry,path,fetcher,true);await access.start();
+  access.visibility(false);access.visibility(true);expect(fetcher).toHaveBeenCalledTimes(2);let released=false;const waiting=access.wait().then(()=>{released=true;});await flush();expect(released).toBe(false);
+  answer.resolve(success());await waiting;expect(released).toBe(true);expect(access.state).toBe("ready");
+ }));
+ it("dispose cancels a pending retry and an attempt in flight, so nothing is sent or published later",()=>withClock(async()=>{
+  const {fetcher,calls}=scripted("offline","hang");const access=new BrowserAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
+  const before=changed.mock.calls.length;access.dispose();await vi.advanceTimersByTimeAsync(30_000);expect(fetcher).toHaveBeenCalledTimes(1);expect(changed).toHaveBeenCalledTimes(before);expect(calls).toHaveLength(1);
+ }));
 });

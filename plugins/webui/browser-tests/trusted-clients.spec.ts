@@ -81,14 +81,14 @@ test("unavailable storage gives honest manual pairing and in-memory continuation
  const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Browser storage is unavailable. Enter the current code to pair.");
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
-test("rapid hidden returns cannot release a newer activation or remount the draft",async({page})=>{
+test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay (AT-122 A1)",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Same draft node");const identity=await draft.elementHandle();
- let count=0;const releases:Array<()=>void>=[],entered:Array<()=>void>=[];const first=new Promise<void>(done=>entered.push(done)),second=new Promise<void>(done=>entered.push(done));
- await page.route("**/browser-session:activate",async route=>{const index=count++;const held=new Promise<void>(done=>releases[index]=done);entered[index]();await held;await route.continue();});
- await visibility(page,"hidden");await visibility(page,"visible");await first;await visibility(page,"hidden");await visibility(page,"visible");await second;
- const response=page.waitForResponse(response=>response.url().endsWith("browser-session:activate"));releases[0]();await response;
- await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toBeVisible();expect(await identity!.evaluate(node=>node.isConnected)).toBe(true);
- releases[1]();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toHaveValue("Same draft node");expect(await identity!.evaluate(node=>node===document.querySelector("#composer-text"))).toBe(true);expect(count).toBe(2);
+ let count=0;let release!:()=>void;const held=new Promise<void>(done=>release=done);let entered!:()=>void;const first=new Promise<void>(done=>entered=done);
+ await page.route("**/browser-session:activate",async route=>{count++;entered();await held;await route.continue();});
+ await visibility(page,"hidden");await visibility(page,"visible");await first;await visibility(page,"hidden");await visibility(page,"visible");await visibility(page,"hidden");await visibility(page,"visible");
+ await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(await identity!.evaluate(node=>node.isConnected)).toBe(true);
+ const response=page.waitForResponse(response=>response.url().endsWith("browser-session:activate"));release();await response;
+ await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toHaveValue("Same draft node");expect(await identity!.evaluate(node=>node===document.querySelector("#composer-text"))).toBe(true);expect(count).toBe(1);
 });
 
 test("policy UI retains int64 days, explicit conflicts and the existing draft",async({page})=>{
@@ -101,11 +101,12 @@ test("policy UI retains int64 days, explicit conflicts and the existing draft",a
  await expect(page.getByRole("combobox",{name:"Default expiry for new browsers",exact:true}).locator("option:checked")).toHaveText("9223372036854775807 days (current)");
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Policy keeps this draft");
 });
-test("network loss on return offers explicit retry without revocation or automatic activation",async({page})=>{
+test("network loss on return is retried once silently, then offers explicit retry without revocation or further automatic activation",async({page})=>{
  await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Network keeps this draft");await visibility(page,"hidden");let attempts=0;
- await page.route("**/browser-session:activate",async route=>{attempts++;if(attempts===1)await route.abort("failed");else await route.continue();});
- await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Could not connect. Try again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);
- await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(attempts).toBe(2);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Network keeps this draft");
+ await page.route("**/browser-session:activate",async route=>{attempts++;if(attempts<=2)await route.abort("failed");else await route.continue();});
+ await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Can't reach the room.");expect(attempts).toBe(2);expect((await fixture(page)).view.clients).toHaveLength(1);
+ await page.waitForTimeout(2500);expect(attempts).toBe(2);
+ await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(attempts).toBe(3);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Network keeps this draft");
 });
 
 test("retained composer multipart waits for successful return activation",async({page})=>{
@@ -121,7 +122,7 @@ test("retained composer multipart waits for successful return activation",async(
 
 test("auth repair owns keyboard focus over retained Settings and restores draft focus after retry",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Focus stays with this draft");await draft.focus();await visibility(page,"hidden");let attempts=0;
- await page.route("**/browser-session:activate",async route=>{if(++attempts===1)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expect(draft).toHaveValue("Focus stays with this draft");
+ await page.route("**/browser-session:activate",async route=>{if(++attempts<=2)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expect(draft).toHaveValue("Focus stays with this draft");
  await settings(page);const current=(await fixture(page)).view.clients[0];await page.request.post(`${mock}/test/auth`,{data:{restart:true}});const repair=page.getByRole("link",{name:"Open project address",exact:true});await expect(repair).toBeFocused();await page.keyboard.press("Tab");await expect(repair).toBeFocused();await page.keyboard.press("Shift+Tab");await expect(repair).toBeFocused();await page.keyboard.press("Enter");await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(current.id).toMatch(/^wcl_/);
 });
 

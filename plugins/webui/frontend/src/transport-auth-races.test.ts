@@ -27,10 +27,12 @@ for(const kind of ["fetch","multipart"]){
  });
 }
 it("a waiter spanning activation captures the ready generation actually selected, not its initial generation",async()=>{
- const retired=deferred<Response>(),current=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(retired.promise).mockReturnValueOnce(current.promise);
+ // AT-122 D2/C-10: a hide no longer supersedes an activation in flight, so the second hide/show adds no third attempt and the
+ // one answer is the generation the waiter's refusal is bound to.
+ const answer=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise);
  const access=new BrowserAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
  const response=deferred<Response>(),entered=deferred<void>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise}));
  const result=createBrowserTransport(access, access.path).fetchJSON("/api/v1/snapshot").catch(error=>error);
- access.visibility(false);access.visibility(true);retired.resolve(success());current.resolve(success());await entered.promise;
- response.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));expect(await result).toBeInstanceOf(HTTPError);expect(access.state).toBe("denied");expect(activation).toHaveBeenCalledTimes(3);
+ access.visibility(false);access.visibility(true);answer.resolve(success());await entered.promise;
+ response.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));expect(await result).toBeInstanceOf(HTTPError);expect(access.state).toBe("denied");expect(activation).toHaveBeenCalledTimes(2);
 });

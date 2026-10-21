@@ -15,24 +15,26 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
   const [, update] = useState(0);
   const overlay = useRef<HTMLDivElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
-  const wasReady = useRef(access.state === "ready");
+  const wasBlocked = useRef(false);
+  // The overlay is only for a failed connection (after the silent retry) and for a browser that must pair again: never while
+  // a first or returning activation is running, when the app stays interactive and its requests wait on the gate.
+  const isBlocked = () => access.state === "network" || access.state === "denied";
   useEffect(() => access.subscribe(() => {
     // Capture before the retained App becomes inert; retries keep this same
     // target rather than replacing it with a repair control.
-    if (access.state === "activating" && wasReady.current) priorFocus.current = document.activeElement as HTMLElement;
-    wasReady.current = access.state === "ready";
+    if (isBlocked() && !wasBlocked.current) priorFocus.current = document.activeElement as HTMLElement;
+    wasBlocked.current = isBlocked();
     update(value => value + 1);
   }), [access]);
-  const blocked = access.state !== "ready";
+  const blocked = isBlocked();
   useLayoutEffect(() => {
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
   return <div className="authenticated-frame"><BrowserStorageNotice locatorNotice={notice}/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
-      <p role={access.state === "activating" ? "status" : "alert"}>{access.state === "activating" ? "Connecting…" : access.error}</p>
-      {access.state === "network" && <Button variant="outline" onClick={() => access.retry()}>Try again</Button>}
-      <a href={access.entry.publicPrefix}>Open project address</a>
+      <p role="alert">{access.error}</p>
+      {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>Try again</Button> : <a href={access.entry.publicPrefix}>Open project address</a>}
     </div></div>}</div>;
 }
 async function main() {
@@ -78,7 +80,8 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
   // Serves: revoked/returning browsers can reach repair without an old dialog
   // trapping Tab. Alternative: unmounting loses drafts. Cost: one capture guard.
   const repairKeys = (event: KeyboardEvent) => {
-    if (access.state === "ready") return;
+    // Only the repair overlay owns the keyboard; during a silent activation the app keeps it.
+    if (access.state !== "network" && access.state !== "denied") return;
     if (event.key === "Tab") {
       const actions = [...document.querySelectorAll<HTMLElement>(".auth-overlay button:not(:disabled), .auth-overlay a")];
       if (actions.length) {const index = actions.indexOf(document.activeElement as HTMLElement);actions[(index + (event.shiftKey ? -1 : 1) + actions.length) % actions.length].focus();event.preventDefault();}
