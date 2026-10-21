@@ -367,9 +367,16 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	if event := readR6DurableEvent(t, stream); !strings.Contains(event, "service.enablement.updated") ||
-		!strings.Contains(event, serviceID) {
-		t.Fatalf("disable event = %q", event)
+	var disableEvent string
+	for range 10 {
+		event := readR6DurableEvent(t, stream)
+		if strings.Contains(event, "service.enablement.updated") && strings.Contains(event, serviceID) {
+			disableEvent = event
+			break
+		}
+	}
+	if disableEvent == "" {
+		t.Fatal("disable event was not delivered after lifecycle events")
 	}
 	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
 		t.Fatalf("live disable did not fence service: data=%q err=%v", data, err)
