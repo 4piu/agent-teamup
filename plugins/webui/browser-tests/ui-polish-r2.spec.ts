@@ -150,3 +150,27 @@ test("C-4: Plugins and Diagnostics show each decided removal and replacement", a
     await expect(plugins.getByText(gone, {exact: false}), gone).toHaveCount(0);
   }
 });
+
+test("C-5: section headings are small muted capitals, and row labels are plain 500-weight text", async ({page}) => {
+  await load(page, false);
+  const panel = await settingsTab(page, "General");
+  const probe = (name: string) => page.evaluate((variable) => { const element = document.createElement("span"); element.style.color = `var(${variable})`; document.body.append(element); const colour = getComputedStyle(element).color; element.remove(); return colour; }, name);
+  const muted = await probe("--muted-foreground"), ink = await probe("--foreground");
+  const headings = await panel.locator(".ui-form-section > h3").evaluateAll((items) => items.map((h) => { const css = getComputedStyle(h); return {text: h.textContent, size: css.fontSize, weight: css.fontWeight, transform: css.textTransform, spacing: css.letterSpacing, colour: css.color, top: css.marginTop, bottom: css.marginBottom, first: h.parentElement!.matches(":first-child")}; }));
+  expect(headings.length).toBeGreaterThan(2);
+  const rem = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
+  const space = (variable: string) => page.evaluate((name) => { const element = document.createElement("div"); element.style.height = `var(${name})`; document.body.append(element); const value = getComputedStyle(element).height; element.remove(); return value; }, variable);
+  for (const heading of headings) {
+    expect(heading.size, heading.text!).toBe(`${rem * 0.75}px`);
+    expect(heading.weight).toBe("600");
+    expect(heading.transform).toBe("uppercase");
+    expect(parseFloat(heading.spacing)).toBeCloseTo(rem * 0.75 * 0.06, 1);
+    expect(heading.colour).toBe(muted);
+    expect(heading.bottom).toBe(await space("--space-2"));
+    expect(heading.top).toBe(heading.first ? "0px" : await space("--space-8"));
+  }
+  const labels = await panel.locator(".ui-form-label > label, .ui-form-label-text").evaluateAll((items) => items.map((label) => { const css = getComputedStyle(label); return {text: label.textContent, size: css.fontSize, weight: css.fontWeight, colour: css.color}; }));
+  expect(labels.length).toBeGreaterThan(4);
+  const base = await page.evaluate(() => { const element = document.createElement("span"); element.style.fontSize = "var(--text-base)"; document.body.append(element); const size = getComputedStyle(element).fontSize; element.remove(); return size; });
+  for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("500"); expect(label.colour).toBe(ink); }
+});

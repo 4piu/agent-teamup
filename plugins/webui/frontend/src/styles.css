@@ -691,7 +691,6 @@ button.attachment-name { min-height: 24px; border: 0; background: none; color: v
 .pairing-code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size: var(--text-2xl);letter-spacing:.14em;font-weight:650;white-space:nowrap;user-select:all;-webkit-user-select:all;color:var(--foreground);}
 .pairing-copy-status {font-size: var(--text-xs);color:var(--muted-foreground);min-height:1.1em;}
 .pairing-code-expiry {font-size: var(--text-xs);color:var(--muted-foreground);}
-.trusted-settings h3 {font-size: var(--text-base);margin: var(--space-3) 0 var(--space-1);}
 .trusted-browser-row .icon-button {flex:none;}
 .trusted-browser-name-form {flex:1;min-width:0;}
 .trusted-browser-row input {flex:1;min-width:0;}
