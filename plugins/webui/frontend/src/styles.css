@@ -712,7 +712,7 @@ button.attachment-name { min-height: 24px; border: 0; background: none; color: v
 .pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
 .pairing-form :focus-visible,.trusted-settings :focus-visible {outline: var(--ring-width) solid var(--ring);outline-offset: var(--ring-offset);}
 
-.trusted-browser-name-form input {font-size: var(--text-sm);}
+.trusted-browser-name-form input {font-size: var(--text-sm);text-overflow: ellipsis;}
 
 /* Decision: recipient-local top layer and bounded choice scrolling. Serves:
    compact searchable addressing without moving the composer. Evidence: native

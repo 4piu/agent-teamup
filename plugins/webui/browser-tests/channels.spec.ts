@@ -137,6 +137,8 @@ test("New channel has a Cancel that closes it, and a refusal is explained in the
   // Contract A5: exactly this wording; the server's own message goes to the console only.
   await expect(alert).toHaveText("Couldn't save the channel. Try again.");
   await expect(dialog.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
+  // After a refusal the cursor is back in Name, under the Alert (UI round 2, C-8).
+  await expect(dialog.getByRole("textbox", {name: "Name"})).toBeFocused();
   await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("global");
 });
 
@@ -153,6 +155,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
     await create.getByRole("button", {name: "Create", exact: true}).click();
     await expect(create.getByRole("alert")).toHaveCount(1);
     await expect(create.getByRole("alert")).toHaveText("Enter a channel name.");
+    await expect(create.getByRole("textbox", {name: "Name"})).toBeFocused();
     expect(await create.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
     await create.getByRole("button", {name: "Cancel", exact: true}).focus();
     await create.getByRole("textbox", {name: "Name"}).focus();

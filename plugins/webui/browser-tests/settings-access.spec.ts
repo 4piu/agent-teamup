@@ -270,6 +270,28 @@ for (const width of [1280, 390]) {
   });
 }
 
+// UI round 2, C-10: a long browser name truncates with an ellipsis; the full name is its tooltip and accessible name, and
+// "This browser" never shrinks.
+for (const width of [1280, 390]) {
+  test(`a long trusted-browser name truncates at ${width} px and keeps This browser whole`, async ({page}) => {
+    await page.setViewportSize({width, height: 800});
+    const long = `Workstation ${"very-long-browser-name-".repeat(5)}end`.slice(0, 120);
+    await pair(page, long);
+    const panel = await openAccess(page);
+    const input = panel.getByRole("textbox", {name: `Name for ${long}`, exact: true});
+    await expect(input).toBeVisible();
+    await expect(input).toHaveAttribute("title", long);
+    expect(await input.evaluate((element: HTMLInputElement) => ({clipped: element.scrollWidth > element.clientWidth, overflow: getComputedStyle(element).textOverflow}))).toEqual({clipped: true, overflow: "ellipsis"});
+    const badge = panel.locator(".trusted-browser-current");
+    await expect(badge).toHaveText("This browser");
+    const box = (await badge.boundingBox())!;
+    expect(await badge.evaluate((element) => element.scrollWidth <= element.clientWidth + 1 && getComputedStyle(element).flexShrink)).toBe("0");
+    expect(box.width).toBeGreaterThan(40);
+    const row = (await panel.locator(".trusted-browser-list > li").first().boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width);
+  });
+}
+
 for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"] as const) {
   test(`Settings → Access at ${width} px in ${colorScheme}`, async ({page}, info) => {
     await page.setViewportSize({width, height: 800}); await page.emulateMedia({colorScheme});
