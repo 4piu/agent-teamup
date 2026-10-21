@@ -54,11 +54,13 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   expect(style.size / style.body).toBeGreaterThanOrEqual(1.45);
   expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
-  // The label sits on its own line above the code, the copy button beside the code, and the countdown bar below it.
-  const label = panel.locator(".pairing-code-label");
+  // "Pairing code" is the row's one label, in the left column; the copy button sits beside the code and the countdown bar below it.
+  const label = panel.getByText("Pairing code", {exact: true});
+  await expect(label).toHaveCount(1);
   const codeBox = (await code.boundingBox())!;
   const labelBox = (await label.boundingBox())!;
-  expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(codeBox.y + 1);
+  if (page.viewportSize()!.width >= 640) expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(codeBox.x + 1);
+  else expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(codeBox.y + 1);
   const copy = (await panel.getByRole("button", {name: "Copy pairing code", exact: true}).boundingBox())!;
   expect(copy.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width - 1);
   expect(Math.abs((copy.y + copy.height / 2) - (codeBox.y + codeBox.height / 2))).toBeLessThan(codeBox.height);
@@ -126,7 +128,8 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   const panel = await openAccess(page);
   const select = panel.getByRole("combobox", {name: "Expire My browser", exact: true});
   await expect(select.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
-  await expect(panel.getByText("Never expires")).toBeVisible();
+  const facts = panel.locator(".trusted-browser-times");
+  await expect(facts.filter({hasText: "· Never expires"})).toBeVisible();
   await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toBeVisible();
   const puts: string[] = [];
   await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
@@ -135,7 +138,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
   expect(JSON.parse(puts[0])).not.toHaveProperty("name");
   await expect(select).toHaveValue("30");
-  await expect(panel.getByText(/^Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/)).toBeVisible();
+  await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
   const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
   await expect(panel.getByText("Applies to browsers paired from now on")).toBeVisible();
@@ -156,7 +159,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toHaveValue("7");
   await expect(panel.getByRole("combobox", {name: "Expire My browser", exact: true})).toHaveValue("30");
   await panel.getByRole("combobox", {name: "Expire My browser", exact: true}).selectOption("never");
-  await expect(panel.getByText("Never expires")).toBeVisible();
+  await expect(facts.filter({hasText: "· Never expires"}).first()).toBeVisible();
 });
 
 test("expiry presets save on select, keep a non-preset value, and show a failed save", async ({page}) => {
@@ -207,8 +210,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await mine.selectOption("30");
     await expect(mine).toHaveValue("30");
     await expect(other).toHaveValue("never");
-    await expect(panel.getByText(/^Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/)).toHaveCount(1);
-    await expect(panel.getByText("Never expires")).toHaveCount(1);
+    const facts = panel.locator(".trusted-browser-times");
+    await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toHaveCount(1);
+    await expect(facts.filter({hasText: "· Never expires"})).toHaveCount(1);
     const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
     await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in \d+:\d\d$/);
     await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
@@ -227,6 +231,42 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(locked.getByRole("button", {name: "Clear", exact: true})).toHaveCount(0);
     await expect(locked.getByRole("button", {name: "Save", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`at60-instruction-draft-${colorScheme}-${info.project.name}.png`)});
+  });
+}
+
+// Contract A5 item 5 (artboard 3): the browsers in the right-hand column under their label, each row's facts on one line,
+// Expire with its select on one row, and "Pairing code" labelled once.
+for (const width of [1280, 390]) {
+  test(`Settings → Access follows artboard 3 at ${width} px`, async ({page, request}, info) => {
+    await page.setViewportSize({width, height: 800});
+    await pair(page);
+    const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
+    expect((await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}})).ok()).toBe(true);
+    const panel = await openAccess(page);
+    await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toBeVisible();
+    await expect(panel.getByText("Pairing code", {exact: true})).toHaveCount(1);
+    await expect(panel.getByText("Pair another browser")).toHaveCount(0);
+    const label = (await panel.getByText("Trusted browsers", {exact: true}).first().boundingBox())!;
+    const list = (await panel.locator(".trusted-browser-list").boundingBox())!;
+    if (width >= 640) expect(list.x).toBeGreaterThanOrEqual(label.x + label.width - 1);
+    else expect(list.y).toBeGreaterThan(label.y);
+    for (const row of await panel.locator(".trusted-browser-list > li").all()) {
+      const facts = (await row.locator(".trusted-browser-times").boundingBox())!;
+      const fontSize = await row.locator(".trusted-browser-times").evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+      expect(facts.height).toBeLessThanOrEqual(fontSize * 1.8); // one line
+      // Expire is one block (its label over its select, as in artboard 3) in the same band as the browser's name and facts on a
+      // wide panel, and the revoke icon beside it; on a phone it drops to its own line with the icon.
+      const name = (await row.getByRole("textbox").boundingBox())!;
+      const expire = (await row.locator(".trusted-browser-expiry").boundingBox())!;
+      const revoke = (await row.getByRole("button", {name: /^Revoke /}).boundingBox())!;
+      if (width >= 640) {
+        expect(expire.y).toBeLessThan(name.y + name.height);
+        expect(expire.x).toBeGreaterThanOrEqual(name.x + name.width - 1);
+      } else expect(expire.y).toBeGreaterThanOrEqual(name.y + name.height);
+      expect(Math.abs((revoke.y + revoke.height / 2) - (expire.y + expire.height / 2))).toBeLessThan(expire.height);
+      expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.screenshot({path: info.outputPath(`access-artboard3-${width}.png`)});
   });
 }
 

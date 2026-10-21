@@ -77,7 +77,6 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   const text = countdown?.text();
   const absolute = code ? `${code.locked ? "Reopens" : "Expires"} ${formatTime(code.locked ? code.reset_at : code.expires_at)}` : undefined;
   return <div className="pairing-code-block">
-    <strong className="pairing-code-label">Pairing code</strong>
     <div className="pairing-code-row">
       <output className="pairing-code" aria-label="Current pairing code">{shown}</output>
       {copyable && <IconButton icon="copy" label="Copy pairing code" onClick={() => { setStatus(undefined); void copyPairingCode(code!.code!).then(setStatus); }} />}
@@ -118,13 +117,15 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   const {options, selected} = expiryOptions(store.value?.default_expire_after_days);
   const codeExpired = useCallback(() => void store.loadCode(), [store]);
   return <section className="trusted-settings" aria-label="Trusted browsers">
-    <FormSection title="Pair another browser"><FormRow label="Pairing code" help="Enter this code in the browser you want to trust.">
+    <FormSection>
+    <FormRow label="Pairing code" help="Enter this code in the browser you want to trust.">
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
-    </FormRow></FormSection>
-    <FormSection title="Trusted browsers">
+    </FormRow>
     {Object.values(store.errors).map(error => <ErrorNotice key={error.origin} error={error} dismiss={() => store.dismissError(error)} retry={() => {if (error.origin === "list") void store.load();else void store.loadCode();}} />)}
-    {store.value && store.value.clients.length === 0 && <p>No trusted browsers.</p>}
-    <ul className="trusted-browser-list">{store.value?.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}</ul>
+    <FormRow label="Trusted browsers" help={`Each one expires on its own schedule. ${expiryHelp}.`}>
+      {store.value && store.value.clients.length === 0 && <p>No trusted browsers.</p>}
+      <ul className="trusted-browser-list">{store.value?.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}</ul>
+    </FormRow>
     <FormRow label="Default expiry" help={defaultExpiryHelp}>
       <Select aria-label="Default expiry for new browsers" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
@@ -182,18 +183,14 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   return <li data-client-id={client.id}><div className="trusted-browser-row">
     <form className="trusted-browser-name-form" onSubmit={event => {event.preventDefault();void saveName();}}>
       <Input aria-label={`Name for ${client.name}`} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
+      {current && <small className="trusted-browser-current">This browser</small>}
       {dirty && <><Button variant="outline" type="submit" disabled={pending}>Save</Button><Button variant="outline" type="button" disabled={pending} onClick={cancelName}>Cancel</Button></>}
     </form>
-    {current && <small className="trusted-browser-current">This browser</small>}
-    <span className="trusted-browser-times">Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /></span>
+    <span className="trusted-browser-times" title={expiryHelp}>Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /> · {expiryText(client)}</span>
+    <label className="trusted-browser-expiry"><span>Expire</span><Select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
+      {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
     <IconButton buttonRef={revokeButton} icon="trash" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
   </div>
-    <div className="trusted-browser-expiry">
-      <label>Expire <Select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
-        {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
-      <span className="trusted-browser-expires" title={expiryHelp}>{expiryText(client)}</span>
-      <small className="trusted-help">{expiryHelp}</small>
-    </div>
     {mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
       confirmLabel="Revoke" confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>
       <p>{current ? "This browser will lose access and must be paired again." : `${client.name} will immediately lose access to this room.`}</p>

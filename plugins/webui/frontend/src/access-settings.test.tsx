@@ -58,10 +58,13 @@ describe("the expiry shown for a browser", () => {
 
 describe("the pairing code", () => {
   const code = {code: "ABCD-1234", expires_at: "2026-10-17T12:00:00Z", reset_at: "2026-10-17T12:05:00Z", window_ms: 600_000, remaining_ms: 252_000, locked: false};
-  it("puts the label on its own line, then the code with its copy button, in a monospace selectable style, with a live region for the copy result", () => {
+  it("shows the code with its copy button first, in a monospace selectable style, with a live region for the copy result; the label is the row's, not the block's", () => {
     const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
     expect(markup).toMatch(/<output class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
-    expect(markup).toMatch(/<strong class="pairing-code-label">Pairing code<\/strong><div class="pairing-code-row"><output/);
+    // "Pairing code" is the settings row's one label (artboard 3); the block repeats it nowhere.
+    expect(markup).not.toContain("pairing-code-label");
+    expect(markup).not.toContain("Pairing code</");
+    expect(markup).toMatch(/^<div class="pairing-code-block"><div class="pairing-code-row"><output/);
     expect(markup).toContain('aria-label="Copy pairing code"');
     expect(markup.indexOf("Copy pairing code")).toBeGreaterThan(markup.indexOf('class="pairing-code"'));
     expect(markup).toContain('class="pairing-copy-status" role="status"');

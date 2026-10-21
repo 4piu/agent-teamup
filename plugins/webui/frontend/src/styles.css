@@ -685,18 +685,13 @@ button.attachment-name { min-height: 24px; border: 0; background: none; color: v
 .pairing-code-row,.trusted-browser-row,.trusted-browser-row form,.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap: var(--space-1_5);min-width:0;}
 .pairing-code-row {flex-wrap:wrap;}
 .pairing-code-block {display:grid;gap: var(--space-0_5);margin-bottom: var(--space-1);}
-.pairing-code-label {display:block;}
 .pairing-code-countdown {display:grid;gap: var(--space-0_5);}
 .pairing-code-bar {height:.375rem;border-radius: var(--radius-md);background:var(--muted);overflow:hidden;}
 .pairing-code-bar-fill {height:100%;background:var(--primary);border-radius:inherit;}
 .pairing-code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size: var(--text-2xl);letter-spacing:.14em;font-weight:650;white-space:nowrap;user-select:all;-webkit-user-select:all;color:var(--foreground);}
 .pairing-copy-status {font-size: var(--text-xs);color:var(--muted-foreground);min-height:1.1em;}
 .pairing-code-expiry {font-size: var(--text-xs);color:var(--muted-foreground);}
-.trusted-browser-times {font-size: var(--text-xs);color:var(--muted-foreground);}
 .trusted-settings h3 {font-size: var(--text-base);margin: var(--space-3) 0 var(--space-1);}
-.trusted-browser-list {list-style:none;padding: 0;margin: 0;}
-.trusted-browser-list > li {padding: var(--space-1) 0;border-bottom:1px solid var(--border);}
-.trusted-browser-times {display:flex;flex-direction:column;white-space:nowrap;}
 .trusted-browser-row .icon-button {flex:none;}
 .trusted-browser-name-form {flex:1;min-width:0;}
 .trusted-browser-row input {flex:1;min-width:0;}
@@ -704,20 +699,8 @@ button.attachment-name { min-height: 24px; border: 0; background: none; color: v
 .trusted-revoke-confirm span {min-width:0;overflow-wrap:anywhere;}
 .trusted-settings p[role=alert] {font-size: var(--text-sm);color:var(--destructive);margin: var(--space-1) 0;overflow-wrap:anywhere;}
 .inactivity-row {margin-top: var(--space-3);flex-wrap:wrap;}
-.trusted-browser-expiry {display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-0_5) var(--space-1_5);margin-top: var(--space-0_5);min-width:0;}
-.trusted-browser-expiry label {display:flex;align-items:center;gap: var(--space-1);}
-.trusted-browser-expiry select {min-width:0;max-width:100%;}
-.trusted-browser-expires {font-size: var(--text-sm);}
-.trusted-help {flex-basis:100%;font-size: var(--text-xs);color:var(--muted-foreground);}
 .inactivity-row label {flex-wrap:wrap;}
 .inactivity-row select {min-width:0;max-width:100%;}
-@media(max-width:400px) {
-  .trusted-browser-times {max-width:5.5rem;overflow:hidden;}
-  .trusted-browser-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap: var(--space-1) var(--space-1_5);}
-  .trusted-browser-name-form {grid-column:1 / -1;width:100%;}
-  .trusted-browser-current,.trusted-browser-times {grid-column:1;}
-  .trusted-browser-row > .icon-button {grid-column:2;grid-row:2 / span 2;}
-}
 
 .trusted-browser-current {flex:none;font-size: var(--text-xs);color:var(--muted-foreground);white-space:nowrap;}
 
@@ -789,4 +772,19 @@ input[name="agents-after-restart"] { width:24px; height:24px; flex:none; }
 @media (max-width: 40rem) {
   .attachment-list .attachment-list-row { max-width: 100%; flex-wrap: wrap; overflow: hidden; }
   .attachment-list .attachment-list-row .ui-list-trailing { max-width: 100%; flex-wrap: wrap; }
+}
+
+/* Access tab (artboard 3): the browsers are one bordered list in the right-hand column; each row is the name, then its
+   one-line facts, with Expire and the revoke icon at the right. */
+.trusted-browser-list {list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius-md);}
+.trusted-browser-list > li {padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border);}
+.trusted-browser-list > li:last-child {border-bottom:0;}
+.trusted-browser-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name expiry revoke" "times times revoke";align-items:center;gap:var(--space-1) var(--space-3);}
+.trusted-browser-name-form {grid-area:name;}
+.trusted-browser-times {grid-area:times;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--text-xs);color:var(--muted-foreground);}
+.trusted-browser-expiry {grid-area:expiry;display:grid;gap:var(--space-0_5);font-size:var(--text-xs);color:var(--muted-foreground);}
+.trusted-browser-expiry select {min-width:0;max-width:100%;}
+.trusted-browser-row > .icon-button {grid-area:revoke;}
+@media (max-width:40rem) {
+  .trusted-browser-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "times times" "expiry revoke";}
 }

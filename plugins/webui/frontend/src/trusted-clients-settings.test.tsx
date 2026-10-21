@@ -72,13 +72,15 @@ it("each row has an Expire select with Never and the day presets, showing the st
  const f=fixture();const select=expireSelect(f);
  expect(select.props.value).toBe("7");
  expect(labels(select)).toEqual(["Never","After 1 day","After 7 days","After 30 days","After 90 days"]);
- expect(f.find(n=>n.props?.className==="trusted-browser-expires").props.children).toBe(`Expires ${formatTime(client.expires_at!)}`);
- expect(f.find(n=>n.props?.className==="trusted-help").props.children).toBe("Counts from when this browser last opened the Web UI");
+ // One line of facts: Added · used · expiry, with the rule for counting it as the line's title (artboard 3).
+ const facts=f.find(n=>n.props?.className==="trusted-browser-times");
+ expect(facts.props.children.at(-1)).toBe(`Expires ${formatTime(client.expires_at!)}`);
+ expect(facts.props.title).toBe("Counts from when this browser last opened the Web UI");
 });
 it("a browser set to Never says it never expires; another stored value is a current option",()=>{
  const never=fixture({...client,expire_after_days:null,expires_at:null});
  expect(expireSelect(never).props.value).toBe("never");
- expect(never.find(n=>n.props?.className==="trusted-browser-expires").props.children).toBe("Never expires");
+ expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Never expires");
  const odd=fixture({...client,expire_after_days:"14"});
  expect(expireSelect(odd).props.value).toBe("current");expect(labels(expireSelect(odd)).at(-1)).toBe("14 days (current)");
 });
