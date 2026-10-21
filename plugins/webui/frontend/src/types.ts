@@ -192,7 +192,7 @@ export interface ServiceView {
   fresh: boolean;
 }
 
-export type ServiceCommandState = "accepted" | "dispatched" | "succeeded" | "failed" | "outcome_unknown" | "cancelled";
+export type ServiceCommandState = "accepted" | "dispatched" | "succeeded" | "failed" | "outcome_unknown" | "cancelled" | "cancelling" | "forced";
 
 export interface ServiceCommand {
   creation_sequence: number;
