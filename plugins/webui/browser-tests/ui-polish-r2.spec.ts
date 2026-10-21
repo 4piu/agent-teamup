@@ -7,10 +7,10 @@ import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 const mock = "http://127.0.0.1:4179";
 const worker = "opencode-worker a1b2c3";
 
-async function load(page: Page) {
+async function load(page: Page, members = true) {
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  if (members && page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
 
 test.beforeEach(async ({request}) => {
@@ -105,4 +105,48 @@ test("C-3: pointer rows keep no slot for the hidden ⋯, which shows over the ba
   await target.locator(".member-actions .ui-button").focus();
   await expect(target.locator(".member-actions .ui-button")).toHaveCSS("opacity", "1");
   await expect(target.locator(".person-badge")).toHaveCSS("visibility", "hidden");
+});
+
+// C-4: the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
+async function settingsTab(page: Page, tab: string) {
+  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  await panel.getByRole("tab", {name: tab, exact: true}).click();
+  return panel;
+}
+
+test("C-4: General has no help text, and its options explain themselves", async ({page}) => {
+  await load(page, false);
+  const panel = await settingsTab(page, "General");
+  await expect(panel.getByRole("radio", {name: "System", exact: true})).toBeVisible();
+  await expect(panel.locator(".ui-form-help")).toHaveCount(0);
+  const labelsOf = (group: string) => panel.getByRole("radiogroup", {name: group, exact: true}).getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.closest("label")!.textContent!.trim()));
+  expect(await labelsOf("Theme")).toEqual(["System", "Light", "Dark"]);
+  expect((await labelsOf("Managed agents after server restart")).map((label) => label.replace(" (default)", ""))).toEqual(["Keep agents stopped", "Restart agents that were running", "Restart all unpaused agents"]);
+  for (const gone of ["Shown in this browser and its tab.", "Instructions every agent in this room follows.", "Applies from the next server stop.", "Choose this browser's colour scheme.",
+    "Display only; messages are still marked read and failure warnings remain visible.", "Shift+Enter always adds a new line.", "Follow the system", "Managed agents stay stopped.", "Agents that were set to run come back."]) {
+    await expect(panel.getByText(gone), gone).toHaveCount(0);
+  }
+});
+
+test("C-4: Access keeps one help text, shortened, and no other", async ({page}) => {
+  await load(page, false);
+  const panel = await settingsTab(page, "Access");
+  await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
+  await expect(panel.locator(".ui-form-help")).toHaveText(["Enter it in the browser to trust."]);
+  for (const gone of ["Enter this code in the browser you want to trust.", "Applies to browsers paired from now on", "Counts from when this browser last opened the Web UI"]) await expect(panel.getByText(gone), gone).toHaveCount(0);
+});
+
+test("C-4: Plugins and Diagnostics show each decided removal and replacement", async ({page}) => {
+  await load(page, false);
+  const plugins = await settingsTab(page, "Plugins");
+  await expect(plugins.getByText("Runs managed agents.", {exact: true})).toBeVisible();
+  await expect(plugins.getByText("Starts agents in their apps and controls them for the room.")).toHaveCount(0);
+  await expect(plugins.getByText("This page.", {exact: true})).toBeVisible();
+  await expect(plugins.getByText("This page. It is started from the terminal.")).toHaveCount(0);
+  await plugins.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  await expect(plugins.getByRole("heading", {name: "Managed workers"})).toBeVisible();
+  for (const gone of ["Registration and Teamup server lifecycle remain CLI-only.", "Choices are informational. Teamup never auto-submits a configuration change.", "native input remains paused", "wake-ups are paused"]) {
+    await expect(plugins.getByText(gone, {exact: false}), gone).toHaveCount(0);
+  }
 });

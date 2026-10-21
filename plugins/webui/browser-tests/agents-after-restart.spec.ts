@@ -8,14 +8,14 @@ test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);awai
 
 test("the restart setting saves and reloads with accessible responsive states",async({page},info)=>{
  let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});
- await expect(group.getByRole("radio",{name:/Last state/})).toBeChecked();await group.getByRole("radio",{name:/On/}).click();await expect(group.getByRole("radio",{name:/On/})).toBeChecked();
- await panel.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});group=panel.getByRole("group",{name:"After the server restarts"});await expect(group.getByRole("radio",{name:/On/})).toBeChecked();
+ await expect(group.getByRole("radio",{name:/Restart agents that were running/})).toBeChecked();await group.getByRole("radio",{name:/Restart all unpaused agents/}).click();await expect(group.getByRole("radio",{name:/Restart all unpaused agents/})).toBeChecked();
+ await panel.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});group=panel.getByRole("group",{name:"After the server restarts"});await expect(group.getByRole("radio",{name:/Restart all unpaused agents/})).toBeChecked();
  for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.screenshot({path:info.outputPath(`agents-after-restart-${theme}-${page.viewportSize()!.width}.png`)});}
  expect((await new AxeBuilder({page}).include(".settings-panel").analyze()).violations).toEqual([]);
 });
 
 test("changed elsewhere and an older server are explicit",async({page,request})=>{
- await request.post(`${mock}/test/at12`,{data:{setting:{mode:"changed",current:{state:"valid",value:"off",source:"config"}}}});let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});await group.getByRole("radio",{name:/On/}).click();await expect(panel.getByText("Changed elsewhere; showing the current setting.",{exact:true})).toBeVisible();await expect(group.getByRole("radio",{name:/Off/})).toBeChecked();
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"changed",current:{state:"valid",value:"off",source:"config"}}}});let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});await group.getByRole("radio",{name:/Restart all unpaused agents/}).click();await expect(panel.getByText("Changed elsewhere; showing the current setting.",{exact:true})).toBeVisible();await expect(group.getByRole("radio",{name:/Keep agents stopped/})).toBeChecked();
  await panel.getByRole("button",{name:"Close",exact:true}).click();await request.post(`${mock}/test/at12`,{data:{setting:{mode:"404"}}});await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});const older=panel.getByRole("alert").filter({hasText:"Newer Teamup server required"});await expect(older).toHaveCount(1);await expect(older).toContainText("Use teamup server agents-after-restart in a terminal.");await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
 });
 

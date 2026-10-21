@@ -130,7 +130,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expect(select.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
   const facts = panel.locator(".trusted-browser-times");
   await expect(facts.filter({hasText: "· Never expires"})).toBeVisible();
-  await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toBeVisible();
+  await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toHaveCount(0); // no help text (UI round 2, B.4)
   const puts: string[] = [];
   await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
   await select.selectOption("30");
@@ -141,7 +141,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
   const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
-  await expect(panel.getByText("Applies to browsers paired from now on")).toBeVisible();
+  await expect(panel.getByText("Applies to browsers paired from now on")).toHaveCount(0);
   await defaults.selectOption("7");
   await expect(defaults).toHaveValue("7");
   const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();

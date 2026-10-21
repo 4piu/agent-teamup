@@ -53,7 +53,7 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
     finally { setBusy(false); }
   };
   const loadError = store.loadError();
-  return <FormSection title="Project"><FormRow label="Project name" help="Shown in this browser and its tab.">
+  return <FormSection title="Project"><FormRow label="Project name">
     <form className="compact-form project-name-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Input aria-label="Project name" disabled={busy} value={value} placeholder="Teamup" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "project-name-length" : undefined} onChange={(event) => setValue(event.target.value)} />
       {tooLong && <p id="project-name-length" className="validation-error">{length} characters; the limit is 128.</p>}

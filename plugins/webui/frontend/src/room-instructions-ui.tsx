@@ -19,7 +19,7 @@ export function RoomInstructionsSettings({store, snapshot}: {store: RoomInstruct
   const {value, error} = view;
   const [hiddenError, setHiddenError] = useState<typeof view>();
   useEffect(() => { void store.load(); }, [store]);
-  return <FormSection title="Room"><FormRow label="Room instructions" help="Instructions every agent in this room follows."><div className="room-policy">
+  return <FormSection title="Room"><FormRow label="Room instructions"><div className="room-policy">
     {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
     {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
     {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>Try again</Button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}

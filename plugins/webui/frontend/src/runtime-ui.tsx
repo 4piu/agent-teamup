@@ -98,7 +98,6 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   // records, launch forms, plugin versions and the command log, unchanged.
   return <div className="diagnostics">
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
-    <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
       <Button variant="outline" type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</Button>
       <Button variant="outline" type="button" onClick={() => controller.runtime.discardUncertainCommand()}>Discard retry token</Button></div></div>}
@@ -120,9 +119,9 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
 }
 
 const pluginNames: Record<string, [string, string]> = {
-  "teamup.session-manager": ["Managed agents", "Starts agents in their apps and controls them for the room."],
-  "teamup.discord-bridge": ["Discord bridge", "Mirrors room channels to Discord."],
-  "teamup.webui": ["Web UI", "This page. It is started from the terminal."]
+  "teamup.session-manager": ["Managed agents", "Runs managed agents."],
+  "teamup.discord-bridge": ["Discord bridge", "Mirrors channels to Discord."],
+  "teamup.webui": ["Web UI", "This page."]
 };
 
 /**
@@ -351,11 +350,9 @@ function WorkerCard({member, binding, service, commands, controller, disabled}: 
     <header><h4 id={headingID}><TruncatedText text={member.display_name} /></h4><ul className="runtime" aria-label="Manager state">{chips.map(([label, value]) => <li key={label} className="runtime-chip">{`${label}: ${value}`}</li>)}</ul></header>
     <RoomStatus member={member} />
     <p className="binding-id">Binding {binding.binding_id} · revision {binding.revision}</p>
-    {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
-    {binding.pause_state === "pausing" && <p>Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running; controller release is pending.</p>}
-    {binding.pause_state === "paused" && <p>Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released. Resume worker to reacquire the exact controller.</p>}
-    {binding.pause_state === "resuming" && <p>Resuming — native input remains paused until the exact controller is attached.</p>}
-    {binding.pause_state === "error" && <p>Pause or resume needs attention. Inspect this binding before another control action.</p>}
+    {(binding.pause_state === "fencing" || binding.pause_state === "pausing") && <p>Pausing</p>}
+    {(binding.pause_state === "paused" || binding.pause_state === "error") && <p>Paused</p>}
+    {binding.pause_state === "resuming" && <p>Resuming</p>}
     {busy && <p>Provider reports busy/external control. Teamup offers no takeover.</p>}
     <div className="worker-actions">
       {action("worker.inspect")}
@@ -417,7 +414,7 @@ function ConfigurationChoices({result}: {result: Record<string, unknown>}) {
   return <section className="configuration-choices"><h4>Read-only configuration choices</h4>
     <p>Requested: {JSON.stringify(result.requested ?? null)} · Effective: {JSON.stringify(result.effective ?? null)}</p>
     {models.length === 0 ? <p>No model choices were returned.</p> : <ul>{models.map((model, index) => <li key={`${String(model.model)}-${index}`}><strong>{String(model.display_name ?? model.model ?? "unknown")}</strong> ({String(model.model ?? "unknown")}) · efforts {Array.isArray(model.reasoning_efforts) ? model.reasoning_efforts.map(String).join(", ") : "unknown"}{model.hidden === true ? " · hidden" : ""}</li>)}</ul>}
-    <p>Choices are informational. Teamup never auto-submits a configuration change.</p></section>;
+</section>;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined { return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }

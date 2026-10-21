@@ -1,6 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {codeCopied, codeCopyFailed, copyPairingCode, defaultExpiryHelp, expiryHelp, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
+import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
+import * as trustedModule from "./trusted-clients-settings";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {ProjectRenameAction} from "./project-name";
@@ -50,9 +51,9 @@ describe("the expiry shown for a browser", () => {
   it("says so when a duration is too far ahead to show a date", () => {
     expect(expiryText({expire_after_days: "9223372036854775807", expires_at: null})).toBe("Expiry too far ahead to show");
   });
-  it("carries the help text that says what the days count from", () => {
-    expect(expiryHelp).toBe("Counts from when this browser last opened the Web UI");
-    expect(defaultExpiryHelp).toBe("Applies to browsers paired from now on");
+  it("no longer carries the help texts about what the days count from or whom the default applies to (UI round 2, B.4)", () => {
+    expect(Object.keys(trustedModule)).not.toContain("expiryHelp");
+    expect(Object.keys(trustedModule)).not.toContain("defaultExpiryHelp");
   });
 });
 

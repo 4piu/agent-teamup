@@ -190,12 +190,19 @@ describe("managed Pause controls", () => {
     const pausing = {...active, pause_state: "pausing" as const, revision: 2};
     const paused = {...active, pause_state: "paused" as const, revision: 3, controller_state: "none"};
     const errored = {...active, pause_state: "error" as const, revision: 3};
-    expect(renderBinding(pausing)).toContain("Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running");
+    // Diagnostics says only the badge word for each state (UI round 2, B.4), never the old explanatory lines.
+    expect(renderBinding(pausing)).toContain("<p>Pausing</p>");
+    expect(renderBinding({...pausing, pause_state: "fencing" as const})).toContain("<p>Pausing</p>");
+    expect(renderBinding(pausing)).not.toContain("wake-ups are paused");
     expect(renderBinding(pausing)).not.toContain("Pause worker");
-    expect(renderBinding(paused)).toContain("Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released");
+    expect(renderBinding(paused)).toContain("<p>Paused</p>");
+    expect(renderBinding(paused)).not.toContain("managed controller is released");
+    expect(renderBinding({...paused, pause_state: "resuming" as const})).toContain("<p>Resuming</p>");
+    expect(renderBinding({...paused, pause_state: "resuming" as const})).not.toContain("native input remains paused");
     expect(renderBinding(paused)).not.toContain("<legend>Resume worker</legend>");
     expect(renderBinding(paused)).not.toContain("<legend>Release controller</legend>");
-    expect(renderBinding(errored)).toContain("Pause or resume needs attention");
+    expect(renderBinding(errored)).toContain("<p>Paused</p>");
+    expect(renderBinding(errored)).not.toContain("needs attention");
   });
 
   it("offers a separate Stop task only for an inspected Pausing and working Codex binding", () => {

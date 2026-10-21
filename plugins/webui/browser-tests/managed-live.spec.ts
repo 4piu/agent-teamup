@@ -381,7 +381,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await binding.getByRole("button", {name: "Pause worker"}).click();
-  await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible({timeout: 30_000});
+  await expect(binding.getByText("Pausing", {exact: true})).toBeVisible({timeout: 30_000});
   const pauseCommand = panel.locator(".command-list li").filter({hasText: "controller.pause@1"}).last();
   await expect(pauseCommand).toContainText("succeeded");
   recordPhase("pause-pausing-confirmed", `binding=${bindingID}`);
@@ -403,7 +403,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   recordPhase("deferred-admission", `message=${deferredAdmission.message.id} read_state=unread`);
 
   await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible();
+  await expect(binding.getByText("Pausing", {exact: true})).toBeVisible();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
@@ -415,7 +415,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await expect.poll(() => nativeCommandState(nativeCommandPID!, nativeCommandStartTicks), {timeout: 15_000}).toBe("exited");
   recordPhase("native-command-exited", `pid=${nativeCommandPID}`);
 
-  await expect(binding.getByText("Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
+  await expect(binding.getByText("Paused", {exact: true})).toBeVisible({timeout: 45_000});
   await expect(binding.locator("dt:has-text('Controller') + dd")).toHaveText("none");
   await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("idle");
   const inspectCommands = panel.locator(".command-list li").filter({hasText: "worker.inspect@1"});

@@ -99,7 +99,9 @@ test("a keyboard user keeps their place when a card action disables its form whi
 test("a paused Claude worker keeps secondary controls out of Diagnostics", async ({page}) => {
   const panel = await openWorkers(page);
   const paused = card(panel, "claude-live 6b4ffc41");
-  await expect(paused.getByText(/^Paused — wake-ups are paused/)).toBeVisible();
+  // Diagnostics says only the badge word for the state (UI round 2, B.4).
+  await expect(paused.getByText("Paused", {exact: true})).toBeVisible();
+  await expect(paused.getByText(/wake-ups are paused/)).toHaveCount(0);
   await expect(paused.getByRole("button", {name: "Resume worker"})).toHaveCount(0);
   await expect(paused.getByRole("button", {name: "Stop task"})).toHaveCount(0);
   await expect(paused.getByRole("button", {name: "Change model"})).toHaveCount(0);

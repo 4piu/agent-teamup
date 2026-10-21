@@ -35,7 +35,7 @@ export function AgentsAfterRestartControl({store}:{store:AgentsAfterRestartStore
   const [state,setState]=useState(()=>store.current());useEffect(()=>store.subscribe(setState),[store]);useEffect(()=>{void store.load();},[store]);
   const prior=currentOf(state),selected=prior?.state==="valid"?prior.value:undefined;
   const [choice,setChoice]=useState<AgentsAfterRestartValue|undefined>(selected);useEffect(()=>setChoice(selected),[selected]);
-  return <FormSection title="Managed agents"><FormRow label="After the server restarts" help="Applies from the next server stop.">
+  return <FormSection title="Managed agents"><FormRow label="After the server restarts">
     {state.kind==="loading"&&<p role="status">Loading…</p>}
     {state.kind==="unavailable"&&<Alert tone="warning" title="Project config unavailable" detail={<>This setting can't be changed here. Check <code>config.json</code>.</>} />}
     {state.kind==="older"&&<Alert tone="warning" title="Newer Teamup server required" detail={<>Use <code>teamup server agents-after-restart</code> in a terminal.</>} />}
@@ -43,8 +43,8 @@ export function AgentsAfterRestartControl({store}:{store:AgentsAfterRestartStore
     {"notice" in state&&state.notice&&<Alert tone="warning" title="Changed elsewhere" detail={state.notice} />}
     {state.kind==="error"&&<Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label:"Try again",onClick:()=>void store.load()}} />}
     {prior&&<div role="radiogroup" aria-label="Managed agents after server restart">
-      {([['off','Off','Managed agents stay stopped. They start only when you start them.'],['last_state','Last state','Agents that were set to run come back. Paused and stopped agents stay as they were.'],['on','On','Every active, unpaused managed agent starts when the server starts.']] as const).map(([value,label,help])=><Radio key={value} name="agents-after-restart" checked={choice===value} onChange={()=>{setChoice(value);void store.save(value);}}
-        label={<><strong>{label}{value==="last_state"&&state.kind==="valid"&&state.source==="default"?" (default)":""}</strong><small>{help}</small></>} />)}
+      {([['off','Keep agents stopped'],['last_state','Restart agents that were running'],['on','Restart all unpaused agents']] as const).map(([value,label])=><Radio key={value} name="agents-after-restart" checked={choice===value} onChange={()=>{setChoice(value);void store.save(value);}}
+        label={`${label}${value==="last_state"&&state.kind==="valid"&&state.source==="default"?" (default)":""}`} />)}
     </div>}
   </FormRow></FormSection>;
 }

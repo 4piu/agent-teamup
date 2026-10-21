@@ -17,7 +17,7 @@ export async function openProjectRename(page: Page) {
 export async function cycleTheme(page: Page) {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
-  const labels = ["Follow the system", "Light", "Dark"];
+  const labels = ["System", "Light", "Dark"];
   for (let index = 0; index < labels.length; index++) {
     if (await panel.getByRole("radio", {name: labels[index], exact: true}).isChecked()) {
       await panel.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true}).check(); break;
