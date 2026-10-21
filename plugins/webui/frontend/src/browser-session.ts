@@ -1,5 +1,5 @@
 import {launcherJSON, type Fetcher, type ProjectEntry} from "./browser-entry";
-import {HTTPError, type EventSourceLike, type BrowserSession} from "./transport";
+import {HTTPError, reconnectDelay, type EventSourceLike, type BrowserSession} from "./transport";
 export type AccessState = "activating" | "ready" | "network" | "denied";
 export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
@@ -36,7 +36,11 @@ export class BrowserAccess implements BrowserSession {
   private readonly streams = new Set<EventSourceLike>();
   private checking?: {generation: number; task: Promise<void>};
   private leaseTimer?: ReturnType<typeof setTimeout>;
-  constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;}
+  private leaseCadence = 30_000;
+  private leaseEstablished = false;
+  private leaseRetry = 0;
+  private readonly pageShow = () => {if (!this.stopped && this.state === "ready") this.scheduleLease(0);};
+  constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
   async start(): Promise<void> {if (this.generation === 0) this.episode(); await this.wait();}
@@ -112,12 +116,12 @@ export class BrowserAccess implements BrowserSession {
   refused(error: unknown): void {if (authDenied(error)) this.deny(error);}
   dispose(): void {
     if (this.stopped) return;
-    this.stopped = true;this.generation++;this.cancelAttempt();this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
+    this.stopped = true;this.generation++;this.cancelAttempt();this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
     for (const stream of this.streams) stream.close();this.streams.clear();
   }
   deny(error?: unknown): void {
     if (this.stopped) return;
-    this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
+    this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
     this.error = error instanceof HTTPError ? (error.document as {error?: {message?: string}})?.error?.message ?? "Pair this browser again from the project address." : "This browser is no longer trusted. Pair it again.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
@@ -129,14 +133,16 @@ export class BrowserAccess implements BrowserSession {
   }
   private async renewLease(): Promise<void> {
     if (this.stopped || this.state === "denied") return;
-    let next = 30_000;
+    let next = this.leaseCadence;
     try {
       const response = await launcherJSON<{renew_after_ms: number}>(this.fetcher, `${this.path}browser-session:alive`, {
         method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID})
       });
-      if (Number.isFinite(response?.renew_after_ms) && response.renew_after_ms > 0) next = response.renew_after_ms;
+      if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error("The browser tab renewal response is invalid.");
+      this.leaseCadence = response.renew_after_ms;this.leaseEstablished = true;this.leaseRetry = 0;next = this.leaseCadence;
     } catch (error) {
       if (authDenied(error)) {this.deny(error);return;}
+      next = this.leaseEstablished ? this.leaseCadence : reconnectDelay(this.leaseRetry++);
     }
     this.scheduleLease(next);
   }

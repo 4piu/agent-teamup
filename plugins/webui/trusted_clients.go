@@ -399,6 +399,7 @@ func (launcher *launcher) authorizeBrowser(writer http.ResponseWriter, request *
 func (launcher *launcher) denyLocked(id string, except *browserGrant) {
 	delete(launcher.activated, id)
 	delete(launcher.lastUsed, id)
+	launcher.cancelTabLeases(id)
 	for entry := range launcher.registry[id] {
 		// A self-revocation keeps its own request open to write the receipt.
 		if except == nil || except.entry != entry {

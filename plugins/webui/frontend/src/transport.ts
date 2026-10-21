@@ -36,6 +36,7 @@ function httpErrorMessage(status: number, document: unknown): string {
 export class TransportResponseLostError extends Error {
   constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
 }
+export const reconnectDelay = (attempt: number): number => Math.min(250 * 2 ** attempt, 10_000);
 // Decision: bind resources to an explicit authenticated prefix, not the page URL.
 // Serves: a clean project address with scoped cookies. Evidence: fetch, XHR and
 // SSE shared the document base. Alternative: redirects expose it. Cost: one base.
@@ -158,7 +159,7 @@ export function sessionEvents(path: string, session: BrowserSession, reconnect =
           await session.checkStream();
           if (closed || session.state === "denied") return;
           stream.onerror?.();
-          if (reconnect && !closed) timer = setTimeout(() => {timer = undefined;void open();}, Math.min(250 * 2 ** retry++, 10_000));
+          if (reconnect && !closed) timer = setTimeout(() => {timer = undefined;void open();}, reconnectDelay(retry++));
         })();
       };
     } catch {if (!closed && session.state !== "denied") stream.onerror?.();}

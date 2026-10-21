@@ -38,6 +38,8 @@ type Options struct {
 	HeartbeatInterval time.Duration
 	// TabLease bounds streams whose browser page can no longer renew them.
 	TabLease time.Duration
+	// AfterFunc is the deterministic deadline seam used by tab leases.
+	AfterFunc TabLeaseAfterFunc
 	// ActivityInterval paces the use pulses sent while a tab is connected.
 	ActivityInterval time.Duration
 	ShutdownTimeout  time.Duration
@@ -72,6 +74,9 @@ func (options *Options) defaults() {
 	}
 	if options.TabLease <= 0 {
 		options.TabLease = 180 * time.Second
+	}
+	if options.AfterFunc == nil {
+		options.AfterFunc = func(delay time.Duration, callback func()) TabLeaseTimer { return time.AfterFunc(delay, callback) }
 	}
 	if options.ActivityInterval <= 0 {
 		options.ActivityInterval = minimumIdleTimeout / 3
@@ -264,7 +269,6 @@ func (launcher *launcher) start() (<-chan error, error) {
 	launcher.activityCancel = activityCancel
 	launcher.mu.Unlock()
 	go launcher.activityLoop(activityContext)
-	go launcher.tabLeaseLoop(activityContext)
 	if launcher.realClock {
 		go launcher.pairingLoop()
 	}
@@ -494,8 +498,6 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
 		return
 	}
-	launcher.tabOpened()
-	defer launcher.tabClosed()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
@@ -525,9 +527,18 @@ func sameToken(left, right string) bool {
 var browserTabPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type tabStream struct{ cancel context.CancelFunc }
+
+// TabLeaseTimer stops one scheduled tab deadline.
+type TabLeaseTimer interface{ Stop() bool }
+
+// TabLeaseAfterFunc schedules one tab deadline; tests inject a deterministic scheduler.
+type TabLeaseAfterFunc func(time.Duration, func()) TabLeaseTimer
+
 type tabLease struct {
-	expires        time.Time
+	clientID       string
 	room, presence *tabStream
+	timer          TabLeaseTimer
+	generation     uint64
 }
 
 func browserTab(request *http.Request) (string, bool) {
@@ -555,10 +566,10 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab s
 	launcher.mu.Lock()
 	lease := launcher.tabLeases[key]
 	if lease == nil {
-		lease = &tabLease{}
+		lease = &tabLease{clientID: clientID}
 		launcher.tabLeases[key] = lease
 	}
-	lease.expires = launcher.options.Now().Add(launcher.options.TabLease)
+	launcher.resetTabDeadlineLocked(key, lease)
 	if room {
 		if lease.room != nil {
 			lease.room.cancel()
@@ -567,6 +578,12 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab s
 	} else {
 		if lease.presence != nil {
 			lease.presence.cancel()
+		} else {
+			launcher.liveTabs++
+			select {
+			case launcher.tabConnected <- struct{}{}:
+			default:
+			}
 		}
 		lease.presence = stream
 	}
@@ -580,6 +597,15 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab s
 			}
 			if !room && current.presence == stream {
 				current.presence = nil
+				if launcher.liveTabs > 0 {
+					launcher.liveTabs--
+				}
+			}
+			if current.room == nil && current.presence == nil {
+				if current.timer != nil {
+					current.timer.Stop()
+				}
+				delete(launcher.tabLeases, key)
 			}
 		}
 		launcher.mu.Unlock()
@@ -590,41 +616,66 @@ func (launcher *launcher) renewTab(clientID, tab string) {
 	key := clientID + "\x00" + tab
 	launcher.mu.Lock()
 	lease := launcher.tabLeases[key]
-	if lease == nil {
-		lease = &tabLease{}
-		launcher.tabLeases[key] = lease
+	if lease != nil {
+		launcher.resetTabDeadlineLocked(key, lease)
 	}
-	lease.expires = launcher.options.Now().Add(launcher.options.TabLease)
 	launcher.mu.Unlock()
 }
 
-func (launcher *launcher) reapTabLeases(now time.Time) {
+func (launcher *launcher) resetTabDeadlineLocked(key string, lease *tabLease) {
+	lease.generation++
+	generation := lease.generation
+	if lease.timer != nil {
+		lease.timer.Stop()
+	}
+	lease.timer = launcher.options.AfterFunc(launcher.options.TabLease, func() { launcher.expireTab(key, generation) })
+}
+
+func (launcher *launcher) expireTab(key string, generation uint64) {
 	launcher.mu.Lock()
-	defer launcher.mu.Unlock()
-	for key, lease := range launcher.tabLeases {
-		if lease.expires.IsZero() || now.Before(lease.expires) {
-			continue
-		}
-		if lease.room != nil {
-			lease.room.cancel()
-		}
-		if lease.presence != nil {
-			lease.presence.cancel()
-		}
-		delete(launcher.tabLeases, key)
+	lease := launcher.tabLeases[key]
+	if lease == nil || lease.generation != generation {
+		launcher.mu.Unlock()
+		return
+	}
+	delete(launcher.tabLeases, key)
+	if lease.presence != nil && launcher.liveTabs > 0 {
+		launcher.liveTabs--
+	}
+	room, presence := lease.room, lease.presence
+	launcher.mu.Unlock()
+	if room != nil {
+		room.cancel()
+	}
+	if presence != nil {
+		presence.cancel()
 	}
 }
 
-func (launcher *launcher) tabLeaseLoop(ctx context.Context) {
-	ticker := time.NewTicker(launcher.options.TabLease / 6)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			launcher.reapTabLeases(launcher.options.Now())
+func (launcher *launcher) cancelTabLeases(clientID string) {
+	var streams []*tabStream
+	launcher.mu.Lock()
+	for key, lease := range launcher.tabLeases {
+		if clientID != "" && lease.clientID != clientID {
+			continue
 		}
+		if lease.timer != nil {
+			lease.timer.Stop()
+		}
+		if lease.room != nil {
+			streams = append(streams, lease.room)
+		}
+		if lease.presence != nil {
+			streams = append(streams, lease.presence)
+			if launcher.liveTabs > 0 {
+				launcher.liveTabs--
+			}
+		}
+		delete(launcher.tabLeases, key)
+	}
+	launcher.mu.Unlock()
+	for _, stream := range streams {
+		stream.cancel()
 	}
 }
 
@@ -780,26 +831,6 @@ func copySSE(writer http.ResponseWriter, reader io.Reader) {
 	}
 }
 
-// tabOpened records a live browser connection, a human using the Web UI, and
-// asks for an immediate use pulse so a stopped on-demand server wakes now.
-func (launcher *launcher) tabOpened() {
-	launcher.mu.Lock()
-	launcher.liveTabs++
-	launcher.mu.Unlock()
-	select {
-	case launcher.tabConnected <- struct{}{}:
-	default:
-	}
-}
-
-func (launcher *launcher) tabClosed() {
-	launcher.mu.Lock()
-	if launcher.liveTabs > 0 {
-		launcher.liveTabs--
-	}
-	launcher.mu.Unlock()
-}
-
 func (launcher *launcher) tabLive() bool {
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
@@ -847,6 +878,7 @@ func (launcher *launcher) stopLocked() {
 
 func (launcher *launcher) shutdown() error {
 	launcher.requestStop()
+	launcher.cancelTabLeases("")
 	launcher.mu.Lock()
 	if launcher.activityCancel != nil {
 		launcher.activityCancel()

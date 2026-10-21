@@ -203,3 +203,20 @@ it("renews one page tab on startup and the returned interval while hidden",async
   const reloaded=new BrowserAccess(entry,path,fetcher);expect(reloaded.tabID).not.toBe(access.tabID);access.dispose();reloaded.dispose();
  } finally {vi.useRealTimers();}
 });
+
+it("bootstraps renewal on reconnect backoff, then uses cadence and wakes on pageshow",async()=>{
+ vi.useFakeTimers();const listeners=new Map<string,()=>void>();vi.stubGlobal("window",{addEventListener:(name:string,listener:()=>void)=>listeners.set(name,listener),removeEventListener:(name:string)=>listeners.delete(name)});
+ try {
+  let aliveCalls=0;
+  const fetcher=vi.fn<typeof fetch>((input)=>{
+   if (!String(input).endsWith("browser-session:alive")) return Promise.resolve(success());
+   aliveCalls++;if(aliveCalls===1)return Promise.reject(new TypeError("offline"));if(aliveCalls===2)return Promise.resolve(new Response("{}"));
+   return Promise.resolve(new Response(JSON.stringify({renew_after_ms:1200})));
+  });
+  const access=new BrowserAccess(entry,path,fetcher);await access.start();await vi.advanceTimersByTimeAsync(0);expect(aliveCalls).toBe(1);
+  await vi.advanceTimersByTimeAsync(249);expect(aliveCalls).toBe(1);await vi.advanceTimersByTimeAsync(1);expect(aliveCalls).toBe(2);
+  await vi.advanceTimersByTimeAsync(499);expect(aliveCalls).toBe(2);await vi.advanceTimersByTimeAsync(1);expect(aliveCalls).toBe(3);
+  await vi.advanceTimersByTimeAsync(1200);expect(aliveCalls).toBe(4);listeners.get("pageshow")?.();await vi.advanceTimersByTimeAsync(0);expect(aliveCalls).toBe(5);
+  access.dispose();await vi.advanceTimersByTimeAsync(10_000);expect(aliveCalls).toBe(5);expect(listeners.has("pageshow")).toBe(false);
+ } finally {vi.useRealTimers();vi.unstubAllGlobals();}
+});

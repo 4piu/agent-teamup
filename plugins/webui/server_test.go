@@ -166,7 +166,7 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(writer, fmt.Sprintf(`{"message":{"id":"msg_safe"},"idempotency_replayed":%t}`, replay))
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/events":
-		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" || request.URL.Query().Has("tab") {
+		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" || request.URL.Query().Has("tab") || request.URL.Query().Get("after_sequence") != "0" {
 			http.Error(writer, "bad stream", http.StatusBadRequest)
 			return
 		}
@@ -666,8 +666,8 @@ func TestCoreSSEFlushes(t *testing.T) {
 
 func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 	fixture := newCoreFixture(t)
-	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
-	running := startTestLauncher(t, fixture, Options{Now: func() time.Time { return now }, TabLease: 180 * time.Second})
+	scheduler := &tabTestScheduler{}
+	running := startTestLauncher(t, fixture, Options{TabLease: 180 * time.Second, AfterFunc: scheduler.afterFunc})
 	cookie, _ := signInBrowser(t, running)
 	openEvents := func(tab string) *http.Response {
 		request := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab="+tab, cookie, nil)
@@ -690,32 +690,76 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 	third := openEvents("fedcba9876543210fedcba9876543210")
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	presenceRequest := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil).WithContext(ctx)
-	presenceRequest.Header.Set("Origin", running.origin)
-	presence, err := http.DefaultClient.Do(presenceRequest)
-	if err != nil {
-		t.Fatal(err)
+	openPresence := func() (*http.Response, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		request := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil).WithContext(ctx)
+		request.Header.Set("Origin", running.origin)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if line, err := bufio.NewReader(response.Body).ReadString('\n'); err != nil || line != "event: browser.presence\n" {
+			cancel()
+			t.Fatalf("presence = %q, %v", line, err)
+		}
+		return response, cancel
 	}
-	if line, err := bufio.NewReader(presence.Body).ReadString('\n'); err != nil || line != "event: browser.presence\n" {
-		t.Fatalf("presence = %q, %v", line, err)
+	presence, cancelPresence := openPresence()
+	defer cancelPresence()
+	replacementPresence, cancelReplacement := openPresence()
+	defer cancelReplacement()
+	running.instance.mu.Lock()
+	tabs := running.instance.liveTabs
+	running.instance.mu.Unlock()
+	if tabs != 1 {
+		t.Fatalf("replacement presence liveTabs = %d", tabs)
 	}
-	now = now.Add(181 * time.Second)
-	running.instance.reapTabLeases(now)
+	scheduler.fireCurrent()
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 && !running.instance.tabLive() })
 	for _, response := range replaced {
 		_ = response.Body.Close()
 	}
 	_ = third.Body.Close()
 	_ = presence.Body.Close()
+	_ = replacementPresence.Body.Close()
+}
+
+type tabTestTimer struct {
+	stopped  bool
+	callback func()
+}
+
+func (timer *tabTestTimer) Stop() bool { was := !timer.stopped; timer.stopped = true; return was }
+
+type tabTestScheduler struct {
+	mu     sync.Mutex
+	timers []*tabTestTimer
+}
+
+func (scheduler *tabTestScheduler) afterFunc(_ time.Duration, callback func()) TabLeaseTimer {
+	timer := &tabTestTimer{callback: callback}
+	scheduler.mu.Lock()
+	scheduler.timers = append(scheduler.timers, timer)
+	scheduler.mu.Unlock()
+	return timer
+}
+func (scheduler *tabTestScheduler) fireCurrent() {
+	scheduler.mu.Lock()
+	timers := append([]*tabTestTimer(nil), scheduler.timers...)
+	scheduler.mu.Unlock()
+	for _, timer := range timers {
+		if !timer.stopped {
+			timer.callback()
+		}
+	}
 }
 
 func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 	cookie, csrf := signInBrowser(t, running)
-	for _, route := range []string{"/browser-presence", "/browser-presence?tab=BAD", "/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
+	for _, route := range []string{"/browser-presence", "/browser-presence?tab=BAD", "/browser-presence?tab=0123456789abcdef0123456789abcdef&tab=0123456789abcdef0123456789abcdef", "/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
 		request := browserRequest(t, http.MethodGet, running.baseURL+route, cookie, nil)
 		request.Header.Set("Origin", running.origin)
 		response, err := http.DefaultClient.Do(request)
@@ -745,6 +789,71 @@ func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
 	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&document) != nil || document.Renew != 30_000 {
 		t.Fatalf("alive = %s %#v", response.Status, document)
 	}
+	running.instance.mu.Lock()
+	entries := len(running.instance.tabLeases)
+	running.instance.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("alive allocated %d unknown tab entries", entries)
+	}
+	extra := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:alive", cookie, strings.NewReader(`{"tab":"0123456789abcdef0123456789abcdef","client_id":"wcl_bad"}`))
+	extra.Header.Set("Origin", running.origin)
+	extra.Header.Set("Content-Type", "application/json")
+	extra.Header.Set("X-Teamup-CSRF", csrf)
+	extraResponse, err := http.DefaultClient.Do(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = extraResponse.Body.Close()
+	if extraResponse.StatusCode != http.StatusBadRequest {
+		t.Fatalf("alive extra field = %s", extraResponse.Status)
+	}
+}
+
+func TestTabLeaseStaleTimerAndSlotOnlyCleanup(t *testing.T) {
+	fixture := newCoreFixture(t)
+	scheduler := &tabTestScheduler{}
+	launcher, err := newLauncher(testBootstrap(t, fixture.socketPath), Options{TabLease: time.Minute, AfterFunc: scheduler.afterFunc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomParent, cancelRoom := context.WithCancel(context.Background())
+	presenceParent, cancelPresence := context.WithCancel(context.Background())
+	room, releaseRoom := launcher.claimTabStream(roomParent, testClientID, "0123456789abcdef0123456789abcdef", true)
+	presence, releasePresence := launcher.claimTabStream(presenceParent, testClientID, "0123456789abcdef0123456789abcdef", false)
+	launcher.renewTab(testClientID, "0123456789abcdef0123456789abcdef")
+	scheduler.mu.Lock()
+	stale := scheduler.timers[0]
+	current := scheduler.timers[len(scheduler.timers)-1]
+	scheduler.mu.Unlock()
+	stale.callback()
+	select {
+	case <-room.Done():
+		t.Fatal("stale timer ended room")
+	case <-presence.Done():
+		t.Fatal("stale timer ended presence")
+	default:
+	}
+	cancelRoom()
+	releaseRoom()
+	select {
+	case <-presence.Done():
+		t.Fatal("room end cancelled presence sibling")
+	default:
+	}
+	launcher.mu.Lock()
+	entries, tabs := len(launcher.tabLeases), launcher.liveTabs
+	launcher.mu.Unlock()
+	if entries != 1 || tabs != 1 {
+		t.Fatalf("after room end entries=%d liveTabs=%d", entries, tabs)
+	}
+	current.callback()
+	select {
+	case <-presence.Done():
+	case <-time.After(time.Second):
+		t.Fatal("current timer did not expire presence")
+	}
+	cancelPresence()
+	releasePresence()
 }
 
 func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
