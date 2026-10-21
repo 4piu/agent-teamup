@@ -166,12 +166,12 @@ const itemsIn = (pause: WorkerBindingSummary["pause_state"], controller?: Worker
 
 it("each pause state offers its exact menu items, never Retry now, and Resuming… is unavailable", () => {
   const fenced = [["Conversation", false], ["Pausing…", true], ["Stop current task", true], ["Change model", false]] as const;
-  const stopped = [["Conversation", false], ["Resume", true], ["Change model", false]] as const;
-  expect(itemsIn("fencing").map(([label]) => label)).toEqual(fenced.map(([label]) => label));
-  expect(itemsIn("pausing").map(([label]) => label)).toEqual(fenced.map(([label]) => label));
-  expect(itemsIn("paused", "none").map(([label]) => label)).toEqual(stopped.map(([label]) => label));
+  const stopped = [["Conversation", false], ["Resume", false], ["Change model", false]] as const;
+  expect(itemsIn("fencing")).toEqual(fenced);
+  expect(itemsIn("pausing")).toEqual(fenced);
+  expect(itemsIn("paused", "none")).toEqual(stopped);
   expect(itemsIn("resuming", "none")).toEqual([["Conversation", false], ["Resuming…", true], ["Change model", false]]);
-  expect(itemsIn("error").map(([label]) => label)).toEqual(["Conversation", "Pause", "Stop current task", "Change model"]);
+  expect(itemsIn("error")).toEqual([["Conversation", false], ["Pause", true], ["Stop current task", true], ["Change model", false]]);
   for (const state of ["fencing", "pausing", "paused", "resuming", "error"] as const) {
     expect(itemsIn(state, state === "paused" || state === "resuming" ? "none" : "held").map(([label]) => label), state).not.toContain("Retry now");
   }
