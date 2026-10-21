@@ -164,8 +164,10 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
    const {fetcher,calls}=scripted("hang","hang");const access=new BrowserAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
    expect(calls[0].open).toBe(true);const before=changed.mock.calls.length;
    if(end==="dispose")access.dispose();else access.deny();
+   // Straight away, before anything settles: the attempt's 10 s timer and its abort are already gone.
+   expect(vi.getTimerCount()).toBe(0);expect(calls[0].signal?.aborted).toBe(true);
    await flush();const after=end==="deny"?before+1:before;
-   expect(calls[0].signal?.aborted).toBe(true);expect(calls[0].open).toBe(false);expect(vi.getTimerCount()).toBe(0);
+   expect(calls[0].open).toBe(false);expect(vi.getTimerCount()).toBe(0);
    await vi.advanceTimersByTimeAsync(60_000);expect(fetcher).toHaveBeenCalledTimes(1);expect(changed).toHaveBeenCalledTimes(after);
   }
   // The same while the 1 s pause is pending.

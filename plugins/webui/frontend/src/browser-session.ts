@@ -28,6 +28,7 @@ export class BrowserAccess implements BrowserSession {
   private settle: () => void = () => {};
   private retried = false;
   private retryTimer?: ReturnType<typeof setTimeout>;
+  private attemptTimer?: ReturnType<typeof setTimeout>;
   private abort?: AbortController;
   private stopped = false;
   private readonly listeners = new Set<() => void>();
@@ -49,6 +50,12 @@ export class BrowserAccess implements BrowserSession {
   }
   retry(): void {if (!this.stopped && this.state === "network") this.episode();}
   private clearRetry(): void {if (this.retryTimer !== undefined) {clearTimeout(this.retryTimer); this.retryTimer = undefined;}}
+  /** Ends the episode's machinery at once: the attempt's abort and 10 s timer and the 1 s pause (dispose and deny, before anything settles). */
+  private cancelAttempt(): void {
+    this.clearRetry();
+    if (this.attemptTimer !== undefined) {clearTimeout(this.attemptTimer); this.attemptTimer = undefined;}
+    this.abort?.abort();
+  }
   private episode(): void {
     this.generation++;
     this.state = "activating"; this.error = ""; this.retried = false;
@@ -61,6 +68,7 @@ export class BrowserAccess implements BrowserSession {
     const controller = new AbortController();
     this.abort = controller;
     const timeout = setTimeout(() => controller.abort(), activationTimeoutMs);
+    this.attemptTimer = timeout;
     void (async () => {
       try {
         const response = await launcherJSON<{project_id: string; client_id: string; csrf_token: string}>(this.fetcher, `${this.path}browser-session:activate`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: controller.signal});
@@ -72,6 +80,7 @@ export class BrowserAccess implements BrowserSession {
         if (authDenied(error)) this.deny(error); else this.fail(true);
       } finally {
         clearTimeout(timeout);
+        if (this.attemptTimer === timeout) this.attemptTimer = undefined;
       }
     })();
   }
@@ -101,12 +110,12 @@ export class BrowserAccess implements BrowserSession {
   refused(error: unknown): void {if (authDenied(error)) this.deny(error);}
   dispose(): void {
     if (this.stopped) return;
-    this.stopped = true;this.generation++;this.clearRetry();this.abort?.abort();this.settle();
+    this.stopped = true;this.generation++;this.cancelAttempt();this.settle();
     for (const stream of this.streams) stream.close();this.streams.clear();
   }
   deny(error?: unknown): void {
     if (this.stopped) return;
-    this.stopped = true; this.generation++; this.state = "denied"; this.clearRetry(); this.abort?.abort(); this.settle();
+    this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();
     this.error = error instanceof HTTPError ? (error.document as {error?: {message?: string}})?.error?.message ?? "Pair this browser again from the project address." : "This browser is no longer trusted. Pair it again.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
