@@ -164,6 +164,9 @@ type Finding struct {
 	// able to read and the key is not there. Cannot tell is Unavailable.
 	Found        bool
 	NativeTurnID string
+	// AbsorbedInto is the key of the running turn that took this command into itself, when the history shows the key only as
+	// a command absorbed mid-turn rather than as a turn of its own. Ended and EndedAt are then the absorbing turn's.
+	AbsorbedInto string
 	// Ended and EndedAt are set when the history shows the turn finished.
 	Ended   bool
 	EndedAt *time.Time

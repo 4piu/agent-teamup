@@ -527,3 +527,65 @@ func TestLargeFileReadsSmallTail(t *testing.T) {
 		t.Fatalf("second page read %d bytes", got)
 	}
 }
+
+// The fixture has the record shapes of Claude 2.1.302 for a command taken into a running turn: a queued_command
+// attachment and a queue-operation remove/absorbed_mid_turn naming the command, and no user record for it. Text and
+// ids are replaced. Turn u-A has ended; turn u-B is the last one and still running.
+const (
+	absorbedIntoEnded   = "4ed2d09a-2805-5ccb-9a18-5d97bc39bfa7"
+	absorbedIntoRunning = "983ec949-7742-5dea-af89-c650666bebfc"
+)
+
+func absorbedStore(t *testing.T) *Reader {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "absorbed-mid-turn.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := store(t, string(data))
+	return r
+}
+
+func TestFindAbsorbedCommandReportsItsAbsorbingTurn(t *testing.T) {
+	r := absorbedStore(t)
+	ctx := context.Background()
+	ended, err := r.Find(ctx, target, absorbedIntoEnded, time.Time{})
+	if err != nil || !ended.Found || ended.AbsorbedInto != "u-A" || !ended.Ended || ended.EndedAt == nil || ended.Unavailable != nil {
+		t.Fatalf("absorbed into an ended turn = %+v %v", ended, err)
+	}
+	running, err := r.Find(ctx, target, absorbedIntoRunning, time.Time{})
+	if err != nil || !running.Found || running.AbsorbedInto != "u-B" || running.Ended || running.Unavailable != nil {
+		t.Fatalf("absorbed into a running turn = %+v %v", running, err)
+	}
+	// The absorbing turn began long before the command was submitted: the since bound does not hide it.
+	late, err := r.Find(ctx, target, absorbedIntoEnded, time.Date(2026, 10, 19, 7, 24, 30, 0, time.UTC))
+	if err != nil || !late.Found || late.AbsorbedInto != "u-A" {
+		t.Fatalf("with a since after the turn began = %+v %v", late, err)
+	}
+}
+
+func TestFindLeavesOtherKeysAsTheyWere(t *testing.T) {
+	r := absorbedStore(t)
+	ctx := context.Background()
+	if got, err := r.Find(ctx, target, "44444444-2805-5ccb-9a18-5d97bc39bfa7", time.Time{}); err != nil || got.Found || got.AbsorbedInto != "" || got.Unavailable != nil {
+		t.Fatalf("a key nothing mentions = %+v %v", got, err)
+	}
+	if got, err := r.Find(ctx, target, "u-A", time.Time{}); err != nil || !got.Found || got.AbsorbedInto != "" || !got.Ended {
+		t.Fatalf("a key with a user record = %+v %v", got, err)
+	}
+	// A queue operation that is not an absorption of this command is not one.
+	other := strings.Replace(mustRead(t, "testdata/absorbed-mid-turn.jsonl"), `"reason":"absorbed_mid_turn"`, `"reason":"dequeued"`, -1)
+	r2, _ := store(t, other)
+	if got, _ := r2.Find(ctx, target, absorbedIntoEnded, time.Time{}); got.Found {
+		t.Fatalf("a removal for another reason was taken as an absorption: %+v", got)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
