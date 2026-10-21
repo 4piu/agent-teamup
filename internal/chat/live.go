@@ -38,7 +38,6 @@ type liveHub struct {
 	nextSequence   uint64
 	nextToken      uint64
 	subscribers    map[uint64]*liveSubscriber
-	sessionStreams map[string]int
 	// serverBuild is this process's build; connectorBuilds are what each
 	// member's current external connector reported when it attached.
 	serverBuild     buildinfo.Identity
@@ -95,9 +94,6 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 	if config.MaxSubscribers == 0 {
 		config.MaxSubscribers = DefaultMaxLiveSubscribers
 	}
-	if config.MaxStreamsPerSession == 0 {
-		config.MaxStreamsPerSession = DefaultMaxSessionStreams
-	}
 	if config.MaxBufferEvents == 0 {
 		config.MaxBufferEvents = DefaultMaxLiveBufferEvents
 	}
@@ -110,7 +106,7 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		}
 	}
 	if clock == nil || config.EvidenceFutureSkew < 0 ||
-		config.MaxStatusBytes < 1 || config.MaxSubscribers < 1 || config.MaxStreamsPerSession < 1 ||
+		config.MaxStatusBytes < 1 || config.MaxSubscribers < 1 ||
 		config.MaxBufferEvents < 1 || config.MaxBufferBytes < 1 {
 		return nil, errors.New("invalid live-state configuration")
 	}
@@ -118,7 +114,6 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		clock: clock, config: config, members: make(map[string]liveMemberState),
 		statuses: make(map[string]*agentStatusRecord),
 		runtime:  LiveRuntime{State: "ready"}, subscribers: make(map[uint64]*liveSubscriber),
-		sessionStreams: make(map[string]int),
 		serverBuild:    buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
 	}, nil
 }
@@ -315,7 +310,7 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 func (hub *liveHub) register(sessionID string) (LiveRegistration, error) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	if len(hub.subscribers) >= hub.config.MaxSubscribers || hub.sessionStreams[sessionID] >= hub.config.MaxStreamsPerSession {
+	if len(hub.subscribers) >= hub.config.MaxSubscribers {
 		return LiveRegistration{}, fmt.Errorf("%w: live stream registration limit", ErrResourceLimit)
 	}
 	hub.nextToken++
@@ -324,7 +319,6 @@ func (hub *liveHub) register(sessionID string) (LiveRegistration, error) {
 	durableWake := make(chan struct{}, 1)
 	done := make(chan struct{})
 	hub.subscribers[token] = &liveSubscriber{sessionID: sessionID, wake: wake, durableWake: durableWake, done: done}
-	hub.sessionStreams[sessionID]++
 	return LiveRegistration{token: token, wake: wake, durableWake: durableWake, done: done}, nil
 }
 
@@ -454,10 +448,6 @@ func (hub *liveHub) unregister(registration LiveRegistration) {
 		return
 	}
 	delete(hub.subscribers, registration.token)
-	hub.sessionStreams[subscriber.sessionID]--
-	if hub.sessionStreams[subscriber.sessionID] == 0 {
-		delete(hub.sessionStreams, subscriber.sessionID)
-	}
 }
 
 func (hub *liveHub) setRuntime(runtime LiveRuntime) error {

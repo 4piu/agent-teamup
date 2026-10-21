@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem} from "./attachments";
+import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem, DraftAttachments} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
@@ -24,7 +24,16 @@ describe("attachments", () => {
     expect(attachmentErrors([file], limits)).toEqual([]);
     expect(attachmentErrors([file, file], limits)[0]).toBe("Choose at most 1 file.");
     expect(attachmentErrors([new File(["abcd"], "a.log")], limits)[0]).toBe("a.log is over the 3 B limit.");
-    expect(attachmentErrors([file])).toEqual(["Attachment limits are not available yet."]);
+    expect(attachmentErrors([file])).toEqual([]);
+  });
+  it("uses user-facing loading and retry copy while limits are unknown", () => {
+    const file = new File(["abc"], "a.log");
+    const loading = renderToStaticMarkup(<DraftAttachments files={[file]} setFiles={() => undefined} disabled={false} loading retry={() => undefined} />);
+    expect(loading).toContain("Checking file limits…");
+    const failed = renderToStaticMarkup(<DraftAttachments files={[file]} setFiles={() => undefined} disabled={false} loading={false} error="raw internal failure" retry={() => undefined} />);
+    expect(failed).toContain("Couldn&#x27;t check file limits.");
+    expect(failed).toMatch(/<button[^>]*>Retry<\/button>/);
+    expect(failed).not.toContain("raw internal failure");
   });
   it("never renders images inline and keeps removed names without links", () => {
     const item = {id: "att_x", file_name: "<image>.png", media_type: "image/png", size_bytes: 1, sha256: "a".repeat(64), removed: false};

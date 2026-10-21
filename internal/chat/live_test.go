@@ -397,22 +397,22 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 
 func TestLiveRegisterCaptureOrderingLimitsOverflowAndOldToken(t *testing.T) {
 	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{
-		MaxSubscribers: 2, MaxStreamsPerSession: 1, MaxBufferEvents: 4,
+		MaxSubscribers: 2, MaxBufferEvents: 4,
 	}})
 	registration, authenticated, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
 	if err != nil || !authenticated.ExpiresAt.Equal(room.operator.Session.ExpiresAt) {
 		t.Fatalf("register = %#v, %#v, %v", registration, authenticated, err)
 	}
-	if _, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("per-session registration cap = %v", err)
+	secondRegistration, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
+	if err != nil {
+		t.Fatalf("second same-session registration = %v", err)
 	}
 	secondSession, err := room.repo.IssueOperatorSession(room.ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondRegistration, _, err := room.repo.RegisterLive(room.ctx, secondSession.Handle)
-	if err != nil {
-		t.Fatal(err)
+	if _, _, err := room.repo.RegisterLive(room.ctx, secondSession.Handle); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("project registration cap = %v", err)
 	}
 	thirdSession, err := room.repo.IssueOperatorSession(room.ctx, false)
 	if err != nil {
@@ -496,6 +496,22 @@ func TestLiveRegisterCaptureOrderingLimitsOverflowAndOldToken(t *testing.T) {
 	if _, err := overflowRoom.repo.DrainLive(overflow); !errors.Is(err, ErrLiveOverflow) {
 		t.Fatalf("overflow termination = %v", err)
 	}
+}
+
+func TestLiveAllowsMoreThanFourStreamsPerSessionAndKeepsRoomLimit(t *testing.T) {
+	room := newRoomFixture(t)
+	registrations := make([]LiveRegistration, 0, DefaultMaxLiveSubscribers)
+	for index := 0; index < DefaultMaxLiveSubscribers; index++ {
+		registration, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
+		if err != nil {
+			t.Fatalf("same-session stream %d = %v", index+1, err)
+		}
+		registrations = append(registrations, registration)
+	}
+	if _, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("stream 65 = %v", err)
+	}
+	for _, registration := range registrations { room.repo.UnregisterLive(registration) }
 }
 
 func TestReadLiveSnapshotConsumesNoRegistrationCapacity(t *testing.T) {

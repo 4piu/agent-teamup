@@ -104,7 +104,6 @@ const (
 	DefaultAgentEvidenceSkew   = 5 * time.Second
 	DefaultMaxAgentStatusBytes = 4 << 20
 	DefaultMaxLiveSubscribers  = 64
-	DefaultMaxSessionStreams   = 4
 	DefaultMaxLiveBufferEvents = 256
 	DefaultMaxLiveBufferBytes  = 1 << 20
 )
@@ -121,7 +120,6 @@ type LiveConfig struct {
 	EvidenceFutureSkew   time.Duration
 	MaxStatusBytes       int
 	MaxSubscribers       int
-	MaxStreamsPerSession int
 	MaxBufferEvents      int
 	MaxBufferBytes       int
 	AfterFunc            LiveAfterFunc

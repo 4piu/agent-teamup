@@ -280,7 +280,7 @@ func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) 
 			_ = response.Body.Close()
 		}
 	}()
-	for index := 0; index < chat.DefaultMaxSessionStreams; index++ {
+	for index := 0; index < chat.DefaultMaxLiveSubscribers; index++ {
 		response := open()
 		streams = append(streams, response)
 		if response.StatusCode != http.StatusOK {

@@ -475,6 +475,9 @@ export interface RoomView {
   attachmentRevision?: number;
   connection: ConnectionState;
   error?: string;
+  /** A user-requested reconnect is pending until its replacement stream proves live. */
+  retrying?: boolean;
+  connectionIssue?: "unreachable" | "response";
   snapshot?: RoomSnapshot;
   live?: LiveSnapshot;
   selectedChannelID?: string;

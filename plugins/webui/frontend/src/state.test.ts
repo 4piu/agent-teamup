@@ -421,13 +421,31 @@ describe("RoomController synchronization", () => {
     expect(controller.current().connection).toBe("disconnected");
     const timers = transport.timers.length, opened = transport.sources.length;
     transport.responses = [snapshot(5), page(4)];
-    await controller.retryConnection();
+    const retry = controller.retryConnection();
+    await settle();
     // It read again at once, opened a new stream, and left no stale retry timer behind.
     expect(transport.sources.length).toBe(opened + 1);
     expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().retrying).toBe(true);
     transport.sources.at(-1)!.emit("live.snapshot", live());
+    await retry;
     expect(controller.current().connection).toBe("connected");
+    expect(controller.current().retrying).toBe(false);
     expect(transport.timers.length).toBeGreaterThanOrEqual(timers);
+  });
+
+  it("deduplicates a pending user retry until the first live snapshot", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2)];
+    const controller = new RoomController(transport);
+    const first = controller.retryConnection(), second = controller.retryConnection();
+    expect(second).toBe(first);
+    await settle();
+    expect(transport.requests.filter((path) => path === "/api/v1/snapshot")).toHaveLength(1);
+    expect(transport.sources).toHaveLength(1);
+    transport.sources[0].emit("live.snapshot", live());
+    await Promise.all([first, second]);
+    expect(controller.current().connection).toBe("connected");
   });
 
   it("rejects a known non-snapshot first event and recovers through full resync", async () => {

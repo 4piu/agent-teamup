@@ -30,7 +30,7 @@ export function attachmentBytes(value: string | number): string {
 
 export function attachmentErrors(files: File[], limits?: AttachmentLimits): string[] {
   if (files.length === 0) return [];
-  if (!limits) return ["Attachment limits are not available yet."];
+  if (!limits) return [];
   const errors: string[] = [];
   if (files.length > limits.max_message_attachments) errors.push(`Choose at most ${limits.max_message_attachments} ${limits.max_message_attachments === 1 ? "file" : "files"}.`);
   for (const file of files) {
@@ -51,16 +51,29 @@ export function attachmentFailure(cause: unknown): string {
 export function useAttachmentLimits(controller: RoomController, connection: RoomView["connection"]) {
   const [limits, setLimits] = useState<AttachmentLimits>();
   const [error, setError] = useState<string>();
-  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const request = useRef(0);
+  const previousConnection = useRef<RoomView["connection"] | undefined>(undefined);
+  const load = () => {
+    const current = ++request.current;
+    if (!limits) { setLoading(true); setError(undefined); }
+    void controller.attachmentLimits().then((value) => {
+      if (current !== request.current) return;
+      setLimits(value); setError(undefined); setLoading(false);
+    }, (cause) => {
+      if (current !== request.current) return;
+      console.warn("Could not read attachment limits", cause);
+      if (!limits) setError("Couldn't check file limits.");
+      setLoading(false);
+    });
+  };
+  useEffect(() => { load(); return () => { request.current++; }; }, [controller]);
   useEffect(() => {
-    if (connection !== "connected") return;
-    let current = true;
-    setLimits(undefined); setError(undefined);
-    void controller.attachmentLimits().then((value) => { if (current) setLimits(value); },
-      (cause) => { if (current) setError(cause instanceof Error ? cause.message : "Could not read attachment limits."); });
-    return () => { current = false; };
-  }, [controller, connection, retry]);
-  return {limits, error, retry: () => setRetry((value) => value + 1)};
+    const previous = previousConnection.current;
+    previousConnection.current = connection;
+    if (previous !== undefined && previous !== "connected" && connection === "connected") load();
+  }, [controller, connection]);
+  return {limits, error, loading, retry: load};
 }
 
 export function AttachmentPicker({files, setFiles, disabled, limits}: {files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits}) {
@@ -72,8 +85,8 @@ export function AttachmentPicker({files, setFiles, disabled, limits}: {files: Fi
   </div>;
 }
 
-export function DraftAttachments({files, setFiles, disabled, limits, error, retry}: {
-  files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; retry: () => void;
+export function DraftAttachments({files, setFiles, disabled, limits, error, loading, retry}: {
+  files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; loading: boolean; retry: () => void;
 }) {
   const [previews, setPreviews] = useState<Map<File, string>>(new Map());
   const urls = useRef(new Map<File, string>());
@@ -90,9 +103,10 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, retr
   }, [files]);
   useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); urls.current.clear(); }, []);
   const errors = attachmentErrors(files, limits);
-  if (files.length === 0 && !error) return null;
+  if (files.length === 0) return null;
   return <div className="draft-attachments">
-    {error && <p className="validation-error" role="alert">{error} <Button variant="ghost" type="button" onClick={retry}>Retry limits</Button></p>}
+    {!limits && loading && <p className="muted">Checking file limits…</p>}
+    {!limits && error && <p className="validation-error" role="alert">Couldn't check file limits. <Button variant="ghost" type="button" onClick={retry}>Retry</Button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span>{file.name}<small>{attachmentBytes(file.size)}</small></span></>;
