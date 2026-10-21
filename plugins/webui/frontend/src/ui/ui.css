@@ -29,6 +29,9 @@
 /* Badge */
 .ui-badge{display:inline-flex;align-items:center;gap:var(--space-1);border:1px solid transparent;border-radius:var(--radius-sm);padding:0 var(--space-1_5);font-size:var(--text-xs);line-height:var(--leading-sm);font-weight:500;white-space:nowrap;background:var(--muted);color:var(--foreground)}
 .ui-badge-dot{width:.5rem;height:.5rem;border-radius:var(--radius-xl);background:currentColor;flex:none}
+.ui-badge-spinner{width:.625rem;height:.625rem;border:2px solid currentColor;border-right-color:transparent;border-radius:var(--radius-xl);flex:none}
+@media (prefers-reduced-motion:no-preference){.ui-badge-spinner{animation:ui-badge-spin var(--duration-spin) linear infinite}}
+@keyframes ui-badge-spin{to{transform:rotate(360deg)}}
 .ui-badge[data-tone=accent]{background:var(--primary-soft);color:var(--primary-ink)}
 .ui-badge[data-tone=success]{border-color:var(--success);color:var(--success);background:transparent}
 .ui-badge[data-tone=warning]{border-color:var(--notice-warning-border);background:var(--notice-warning-bg);color:var(--notice-warning-ink)}

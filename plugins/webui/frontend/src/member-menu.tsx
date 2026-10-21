@@ -216,7 +216,8 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
   }
   const paused = binding?.pause_state === "paused" || binding?.pause_state === "resuming";
   if (paused || (binding && binding.controller_state === "none" && binding.pause_state === "none")) {
-    actions.push({icon: "play", label: "Resume", unavailable: blocked ?? (!has("controller.acquire") ? "The session manager does not offer Resume." : !gates?.canAcquire
+    const resuming = binding?.pause_state === "resuming";
+    actions.push({icon: "play", label: resuming ? "Resuming…" : "Resume", unavailable: blocked ?? (resuming ? "It is already resuming; its controller is being attached." : !has("controller.acquire") ? "The session manager does not offer Resume." : !gates?.canAcquire
       ? gates?.busy ? "Its app reports it is in use elsewhere; Teamup does not take it over." : "Resume is possible once the worker is idle and released." : undefined),
       run: () => void perform(() => submit("controller.acquire", binding!))});
   } else {

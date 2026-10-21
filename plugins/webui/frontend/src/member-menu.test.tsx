@@ -155,3 +155,24 @@ it("a list row's menu starts with Move up and Move down, and names why one is un
   actions[1].run();
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+// UI round 2, C-7 and C-9: the member menu in each pause state offers exactly the decided items, and no "Retry now".
+const pauseOperations = ["worker.list", "worker.inspect", "worker.conversation", "worker.configure", "worker.configure-options", "controller.pause", "controller.acquire", "controller.stop-task"];
+const pauseRuntime = (pause: WorkerBindingSummary["pause_state"], controller: WorkerBindingSummary["controller_state"] = "held"): RuntimeView => ({...runtimeWith([]),
+  services: [{service_id: "svc_manager", plugin_id: managerPluginID, enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: pauseOperations.map(operation)}],
+  bindings: [{...binding, binding_state: "managed", pause_state: pause, controller_state: controller}]});
+const itemsIn = (pause: WorkerBindingSummary["pause_state"], controller?: WorkerBindingSummary["controller_state"]) =>
+  managedActions(worker, pauseRuntime(pause, controller), {} as RoomController, () => {}, async () => {}, () => {}).map((action) => [action.label, Boolean(action.unavailable)] as const);
+
+it("each pause state offers its exact menu items, never Retry now, and Resuming… is unavailable", () => {
+  const fenced = [["Conversation", false], ["Pausing…", true], ["Stop current task", true], ["Change model", false]] as const;
+  const stopped = [["Conversation", false], ["Resume", true], ["Change model", false]] as const;
+  expect(itemsIn("fencing").map(([label]) => label)).toEqual(fenced.map(([label]) => label));
+  expect(itemsIn("pausing").map(([label]) => label)).toEqual(fenced.map(([label]) => label));
+  expect(itemsIn("paused", "none").map(([label]) => label)).toEqual(stopped.map(([label]) => label));
+  expect(itemsIn("resuming", "none")).toEqual([["Conversation", false], ["Resuming…", true], ["Change model", false]]);
+  expect(itemsIn("error").map(([label]) => label)).toEqual(["Conversation", "Pause", "Stop current task", "Change model"]);
+  for (const state of ["fencing", "pausing", "paused", "resuming", "error"] as const) {
+    expect(itemsIn(state, state === "paused" || state === "resuming" ? "none" : "held").map(([label]) => label), state).not.toContain("Retry now");
+  }
+});

@@ -3,7 +3,7 @@ import {endedWords, roomActionText, type LastTurn} from "./conversation";
 import type {BadgeTone} from "./ui";
 import type {Member, WorkerBindingSummary} from "./types";
 
-export interface RowBadge { label: string; tone: BadgeTone }
+export interface RowBadge { label: string; tone: BadgeTone; /** The state is still changing: the chip carries a spinner. */ busy?: boolean }
 
 const humanBadges = {available: {label: "Available", tone: "success"}, busy: {label: "Busy", tone: "danger"}, away: {label: "Away", tone: "warning"}} as const;
 
@@ -21,7 +21,10 @@ export function memberBadge(member: Member, binding?: WorkerBindingSummary): Row
     return declared && declared in humanBadges ? humanBadges[declared as keyof typeof humanBadges] : {label: "Online", tone: "success"};
   }
   const managed = isManaged(member, binding);
-  if (managed && binding?.pause_state === "paused") return {label: "Paused", tone: "outline"};
+  // A worker being paused or resumed says so with a spinner; one that needs attention after a pause or resume still reads Paused.
+  if (managed && (binding?.pause_state === "fencing" || binding?.pause_state === "pausing")) return {label: "Pausing", tone: "neutral", busy: true};
+  if (managed && binding?.pause_state === "resuming") return {label: "Resuming", tone: "neutral", busy: true};
+  if (managed && (binding?.pause_state === "paused" || binding?.pause_state === "error")) return {label: "Paused", tone: "outline"};
   if (!online) return managed ? {label: "Stopped", tone: "outline"} : {label: "Offline", tone: "outline"};
   const activity = member.activity;
   if (!activity || activity.historical) return {label: "Unknown", tone: "outline"};

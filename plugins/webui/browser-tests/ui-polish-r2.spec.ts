@@ -196,3 +196,36 @@ test("C-6: replying to your own message (Reply and Reply all) addresses its orig
     await expect(chips.first()).toContainText("Everyone in # global");
   }
 });
+
+// C-7: the roster badge for a worker that is being paused or resumed, from the mock in each pause state.
+const pausing = "opencode-worker a1b2c3";
+for (const [state, word, busy] of [["fencing", "Pausing", true], ["pausing", "Pausing", true], ["resuming", "Resuming", true], ["paused", "Paused", false], ["error", "Paused", false]] as const) {
+  test(`C-7: a worker whose pause state is ${state} shows "${word}"${busy ? " with a spinner" : " and no spinner"}`, async ({page, request}) => {
+    await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: state}});
+    await load(page);
+    const badge = personRow(page, pausing).locator(".person-badge");
+    await expect(badge).toHaveText(word);
+    await expect(badge.locator(".ui-badge-spinner")).toHaveCount(busy ? 1 : 0);
+  });
+}
+
+test("C-7: the badge spinner stands still under reduced motion", async ({page, request}) => {
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: "resuming"}});
+  await load(page);
+  const spinner = personRow(page, pausing).locator(".ui-badge-spinner");
+  await expect(spinner).toHaveCount(1);
+  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  await page.emulateMedia({reducedMotion: "no-preference"});
+  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("ui-badge-spin");
+});
+
+test("C-7: the member menu shows Resuming… as an unavailable item while resuming", async ({page, request}) => {
+  await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: "resuming", controller_state: "none"}});
+  await load(page);
+  await personRow(page, pausing).getByRole("button", {name: `Actions for ${pausing}`}).click();
+  const item = page.getByRole("menuitem", {name: "Resuming…"});
+  await expect(item).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveCount(0);
+  await expect(page.getByRole("menuitem", {name: "Retry now"})).toHaveCount(0);
+});

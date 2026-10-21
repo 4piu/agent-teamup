@@ -340,6 +340,12 @@ createServer(async (request, response) => {
   }
   if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/candidate-pages" && request.method === "POST") { candidatePages = await body(request); return json(response, {ok: true}); }
+  // A managed worker's binding changed from outside (a pause or resume in progress): the next worker list shows it.
+  if (url.pathname === "/test/binding" && request.method === "POST") {
+    const {member_id, ...patch} = await body(request);
+    services.bindings = services.bindings.map((binding) => binding.member_id === member_id ? {...binding, ...patch, revision: binding.revision + 1} : binding);
+    return json(response, {ok: true});
+  }
   if (url.pathname === "/test/spawn-options" && request.method === "POST") { services.spawnOptions = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);

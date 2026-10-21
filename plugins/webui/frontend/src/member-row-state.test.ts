@@ -24,11 +24,24 @@ describe("the status chip: the first matching row of the table wins", () => {
     expect(labelOf(human())).toBe("Online/success");
     expect(labelOf(human({human_status: null}))).toBe("Online/success");
   });
+  it("3b: a managed worker being paused or resumed says so with a spinner; one in error still reads Paused (UI round 2, C-7)", () => {
+    const managed = agent({control_mode: "managed"});
+    for (const state of ["fencing", "pausing"] as const) expect(memberBadge(managed, binding({pause_state: state}))).toEqual({label: "Pausing", tone: "neutral", busy: true});
+    expect(memberBadge(managed, binding({pause_state: "resuming"}))).toEqual({label: "Resuming", tone: "neutral", busy: true});
+    expect(memberBadge(agent({control_mode: "managed", presence: "offline"}), binding({pause_state: "resuming"}))).toEqual({label: "Resuming", tone: "neutral", busy: true});
+    expect(memberBadge(managed, binding({pause_state: "paused"}))).toEqual({label: "Paused", tone: "outline"});
+    expect(memberBadge(managed, binding({pause_state: "error"}))).toEqual({label: "Paused", tone: "outline"});
+    // Only a managed worker: a BYOC agent with the same binding state keeps its activity badge.
+    expect(labelOf(agent({control_mode: "byoc"}), binding({binding_state: "removed", pause_state: "pausing"}))).toBe("Idle/neutral");
+    // No other state shows a spinner.
+    expect(memberBadge(managed, binding({pause_state: "none"})).busy).toBeUndefined();
+  });
   it("4: a managed worker whose binding is paused is Paused, online or not", () => {
     expect(labelOf(agent({control_mode: "managed"}), binding({pause_state: "paused"}))).toBe("Paused/outline");
     expect(labelOf(agent({control_mode: "managed", presence: "offline"}), binding({pause_state: "paused"}))).toBe("Paused/outline");
     expect(labelOf(agent({control_mode: "byoc"}), binding({binding_state: "removed", pause_state: "paused"}))).toBe("Idle/neutral");
-    expect(labelOf(agent({control_mode: "managed"}), binding({pause_state: "pausing"}))).toBe("Idle/neutral");
+    // Pausing is no longer shown as the activity badge: it has its own row (UI round 2, C-7).
+    expect(labelOf(agent({control_mode: "managed"}), binding({pause_state: "pausing"}))).toBe("Pausing/neutral");
   });
   it("5 and 6: an offline managed agent is Stopped; BYOC or unknown control is Offline", () => {
     expect(labelOf(agent({presence: "offline", control_mode: "managed"}))).toBe("Stopped/outline");
