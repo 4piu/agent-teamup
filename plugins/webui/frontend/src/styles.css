@@ -788,3 +788,9 @@ input[name="agents-after-restart"] { width:24px; height:24px; flex:none; }
 @media (max-width:40rem) {
   .trusted-browser-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "times times" "expiry revoke";}
 }
+
+/* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */
+@media (max-width: 52rem) {
+  .mobile-actions .icon-button { min-width: 2.75rem; min-height: 2.75rem; }
+}
+.ui-sheet .ui-button[aria-label="Close"] { min-width: 2.75rem; min-height: 2.75rem; }
