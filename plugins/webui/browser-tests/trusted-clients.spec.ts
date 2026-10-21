@@ -1,5 +1,5 @@
 import {expect, test, type Page} from "@playwright/test";
-const mock="http://127.0.0.1:4179", prefix="/test-launch/";
+const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix="/test-launch/";
 async function fixture(page:Page,p=prefix){return (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(p)}`)).json();}
 async function pair(page:Page,name="My browser",p=prefix){
  const state=await fixture(page,p);await page.goto(`${mock}${p}`);

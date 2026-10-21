@@ -5,7 +5,7 @@ import {messageAction} from "./message-actions";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // UI polish round 2 (owner feedback, 2026-10-21): the contract's C-IDs, one block each.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "opencode-worker a1b2c3";
 
 async function load(page: Page, members = true) {
