@@ -755,7 +755,13 @@ export class RoomController {
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
-        if(typeof document.event_type==="string"&&document.event_type.startsWith("service.command.")&&document.resource_type==="service_command"&&typeof document.resource_id==="string")this.runtime.serviceCommandEvent(document.event_type,document.resource_id,document.resource_revision);
+        // A well-formed service-command event belongs to the runtime, which patches or reads that one command. Its room effects
+        // arrive as their own events, so it re-reads nothing here (AT-126). A malformed envelope does not take this path: it falls
+        // through to the authoritative refetch like any event the Web UI cannot interpret.
+        if(typeof document.event_type==="string"&&document.event_type.startsWith("service.command.")&&document.resource_type==="service_command"&&typeof document.resource_id==="string"&&document.resource_id.length>0){
+          this.runtime.serviceCommandEvent(document.event_type,document.resource_id,document.resource_revision);
+          return;
+        }
         if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         }

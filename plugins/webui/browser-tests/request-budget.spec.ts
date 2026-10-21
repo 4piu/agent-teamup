@@ -16,3 +16,13 @@ async function run(page:Page,request:any,panel:boolean){
 }
 test("20,000 commands and six workers stay within the idle request and heap budget",async({page,request})=>run(page,request,false));
 test("the open conversation stays within the request and heap budget",async({page,request})=>run(page,request,true));
+
+test("30 service-command events cause no room read: no snapshot and no history request (AT-126 C-2)",async({page,request})=>{
+ await request.post(`${mock}/test/seed-command-budget`);await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+ await expect(page.locator("[data-message-id]").first()).toBeVisible();await page.waitForTimeout(500);
+ const reads:string[]=[];page.on("request",req=>{const path=new URL(req.url()).pathname;if(req.method()==="GET"&&(path.endsWith("/api/v1/snapshot")||path.endsWith("/api/v1/messages")))reads.push(path);});
+ await request.post(`${mock}/test/command-events`,{data:{count:10}});await page.waitForTimeout(1500);
+ expect(reads).toEqual([]);
+ // The same page still reads the room when a room event arrives, so the silence above is the commands', not a dead stream.
+ await request.post(`${mock}/test/budget-event`);await expect.poll(()=>reads.filter(path=>path.endsWith("/api/v1/snapshot")).length).toBeGreaterThan(0);
+});

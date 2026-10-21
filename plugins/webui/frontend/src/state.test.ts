@@ -199,6 +199,42 @@ describe("RoomController synchronization", () => {
     expect(transport.timers).toHaveLength(1);
   });
 
+  it.each(["accepted", "dispatched", "succeeded", "failed", "outcome_unknown", "cancelled", "cancelling", "forced"])("service.command.%s goes to the runtime and schedules no room refetch (AT-126 C-1)", async (state) => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2)];
+    const controller = new RoomController(transport);
+    const told = vi.spyOn(controller.runtime, "serviceCommandEvent").mockImplementation(() => undefined);
+    await controller.start();
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 7, event_type: `service.command.${state}`, resource_type: "service_command", resource_id: "cmd_1", resource_revision: 2});
+    expect(told).toHaveBeenCalledWith(`service.command.${state}`, "cmd_1", 2);
+    expect(transport.timers).toHaveLength(0);
+    expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(1);
+    // The cursor moved, and a following room event still schedules its refetch.
+    source.emit("durable.event", {sequence: 8, event_type: "message.accepted"});
+    expect(transport.timers).toHaveLength(1);
+  });
+
+  it.each([
+    ["a missing resource_type", {resource_id: "cmd_1"}],
+    ["another resource_type", {resource_type: "message", resource_id: "cmd_1"}],
+    ["a missing resource_id", {resource_type: "service_command"}],
+    ["an empty resource_id", {resource_type: "service_command", resource_id: ""}],
+    ["a non-string resource_id", {resource_type: "service_command", resource_id: 7}]
+  ])("a service-command event with %s is malformed: the runtime is not told and the room is re-read (AT-126)", async (_name, envelope) => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(3), page(2)];
+    const controller = new RoomController(transport);
+    const told = vi.spyOn(controller.runtime, "serviceCommandEvent").mockImplementation(() => undefined);
+    await controller.start();
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 7, event_type: "service.command.succeeded", ...envelope});
+    expect(told).not.toHaveBeenCalled();
+    expect(transport.timers).toHaveLength(1);
+  });
+
   it("marks a reconnect's history as a resync, never as a live arrival", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(2), page(1), snapshot(5), page(4)];
