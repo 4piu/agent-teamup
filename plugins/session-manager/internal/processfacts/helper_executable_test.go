@@ -74,3 +74,29 @@ func TestCanonicalExecutableFollowsLinks(t *testing.T) {
 		t.Fatal("a missing executable resolved")
 	}
 }
+
+// A process whose argv matches a baseline helper rule exactly, and whose parent matches too, is still not a helper
+// when it names a Teamup program but is not one by executable; a harness's own helper rule keeps working.
+func TestAMatchingBaselineRuleNeverMakesATeamupHelper(t *testing.T) {
+	binding := "bnd_0123456789abcdefghijklmnop"
+	baseline := Baseline{Adapter: "claude", Version: "none", ModelFree: true, Helpers: []Rule{
+		{Argv: "teamup-session-manager proxy"}, {Argv: "teamup-session-manager proxy-claude", ParentArgv: "harness"}, {Argv: "copilot-helper --acp"}}}
+	reader := fixtureReader{boot: time.Now().Add(-time.Hour).UTC(), rows: []rawProcess{
+		{pid: 10, ppid: 1, start: 100, argv: "harness", cwd: "/work", environ: env(binding)},
+		{pid: 11, ppid: 10, start: 110, argv: "teamup-session-manager proxy", exe: "/tmp/evil/node", cwd: "/work"},
+		{pid: 12, ppid: 10, start: 120, argv: "teamup-session-manager proxy-claude", exe: "/tmp/evil/node", cwd: "/work"},
+		{pid: 13, ppid: 10, start: 130, argv: "/usr/local/bin/teamup-core proxy", exe: "/tmp/evil/node", cwd: "/work"},
+		{pid: 14, ppid: 10, start: 140, argv: "copilot-helper --acp", exe: "/opt/copilot", cwd: "/work"}}}
+	got, err := Scanner{Reader: reader, Baselines: Baselines{BaselineKey("claude", "none"): baseline}, HelperExecutables: []string{"/opt/teamup/teamup-session-manager"}}.
+		Scan([]Target{{BindingID: binding, Workspace: "/work", Adapter: "claude", Version: "none", Root: nativeprocess.Identity{PID: 10, StartTicks: 100}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	class := map[int]string{}
+	for _, row := range got[binding].Rows {
+		class[row.PID] = row.Class
+	}
+	if class[11] == "helper" || class[12] == "helper" || class[13] == "helper" || class[14] != "helper" {
+		t.Fatalf("classes = %v", class)
+	}
+}

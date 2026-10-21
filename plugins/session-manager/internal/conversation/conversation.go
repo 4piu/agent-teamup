@@ -285,6 +285,9 @@ func (s Service) Conversation(ctx context.Context, bindingID string, limit int, 
 		if page, err = shorter.conversationPage(ctx, bindingID, 1, cursor); err != nil || fitsResultLimit(page) {
 			return page, err
 		}
+		if capped := capLogText(page, preview); fitsResultLimit(capped) {
+			return capped, nil
+		}
 		if preview == minimumPreviewBytes {
 			return fitByOmittingItems(page), nil
 		}
@@ -344,28 +347,39 @@ func fitByOmittingItems(page ConversationPage) ConversationPage {
 		trimmed.OmittedItems += dropped
 		page.Entries[largest].Native = &trimmed
 	}
-	if fitsResultLimit(page) {
-		return page
+	// A remaining entry that still exceeds the limit has every text field cut, progressively, until the page fits.
+	for limit := minimumPreviewBytes; !fitsResultLimit(page) && limit >= 16; limit /= 2 {
+		page = capLogText(page, limit)
 	}
-	return shortenLogText(page)
+	return page
 }
 
-// maximumLogTextBytes bounds the free text a turn record can carry (its error) once nothing else can be dropped.
-const maximumLogTextBytes = 2 << 10
+// cutText cuts a string to at most limit bytes at a character boundary and marks the cut.
+func cutText(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut] + "…"
+}
 
-// shortenLogText cuts each turn record's error to maximumLogTextBytes at a character boundary, marking the cut, so a
-// page of records alone still fits the result limit.
-func shortenLogText(page ConversationPage) ConversationPage {
+// capLogText cuts every free-text field of the turn records to limit bytes. The page given is not modified.
+func capLogText(page ConversationPage, limit int) ConversationPage {
+	page.Entries = append([]Entry(nil), page.Entries...)
 	for index := range page.Entries {
 		turns := append([]LogTurn(nil), page.Entries[index].Turns...)
 		for position := range turns {
-			if message := turns[position].Error; len(message) > maximumLogTextBytes {
-				cut := maximumLogTextBytes
-				for cut > 0 && !utf8.RuneStart(message[cut]) {
-					cut--
-				}
-				turns[position].Error = message[:cut] + "…"
+			turn := &turns[position]
+			turn.Error, turn.RejectReason = cutText(turn.Error, limit), cutText(turn.RejectReason, limit)
+			turn.Disposition, turn.NativeTerminal = cutText(turn.Disposition, limit), cutText(turn.NativeTerminal, limit)
+			events := append([]turnlog.ControlEvent(nil), turn.ControlEvents...)
+			for i := range events {
+				events[i].Result = cutText(events[i].Result, limit)
 			}
+			turn.ControlEvents = events
 		}
 		page.Entries[index].Turns = turns
 	}

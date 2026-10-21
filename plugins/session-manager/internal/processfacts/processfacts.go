@@ -458,7 +458,9 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 				class = "helper"
 			} else if hasBaseline {
 				class = "process"
-				if helperMatch(p, byPID, baseline, home, t.Workspace) {
+				// A Teamup program is a helper only by its exact executable; a baseline rule matching its argv would let any
+				// process that names itself like one pass.
+				if !namesTeamupProgram(p.argv) && helperMatch(p, byPID, baseline, home, t.Workspace) {
 					class = "helper"
 				}
 			}
@@ -571,6 +573,20 @@ func RedactArgv(value string) string {
 	}
 	return strings.Join(fields, " ")
 }
+
+// namesTeamupProgram reports whether the first word of argv is the base name of a Teamup executable.
+func namesTeamupProgram(argv string) bool {
+	fields := strings.Fields(argv)
+	if len(fields) == 0 {
+		return false
+	}
+	switch filepath.Base(fields[0]) {
+	case "teamup-session-manager", "teamup-core", "teamup":
+		return true
+	}
+	return false
+}
+
 func (s Scanner) helperExecutable(p rawProcess) bool {
 	if p.exe == "" {
 		return false

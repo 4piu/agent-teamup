@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"github.com/4piu/agent-teamup/protocol/limits"
 )
 
@@ -191,5 +192,22 @@ func TestALogOnlyPageWithHugeErrorTextFitsTheResultLimit(t *testing.T) {
 	}
 	if page.Entries[0].Turns[0].Error != huge {
 		t.Fatal("the input page was modified")
+	}
+}
+
+// The reviewer's case: one log-only turn whose 263,168-byte error alone is over the limit, with other long text beside it.
+func TestAOneRecordLogOnlyPageWithSeveralLongFieldsFits(t *testing.T) {
+	long := strings.Repeat("e", 263168)
+	page := ConversationPage{Entries: []Entry{{Source: "log_only", Turns: []LogTurn{{TurnID: "trn_a", State: "rejected", Error: long, RejectReason: long,
+		ControlEvents: []turnlog.ControlEvent{{Kind: "cancel", Result: long}}}}}}}
+	if encodedSize(page) <= limits.MaxServiceCommandJSONBytes {
+		t.Fatal("the fixture already fits")
+	}
+	fitted := fitByOmittingItems(page)
+	if encodedSize(fitted) > limits.MaxServiceCommandJSONBytes || len(fitted.Entries) != 1 || len(fitted.Entries[0].Turns) != 1 {
+		t.Fatalf("size %d entries %d", encodedSize(fitted), len(fitted.Entries))
+	}
+	if turn := fitted.Entries[0].Turns[0]; !strings.HasSuffix(turn.Error, "…") || !strings.HasSuffix(turn.ControlEvents[0].Result, "…") {
+		t.Fatalf("fields were not marked: %d %d", len(turn.Error), len(turn.ControlEvents[0].Result))
 	}
 }
