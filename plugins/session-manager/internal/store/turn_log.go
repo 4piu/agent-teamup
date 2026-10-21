@@ -919,8 +919,8 @@ func (s *Store) Reconcile(ctx context.Context, readers turnlog.Reconciliation) (
 	if err != nil {
 		return report, err
 	}
-	for _, t := range open {
-		if err := s.reconcileSubmitted(ctx, t, readers, &report); err != nil {
+	for _, group := range groupBySession(open) {
+		if err := s.reconcileGroup(ctx, group, readers, false, &report); err != nil {
 			return report, err
 		}
 	}
@@ -1055,16 +1055,27 @@ func (s *Store) settleFound(ctx context.Context, t turnlog.Turn, found turnlog.F
 	if err := s.Admit(ctx, t.TurnID, found.NativeTurnID, at); err != nil {
 		return err
 	}
+	// The native turn the message went into: its own, or the running turn that absorbed it.
+	into := found.NativeTurnID
+	if found.AbsorbedInto != "" {
+		into = found.AbsorbedInto
+	}
 	if t.Trigger == turnlog.TriggerDirect {
 		if _, err := s.db.ExecContext(ctx, `UPDATE manager_turns SET steered_into=? WHERE turn_id=? AND EXISTS (
- SELECT 1 FROM manager_direct_steers s WHERE s.turn_id=? AND s.outcome='claimed' AND s.mode='steer')`, found.NativeTurnID, t.TurnID, t.TurnID); err != nil {
+ SELECT 1 FROM manager_direct_steers s WHERE s.turn_id=? AND s.outcome='claimed' AND s.mode='steer')`, into, t.TurnID, t.TurnID); err != nil {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE manager_direct_steers SET outcome='accepted',steered_into=CASE WHEN mode='steer' THEN ? ELSE '' END
- WHERE turn_id=? AND outcome='claimed'`, found.NativeTurnID, t.TurnID); err != nil {
+ WHERE turn_id=? AND outcome='claimed'`, into, t.TurnID); err != nil {
 			return err
 		}
 		if err := s.CorrelateDirect(ctx, t.TurnID); err != nil {
+			return err
+		}
+	}
+	if found.AbsorbedInto != "" {
+		// Any trigger: a wake or queued record that Claude took into a running turn went into that turn.
+		if _, err := s.db.ExecContext(ctx, `UPDATE manager_turns SET steered_into=? WHERE turn_id=? AND (steered_into IS NULL OR steered_into='')`, found.AbsorbedInto, t.TurnID); err != nil {
 			return err
 		}
 	}
@@ -1148,6 +1159,11 @@ func (s *Store) reconcileSubmitted(ctx context.Context, t turnlog.Turn, readers 
 	if err != nil {
 		return nil
 	}
+	return s.applySubmittedFinding(ctx, t, finding, report)
+}
+
+// applySubmittedFinding settles a submitted record from what its reader found.
+func (s *Store) applySubmittedFinding(ctx context.Context, t turnlog.Turn, finding turnlog.Finding, report *turnlog.ReconcileReport) error {
 	if finding.Found {
 		if err := s.settleFound(ctx, t, finding); err != nil {
 			return err
@@ -1162,6 +1178,90 @@ func (s *Store) reconcileSubmitted(ctx context.Context, t turnlog.Turn, readers 
 		report.Ended++
 	}
 	return nil
+}
+
+// sessionGroup is the open records of one native session, which a reader that can scan once answers together.
+type sessionGroup struct {
+	adapter, binding, session string
+	turns                     []turnlog.Turn
+}
+
+func groupBySession(turns []turnlog.Turn) []*sessionGroup {
+	var groups []*sessionGroup
+	index := map[string]*sessionGroup{}
+	for _, t := range turns {
+		key := t.AdapterID + "\x00" + t.BindingID + "\x00" + t.NativeSessionID
+		group := index[key]
+		if group == nil {
+			group = &sessionGroup{adapter: t.AdapterID, binding: t.BindingID, session: t.NativeSessionID}
+			index[key] = group
+			groups = append(groups, group)
+		}
+		group.turns = append(group.turns, t)
+	}
+	return groups
+}
+
+// reconcileGroup settles one session's submitted records: with one scan when the reader offers it, record by record
+// otherwise. onlyAbsorbed limits it to what the history shows ended or absorbed, leaving a record that is simply still
+// running exactly as it is.
+func (s *Store) reconcileGroup(ctx context.Context, group *sessionGroup, readers turnlog.Reconciliation, onlyAbsorbed bool, report *turnlog.ReconcileReport) error {
+	finder := readers.Finders[group.adapter]
+	many, ok := finder.(turnlog.ManyFinder)
+	if !ok {
+		if onlyAbsorbed {
+			return nil
+		}
+		for _, t := range group.turns {
+			if err := s.reconcileSubmitted(ctx, t, readers, report); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var asked []turnlog.Turn
+	for _, t := range group.turns {
+		if t.NativeKey != "" || t.NativeInputID != "" || t.DirectMessageID != "" || t.OnboardingCorrelation != "" {
+			asked = append(asked, t)
+		}
+	}
+	if len(asked) == 0 {
+		return nil
+	}
+	results, err := many.FindMany(ctx, asked)
+	if err != nil {
+		return nil // The reader could not tell: nothing is settled on a guess.
+	}
+	for _, t := range asked {
+		result, answered := results[t.TurnID]
+		if !answered || result.Err != nil {
+			continue
+		}
+		if onlyAbsorbed && !(result.Finding.Found && (result.Finding.Terminal != nil || result.Finding.AbsorbedInto != "")) {
+			continue
+		}
+		if err := s.applySubmittedFinding(ctx, t, result.Finding, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SettleOpenForSession looks one native session's submitted records up in its history once, and settles those the
+// history shows ended or absorbed into a turn. A record that is simply still running is left exactly as it is, and a
+// reader that cannot tell leaves every record as it was.
+func (s *Store) SettleOpenForSession(ctx context.Context, bindingID, nativeSessionID string, readers turnlog.Reconciliation) (turnlog.ReconcileReport, error) {
+	var report turnlog.ReconcileReport
+	turns, err := s.OpenForSession(ctx, bindingID, nativeSessionID)
+	if err != nil {
+		return report, err
+	}
+	for _, group := range groupBySession(turns) {
+		if err := s.reconcileGroup(ctx, group, readers, true, &report); err != nil {
+			return report, err
+		}
+	}
+	return report, nil
 }
 
 // OpenForSession returns the open turns of a worker's native session.

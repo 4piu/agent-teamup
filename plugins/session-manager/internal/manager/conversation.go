@@ -93,19 +93,82 @@ func (finder readerFinder) Find(ctx context.Context, turn turnlog.Turn) (turnlog
 	if key == "" {
 		return turnlog.Finding{}, history.UnavailableError{Unavailable: history.Unavailable{Code: history.ReadFailed, Summary: "the record has no native key"}}
 	}
-	target := history.Target{BindingID: turn.BindingID, AdapterID: finder.adapter, NativeSessionID: turn.NativeSessionID}
-	var since time.Time
-	if turn.SubmittedAt != nil {
-		since = turn.SubmittedAt.Add(-time.Minute)
-	}
-	found, err := finder.reader.Find(ctx, target, key, since)
+	found, err := finder.reader.Find(ctx, finder.target(turn), key, finder.since(turn))
 	if err != nil {
 		return turnlog.Finding{}, err
 	}
+	return finder.finding(ctx, turn, found)
+}
+
+func (finder readerFinder) target(turn turnlog.Turn) history.Target {
+	return history.Target{BindingID: turn.BindingID, AdapterID: finder.adapter, NativeSessionID: turn.NativeSessionID}
+}
+
+func (finder readerFinder) since(turn turnlog.Turn) time.Time {
+	if turn.SubmittedAt != nil {
+		return turn.SubmittedAt.Add(-time.Minute)
+	}
+	return time.Time{}
+}
+
+// FindMany looks several records of one native session up in one scan of its history, when the reader can; otherwise it
+// asks about each in turn. Records without a native key are answered with an error, as Find does.
+func (finder readerFinder) FindMany(ctx context.Context, turns []turnlog.Turn) (map[string]turnlog.FindResult, error) {
+	out := make(map[string]turnlog.FindResult, len(turns))
+	many, ok := finder.reader.(history.ManyFinder)
+	if !ok || len(turns) == 0 {
+		for _, turn := range turns {
+			found, err := finder.Find(ctx, turn)
+			out[turn.TurnID] = turnlog.FindResult{Finding: found, Err: err}
+		}
+		return out, nil
+	}
+	var keys []string
+	keyOf := map[string]string{}
+	var since time.Time
+	unbounded := false
+	for _, turn := range turns {
+		key := firstNonEmpty(turn.NativeKey, turn.NativeInputID, turn.DirectMessageID, turn.OnboardingCorrelation)
+		if key == "" {
+			out[turn.TurnID] = turnlog.FindResult{Err: history.UnavailableError{Unavailable: history.Unavailable{Code: history.ReadFailed, Summary: "the record has no native key"}}}
+			continue
+		}
+		keyOf[turn.TurnID] = key
+		keys = append(keys, key)
+		// The oldest bound covers every record; a record with no submit time scans the whole history.
+		if bound := finder.since(turn); bound.IsZero() {
+			unbounded = true
+		} else if since.IsZero() || bound.Before(since) {
+			since = bound
+		}
+	}
+	if unbounded {
+		since = time.Time{}
+	}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	found, err := many.FindMany(ctx, finder.target(turns[0]), keys, since)
+	if err != nil {
+		return nil, err
+	}
+	for _, turn := range turns {
+		key, ok := keyOf[turn.TurnID]
+		if !ok {
+			continue
+		}
+		result, err := finder.finding(ctx, turn, found[key])
+		out[turn.TurnID] = turnlog.FindResult{Finding: result, Err: err}
+	}
+	return out, nil
+}
+
+// finding turns a reader's answer into the turn log's.
+func (finder readerFinder) finding(ctx context.Context, turn turnlog.Turn, found history.Finding) (turnlog.Finding, error) {
 	if found.Unavailable != nil {
 		return turnlog.Finding{}, history.UnavailableError{Unavailable: *found.Unavailable}
 	}
-	result := turnlog.Finding{Found: found.Found, NativeTurnID: found.NativeTurnID, Session: turnlog.SessionPresent}
+	result := turnlog.Finding{Found: found.Found, NativeTurnID: found.NativeTurnID, AbsorbedInto: found.AbsorbedInto, Session: turnlog.SessionPresent}
 	switch {
 	case found.Found && found.Ended:
 		if terminal, ok := terminalFromHistory(finder.adapter, found); ok {

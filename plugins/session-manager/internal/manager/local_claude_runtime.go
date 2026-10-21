@@ -25,6 +25,21 @@ type LocalClaudeRuntime struct {
 	environment       []string
 	closeGrace        time.Duration
 	recorder          turnlog.Recorder
+	settle            func(bindingID, nativeSessionID string)
+}
+
+// SetTurnSettler asks for a worker's other open turn records to be settled against its transcript each time a native turn's
+// end is recorded.
+func (runtime *LocalClaudeRuntime) SetTurnSettler(settle func(bindingID, nativeSessionID string)) {
+	runtime.settle = settle
+}
+
+// recorderFor is the turn recorder one worker's driver writes to.
+func (runtime *LocalClaudeRuntime) recorderFor(bindingID, nativeSessionID string) turnlog.Recorder {
+	if runtime.recorder == nil || runtime.settle == nil {
+		return runtime.recorder
+	}
+	return settlingRecorder{Recorder: runtime.recorder, settle: runtime.settle, bindingID: bindingID, nativeSessionID: nativeSessionID}
 }
 
 // SetTurnRecorder makes every control plane this runtime opens write one turn
@@ -141,7 +156,7 @@ func (runtime *LocalClaudeRuntime) OpenControl(bindingID, sessionID string) (Cla
 		return nil, err
 	}
 	controlContext, cancel := context.WithCancel(context.Background())
-	driver.SetRecorder(runtime.recorder, controlContext)
+	driver.SetRecorder(runtime.recorderFor(bindingID, sessionID), controlContext)
 	server, err := claudedriver.Listen(controlContext, directory, driver)
 	if err != nil {
 		cancel()

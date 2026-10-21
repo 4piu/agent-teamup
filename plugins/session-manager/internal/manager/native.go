@@ -281,6 +281,9 @@ type NativeManager struct {
 	directLocks  map[string]*sync.Mutex
 	// turnReaders settle open turn records after a restart.
 	turnReaders turnlog.Reconciliation
+	// settling holds the settlement pass running for each Claude native session, so calls arriving during it coalesce.
+	settleMu sync.Mutex
+	settling map[string]*sessionSettle
 	// reportSender and reconcileSignal serve the P3b reconciler.
 	reportSender    ReportSender
 	reconcileSignal reconcileSignal

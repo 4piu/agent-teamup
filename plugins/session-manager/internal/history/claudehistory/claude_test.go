@@ -589,3 +589,35 @@ func mustRead(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+// FindMany answers like Find for each key, while scanning the transcript once however many keys are asked for.
+func TestFindManyAnswersLikeFindWithOneScan(t *testing.T) {
+	r := absorbedStore(t)
+	ctx := context.Background()
+	keys := []string{absorbedIntoEnded, absorbedIntoRunning, "u-A", "44444444-2805-5ccb-9a18-5d97bc39bfa7"}
+	var single int64
+	var read atomic.Int64
+	r.wrap = func(ra io.ReaderAt) io.ReaderAt { return &counting{ra, &read} }
+	want := map[string]history.Finding{}
+	for _, key := range keys {
+		before := read.Load()
+		got, err := r.Find(ctx, target, key, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[key] = got
+		single += read.Load() - before
+	}
+	before := read.Load()
+	got, err := r.FindMany(ctx, target, keys, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	many := read.Load() - before
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FindMany = %+v, want %+v", got, want)
+	}
+	if many >= single {
+		t.Fatalf("FindMany read %d bytes, four Finds read %d: it did not scan once", many, single)
+	}
+}

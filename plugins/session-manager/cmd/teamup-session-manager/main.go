@@ -296,6 +296,7 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	claudeRuntime.SetTurnSettler(native.SettleClaudeSession)
 	client, err := teamup.NewClient(bootstrap)
 	if err != nil {
 		return err

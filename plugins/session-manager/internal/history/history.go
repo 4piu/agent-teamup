@@ -158,6 +158,11 @@ type Page struct {
 	Unavailable *Unavailable
 }
 
+// ManyFinder is a reader that answers several keys of one session from a single scan of its history.
+type ManyFinder interface {
+	FindMany(ctx context.Context, target Target, keys []string, since time.Time) (map[string]Finding, error)
+}
+
 // Finding is a reader's answer for one native key.
 type Finding struct {
 	// Found is false only when the reader looked through the history it was

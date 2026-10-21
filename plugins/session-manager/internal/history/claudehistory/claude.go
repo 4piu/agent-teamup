@@ -656,52 +656,104 @@ func absorbsKey(line []byte, key string) bool {
 	return json.Unmarshal(line, &op) == nil && op.Type == "queue-operation" && op.Operation == "remove" && op.Reason == absorbedMidTurn && op.CommandUUID == key
 }
 
-// findTurnStart scans backward for the user record with this uuid. When the key has no user record but a queue-operation
-// absorbed it into a running turn, the turn whose span holds that operation is returned instead, with absorbed set. since,
-// when set, ends the scan at the first turn start older than it (checked after the line itself), except that the absorbing
-// turn is always reached, however long it has run. tornKey reports an unparseable line that holds the key.
-func findTurnStart(ctx context.Context, f *openFile, key string, since time.Time) (rec *record, absorbed bool, tornKey bool, droppedKey bool, err error) {
+// turnStartResult is what a backward scan found for one key.
+type turnStartResult struct {
+	rec *record
+	// absorbed is true when rec is the turn that took the command into itself, not a turn started by the key.
+	absorbed bool
+	// torn and dropped report an unparseable line, or a line too long to keep, that holds the key.
+	torn, dropped bool
+}
+
+// findTurnStarts scans the transcript backward once for all keys. For each key it finds the user record with that uuid.
+// When a key has no user record but a queue-operation absorbed it into a running turn, the turn whose span holds that
+// operation is returned instead, with absorbed set. since, when set, ends the scan at the first turn start older than it
+// (checked after the line itself), except that an absorbing turn is always reached, however long it has run.
+func findTurnStarts(ctx context.Context, f *openFile, keys []string, since time.Time) (map[string]*turnStartResult, error) {
 	sc := newScanner(f.r, f.size, false)
-	kb := []byte(key)
-	seenAbsorbed := false
-	var holder *record
-	for {
+	type state struct {
+		kb       []byte
+		result   turnStartResult
+		absorbed bool    // the absorbing queue-operation has been seen
+		holder   *record // the nearest turn start before it
+		done     bool
+	}
+	states := make(map[string]*state, len(keys))
+	for _, key := range keys {
+		if key != "" {
+			states[key] = &state{kb: []byte(key)}
+		}
+	}
+	remaining := len(states)
+	for remaining > 0 {
 		line, off, ok, err := sc.next(ctx)
 		if err != nil {
-			return nil, false, false, false, err
+			return nil, err
 		}
 		if !ok {
 			break
 		}
-		if bytes.Contains(line, kb) {
+		for key, st := range states {
+			if st.done || !bytes.Contains(line, st.kb) {
+				continue
+			}
 			r, valid := parseLine(line, off)
 			if !valid {
-				tornKey = true
+				st.result.torn = true
 			} else if r != nil && r.turnStart() && r.UUID == key {
-				return r, false, tornKey, false, nil
+				st.result.rec, st.result.absorbed, st.done = r, false, true
+				remaining--
+				continue
 			}
-			if !seenAbsorbed && absorbsKey(line, key) {
-				seenAbsorbed = true
-			}
-		}
-		if bytes.Contains(line, []byte(`"turnPosition"`)) {
-			if r, _ := parseLine(line, off); r != nil && r.turnStart() {
-				if seenAbsorbed && holder == nil {
-					// The nearest turn start before the absorbing operation holds it. A user record of the key itself may
-					// still lie further back, and it takes precedence, so the scan goes on until the key's own record,
-					// the start of the file, or the since bound.
-					holder = r
-				}
-				if !since.IsZero() && r.at != nil && r.at.Before(since) {
-					break
-				}
+			if !st.absorbed && absorbsKey(line, key) {
+				st.absorbed = true
 			}
 		}
+		if !bytes.Contains(line, []byte(`"turnPosition"`)) {
+			continue
+		}
+		r, _ := parseLine(line, off)
+		if r == nil || !r.turnStart() {
+			continue
+		}
+		for _, st := range states {
+			// The nearest turn start before the absorbing operation holds it. A user record of the key itself may still lie
+			// further back, and it takes precedence, so the scan goes on until that, the start of the file, or the since
+			// bound.
+			if !st.done && st.absorbed && st.holder == nil {
+				st.holder = r
+			}
+		}
+		if !since.IsZero() && r.at != nil && r.at.Before(since) {
+			break
+		}
 	}
-	if holder != nil && !tornKey {
-		return holder, true, false, false, nil
+	results := make(map[string]*turnStartResult, len(states))
+	for key, st := range states {
+		result := st.result
+		switch {
+		case st.done:
+		case st.holder != nil && !result.torn:
+			result.rec, result.absorbed = st.holder, true
+		default:
+			result.dropped = bytes.Contains(sc.dropped, st.kb)
+		}
+		results[key] = &result
 	}
-	return nil, false, tornKey, bytes.Contains(sc.dropped, kb), nil
+	return results, nil
+}
+
+// findTurnStart is findTurnStarts for one key.
+func findTurnStart(ctx context.Context, f *openFile, key string, since time.Time) (rec *record, absorbed bool, tornKey bool, droppedKey bool, err error) {
+	results, err := findTurnStarts(ctx, f, []string{key}, since)
+	if err != nil {
+		return nil, false, false, false, err
+	}
+	result := results[key]
+	if result == nil {
+		return nil, false, false, false, nil
+	}
+	return result.rec, result.absorbed, result.torn, result.dropped, nil
 }
 
 // readTurnFrom reads the turn whose user record starts at offset, forward to
@@ -791,37 +843,71 @@ func itemBytes(it history.Item) int64 {
 // Not found is reported only when that range was read without an unreadable
 // line that holds the key.
 func (r *Reader) Find(ctx context.Context, target history.Target, key string, since time.Time) (history.Finding, error) {
-	f, un := r.open(target)
-	if un != nil {
-		return history.Finding{Unavailable: un}, nil
-	}
-	defer f.close()
 	if key == "" {
 		return history.Finding{}, nil
 	}
-	start, absorbed, torn, dropped, err := findTurnStart(ctx, f, key, since)
+	found, err := r.FindMany(ctx, target, []string{key}, since)
+	return found[key], err
+}
+
+// FindMany is Find for several keys of one session: the transcript is scanned once, whatever the number of keys.
+func (r *Reader) FindMany(ctx context.Context, target history.Target, keys []string, since time.Time) (map[string]history.Finding, error) {
+	out := make(map[string]history.Finding, len(keys))
+	f, un := r.open(target)
+	if un != nil {
+		for _, key := range keys {
+			out[key] = history.Finding{Unavailable: un}
+		}
+		return out, nil
+	}
+	defer f.close()
+	starts, err := findTurnStarts(ctx, f, keys, since)
 	if err != nil {
 		if isContextErr(err) {
-			return history.Finding{}, err
+			return nil, err
 		}
-		return history.Finding{Unavailable: readFailed(err)}, nil
-	}
-	if start == nil {
-		if torn || dropped {
-			return history.Finding{Unavailable: unavailable(history.ReadFailed, "an unreadable record of the Claude session file mentions the key")}, nil
+		for _, key := range keys {
+			out[key] = history.Finding{Unavailable: readFailed(err)}
 		}
-		return history.Finding{}, nil
+		return out, nil
 	}
-	turn, err := readTurnFrom(ctx, f, start.offset, 1)
-	if err != nil {
-		if isContextErr(err) {
-			return history.Finding{}, err
+	// Several keys absorbed into one turn share one read of it.
+	type read struct {
+		turn history.Turn
+		err  error
+	}
+	reads := map[int64]read{}
+	for _, key := range keys {
+		if key == "" {
+			out[key] = history.Finding{}
+			continue
 		}
-		return history.Finding{Unavailable: readFailed(err)}, nil
+		start := starts[key]
+		if start == nil || start.rec == nil {
+			if start != nil && (start.torn || start.dropped) {
+				out[key] = history.Finding{Unavailable: unavailable(history.ReadFailed, "an unreadable record of the Claude session file mentions the key")}
+			} else {
+				out[key] = history.Finding{}
+			}
+			continue
+		}
+		cached, ok := reads[start.rec.offset]
+		if !ok {
+			cached.turn, cached.err = readTurnFrom(ctx, f, start.rec.offset, 1)
+			reads[start.rec.offset] = cached
+		}
+		if cached.err != nil {
+			if isContextErr(cached.err) {
+				return nil, cached.err
+			}
+			out[key] = history.Finding{Unavailable: readFailed(cached.err)}
+			continue
+		}
+		finding := history.Finding{Found: true, Ended: !cached.turn.Running, EndedAt: cached.turn.EndedAt}
+		if start.absorbed {
+			finding.AbsorbedInto = start.rec.UUID
+		}
+		out[key] = finding
 	}
-	finding := history.Finding{Found: true, Ended: !turn.Running, EndedAt: turn.EndedAt}
-	if absorbed {
-		finding.AbsorbedInto = start.UUID
-	}
-	return finding, nil
+	return out, nil
 }

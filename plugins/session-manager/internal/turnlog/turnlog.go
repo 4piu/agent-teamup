@@ -266,12 +266,28 @@ type Finding struct {
 	// means found but not (yet) ended.
 	Terminal *Terminal
 	Session  SessionState
+	// AbsorbedInto is the key of the running native turn that took this command into itself, when the history shows the
+	// key only that way. The record then settles with that turn.
+	AbsorbedInto string
 }
 
 // Finder looks for a recorded turn's native key in its recorded native
 // session. An error means "could not tell": nothing is settled on it.
 type Finder interface {
 	Find(ctx context.Context, turn Turn) (Finding, error)
+}
+
+// ManyFinder is a Finder that can look up several turn records of one native session in a single scan. It answers by
+// turn ID; a turn it cannot tell about is missing from the map, or its entry is the error.
+type ManyFinder interface {
+	Finder
+	FindMany(ctx context.Context, turns []Turn) (map[string]FindResult, error)
+}
+
+// FindResult is one record's answer from FindMany: a finding, or the reason the reader could not tell.
+type FindResult struct {
+	Finding Finding
+	Err     error
 }
 
 // ResendOutcome is the result of sending a kept payload again.

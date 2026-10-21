@@ -299,3 +299,64 @@ func (manager *NativeManager) reconcileTurnLog(ctx context.Context) error {
 	_, err := manager.store.Reconcile(ctx, readers)
 	return err
 }
+
+// sessionSettle is the state of the settlement pass running for one native session.
+type sessionSettle struct{ again bool }
+
+// SettleClaudeSession settles the submitted records of one Claude native session against its transcript, once: records the
+// transcript shows ended, or absorbed into a turn that has ended, are ended; a record that is still running is left as it
+// is. Calls for one session that arrive during a pass are coalesced into one follow-up pass. A record the transcript has
+// not caught up on is settled at the next turn end of the session or at the next start.
+func (manager *NativeManager) SettleClaudeSession(bindingID, nativeSessionID string) {
+	key := bindingID + "\x00" + nativeSessionID
+	manager.settleMu.Lock()
+	if running := manager.settling[key]; running != nil {
+		running.again = true
+		manager.settleMu.Unlock()
+		return
+	}
+	if manager.settling == nil {
+		manager.settling = map[string]*sessionSettle{}
+	}
+	state := &sessionSettle{}
+	manager.settling[key] = state
+	manager.settleMu.Unlock()
+	for {
+		manager.settleClaudeSessionOnce(bindingID, nativeSessionID)
+		manager.settleMu.Lock()
+		if !state.again {
+			delete(manager.settling, key)
+			manager.settleMu.Unlock()
+			return
+		}
+		state.again = false
+		manager.settleMu.Unlock()
+	}
+}
+
+func (manager *NativeManager) settleClaudeSessionOnce(bindingID, nativeSessionID string) {
+	manager.mu.Lock()
+	readers := manager.turnReaders
+	manager.mu.Unlock()
+	ctx, cancel := persistenceContext(context.Background())
+	defer cancel()
+	_, _ = manager.store.SettleOpenForSession(ctx, bindingID, nativeSessionID, readers)
+}
+
+// settlingRecorder passes everything to the turn recorder, and after a native turn's end has been recorded it asks for
+// that session's other open records to be settled. It is installed by the Claude runtime, so the driver and the generic
+// recorder interface do not change.
+type settlingRecorder struct {
+	turnlog.Recorder
+	settle                     func(bindingID, nativeSessionID string)
+	bindingID, nativeSessionID string
+}
+
+func (recorder settlingRecorder) End(ctx context.Context, turnID string, terminal turnlog.Terminal) error {
+	err := recorder.Recorder.End(ctx, turnID, terminal)
+	// A lost connection is no native turn end: the transcript has nothing to add.
+	if err == nil && recorder.settle != nil && terminal.Disposition != turnlog.ConnectionLost {
+		recorder.settle(recorder.bindingID, recorder.nativeSessionID)
+	}
+	return err
+}
