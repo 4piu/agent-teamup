@@ -2,6 +2,7 @@ package manager
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,6 +105,31 @@ func TestCodexActivityRebuildUsesPagedHistoryBeforePublishingIdle(t *testing.T) 
 	}
 }
 
+func TestCodexInProgressThreadReadPublishesBusyWhileNativeReadStaysExact(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("in-progress-native-truth"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	published := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.TurnState == "working" && binding.AvailabilityCode == "busy"
+	})
+	native, err := controller.Read(authorizedContext(), nativeThread, true)
+	if err != nil || native.Status.Type != "active" || len(native.Turns) != 1 || native.Turns[0].Status != "inProgress" {
+		t.Fatalf("native truth changed by publication overlay: thread=%+v err=%v", native, err)
+	}
+	if published.TurnState != "working" {
+		t.Fatalf("published state=%+v", published)
+	}
+}
+
 func TestCodexActivityRebuildRequiresReadableCompletedRolloutForIdle(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
@@ -139,6 +165,9 @@ func TestCodexActivityRebuildRequiresReadableCompletedRolloutForIdle(t *testing.
 	}
 	if got := rebuild(nil, errors.New("rollout unreadable")); got.TurnState != "unknown" {
 		t.Fatalf("unreadable rollout published %q, want unknown", got.TurnState)
+	}
+	if got := rebuild(nil, nil); got.TurnState != "idle" {
+		t.Fatalf("readable empty rollout published %q, want idle", got.TurnState)
 	}
 	if got := rebuild([]codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}, nil); got.TurnState != "idle" {
 		t.Fatalf("completed rollout published %q, want idle", got.TurnState)
@@ -231,6 +260,112 @@ func TestHeldIdleRebuildCannotOverwriteNewerTurnStart(t *testing.T) {
 	}
 }
 
+func TestCodexGapPersistsUnknownBeforeHeldRebuild(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("gap-before-rebuild"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}
+	controller.afterRead = func() { close(readStarted); <-releaseRead }
+	controller.mu.Unlock()
+	controller.emitNotification("thread/status/changed", map[string]any{})
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gap rebuild did not start")
+	}
+	unknown, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || unknown.Revision <= created.Revision || unknown.TurnState != "unknown" || unknown.AvailabilityCode != "unknown" {
+		t.Fatalf("gap did not persist unknown before rebuild: binding=%+v err=%v", unknown, err)
+	}
+	close(releaseRead)
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > unknown.Revision && binding.TurnState == "idle"
+	})
+}
+
+func TestCodexRestartRebuildsBusyForLongRunningTurn(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("restart-long-turn"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	manager.mu.Lock()
+	previous := manager.controls[created.BindingID]
+	manager.mu.Unlock()
+	recovered := *previous
+	recovered.mu = sync.Mutex{}
+	recovered.openTurnID = ""
+	recovered.activityRebuilt = false
+	recovered.activityEpoch = 0
+	recovered.activityObserver = nil
+	manager.mu.Lock()
+	manager.controls[created.BindingID] = &recovered
+	manager.mu.Unlock()
+	if !manager.reconcileCodexUnknown(created.BindingID, &recovered) {
+		t.Fatal("restart could not persist recovered unknown")
+	}
+	unknown, _ := state.Get(authorizedContext(), created.BindingID)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.mu.Unlock()
+	if !manager.reconcileCodexAuthoritativeRead(created.BindingID, &recovered) {
+		t.Fatal("restart rebuild did not store")
+	}
+	working, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || working.Revision <= unknown.Revision || working.TurnState != "working" || working.AvailabilityCode != "busy" {
+		t.Fatalf("restart did not recover long turn: unknown=%+v working=%+v err=%v", unknown, working, err)
+	}
+}
+
+func TestCodexRevisionConflictRereadsLatchedTurnAfterConfigure(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("revision-retry"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.afterRead = func() { close(readStarted); <-releaseRead }
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("turn-started read did not block")
+	}
+	current, _ := state.Get(authorizedContext(), created.BindingID)
+	model := "fixture-model"
+	configured := manager.Configure(authorizedContext(), ConfigureRequest{
+		CommandID: "cmd_revision_retry", InputDigest: testDigest("revision-retry-configure"),
+		Input: operations.ConfigureInput{BindingID: created.BindingID, ExpectedRevision: current.Revision, Model: &model},
+	})
+	if configured.Terminal != "succeeded" {
+		t.Fatalf("configure=%+v", configured)
+	}
+	configuredBinding := successfulProjection(t, configured)
+	close(releaseRead)
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > configuredBinding.Revision && binding.TurnState == "working"
+	})
+	if working.AvailabilityCode != "busy" {
+		t.Fatalf("latched turn after revision retry=%+v", working)
+	}
+}
+
 func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T) {
 	_, state, controller, _, pausing := pausingCodexTask(t)
 	baselineWaits := codexObserverWaits(controller)
@@ -260,6 +395,7 @@ func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T
 		if err == nil {
 			terminal, err = state.CompleteStopTask(authorizedContext(), request.CommandID, "outcome_unknown", "state_unknown", "fixture response lost")
 		}
+		controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "completed"}})
 		completed <- completion{binding: terminal, err: err}
 	}
 	controller.mu.Unlock()
@@ -317,6 +453,7 @@ func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.
 				FailureCode: "provider_unavailable", FailureSummary: "fixture definite no effect",
 			})
 		}
+		controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "completed"}})
 		completed <- completion{binding: terminal, err: err}
 	}
 	controller.mu.Unlock()

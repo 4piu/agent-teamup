@@ -194,9 +194,11 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 				ListTurns(context.Context, string, string, int, string) (codex.TurnPage, error)
 			}); ok {
 				page, historyErr := source.ListTurns(readCtx, control.threadID, "", 1, codex.ItemsSummary)
-				if historyErr == nil && len(page.Turns) > 0 {
+				if historyErr == nil {
 					historyReadable = true
-					if page.Turns[0].Status == "inProgress" {
+					if len(page.Turns) == 0 {
+						historyCompleted = true
+					} else if page.Turns[0].Status == "inProgress" {
 						historyOpenTurn = page.Turns[0].ID
 					} else {
 						historyCompleted = page.Turns[0].Status == "completed" || page.Turns[0].Status == "failed" || page.Turns[0].Status == "interrupted"
@@ -326,14 +328,10 @@ func (manager *NativeManager) persistCodexObservation(bindingID string, control 
 	if err == nil {
 		return observationStored
 	}
-	// A concurrent completed mutation owns the newer durable observation. The
-	// notification remains latched in this controller generation, but this
-	// stale read must not overwrite the mutation by retrying against its newer
-	// revision. A later native notification will reconcile the latch again.
-	if errors.Is(err, store.ErrRevision) {
-		return observationStored
-	}
-	if errors.Is(err, store.ErrReserved) {
+	// Revision and reservation conflicts mean the observation was not stored.
+	// Keep the retained generation alive and repeat the complete native read
+	// against the binding's new revision.
+	if errors.Is(err, store.ErrRevision) || errors.Is(err, store.ErrReserved) {
 		if manager.waitCodexObservationRetry(bindingID, control) {
 			return observationRetryRead
 		}
