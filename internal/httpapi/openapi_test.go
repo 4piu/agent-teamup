@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/protocol/eventtypes"
 )
 
 func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.T) {
@@ -230,10 +234,14 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"member.delivery_fence.updated", "message.accepted", "message.read_state.updated", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelling", "service.command.cancelled", "service.command.forced"} {
-		if !events[event] {
-			t.Errorf("public durable event enum is missing %s", event)
-		}
+	wantEvents := eventtypes.Names()
+	gotEvents := make([]string, 0, len(events))
+	for event := range events {
+		gotEvents = append(gotEvents, event)
+	}
+	sort.Strings(gotEvents)
+	if !reflect.DeepEqual(gotEvents, wantEvents) {
+		t.Errorf("PublicDurableEvent.event_type enum=%v, source registry=%v", gotEvents, wantEvents)
 	}
 	paths := rootObject["paths"].(map[string]any)
 	for path, item := range paths {

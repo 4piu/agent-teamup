@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +125,27 @@ func TestChatStdinAndSSEParsing(t *testing.T) {
 	}
 	if err := json.Unmarshal(encoded.Bytes(), &line); err != nil || line.Event != "durable.cursor" || line.ID != "7" {
 		t.Fatalf("NDJSON=%q err=%v", encoded.String(), err)
+	}
+}
+
+func TestChatWatchPassesNewServiceEventsThroughWithoutPolling(t *testing.T) {
+	var stream strings.Builder
+	for sequence, eventType := range []string{"service.resource.updated", "service.resources.reset", "service.runtime.updated"} {
+		fmt.Fprintf(&stream, "id: %d\nevent: durable.event\ndata: {\"event_type\":%q}\n\n", sequence+1, eventType)
+	}
+	events := make(chan sseEvent, 3)
+	if err := readSSE(context.Background(), strings.NewReader(stream.String()), events); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	for sequence, eventType := range []string{"service.resource.updated", "service.resources.reset", "service.runtime.updated"} {
+		event := <-events
+		if event.ID != strconv.Itoa(sequence+1) || event.Event != "durable.event" || !bytes.Contains(event.Data, []byte(eventType)) {
+			t.Fatalf("event %d=%#v", sequence, event)
+		}
+		var output bytes.Buffer
+		if err := writeWatchEvent(&output, event, true); err != nil || !bytes.Contains(output.Bytes(), []byte(eventType)) {
+			t.Fatalf("write event %d: output=%q err=%v", sequence, output.String(), err)
+		}
 	}
 }
 

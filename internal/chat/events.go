@@ -9,48 +9,13 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/protocol/eventtypes"
 )
 
 const (
 	defaultPublicEventLimit = 100
 	maxPublicEventLimit     = 100
 )
-
-var publicEventResources = map[string]struct {
-	resourceType string
-	idPrefix     string
-}{
-	"member.created":                  {"member", "mem"},
-	"member.updated":                  {"member", "mem"},
-	"member.profile.updated":          {"member", "mem"},
-	"member.session.detached":         {"member", "mem"},
-	"member.dismissed":                {"member", "mem"},
-	"member.enrolled":                 {"member", "mem"},
-	"member.delivery_fence.updated":   {"member", "mem"},
-	"channel.created":                 {"channel", "chn"},
-	"channel.updated":                 {"channel", "chn"},
-	"channel.archived":                {"channel", "chn"},
-	"channel.deleted":                 {"channel", "chn"},
-	"channel.cohort.updated":          {"channel", "chn"},
-	"channel.instructions.updated":    {"channel", "chn"},
-	"message.accepted":                {"message", "msg"},
-	"message.read_state.updated":      {"message", "msg"},
-	"message.reactions.updated":       {"message", "msg"},
-	"message.question_batch.updated":  {"message", "msg"},
-	"message.mentions.updated":        {"message", "msg"},
-	"room.instructions.updated":       {"room", "prj"},
-	"room.settings.updated":           {"room", "prj"},
-	"service.enablement.updated":      {"service", "svc"},
-	"service.command.accepted":        {"service_command", "cmd"},
-	"service.command.dispatched":      {"service_command", "cmd"},
-	"service.command.succeeded":       {"service_command", "cmd"},
-	"service.command.failed":          {"service_command", "cmd"},
-	"service.command.outcome_unknown": {"service_command", "cmd"},
-	"service.command.cancelled":       {"service_command", "cmd"},
-	"service.command.cancelling":      {"service_command", "cmd"},
-	"service.runtime.updated":         {"service", "svc"},
-	"service.resources.reset":         {"service", "svc"},
-}
 
 // ListPublicEvents scans at most limit durable rows. Filtering advances
 // ThroughSequence so callers can safely resume beyond private or unknown rows.
@@ -164,8 +129,8 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 		strings.HasPrefix(raw.eventType, "session.") || raw.entityType == "session" {
 		return PublicDurableEvent{}, false
 	}
-	resource, ok := publicEventResources[raw.eventType]
-	if !ok || raw.entityType != resource.resourceType || identity.Validate(raw.entityID, resource.idPrefix) != nil {
+	resource, ok := eventtypes.ResourceFor(raw.eventType)
+	if !ok || raw.entityType != resource.Type || identity.Validate(raw.entityID, resource.IDPrefix) != nil {
 		return PublicDurableEvent{}, false
 	}
 	if raw.directServiceID.Valid {
@@ -204,7 +169,7 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	event := PublicDurableEvent{
 		Sequence: raw.sequence, EventType: raw.eventType,
 		CommittedAt: fromUnixMicro(raw.committedAtUS), ActorRole: raw.actorRole,
-		ResourceType: resource.resourceType, ResourceID: raw.entityID,
+		ResourceType: resource.Type, ResourceID: raw.entityID,
 	}
 	if raw.actorMemberID.Valid {
 		event.ActorMemberID = raw.actorMemberID.String

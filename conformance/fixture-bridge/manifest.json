@@ -4,11 +4,76 @@
   "component_kind": "service",
   "display_name": "Teamup R7D Bridge Fixture",
   "plugin_version": "1.0.0",
-  "protocol": {"min": 2, "max": 2},
-  "entrypoint": {"executable": "teamup-fixture-bridge", "arguments": []},
-  "operations": [],
+  "protocol": {
+    "min": 2,
+    "max": 2
+  },
+  "entrypoint": {
+    "executable": "teamup-fixture-bridge",
+    "arguments": []
+  },
+  "operations": [
+    {
+      "id": "fixture.resource.read",
+      "version": 1,
+      "description": "Read one fixture-published resource.",
+      "destructive": false,
+      "allowed_callers": [
+        "operator",
+        "agent"
+      ],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "service_generation",
+          "resource_id",
+          "resource_revision"
+        ],
+        "properties": {
+          "service_generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "resource_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    }
+  ],
   "resource_disclosures": {
     "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
     "files": "Reads its explicit config and owns the test control socket named there."
-  }
+  },
+  "published_resources": [
+    {
+      "type": "fixture_item",
+      "id_pattern": "^item_[a-z0-9]+$",
+      "max_active": 8,
+      "read_operation": {
+        "operation_id": "fixture.resource.read",
+        "operation_version": 1,
+        "id_field": "resource_id"
+      }
+    }
+  ]
 }

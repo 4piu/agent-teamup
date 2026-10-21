@@ -202,6 +202,56 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 	all := startExternalBridgeFixture(t, harness, project, "all")
 	waitServiceAvailability(t, api, operator, all.serviceID, "ready")
 
+	t.Run("publishing fixture creates updates tombstones and rolls generation", func(t *testing.T) {
+		publish := func(revision int, tombstone bool) map[string]any {
+			response := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/services/" + all.serviceID + "/changes",
+				Body: map[string]any{"changes": []map[string]any{{"resource_type": "fixture_item", "resource_id": "item_alpha", "revision": revision, "tombstone": tombstone}}}})
+			body := decodeExternalObject(t, response.Body)
+			results, _ := body["results"].([]any)
+			if response.Status != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
+				t.Fatalf("publish revision=%d tombstone=%t status=%d body=%#v", revision, tombstone, response.Status, body)
+			}
+			accepted, err := body["accepted_through_sequence"].(json.Number).Int64()
+			if err != nil || accepted < 1 {
+				t.Fatalf("accepted sequence=%#v err=%v", body["accepted_through_sequence"], err)
+			}
+			var stream struct {
+				Events []externalSSEEvent `json:"events"`
+			}
+			if got := all.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=" + strconv.FormatInt(accepted-1, 10), "count": 2}, &stream); got != http.StatusOK {
+				t.Fatalf("read published event status=%d", got)
+			}
+			if len(stream.Events) != 2 || stream.Events[0].Event != "live.snapshot" || stream.Events[1].Event != "durable.event" || stream.Events[1].ID != strconv.FormatInt(accepted, 10) {
+				t.Fatalf("published stream=%#v", stream.Events)
+			}
+			event := decodeExternalObject(t, stream.Events[1].Data)
+			if event["event_type"] != "service.resource.updated" || event["actor_role"] != "service" || event["actor_service_id"] != all.serviceID ||
+				event["resource_type"] != "fixture_item" || event["resource_id"] != "item_alpha" || event["resource_revision"] != json.Number(strconv.Itoa(revision)) || event["tombstone"] != tombstone {
+				t.Fatalf("published event=%#v", event)
+			}
+			return event
+		}
+
+		created := publish(1, false)
+		updated := publish(2, false)
+		tombstoned := publish(3, true)
+		if created["service_generation"] != updated["service_generation"] || updated["service_generation"] != tombstoned["service_generation"] {
+			t.Fatalf("generation changed without restart: create=%#v update=%#v tombstone=%#v", created, updated, tombstoned)
+		}
+		firstGeneration, err := created["service_generation"].(json.Number).Int64()
+		if err != nil || firstGeneration < 1 {
+			t.Fatalf("first generation=%#v err=%v", created["service_generation"], err)
+		}
+
+		harness.run(t, project, "plugin", "restart", all.pluginID, "--json")
+		waitServiceAvailability(t, api, operator, all.serviceID, "ready")
+		rolled := publish(1, false)
+		rolledGeneration, err := rolled["service_generation"].(json.Number).Int64()
+		if err != nil || rolledGeneration <= firstGeneration {
+			t.Fatalf("rolled generation=%#v first=%d err=%v", rolled["service_generation"], firstGeneration, err)
+		}
+	})
+
 	t.Run("enabled services share room APIs but retain distinct identities", func(t *testing.T) {
 		other := startExternalBridgeFixture(t, harness, project, "other")
 		waitServiceAvailability(t, api, operator, other.serviceID, "ready")

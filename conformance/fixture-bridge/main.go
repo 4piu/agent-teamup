@@ -330,7 +330,7 @@ func (fixture *bridgeFixture) readSSE(ctx context.Context, path string, count in
 func (fixture *bridgeFixture) publish(ctx context.Context) (int, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"http://teamup.local/v1/services/"+fixture.document.ServiceID+":health-and-operations",
-		strings.NewReader(`{"ready":true,"operations":[]}`))
+		strings.NewReader(`{"ready":true,"operations":[{"id":"fixture.resource.read","version":1,"allowed_callers":["operator","agent"]}]}`))
 	if err != nil {
 		return 0, err
 	}

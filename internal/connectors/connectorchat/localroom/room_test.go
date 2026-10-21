@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,12 +20,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/project"
 )
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
-	return function(request)
-}
 
 func TestOptionsRequireCompleteBoundedProfile(t *testing.T) {
 	valid := testOptions()
@@ -171,6 +168,31 @@ func TestReadServerEventsIsBoundedAndOrdered(t *testing.T) {
 	if err != io.EOF || len(got) != 2 || got[0].id != "2" || got[1].id != "3" {
 		t.Fatalf("events = %#v, err = %v", got, err)
 	}
+}
+
+func TestNewServiceEventsAdvanceLocalCursorWithoutRefresh(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("unexpected polling request")
+	})}
+	room := testRoom(client)
+	for sequence, eventType := range []string{"service.resource.updated", "service.resources.reset", "service.runtime.updated"} {
+		id := strconv.Itoa(sequence + 1)
+		data := fmt.Sprintf(`{"event_type":%q}`, eventType)
+		if err := room.observeEvent(context.Background(), room.currentSession(), serverEvent{id: id, kind: "durable.event", data: data}); err != nil {
+			t.Fatalf("%s: %v", eventType, err)
+		}
+	}
+	if calls != 0 || room.eventCursor != 3 {
+		t.Fatalf("polls=%d cursor=%d", calls, room.eventCursor)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return function(request)
 }
 
 func testOptions() Options {

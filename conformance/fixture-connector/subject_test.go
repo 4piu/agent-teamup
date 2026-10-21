@@ -124,6 +124,9 @@ func TestEventStreamSubmitsContentFreeWakesForCurrentSessionOnly(t *testing.T) {
 		writer.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(writer, "event: live.snapshot\ndata: {}\n\n")
 		fmt.Fprint(writer, "id: 5\nevent: durable.event\ndata: {}\n\n")
+		fmt.Fprint(writer, "id: 6\nevent: durable.event\ndata: {\"event_type\":\"service.resource.updated\"}\n\n")
+		fmt.Fprint(writer, "id: 7\nevent: durable.event\ndata: {\"event_type\":\"service.resources.reset\"}\n\n")
+		fmt.Fprint(writer, "id: 8\nevent: durable.event\ndata: {\"event_type\":\"service.runtime.updated\"}\n\n")
 		fmt.Fprintf(writer, "event: mailbox.wake\ndata: %s\n\n", wakeJSON("normal", "admission", "ses_00000000000000000000000009", 1, 0))
 		fmt.Fprint(writer, "event: mailbox.wake\ndata: {\"type\":\"mailbox.wake\",\"secret\":1}\n\n")
 		fmt.Fprintf(writer, "event: mailbox.wake\ndata: %s\n\n", wakeJSON("priority", "reset", testSession, 2, 1, "msg_00000000000000000000000003"))
@@ -158,7 +161,7 @@ func TestEventStreamSubmitsContentFreeWakesForCurrentSessionOnly(t *testing.T) {
 	subject.mu.Lock()
 	cursor := subject.cursor
 	subject.mu.Unlock()
-	if cursor != 5 {
+	if cursor != 8 {
 		t.Fatalf("durable cursor=%d", cursor)
 	}
 	if !strings.Contains(output.String(), `"event":"invalid_wake"`) {

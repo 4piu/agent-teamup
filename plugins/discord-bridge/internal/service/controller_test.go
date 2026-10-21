@@ -542,6 +542,26 @@ func TestOutboundHistoryAndDurableReplayAreDeduplicated(t *testing.T) {
 	finishService(t, cancel2, done2)
 }
 
+func TestNewServiceEventsOnlyAdvanceDiscordCursor(t *testing.T) {
+	core := &fakeCore{}
+	state := openState(t)
+	control := &controller{client: core, state: state}
+	for sequence, eventType := range []string{"service.resource.updated", "service.resources.reset", "service.runtime.updated"} {
+		if err := control.advanceDurable(context.Background(), int64(sequence+1), eventType, "service", "svc_00000000000000000000000000"); err != nil {
+			t.Fatalf("%s: %v", eventType, err)
+		}
+	}
+	recovery, err := state.LoadSyncState(context.Background())
+	if err != nil || recovery.DurableCursor != 3 || recovery.MessageWatermark != 0 {
+		t.Fatalf("recovery=%#v err=%v", recovery, err)
+	}
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	if core.snapshotCalls != 0 || len(core.sendBodies) != 0 {
+		t.Fatalf("unknown service events caused polling/effects: snapshots=%d sends=%d", core.snapshotCalls, len(core.sendBodies))
+	}
+}
+
 func TestStartupReconcilesPendingTeamupInteraction(t *testing.T) {
 	body := []byte(`{"channel_id":"` + testChannel + `","recipient_member_ids":["` + testHuman + `"]}`)
 	digestBytes := sha256.Sum256(body)
