@@ -95,6 +95,7 @@ type childServer struct {
 	store                *storage.Store
 	reapInterval         time.Duration
 	shutdownBudget       time.Duration
+	eventBatchWindow     time.Duration
 	serviceSessionConfig session.Config
 	drainOnce            sync.Once
 	drainStarted         time.Time
@@ -203,6 +204,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
 		Ready:                 server.isReady, Gate: server.gate, WorkHolds: server.plugins,
+		EventBatchWindow: server.eventBatchWindow,
 	})
 	if err != nil {
 		return err
@@ -420,6 +422,7 @@ func (server *childServer) initializeDomain() error {
 	// The gate exists before any repository, because every hold creator
 	// reserves through it.
 	server.idleTimeout = time.Duration(config.Settings.IdleTimeoutMS) * time.Millisecond
+	server.eventBatchWindow = time.Duration(config.Settings.EventBatchWindowMS) * time.Millisecond
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
 		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
 	}

@@ -180,6 +180,32 @@ func TestDisableRollsBackUninstallAndRegisterDeletionTogether(t *testing.T) {
 	}
 }
 
+func TestCommittedServiceChangeWakesAfterCallerCancellation(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	auth, _ := changeTestSession(t, fixture)
+	ctx, cancel := context.WithCancel(context.Background())
+	woke := make(chan struct{}, 1)
+	fixture.repository.onDurableEventCommitted = func() {
+		var count int
+		if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM service_resources WHERE resource_id='committed'`).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("wake preceded commit: count=%d err=%v", count, err)
+		}
+		cancel()
+		woke <- struct{}{}
+	}
+	if _, err := fixture.repository.publishServiceChanges(ctx, auth, permissiveChangeDeclaration, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "committed", Revision: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("context error = %v", ctx.Err())
+	}
+	select {
+	case <-woke:
+	default:
+		t.Fatal("committed change did not wake")
+	}
+}
+
 func TestServiceChangesNewGenerationSupersedesAnyRevisionAndReadyRetiresOld(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, bootstrap := changeTestSession(t, fixture)

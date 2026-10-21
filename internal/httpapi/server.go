@@ -97,7 +97,11 @@ type Config struct {
 	WorkHolds         WorkHolds
 	OnPresenceChanged func()
 	SSEKeepalive      time.Duration
+	SSEKeepaliveC     <-chan time.Time
 	SSEWriteTimeout   time.Duration
+	EventBatchWindow  time.Duration
+	EventBatchAfter   func(time.Duration) <-chan time.Time
+	OnDurableScan     func()
 	MaxSnapshotBytes  int
 }
 
@@ -122,7 +126,11 @@ type Server struct {
 	activeStreams         int
 	streamsIdle           chan struct{}
 	sseKeepalive          time.Duration
+	sseKeepaliveC         <-chan time.Time
 	sseWriteTimeout       time.Duration
+	eventBatchWindow      time.Duration
+	eventBatchAfter       func(time.Duration) <-chan time.Time
+	onDurableScan         func()
 	maxSnapshotBytes      int
 }
 
@@ -145,6 +153,12 @@ func New(config Config) (*Server, error) {
 	if config.SSEWriteTimeout <= 0 {
 		config.SSEWriteTimeout = defaultSSEWriteTimeout
 	}
+	if config.EventBatchWindow < 0 {
+		return nil, errors.New("event batch window cannot be negative")
+	}
+	if config.EventBatchAfter == nil {
+		config.EventBatchAfter = time.After
+	}
 	if config.MaxSnapshotBytes <= 0 {
 		config.MaxSnapshotBytes = defaultMaxSnapshotBytes
 	}
@@ -165,6 +179,9 @@ func New(config Config) (*Server, error) {
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
+		sseKeepaliveC:    config.SSEKeepaliveC,
+		eventBatchWindow: config.EventBatchWindow, eventBatchAfter: config.EventBatchAfter,
+		onDurableScan:    config.OnDurableScan,
 		maxSnapshotBytes: config.MaxSnapshotBytes,
 	}, nil
 }

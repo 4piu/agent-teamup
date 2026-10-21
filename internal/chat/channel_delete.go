@@ -188,6 +188,7 @@ func (r *Repository) deleteChannelRowsTx(ctx context.Context, tx *sql.Tx, channe
 		{`INSERT INTO channel_delete_events SELECT sequence FROM durable_events
 WHERE (affected_entity_type = 'channel' AND affected_entity_id = ?)
 OR (affected_entity_type = 'message' AND affected_entity_id IN (SELECT id FROM channel_delete_messages))`, []any{channelID}},
+		{`UPDATE project_sequence SET floor=max(floor,coalesce((SELECT max(sequence) FROM channel_delete_events),floor)) WHERE singleton=1`, nil},
 		{`INSERT INTO consumed_channel_create_keys(project_id, actor_scope, idempotency_key, request_digest_sha256, deleted_at_us)
 SELECT project_id, actor_scope, idempotency_key, request_digest_sha256, ?
 FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_id = ?`, []any{now, channelID}},

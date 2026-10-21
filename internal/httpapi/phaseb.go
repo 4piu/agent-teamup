@@ -162,6 +162,10 @@ type publicDurableEventDocument struct {
 	ResourceID          string `json:"resource_id"`
 	ResourceRevision    *int64 `json:"resource_revision,omitempty"`
 	CorrelationID       string `json:"correlation_id,omitempty"`
+	TargetServiceID     string `json:"target_service_id,omitempty"`
+	ServiceGeneration   *int64 `json:"service_generation,omitempty"`
+	State               string `json:"state,omitempty"`
+	Tombstone           *bool  `json:"tombstone,omitempty"`
 }
 
 func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocument {
@@ -170,6 +174,7 @@ func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocum
 		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ActorServiceID: event.ActorServiceID,
 		RepresentedMemberID: event.RepresentedMemberID, ResourceType: event.ResourceType,
 		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
+		TargetServiceID: event.TargetServiceID, ServiceGeneration: event.ServiceGeneration, State: event.LifecycleState, Tombstone: event.Tombstone,
 	}
 }
 
@@ -258,8 +263,13 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 
-	keepalive := time.NewTicker(server.sseKeepalive)
-	defer keepalive.Stop()
+	keepaliveC := server.sseKeepaliveC
+	var keepalive *time.Ticker
+	if keepaliveC == nil {
+		keepalive = time.NewTicker(server.sseKeepalive)
+		defer keepalive.Stop()
+		keepaliveC = keepalive.C
+	}
 	lease := time.NewTimer(time.Until(auth.ExpiresAt))
 	defer lease.Stop()
 	for {
@@ -280,10 +290,29 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				return
 			}
 		case <-registration.DurableWake():
+			if server.eventBatchWindow > 0 {
+				select {
+				case <-server.eventBatchAfter(server.eventBatchWindow):
+				case <-request.Context().Done():
+					return
+				case <-server.streamContext.Done():
+					return
+				case <-registration.Done():
+					return
+				}
+			}
+			for {
+				select {
+				case <-registration.DurableWake():
+					continue
+				default:
+				}
+				break
+			}
 			if !server.scanDurable(writer, request, &cursor) {
 				return
 			}
-		case <-keepalive.C:
+		case <-keepaliveC:
 			if serviceStream {
 				current, lookupErr := server.serviceAuthentication.LookupService(request.Context(), credential)
 				if lookupErr != nil {
@@ -291,7 +320,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				}
 				auth = current.Session
 			}
-			if !server.scanDurable(writer, request, &cursor) || !server.writeSSE(writer, []byte(": keepalive\n\n")) {
+			if !server.writeSSE(writer, []byte(": keepalive\n\n")) {
 				return
 			}
 		case <-lease.C:
@@ -405,6 +434,9 @@ func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
 }
 
 func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, cursor *int64) bool {
+	if server.onDurableScan != nil {
+		server.onDurableScan()
+	}
 	page, err := server.repository.ListPublicEvents(request.Context(), *cursor, 100)
 	if err != nil {
 		return false

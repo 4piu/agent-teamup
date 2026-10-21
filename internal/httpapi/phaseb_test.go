@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,112 @@ func bootstrapTestAgent(t *testing.T, fixture *apiFixture, subject string) (stri
 		t.Fatalf("agent bootstrap status=%d body=%s", response.Code, response.Body.String())
 	}
 	return value.SessionHandle, value.Member.ID
+}
+
+func TestEventStreamCursorBelowFloorReturnsGone(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := bootstrapOperator(t, fixture, true)
+	var watermark int64
+	if err := fixture.store.DB().QueryRow(`SELECT next-1 FROM project_sequence`).Scan(&watermark); err != nil {
+		t.Fatal(err)
+	}
+	if watermark < 1 {
+		t.Fatal("bootstrap did not allocate a sequence")
+	}
+	if _, err := fixture.store.DB().Exec(`UPDATE project_sequence SET floor=?`, watermark); err != nil {
+		t.Fatal(err)
+	}
+	response := fixture.request(http.MethodGet, fmt.Sprintf("/v1/events?after_sequence=%d", watermark-1), "", handle, map[string]string{"Accept": "text/event-stream"})
+	if response.Code != http.StatusGone || !strings.Contains(response.Body.String(), `"code":"cursor_expired"`) {
+		t.Fatalf("expired cursor status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestEventStreamKeepaliveDoesNotScanDurableStorage(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := bootstrapOperator(t, fixture, true)
+	snapshotResponse := fixture.request(http.MethodGet, "/v1/snapshot", "", handle, nil)
+	var snapshot snapshotDocument
+	decodeResponse(t, snapshotResponse, &snapshot)
+	var scans atomic.Int64
+	keepalives := make(chan time.Time, 3)
+	fixture.server.sseKeepaliveC = keepalives
+	fixture.server.onDurableScan = func() { scans.Add(1) }
+	httpServer := httptest.NewServer(fixture.handler)
+	defer httpServer.Close()
+	request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/v1/events?after_sequence=%d", httpServer.URL, snapshot.ThroughSequence), nil)
+	request.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
+	request.Header.Set("Accept", "text/event-stream")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request = request.WithContext(ctx)
+	response, err := httpServer.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	_ = readSSEEvent(t, reader)
+	for offset := 20; offset <= 60; offset += 20 {
+		keepalives <- time.Unix(int64(offset), 0)
+		_ = readSSEEvent(t, reader)
+	}
+	if got := scans.Load(); got != 0 {
+		t.Fatalf("idle keepalives caused %d durable scans", got)
+	}
+}
+
+func TestDurableWakesAreMicroBatched(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, humanID := bootstrapOperator(t, fixture, true)
+	snapshotResponse := fixture.request(http.MethodGet, "/v1/snapshot", "", handle, nil)
+	var snapshot snapshotDocument
+	decodeResponse(t, snapshotResponse, &snapshot)
+	gate := make(chan time.Time)
+	entered := make(chan struct{}, 1)
+	var scans atomic.Int64
+	fixture.server.eventBatchWindow = 100 * time.Millisecond
+	fixture.server.eventBatchAfter = func(time.Duration) <-chan time.Time { entered <- struct{}{}; return gate }
+	fixture.server.onDurableScan = func() { scans.Add(1) }
+	httpServer := httptest.NewServer(fixture.handler)
+	defer httpServer.Close()
+	request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/v1/events?after_sequence=%d", httpServer.URL, snapshot.ThroughSequence), nil)
+	request.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
+	request.Header.Set("Accept", "text/event-stream")
+	response, err := httpServer.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	_ = readSSEEvent(t, reader)
+	channels := fixture.request(http.MethodGet, "/v1/channels", "", handle, nil)
+	var list struct {
+		Channels []channelDocument `json:"channels"`
+	}
+	decodeResponse(t, channels, &list)
+	send := func(key string) {
+		body := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"%s"}}`, list.Channels[0].ID, humanID, key)
+		if result := fixture.request(http.MethodPost, "/v1/messages", body, handle, map[string]string{"Idempotency-Key": key}); result.Code != http.StatusCreated {
+			t.Fatalf("send %s: %d %s", key, result.Code, result.Body.String())
+		}
+	}
+	send("batch-1")
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("batch window was not entered")
+	}
+	send("batch-2")
+	send("batch-3")
+	if scans.Load() != 0 {
+		t.Fatalf("scan occurred before batch window closed")
+	}
+	close(gate)
+	_ = readSSEEvent(t, reader)
+	if scans.Load() != 1 {
+		t.Fatalf("scans=%d want 1", scans.Load())
+	}
 }
 
 func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {

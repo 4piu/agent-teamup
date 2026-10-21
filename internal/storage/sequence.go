@@ -31,3 +31,19 @@ func ProjectSequenceWatermark(ctx context.Context, q sequenceQuerier) (int64, er
 	}
 	return watermark, nil
 }
+
+func ProjectSequenceFloor(ctx context.Context, q sequenceQuerier) (int64, error) {
+	var floor int64
+	if err := q.QueryRowContext(ctx, `SELECT floor FROM project_sequence WHERE singleton = 1`).Scan(&floor); err != nil {
+		return 0, fmt.Errorf("read project sequence floor: %w", err)
+	}
+	return floor, nil
+}
+
+func RaiseProjectSequenceFloor(ctx context.Context, tx *sql.Tx, floor int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE project_sequence SET floor=max(floor, ?) WHERE singleton=1`, floor)
+	if err != nil {
+		return fmt.Errorf("raise project sequence floor: %w", err)
+	}
+	return nil
+}

@@ -35,6 +35,7 @@ var (
 	ErrInvariant             = errors.New("durable chat invariant violated")
 	ErrIdempotencyConflict   = errors.New("idempotency key was reused with a different request")
 	ErrCursorBeyondWatermark = errors.New("cursor exceeds the durable event watermark")
+	ErrCursorExpired         = errors.New("cursor is below the retained event floor")
 	ErrInvalidRequest        = errors.New("invalid chat request")
 	ErrResourceLimit         = errors.New("chat resource limit reached")
 	ErrRateLimited           = errors.New("chat command rate limit reached")
@@ -427,6 +428,10 @@ type PublicDurableEvent struct {
 	ResourceID          string
 	ResourceRevision    *int64
 	CorrelationID       string
+	TargetServiceID     string
+	ServiceGeneration   *int64
+	LifecycleState      string
+	Tombstone           *bool
 }
 
 type PublicEventPage struct {

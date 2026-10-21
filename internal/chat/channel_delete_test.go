@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 type fixtureDeleteGuard struct {
@@ -13,6 +15,37 @@ type fixtureDeleteGuard struct {
 	committed bool
 	released  bool
 	err       error
+}
+
+func TestDeleteFloorSurvivesRepositoryRestartAndExpiresCursor(t *testing.T) {
+	room := newRoomFixture(t)
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "floor-restart-key", "floor-restart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := basicMessageRequest(room, "floor-message", []string{room.boot.Human.ID})
+	request.ChannelID = channel.Channel.ID
+	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := room.store.DB().QueryRow(`SELECT next-1 FROM project_sequence`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.Channel.ID, channel.Channel.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := session.NewManager("restart-instance", session.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(context.Background(), room.store, manager, Config{Clock: room.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.ListPublicEvents(context.Background(), before-1, 100); !errors.Is(err, ErrCursorExpired) {
+		t.Fatalf("cursor after restart error = %v", err)
+	}
 }
 
 func (g *fixtureDeleteGuard) Validate(context.Context) error { g.validated = true; return nil }
@@ -58,7 +91,11 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if after := queryCount(t, room.store.DB(), "SELECT coalesce(max(sequence), 0) FROM durable_events"); after <= before {
 		t.Fatalf("event high water did not advance: before=%d after=%d", before, after)
 	}
-	events, err := room.repo.ListPublicEvents(room.ctx, int64(before), 10)
+	if _, err := room.repo.ListPublicEvents(room.ctx, int64(before), 10); !errors.Is(err, ErrCursorExpired) {
+		t.Fatalf("pre-deletion cursor error = %v", err)
+	}
+	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
+	events, err := room.repo.ListPublicEvents(room.ctx, int64(floor), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +262,8 @@ func TestDeleteChannelClosesUnreadEntriesNotifiesSendersAndPurges(t *testing.T) 
 			t.Fatalf("another member read the notice: %v", err)
 		}
 	}
-	events, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
+	events, err := room.repo.ListPublicEvents(room.ctx, int64(floor), 100)
 	if err != nil {
 		t.Fatal(err)
 	}

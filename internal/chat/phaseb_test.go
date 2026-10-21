@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 func TestSendMessageSignalsDurableSubscribers(t *testing.T) {
@@ -29,6 +30,77 @@ func TestSendMessageSignalsDurableSubscribers(t *testing.T) {
 	case <-registration.DurableWake():
 	case <-time.After(time.Second):
 		t.Fatal("message accepted did not wake durable subscriber")
+	}
+}
+
+func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) {
+	room := newRoomFixture(t)
+	serviceID, _ := identity.Generate("svc")
+	eventID1, _ := identity.Generate("evt")
+	eventID2, _ := identity.Generate("evt")
+	now := room.clock.Now().UnixMicro()
+	tx, err := room.store.BeginWrite(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.Exec(`INSERT INTO plugin_enablements(plugin_id,component_kind,service_id,enabled,approved_registration_path,approved_registration_revision,revision,created_at_us,updated_at_us) VALUES('fixture.merged','service',?,1,'/fixture',1,1,?,?)`, serviceID, now, now); err != nil {
+		t.Fatal(err)
+	}
+	sequence1, _ := storage.AllocateProjectSequence(room.ctx, tx)
+	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,service_generation,lifecycle_state,payload_json) VALUES(?,?,'service.runtime.updated',1,?,'system','service',?,1,'ready','{}')`, sequence1, eventID1, now, serviceID); err != nil {
+		t.Fatal(err)
+	}
+	sequence2, _ := storage.AllocateProjectSequence(room.ctx, tx)
+	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','one',1,1,0,0,?,?)`, serviceID, sequence2, now); err != nil {
+		t.Fatal(err)
+	}
+	sequence3, _ := storage.AllocateProjectSequence(room.ctx, tx)
+	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,service_generation,payload_json) VALUES(?,?,'service.resources.reset',1,?,'system','service',?,1,'{}')`, sequence3, eventID2, now, serviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := room.repo.ListPublicEvents(room.ctx, sequence1-1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Events) != 2 || first.Events[0].Sequence != sequence1 || first.Events[1].Sequence != sequence2 || first.ThroughSequence != sequence2 || !first.HasMore {
+		t.Fatalf("first merged page = %#v", first)
+	}
+	if first.Events[0].LifecycleState != "ready" || first.Events[0].ServiceGeneration == nil || *first.Events[0].ServiceGeneration != 1 || first.Events[1].Tombstone == nil || *first.Events[1].Tombstone || first.Events[1].ActorServiceID != serviceID {
+		t.Fatalf("lifecycle/resource envelopes = %#v", first.Events)
+	}
+	tx, err = room.store.BeginWrite(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequence4, _ := storage.AllocateProjectSequence(room.ctx, tx)
+	if _, err := tx.Exec(`UPDATE service_resources SET sequence=?,revision=2 WHERE service_id=? AND resource_id='one'`, sequence4, serviceID); err != nil {
+		t.Fatal(err)
+	}
+	sequence5, _ := storage.AllocateProjectSequence(room.ctx, tx)
+	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','retired',1,1,0,1,?,?)`, serviceID, sequence5, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := room.repo.ListPublicEvents(room.ctx, first.ThroughSequence, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Events) != 2 || second.Events[0].Sequence != sequence3 || second.Events[1].Sequence != sequence4 || second.ThroughSequence != sequence4 || !second.HasMore {
+		t.Fatalf("second merged page = %#v", second)
+	}
+	last, err := room.repo.ListPublicEvents(room.ctx, second.ThroughSequence, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Events) != 0 || last.ThroughSequence != sequence5 || last.HasMore {
+		t.Fatalf("gap/retirement page = %#v", last)
 	}
 }
 
@@ -153,6 +225,19 @@ func TestPublicEventProjectionIncludesServiceEnablementChanges(t *testing.T) {
 	if !ok || event.ResourceType != "service" || event.ResourceID != serviceID ||
 		event.ResourceRevision == nil || *event.ResourceRevision != revision {
 		t.Fatalf("service enablement event = %#v, visible=%t", event, ok)
+	}
+}
+
+func TestServiceCommandEnvelopeIncludesTargetService(t *testing.T) {
+	serviceID, _ := identity.Generate("svc")
+	commandID, _ := identity.Generate("cmd")
+	event, ok := projectPublicEvent(storedPublicEvent{
+		source: "event", sequence: 1, eventType: "service.command.accepted", schemaVersion: 1,
+		committedAtUS: time.Now().UnixMicro(), actorRole: "operator", entityType: "service_command", entityID: commandID,
+		targetServiceID: sql.NullString{String: serviceID, Valid: true},
+	})
+	if !ok || event.TargetServiceID != serviceID {
+		t.Fatalf("service command envelope = %#v visible=%t", event, ok)
 	}
 }
 

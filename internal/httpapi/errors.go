@@ -207,6 +207,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "resource conflicts with current state"}
 	case errors.Is(err, chat.ErrCursorBeyondWatermark):
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "cursor exceeds the current durable watermark"}
+	case errors.Is(err, chat.ErrCursorExpired):
+		return apiError{Status: http.StatusGone, Code: "cursor_expired", Message: "cursor is below the retained event floor"}
 	case errors.Is(err, chat.ErrRateLimited):
 		value := apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "command rate limit reached"}
 		var detail *chat.RateLimitError
