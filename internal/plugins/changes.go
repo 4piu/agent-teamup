@@ -63,9 +63,7 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 	declared := append([]PublishedResource(nil), process.publishedResources...)
 	limits := host.repository.Settings()
 	host.mu.Unlock()
-	return host.repository.publishServiceChangesAdmitted(ctx, auth, declared, request, func() error {
-		host.changeMu.Lock()
-		defer host.changeMu.Unlock()
+	return host.repository.publishServiceChangesAdmitted(ctx, auth, declared, request, func() (func(bool), error) {
 		now := host.now().UTC()
 		bucket := host.changeBuckets[serviceID]
 		if bucket.updated.IsZero() {
@@ -84,11 +82,21 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 				retry++
 			}
 			host.changeBuckets[serviceID] = bucket
-			return &ServiceChangeRateLimited{RetryAfter: retry}
+			return nil, &ServiceChangeRateLimited{RetryAfter: retry}
 		}
 		bucket.tokens -= float64(len(request.Changes))
 		host.changeBuckets[serviceID] = bucket
-		return nil
+		return func(committed bool) {
+			if committed {
+				return
+			}
+			bucket := host.changeBuckets[serviceID]
+			bucket.tokens += float64(len(request.Changes))
+			if bucket.tokens > float64(limits.ServiceChangeBurst) {
+				bucket.tokens = float64(limits.ServiceChangeBurst)
+			}
+			host.changeBuckets[serviceID] = bucket
+		}, nil
 	})
 }
 
@@ -96,7 +104,7 @@ func (repository *ProjectRepository) publishServiceChanges(ctx context.Context, 
 	return repository.publishServiceChangesAdmitted(ctx, auth, declarations, request, nil)
 }
 
-func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.Context, auth ServiceSession, declarations []PublishedResource, request ServiceChangesRequest, admit func() error) (ServiceChangesResult, error) {
+func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.Context, auth ServiceSession, declarations []PublishedResource, request ServiceChangesRequest, admit func() (func(bool), error)) (ServiceChangesResult, error) {
 	if len(request.Changes) < 1 || len(request.Changes) > 100 {
 		return ServiceChangesResult{}, ErrServiceChangeInvalid
 	}
@@ -160,13 +168,17 @@ func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.C
 			return ServiceChangesResult{}, ErrResourceQuotaExceeded
 		}
 	}
-	// Charge only after every refusal condition has been checked while the
+	// Reserve only after every refusal condition has been checked while the
 	// repository lock and write transaction keep the validated fence, ready
-	// state and quota stable through application.
+	// state and quota stable through application. The settlement refunds every
+	// post-admission failure and keeps the debit only after commit.
+	committed := false
 	if admit != nil {
-		if err := admit(); err != nil {
+		settle, err := admit()
+		if err != nil {
 			return ServiceChangesResult{}, err
 		}
+		defer func() { settle(committed) }()
 	}
 	results := make([]ServiceChangeResult, len(request.Changes))
 	for i, change := range request.Changes {
@@ -200,6 +212,7 @@ func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.C
 	if err := tx.Commit(); err != nil {
 		return ServiceChangesResult{}, err
 	}
+	committed = true
 	repository.notifyCommandEventCommitted()
 	return ServiceChangesResult{AcceptedThroughSequence: watermark, Results: results}, nil
 }

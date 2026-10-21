@@ -117,6 +117,27 @@ func TestServiceChangesRejectBatchAndDeclaredGrammarViolations(t *testing.T) {
 	}
 }
 
+func TestServiceChangeAdmissionRefundsPostPreflightFailure(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	auth, _ := changeTestSession(t, fixture)
+	ctx, cancel := context.WithCancel(context.Background())
+	capacity := 1
+	_, err := fixture.repository.publishServiceChangesAdmitted(ctx, auth, permissiveChangeDeclaration,
+		ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "refund", Revision: 1}}},
+		func() (func(bool), error) {
+			capacity--
+			cancel()
+			return func(committed bool) {
+				if !committed {
+					capacity++
+				}
+			}, nil
+		})
+	if err == nil || capacity != 1 {
+		t.Fatalf("post-preflight failure = %v, capacity=%d", err, capacity)
+	}
+}
+
 func TestServiceGenerationPersistsAcrossCoreRestart(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, bootstrap := changeTestSession(t, fixture)

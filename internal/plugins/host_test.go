@@ -784,8 +784,6 @@ func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 	}
 	tokens := func() float64 {
 		t.Helper()
-		host.changeMu.Lock()
-		defer host.changeMu.Unlock()
 		bucket := host.changeBuckets[document.ServiceID]
 		if bucket.updated.IsZero() {
 			return float64(fixture.repository.settings.ServiceChangeBurst)
@@ -812,6 +810,11 @@ func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 	assertFree("409", ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "x", Revision: 1}}}, document.ServiceID, ErrServiceNotReady)
 	host.mu.Lock()
 	process.publication.Ready = true
+	process.publishedResources[0].MaxActive = 0
+	host.mu.Unlock()
+	assertFree("409 quota", ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "quota", Revision: 1}}}, document.ServiceID, ErrResourceQuotaExceeded)
+	host.mu.Lock()
+	process.publishedResources[0].MaxActive = 1000
 	host.mu.Unlock()
 
 	valid := ServiceChangesRequest{Changes: []ServiceChange{
@@ -837,6 +840,55 @@ func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 	}
 	if got := tokens(); got != 1 {
 		t.Fatalf("429 left %v tokens, want unchanged 1", got)
+	}
+}
+
+func TestConcurrentServiceChangeAdmissionChargesOnlyTheCommittedBatch(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	fixture.repository.settings.ServiceChangeBurst = 1
+	fixture.repository.settings.ServiceChangeRatePerS = 1
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, id := range []string{"concurrent-a", "concurrent-b"} {
+		go func(id string) {
+			<-start
+			_, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: id, Revision: 1}}})
+			errs <- err
+		}(id)
+	}
+	close(start)
+	accepted, limited := 0, 0
+	for range 2 {
+		err := <-errs
+		var rate *ServiceChangeRateLimited
+		switch {
+		case err == nil:
+			accepted++
+		case errors.As(err, &rate):
+			limited++
+		default:
+			t.Fatalf("concurrent result = %v", err)
+		}
+	}
+	if accepted != 1 || limited != 1 {
+		t.Fatalf("accepted=%d limited=%d", accepted, limited)
+	}
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "same-time-probe", Revision: 1}}}); err == nil {
+		t.Fatal("capacity remained after one committed one-change batch")
+	} else {
+		var rate *ServiceChangeRateLimited
+		if !errors.As(err, &rate) || rate.RetryAfter != 1 {
+			t.Fatalf("same-time capacity probe = %v", err)
+		}
 	}
 }
 

@@ -119,6 +119,10 @@ type storedPublicEvent struct {
 
 func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	if raw.source == "resource" {
+		resource, registered := eventtypes.ResourceFor("service.resource.updated")
+		if !registered || !resource.VariableType {
+			return PublicDurableEvent{}, false
+		}
 		if identity.Validate(raw.directServiceID.String, "svc") != nil || !raw.resourceType.Valid || !raw.resourceID.Valid || !raw.resourceRevision.Valid || !raw.serviceGeneration.Valid || !raw.tombstone.Valid {
 			return PublicDurableEvent{}, false
 		}
@@ -130,7 +134,7 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 		return PublicDurableEvent{}, false
 	}
 	resource, ok := eventtypes.ResourceFor(raw.eventType)
-	if !ok || raw.entityType != resource.Type || identity.Validate(raw.entityID, resource.IDPrefix) != nil {
+	if !ok || resource.VariableType || raw.entityType != resource.Type || identity.Validate(raw.entityID, resource.IDPrefix) != nil {
 		return PublicDurableEvent{}, false
 	}
 	if raw.directServiceID.Valid {

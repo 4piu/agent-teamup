@@ -15,4 +15,13 @@ func TestServiceResourceUpdatedUsesTheManifestDeclaredType(t *testing.T) {
 			t.Fatalf("unexpected variable-type event %s", name)
 		}
 	}
+	for name, resource := range map[string]Resource{
+		"variable with fixed type":   {Type: "binding", VariableType: true},
+		"variable with fixed prefix": {IDPrefix: "bnd", VariableType: true},
+		"fixed without type":         {},
+	} {
+		if resource.Valid() {
+			t.Fatalf("%s accepted invalid marker combination: %+v", name, resource)
+		}
+	}
 }

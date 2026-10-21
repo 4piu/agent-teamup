@@ -10,6 +10,15 @@ type Resource struct {
 	VariableType bool
 }
 
+// Valid reports whether a registry entry unambiguously selects either a
+// fixed resource envelope or the event's runtime-declared resource type.
+func (resource Resource) Valid() bool {
+	if resource.VariableType {
+		return resource.Type == "" && resource.IDPrefix == ""
+	}
+	return resource.Type != ""
+}
+
 // Public is the complete registry of public durable event types. Keep entries
 // sorted so generated/public schemas and black-box pins have a stable order.
 var public = map[string]Resource{
@@ -50,7 +59,7 @@ var public = map[string]Resource{
 // ResourceFor returns the declared public resource envelope for eventType.
 func ResourceFor(eventType string) (Resource, bool) {
 	resource, ok := public[eventType]
-	return resource, ok
+	return resource, ok && resource.Valid()
 }
 
 // Names returns all public durable event names in lexical order.
