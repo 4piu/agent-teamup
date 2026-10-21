@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -38,6 +39,68 @@ func TestDefaultCodexObserverTracksOwnedTurnStartAndCompletion(t *testing.T) {
 	})
 	if idle.AvailabilityCode != "ready" {
 		t.Fatalf("owned turn completion was not projected ready: %+v", idle)
+	}
+}
+
+func TestCodexOpenTurnLatchOverridesIdleReadAndIgnoresOtherCompletion(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("open-turn-latch"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > created.Revision && binding.TurnState == "working"
+	})
+
+	waits := codexObserverWaits(controller)
+	controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": "turn_stale", "status": "completed"}})
+	waitForCodexObserverWaits(t, controller, waits+1)
+	stillWorking, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || stillWorking.TurnState != "working" {
+		t.Fatalf("another turn cleared the latch: binding=%+v err=%v", stillWorking, err)
+	}
+
+	controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "completed"}})
+	idle := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > working.Revision && binding.TurnState == "idle"
+	})
+	if idle.AvailabilityCode != "ready" {
+		t.Fatalf("matching completion did not clear the latch: %+v", idle)
+	}
+}
+
+func TestCodexActivityRebuildUsesPagedHistoryBeforePublishingIdle(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("activity-history-rebuild"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	manager.mu.Lock()
+	control := manager.controls[created.BindingID]
+	manager.mu.Unlock()
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.readTurns = []codex.Turn{}
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.mu.Unlock()
+	control.mu.Lock()
+	control.activityRebuilt = false
+	control.openTurnID = ""
+	control.mu.Unlock()
+	if !manager.reconcileCodexUnknown(created.BindingID, control) || !manager.reconcileCodexAuthoritativeRead(created.BindingID, control) {
+		t.Fatal("activity rebuild did not store")
+	}
+	working, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || working.TurnState != "working" {
+		t.Fatalf("open rollout turn did not rebuild busy: binding=%+v err=%v", working, err)
 	}
 }
 

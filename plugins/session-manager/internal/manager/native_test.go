@@ -57,6 +57,8 @@ type fakeNativeController struct {
 	omitReadSettings  bool
 	readStatuses      []string
 	readTurns         []codex.Turn
+	listTurns         []codex.NativeTurn
+	listTurnsErr      error
 	readCalls         int
 	steerErr          error
 	steerCalls        int
@@ -286,6 +288,12 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 		afterRead()
 	}
 	return thread, nil
+}
+
+func (controller *fakeNativeController) ListTurns(_ context.Context, _ string, _ string, _ int, _ string) (codex.TurnPage, error) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return codex.TurnPage{Turns: append([]codex.NativeTurn(nil), controller.listTurns...)}, controller.listTurnsErr
 }
 
 func (controller *fakeNativeController) NotificationCursor() uint64 {

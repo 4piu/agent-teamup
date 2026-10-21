@@ -11,6 +11,16 @@ import (
 )
 
 func (manager *NativeManager) retainControl(bindingID string, control *managedControl) {
+	// A normal acquire already persisted its authoritative idle/working state.
+	// Recovery marks the durable turn state unknown first; only that path needs
+	// the bounded thread/history rebuild before it may publish idle.
+	ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+	if binding, err := manager.store.Get(ctx, bindingID); err == nil && binding.TurnState == "unknown" {
+		control.mu.Lock()
+		control.activityRebuilt = false
+		control.mu.Unlock()
+	}
+	cancel()
 	manager.mu.Lock()
 	manager.controls[bindingID] = control
 	manager.mu.Unlock()
@@ -47,6 +57,10 @@ func (manager *NativeManager) observeCodexExternalMutations(bindingID string, co
 			if !manager.reconcileCodexUnknown(bindingID, control) {
 				return
 			}
+			control.mu.Lock()
+			control.activityRebuilt = false
+			control.openTurnID = ""
+			control.mu.Unlock()
 			cursor = observer.NotificationCursor()
 			if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
 				return
@@ -59,15 +73,44 @@ func (manager *NativeManager) observeCodexExternalMutations(bindingID string, co
 		}
 		var params struct {
 			ThreadID string `json:"threadId"`
+			Turn     struct {
+				ID string `json:"id"`
+			} `json:"turn"`
 		}
 		if json.Unmarshal(event.Params, &params) != nil || !codex.ValidThreadID(params.ThreadID) {
-			if !manager.reconcileCodexUnknown(bindingID, control) || !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
+			if !manager.reconcileCodexUnknown(bindingID, control) {
+				return
+			}
+			control.mu.Lock()
+			control.activityRebuilt = false
+			control.openTurnID = ""
+			control.mu.Unlock()
+			if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
 				return
 			}
 			continue
 		}
 		if params.ThreadID != control.threadID {
 			continue
+		}
+		switch event.Method {
+		case "turn/started":
+			if params.Turn.ID == "" {
+				if !manager.reconcileCodexUnknown(bindingID, control) {
+					return
+				}
+				continue
+			}
+			control.mu.Lock()
+			control.openTurnID = params.Turn.ID
+			control.activityRebuilt = true
+			control.mu.Unlock()
+		case "turn/completed":
+			control.mu.Lock()
+			if params.Turn.ID != "" && control.openTurnID == params.Turn.ID {
+				control.openTurnID = ""
+			}
+			control.mu.Unlock()
 		}
 		if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
 			return
@@ -93,16 +136,50 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 			}
 			return false
 		}
+		control.mu.Lock()
+		rebuilding := !control.activityRebuilt
+		control.mu.Unlock()
 		readCtx, cancelRead := context.WithTimeout(context.Background(), releaseStepTimeout)
-		thread, err := control.controller.Read(readCtx, control.threadID, false)
+		thread, err := control.controller.Read(readCtx, control.threadID, rebuilding)
+		var historyOpenTurn string
+		if err == nil && rebuilding {
+			for _, turn := range thread.Turns {
+				if turn.Status == "inProgress" {
+					historyOpenTurn = turn.ID
+					break
+				}
+			}
+			if historyOpenTurn == "" {
+				if source, ok := control.controller.(interface {
+					ListTurns(context.Context, string, string, int, string) (codex.TurnPage, error)
+				}); ok {
+					page, historyErr := source.ListTurns(readCtx, control.threadID, "", 1, codex.ItemsSummary)
+					if historyErr != nil {
+						err = historyErr
+					} else if len(page.Turns) > 0 && page.Turns[0].Status == "inProgress" {
+						historyOpenTurn = page.Turns[0].ID
+					}
+				}
+			}
+		}
 		cancelRead()
 		turnState := "unknown"
 		var effective *store.Settings
 		if err == nil && thread.ID == control.threadID && thread.CWD == control.workspace {
+			control.mu.Lock()
+			if !control.activityRebuilt {
+				control.openTurnID = historyOpenTurn
+				control.activityRebuilt = true
+			}
+			openTurn := control.openTurnID != ""
+			control.mu.Unlock()
 			switch thread.Status.Type {
 			case "idle":
 				turnState = "idle"
 			case "active":
+				turnState = "working"
+			}
+			if openTurn {
 				turnState = "working"
 			}
 			if turnState != "unknown" {
@@ -181,7 +258,14 @@ func (manager *NativeManager) persistCodexObservation(bindingID string, control 
 	if err == nil {
 		return observationStored
 	}
-	if errors.Is(err, store.ErrReserved) || errors.Is(err, store.ErrRevision) {
+	// A concurrent completed mutation owns the newer durable observation. The
+	// notification remains latched in this controller generation, but this
+	// stale read must not overwrite the mutation by retrying against its newer
+	// revision. A later native notification will reconcile the latch again.
+	if errors.Is(err, store.ErrRevision) {
+		return observationStored
+	}
+	if errors.Is(err, store.ErrReserved) {
 		if manager.waitCodexObservationRetry(bindingID, control) {
 			return observationRetryRead
 		}

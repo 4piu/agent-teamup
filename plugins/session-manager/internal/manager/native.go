@@ -293,6 +293,7 @@ type NativeManager struct {
 }
 
 type managedControl struct {
+	mu              sync.Mutex
 	owner           *store.ControlRelease
 	exit            *nativeExitProof
 	controller      CodexController
@@ -302,6 +303,8 @@ type managedControl struct {
 	workspace       string
 	sandbox         string
 	accountContext  string
+	openTurnID      string
+	activityRebuilt bool
 }
 
 type managedClaudeControl struct {
@@ -928,6 +931,7 @@ func newManagedControl(profile config.Profile, threadID, account string, control
 	return &managedControl{
 		owner: owner, exit: exit, controller: controller, plane: plane, observeExternal: profile.AllowExternalClients,
 		threadID: threadID, workspace: profile.Workspace, sandbox: profile.Sandbox, accountContext: account,
+		activityRebuilt: true,
 	}
 }
 

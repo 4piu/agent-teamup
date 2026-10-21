@@ -548,8 +548,7 @@ func claudeEventStatusAt(event, failure string, observed time.Time) (localroom.A
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("permission request cannot contain an error type")
 		}
-		status.Status = "unavailable"
-		status.Reason = &connectorchat.Reason{Code: "permission_required", Summary: "Claude is waiting for native permission approval."}
+		status.Reason = &connectorchat.Reason{Code: "waiting_for_user", Summary: "Waiting in its own app."}
 	case "stop":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("stop cannot contain an error type")
