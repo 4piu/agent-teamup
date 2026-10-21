@@ -721,6 +721,139 @@ func boolPointer(value bool) *bool {
 	return &value
 }
 
+func configurePublishedBindingManifest(t *testing.T, fixture *projectRepositoryFixture) {
+	t.Helper()
+	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
+		document["operations"] = []any{map[string]any{
+			"id": "binding.read", "version": 1, "description": "Read one binding", "destructive": false,
+			"allowed_callers": []any{"operator", "agent"},
+			"input_schema":    map[string]any{"type": "object", "required": []any{"binding_id"}, "properties": map[string]any{"binding_id": map[string]any{"type": "string"}}},
+			"result_schema": map[string]any{"type": "object", "required": []any{"service_generation", "resource_id", "resource_revision"}, "properties": map[string]any{
+				"service_generation": map[string]any{"type": "integer", "minimum": 1}, "resource_id": map[string]any{"type": "string"}, "resource_revision": map[string]any{"type": "integer", "minimum": 1},
+			}},
+		}}
+		document["published_resources"] = []any{map[string]any{
+			"type": "binding", "id_pattern": `^.*$`, "max_active": 1000,
+			"read_operation": map[string]any{"operation_id": "binding.read", "operation_version": 1, "id_field": "binding_id"},
+		}}
+	})
+	selectTestBundle(t, fixture.registry, fixture.manifest)
+}
+
+func TestServiceChangeRateBucketChargesEveryChange(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	fixture.repository.settings.ServiceChangeBurst = 3
+	fixture.repository.settings.ServiceChangeRatePerS = 1
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
+		t.Fatal(err)
+	}
+	batch := func(prefix string) ServiceChangesRequest {
+		return ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: prefix + "1", Revision: 1}, {ResourceType: "binding", ResourceID: prefix + "2", Revision: 1}}}
+	}
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, batch("a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, batch("b")); err == nil {
+		t.Fatal("second two-change batch passed with only one token remaining")
+	} else {
+		var limited *ServiceChangeRateLimited
+		if !errors.As(err, &limited) || limited.RetryAfter != 1 {
+			t.Fatalf("rate error = %v", err)
+		}
+	}
+}
+
+func TestReadyMissingPublishedReadOperationHasNoLifecycleEffects(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	first := readHostBootstrap(t, paths.bootstrap)
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.store.DB().Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?, 'binding', 'old', 1, 1, 0, 0, 1, ?)`, first.ServiceID, fixture.now.UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(paths.bootstrap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	readyBefore := queryPluginCount(t, fixture.store, `SELECT count(*) FROM durable_events WHERE affected_entity_id='`+document.ServiceID+`' AND lifecycle_state='ready'`)
+	resetBefore := queryPluginCount(t, fixture.store, `SELECT count(*) FROM durable_events WHERE affected_entity_id='`+document.ServiceID+`' AND event_type='service.resources.reset'`)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{}}); !errors.Is(err, ErrPublishedReadMissing) {
+		t.Fatalf("missing read operation error = %v", err)
+	}
+	var ready, reset, retired int
+	if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM durable_events WHERE affected_entity_id=? AND lifecycle_state='ready'`, document.ServiceID).Scan(&ready); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM durable_events WHERE affected_entity_id=? AND event_type='service.resources.reset'`, document.ServiceID).Scan(&reset); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.DB().QueryRow(`SELECT retired FROM service_resources WHERE service_id=? AND resource_id='old'`, document.ServiceID).Scan(&retired); err != nil {
+		t.Fatal(err)
+	}
+	if ready != readyBefore || reset != resetBefore || retired != 0 {
+		t.Fatalf("missing-read ready had effects: ready=%d/%d reset=%d/%d retired=%d", readyBefore, ready, resetBefore, reset, retired)
+	}
+}
+
+func TestHostLifecycleEdgesPersistOnce(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	publication, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.now = publication.FreshUntil
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryPluginCount(t, fixture.store, `SELECT count(*) FROM durable_events WHERE lifecycle_state='stale'`); got != 1 {
+		t.Fatalf("stale events = %d, want one per edge", got)
+	}
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryPluginCount(t, fixture.store, `SELECT count(*) FROM durable_events WHERE lifecycle_state='exited'`); got != 1 {
+		t.Fatalf("exited events = %d", got)
+	}
+}
+
+func TestUnexpectedHostExitPersistsCrashed(t *testing.T) {
+	fixture, host, _ := newHostFixture(t, true, false)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if queryPluginCount(t, fixture.store, `SELECT count(*) FROM durable_events WHERE lifecycle_state='crashed'`) == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("crashed lifecycle event was not persisted by host wait")
+}
+
 type hostTestPaths struct {
 	bootstrap, environment, arguments, starts, socket string
 }

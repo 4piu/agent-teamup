@@ -45,7 +45,7 @@ func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
 		err    error
 		status int
 		code   string
-	}{{plugins.ErrServiceChangeFence, 403, "service_session_fenced"}, {plugins.ErrServiceNotReady, 409, "service_not_ready"}, {plugins.ErrResourceQuotaExceeded, 409, "resource_quota_exceeded"}, {plugins.ErrResourceTypeUndeclared, 422, "undeclared_resource_type"}, {plugins.ErrPublishedReadMissing, 422, "published_read_missing"}, {&plugins.ServiceChangeRateLimited{RetryAfter: 2}, 429, "rate_limited"}} {
+	}{{plugins.ErrServiceChangeInvalid, 400, "invalid_request"}, {plugins.ErrServiceChangeFence, 403, "service_session_fenced"}, {plugins.ErrServiceNotReady, 409, "service_not_ready"}, {plugins.ErrResourceQuotaExceeded, 409, "resource_quota_exceeded"}, {plugins.ErrResourceTypeUndeclared, 422, "undeclared_resource_type"}, {plugins.ErrPublishedReadMissing, 422, "published_read_missing"}, {&plugins.ServiceChangeRateLimited{RetryAfter: 2}, 429, "rate_limited"}} {
 		directory.changeErr = tc.err
 		response = fixture.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/changes", body, handle, nil)
 		if response.Code != tc.status || !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
@@ -54,6 +54,33 @@ func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
 		if tc.status == 429 && response.Header().Get("Retry-After") != "2" {
 			t.Fatalf("retry-after=%q", response.Header().Get("Retry-After"))
 		}
+	}
+	directory.changeErr = plugins.ErrServiceChangeInvalid
+	repeated := `{"changes":[{"resource_type":"binding","resource_id":"same","revision":1},{"resource_type":"binding","resource_id":"same","revision":2}]}`
+	response = fixture.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/changes", repeated, handle, nil)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_request"`) {
+		t.Fatalf("duplicate tuple status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestServiceChangesRouteStrictBodyAndSizeLimit(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle := strings.Repeat("A", 43)
+	fixture.server.serviceDirectory = &fixtureServiceDirectory{handle: handle}
+	path := "/v1/services/" + fixtureServiceID + "/changes"
+	for _, body := range []string{
+		`{"changes":[],"extra":true}`,
+		`{"changes":[]} trailing`,
+	} {
+		response := fixture.request(http.MethodPost, path, body, handle, nil)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("body=%q status=%d response=%s", body, response.Code, response.Body.String())
+		}
+	}
+	response := fixture.request(http.MethodPost, path,
+		`{"changes":[{"resource_type":"binding","resource_id":"`+strings.Repeat("x", 64<<10)+`","revision":1}]}`, handle, nil)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("oversized changes status=%d response=%s", response.Code, response.Body.String())
 	}
 }
 
