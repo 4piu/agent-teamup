@@ -170,4 +170,3 @@ export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: st
   if (at < points.length) parts.push(points.slice(at).join(""));
   return <span className="search-excerpt">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
-

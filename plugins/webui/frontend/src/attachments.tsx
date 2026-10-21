@@ -216,4 +216,3 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     {page?.next_cursor && !error && <ScrollMore cursor={page.next_cursor} enabled={!busy} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
   </section>;
 }
-
