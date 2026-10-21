@@ -331,6 +331,7 @@ func runService(ctx context.Context) error {
 	}
 	processInterval, argvPreview, cwdPreview := document.ProcessObservationSettings()
 	processes := manager.NewProcessService(state, document.Workspace, baselines, processInterval, argvPreview, cwdPreview)
+	processes.SetHelperExecutables(manager.HelperExecutables(document))
 	pauseCtx, stopPause := context.WithCancel(ctx)
 	pauseDone := make(chan struct{})
 	go func() {

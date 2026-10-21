@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"runtime"
 	"time"
 
@@ -28,6 +29,36 @@ func NewProcessService(state *store.Store, workspace string, baselines processfa
 		interval = 30 * time.Second
 	}
 	return &ProcessService{store: state, workspace: workspace, staleAfterSeconds: int64(2 * interval / time.Second), cache: processfacts.NewCache(), scanner: processfacts.Scanner{Reader: processfacts.LinuxReader{}, Baselines: baselines, ArgvBytes: argv, CWDBytes: cwd}}
+}
+
+// SetHelperExecutables names the canonical executables whose processes are Teamup helpers.
+func (s *ProcessService) SetHelperExecutables(paths []string) { s.scanner.HelperExecutables = paths }
+
+// HelperExecutables returns the canonical paths of the manager's own executable (which serves both proxy modes) and
+// of the project core each profile launches. Paths that cannot be resolved are left out.
+func HelperExecutables(document config.Document) []string {
+	var paths []string
+	add := func(path string, err error) {
+		if err != nil || path == "" {
+			return
+		}
+		canonical, err := processfacts.CanonicalExecutable(path)
+		if err != nil {
+			return
+		}
+		for _, existing := range paths {
+			if existing == canonical {
+				return
+			}
+		}
+		paths = append(paths, canonical)
+	}
+	add(os.Executable())
+	add(resolveTeamupExecutable("", document.Workspace))
+	for _, profile := range document.Profiles {
+		add(resolveTeamupExecutable(profile.TeamupBinary, document.Workspace))
+	}
+	return paths
 }
 
 func (s *ProcessService) Processes(ctx context.Context, bindingID string, fresh bool, limit int, cursor string) (processfacts.Page, error) {

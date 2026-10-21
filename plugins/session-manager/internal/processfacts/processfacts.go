@@ -104,7 +104,9 @@ type rawProcess struct {
 	pid, ppid int
 	start     uint64
 	argv, cwd string
-	environ   []byte
+	// exe is the canonical executable path; empty when /proc/<pid>/exe cannot be read or resolved.
+	exe     string
+	environ []byte
 }
 type Reader interface {
 	Read() ([]rawProcess, int, time.Time, uint64, error)
@@ -176,9 +178,19 @@ func (r LinuxReader) Read() ([]rawProcess, int, time.Time, uint64, error) {
 			unreadable++
 			continue
 		}
-		rows = append(rows, rawProcess{pid: pid, ppid: ppid, start: start, argv: strings.TrimSuffix(strings.ReplaceAll(string(cmd), "\x00", " "), " "), cwd: cwd, environ: env})
+		exe, _ := CanonicalExecutable(filepath.Join(base, "exe"))
+		rows = append(rows, rawProcess{pid: pid, ppid: ppid, start: start, exe: exe, argv: strings.TrimSuffix(strings.ReplaceAll(string(cmd), "\x00", " "), " "), cwd: cwd, environ: env})
 	}
 	return rows, unreadable, boot, clockTicks, nil
+}
+
+// CanonicalExecutable resolves an executable link (such as /proc/<pid>/exe) or path to its canonical absolute path.
+func CanonicalExecutable(link string) (string, error) {
+	target, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(target), nil
 }
 
 func clockTicksPerSecond(proc string) (uint64, error) {
@@ -372,6 +384,9 @@ type Scanner struct {
 	Baselines           Baselines
 	Home                string
 	ArgvBytes, CWDBytes int
+	// HelperExecutables are canonical executable paths whose processes are Teamup's own helpers, matched exactly
+	// by /proc/<pid>/exe and never by argv.
+	HelperExecutables []string
 }
 
 func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
@@ -439,7 +454,9 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 				continue
 			}
 			class := "unclassified"
-			if hasBaseline {
+			if s.helperExecutable(p) {
+				class = "helper"
+			} else if hasBaseline {
 				class = "process"
 				if helperMatch(p, byPID, baseline, home, t.Workspace) {
 					class = "helper"
@@ -554,6 +571,18 @@ func RedactArgv(value string) string {
 	}
 	return strings.Join(fields, " ")
 }
+func (s Scanner) helperExecutable(p rawProcess) bool {
+	if p.exe == "" {
+		return false
+	}
+	for _, path := range s.HelperExecutables {
+		if path != "" && p.exe == path {
+			return true
+		}
+	}
+	return false
+}
+
 func helperMatch(p rawProcess, all map[int]rawProcess, b Baseline, home, workspace string) bool {
 	a := NormalizeArgvFor(p.argv, home, workspace)
 	parent := NormalizeArgvFor(all[p.ppid].argv, home, workspace)
