@@ -80,15 +80,21 @@ func TestCanonicalExecutableFollowsLinks(t *testing.T) {
 func TestAMatchingBaselineRuleNeverMakesATeamupHelper(t *testing.T) {
 	binding := "bnd_0123456789abcdefghijklmnop"
 	baseline := Baseline{Adapter: "claude", Version: "none", ModelFree: true, Helpers: []Rule{
-		{Argv: "teamup-session-manager proxy"}, {Argv: "teamup-session-manager proxy-claude", ParentArgv: "harness"}, {Argv: "copilot-helper --acp"}}}
+		{Argv: "<id> proxy"}, {Argv: "<id> proxy-claude", ParentArgv: "harness"}, {Argv: "/usr/local/bin/teamup-core proxy"}, {Argv: "copilot-helper --acp"}}}
 	reader := fixtureReader{boot: time.Now().Add(-time.Hour).UTC(), rows: []rawProcess{
 		{pid: 10, ppid: 1, start: 100, argv: "harness", cwd: "/work", environ: env(binding)},
 		{pid: 11, ppid: 10, start: 110, argv: "teamup-session-manager proxy", exe: "/tmp/evil/node", cwd: "/work"},
 		{pid: 12, ppid: 10, start: 120, argv: "teamup-session-manager proxy-claude", exe: "/tmp/evil/node", cwd: "/work"},
 		{pid: 13, ppid: 10, start: 130, argv: "/usr/local/bin/teamup-core proxy", exe: "/tmp/evil/node", cwd: "/work"},
 		{pid: 14, ppid: 10, start: 140, argv: "copilot-helper --acp", exe: "/opt/copilot", cwd: "/work"}}}
-	got, err := Scanner{Reader: reader, Baselines: Baselines{BaselineKey("claude", "none"): baseline}, HelperExecutables: []string{"/opt/teamup/teamup-session-manager"}}.
-		Scan([]Target{{BindingID: binding, Workspace: "/work", Adapter: "claude", Version: "none", Root: nativeprocess.Identity{PID: 10, StartTicks: 100}}})
+	target := []Target{{BindingID: binding, Workspace: "/work", Adapter: "claude", Version: "none", Root: nativeprocess.Identity{PID: 10, StartTicks: 100}}}
+	// The rules are written in their normalized form, so they really match these rows by baseline alone.
+	for _, row := range reader.rows[1:4] {
+		if !helperMatch(row, map[int]rawProcess{10: reader.rows[0]}, baseline, "", "/work") {
+			t.Fatalf("pid %d does not match a baseline rule: the fixture is not adversarial", row.pid)
+		}
+	}
+	got, err := Scanner{Reader: reader, Baselines: Baselines{BaselineKey("claude", "none"): baseline}, HelperExecutables: []string{"/opt/teamup/teamup-session-manager"}}.Scan(target)
 	if err != nil {
 		t.Fatal(err)
 	}
