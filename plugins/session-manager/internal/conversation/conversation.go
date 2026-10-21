@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -308,6 +309,7 @@ func fitsResultLimit(page ConversationPage) bool {
 // fitByOmittingItems keeps, in the page's turns, the newest items that fit and counts the earlier ones in omitted_items.
 // It drops from the turn that holds the most item bytes first, and never empties a turn.
 func fitByOmittingItems(page ConversationPage) ConversationPage {
+	page.Entries = append([]Entry(nil), page.Entries...)
 	for attempts := 0; attempts < 64 && !fitsResultLimit(page); attempts++ {
 		excess := encodedSize(page) - limits.MaxServiceCommandJSONBytes + 64 // room for the omitted_items field itself
 		largest, bytes := -1, 0
@@ -327,7 +329,7 @@ func fitByOmittingItems(page ConversationPage) ConversationPage {
 			}
 		}
 		if largest < 0 {
-			return page
+			break
 		}
 		native := page.Entries[largest].Native
 		trimmed := *native
@@ -341,6 +343,31 @@ func fitByOmittingItems(page ConversationPage) ConversationPage {
 		trimmed.Items = append([]history.Item(nil), trimmed.Items[dropped:]...)
 		trimmed.OmittedItems += dropped
 		page.Entries[largest].Native = &trimmed
+	}
+	if fitsResultLimit(page) {
+		return page
+	}
+	return shortenLogText(page)
+}
+
+// maximumLogTextBytes bounds the free text a turn record can carry (its error) once nothing else can be dropped.
+const maximumLogTextBytes = 2 << 10
+
+// shortenLogText cuts each turn record's error to maximumLogTextBytes at a character boundary, marking the cut, so a
+// page of records alone still fits the result limit.
+func shortenLogText(page ConversationPage) ConversationPage {
+	for index := range page.Entries {
+		turns := append([]LogTurn(nil), page.Entries[index].Turns...)
+		for position := range turns {
+			if message := turns[position].Error; len(message) > maximumLogTextBytes {
+				cut := maximumLogTextBytes
+				for cut > 0 && !utf8.RuneStart(message[cut]) {
+					cut--
+				}
+				turns[position].Error = message[:cut] + "…"
+			}
+		}
+		page.Entries[index].Turns = turns
 	}
 	return page
 }

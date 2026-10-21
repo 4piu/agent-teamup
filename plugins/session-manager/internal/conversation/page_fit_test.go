@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -170,5 +171,25 @@ func TestAHugeTurnShowsItsNewestItemsAndCountsTheOmittedOnes(t *testing.T) {
 	}
 	if encoded, _ := json.Marshal(small); strings.Contains(string(encoded), "omitted_items") {
 		t.Fatal("a page that fits carries omitted_items")
+	}
+}
+
+// A page made only of turn records still fits: their free text is cut at a character boundary and marked.
+func TestALogOnlyPageWithHugeErrorTextFitsTheResultLimit(t *testing.T) {
+	huge := strings.Repeat("é", limits.MaxServiceCommandJSONBytes/2+10) // 2 bytes each, over the limit
+	page := ConversationPage{Entries: []Entry{{Source: "log_only", Turns: []LogTurn{{TurnID: "trn_a", State: "rejected", Error: huge}, {TurnID: "trn_b", State: "ended", Error: "short"}}}}}
+	if fitsResultLimit(page) {
+		t.Fatal("the fixture already fits")
+	}
+	fitted := fitByOmittingItems(page)
+	if !fitsResultLimit(fitted) {
+		t.Fatalf("page is %d bytes, over the limit", encodedSize(fitted))
+	}
+	turns := fitted.Entries[0].Turns
+	if !strings.HasSuffix(turns[0].Error, "…") || !utf8.ValidString(turns[0].Error) || turns[1].Error != "short" {
+		t.Fatalf("errors = %d bytes valid=%t, %q", len(turns[0].Error), utf8.ValidString(turns[0].Error), turns[1].Error)
+	}
+	if page.Entries[0].Turns[0].Error != huge {
+		t.Fatal("the input page was modified")
 	}
 }
