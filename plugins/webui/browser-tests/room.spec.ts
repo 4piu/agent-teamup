@@ -560,7 +560,8 @@ test("a stopped room shows the disconnected banner and reconnects when it return
   await request.post("http://127.0.0.1:4179/test/core-down");
   const banner = page.getByRole("alert").filter({hasText: "Disconnected."});
   await expect(banner).toBeVisible();
-  await expect(banner).toContainText("teamup server up");
+  await expect(banner).toContainText("The room returned an error.");
+  await expect(banner.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(page.getByText("The room stopped.")).toHaveCount(0);
   await request.post("http://127.0.0.1:4179/test/core-up");
   await expect(page.locator('.connection[data-state="connected"]')).toBeVisible({timeout: 15_000});

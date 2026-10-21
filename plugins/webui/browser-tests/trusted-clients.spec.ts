@@ -42,7 +42,9 @@ test("uncertain pair does not resubmit and retains exact manual repair",async({p
  await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeEnabled();expect(attempts).toBe(1);
 });
 test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
- await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");
+ await pair(page);
+ if (page.viewportSize()!.width < 600) {await page.getByRole("button",{name:"Members",exact:true}).click();await page.getByRole("button",{name:"Close",exact:true}).click();}
+ await page.getByRole("textbox",{name:"Message",exact:true}).fill("Kept draft");
  // Let reads admitted by the initial ready generation finish before the
  // hidden/visible boundary. The assertion below is about work admitted by
  // visible return, not an older room-action read completing late.

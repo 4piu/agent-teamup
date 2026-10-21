@@ -90,8 +90,8 @@ test("connection loss greys the profile dot without changing declared status", a
   }
   const notice = page.locator(".ui-notice-stack .ui-alert");
   await expect(notice.locator(".ui-alert-title")).toHaveText("Disconnected.");
-  await expect(notice.locator(".ui-alert-detail")).toHaveText("Run teamup server up.");
-  await expect(notice.locator("code")).toHaveText("teamup server up");
+  await expect(notice.locator(".ui-alert-detail")).toHaveText("The room returned an error.");
+  await expect(notice.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(notice).not.toContainText(/502|`/);
   await page.screenshot({path: info.outputPath("disconnected-notice.png")});
   await request.post(`${mock}/test/core-up`);
