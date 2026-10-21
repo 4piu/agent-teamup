@@ -1,6 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {messageAction} from "./message-actions";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // UI polish round 2 (owner feedback, 2026-10-21): the contract's C-IDs, one block each.
@@ -173,4 +174,25 @@ test("C-5: section headings are small muted capitals, and row labels are plain 5
   expect(labels.length).toBeGreaterThan(4);
   const base = await page.evaluate(() => { const element = document.createElement("span"); element.style.fontSize = "var(--text-base)"; document.body.append(element); const size = getComputedStyle(element).fontSize; element.remove(); return size; });
   for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("500"); expect(label.colour).toBe(ink); }
+});
+
+test("C-6: replying to your own message (Reply and Reply all) addresses its original recipients; nobody left means Everyone", async ({page, request}) => {
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const self = snapshot.caller.member_id as string;
+  const agents = (snapshot.members as {id: string; kind: string; membership: string; display_name: string}[]).filter((member) => member.kind === "agent" && member.membership === "active").slice(0, 2);
+  expect(agents).toHaveLength(2);
+  const message = (id: string, sequence: number, text: string, recipients: string[]) => ({id, accepted_sequence: sequence, sender_member_id: self, channel_id: "chn_global", recipient_member_ids: recipients,
+    content: {format: "text/plain", text}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:00:00Z", read_state: [], attachments: [], reactions: {sequence: 0, items: [], more_emoji: 0, next_cursor: null},
+    all_reactions: [], reactor_pages: {}, question_batch: null});
+  await request.post(`${mock}/test/reactions-seed`, {data: {history: [message("msg_own_pair", 1, "to two people", agents.map((agent) => agent.id)), message("msg_own_alone", 2, "to nobody else", [self])]}});
+  await load(page, false);
+  const chips = page.locator(".recipient-chips li");
+  for (const action of ["Reply", "Reply all"] as const) {
+    await messageAction(page, page.locator('[data-message-id="msg_own_pair"]'), action);
+    await expect(chips).toHaveCount(2);
+    expect((await chips.allInnerTexts()).map((text) => text.replace(/\s*[×x✕]\s*$/, "").trim()).sort()).toEqual(agents.map((agent) => agent.display_name).sort());
+    await messageAction(page, page.locator('[data-message-id="msg_own_alone"]'), action);
+    await expect(chips).toHaveCount(1);
+    await expect(chips.first()).toContainText("Everyone in # global");
+  }
 });

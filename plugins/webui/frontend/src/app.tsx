@@ -424,8 +424,11 @@ export function App({controller, browserAccess}: AppProps) {
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot) return;
     markDraft();
-    setRecipients(replyRecipients(message, snapshot, all));
-    setRecipientsAggregate(false);
+    const reply = replyRecipients(message, snapshot, all);
+    // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
+    const everyone = reply.length === 1 && reply[0] === "*";
+    setRecipients(everyone ? channelAudience : reply);
+    setRecipientsAggregate(everyone);
     setReplyTo(message.id);
     setComposeError(undefined);
     composerRef.current?.focus();

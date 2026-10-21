@@ -54,6 +54,22 @@ describe("message priority and canonical recipients",()=>{
     expect(replyRecipients(message,room,false)).toEqual(["agent_sender"]);
     expect(replyRecipients(message,room,true)).toEqual(["agent_sender","agent_peer"]);
   });
+  it("replying to your own message (Reply and Reply all) addresses the people you sent it to, minus you and inactive members",()=>{
+    const room = snapshot([member("human_self","human","Self"),member("agent_a","agent","A"),member("agent_b","agent","B"),member("agent_gone","agent","Gone","dismissed")]);
+    const mine:Message={id:"msg_own",accepted_sequence:2,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["agent_a","agent_gone","human_self","agent_b"],
+      content:{format:"text/plain",text:"mine"},priority:"normal",created_at:now};
+    expect(replyRecipients(mine,room,false)).toEqual(["agent_a","agent_b"]);
+    expect(replyRecipients(mine,room,true)).toEqual(["agent_a","agent_b"]);
+    // Nobody left (everyone was dismissed, or it was addressed to yourself alone): the aggregate, not an empty list.
+    const none:Message={...mine,recipient_member_ids:["agent_gone","human_self"]};
+    expect(replyRecipients(none,room,false)).toEqual(["*"]);
+    expect(replyRecipients(none,room,true)).toEqual(["*"]);
+    expect(replyRecipients({...mine,recipient_member_ids:[]},room,true)).toEqual(["*"]);
+    // Someone else's message is unchanged.
+    const theirs:Message={...mine,id:"msg_theirs",sender_member_id:"agent_a",recipient_member_ids:["human_self","agent_b"]};
+    expect(replyRecipients(theirs,room,false)).toEqual(["agent_a"]);
+    expect(replyRecipients(theirs,room,true)).toEqual(["agent_a","agent_b"]);
+  });
   it("shows seen only for unread entries with a seen time; read and closed are never seen-only",()=>{
     const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b","c","d"],
       content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[{member_id:"a",state:"unread",seen_at:now},{member_id:"b",state:"unread"},

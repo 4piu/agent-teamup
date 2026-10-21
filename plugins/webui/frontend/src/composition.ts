@@ -80,10 +80,17 @@ function assertLocalDraft2020Schema(schema: unknown): void {
   visit(schema);
 }
 
+/**
+ * Who a reply addresses. Another member's message: its sender (and, for Reply all, its other recipients). Your own message: the
+ * people you sent it to, for Reply and Reply all alike. You and inactive members are never included. If nobody is left, the
+ * result is the aggregate `["*"]`, "Everyone in the channel", never an empty or member-by-member list.
+ */
 export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyAll: boolean): string[] {
   const active = new Set(snapshot.members.filter((member) => member.membership === "active").map((member) => member.id));
-  return [...new Set(replyAll ? [message.sender_member_id, ...message.recipient_member_ids] : [message.sender_member_id])]
-    .filter((id) => id !== snapshot.caller.member_id && active.has(id));
+  const own = message.sender_member_id === snapshot.caller.member_id;
+  const candidates = own ? message.recipient_member_ids : replyAll ? [message.sender_member_id, ...message.recipient_member_ids] : [message.sender_member_id];
+  const kept = [...new Set(candidates)].filter((id) => id !== snapshot.caller.member_id && active.has(id));
+  return own && kept.length === 0 ? ["*"] : kept;
 }
 // An unknown activity with no observation time means nothing was reported yet.
 export function activityLabel(activity: MemberActivity): string {
