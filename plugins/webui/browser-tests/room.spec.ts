@@ -202,11 +202,12 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await admin.getByRole("textbox", {name: "Name"}).first().fill("draft-name");
   await admin.getByRole("textbox", {name: "Description"}).first().fill("draft-description");
   await admin.getByRole("button", {name: "Create"}).click();
-  await expect(admin.getByRole("alert")).toContainText("400");
+  await expect(admin.getByRole("alert")).toHaveCount(1);
+  await expect(admin.getByRole("alert")).toHaveText("Couldn't save the channel. Try again.");
   await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("draft-name");
   await expect(admin.getByRole("textbox", {name: "Description"}).first()).toHaveValue("draft-description");
   await admin.getByRole("button", {name: "Create"}).click();
-  await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("");
+  await expect(admin).toHaveCount(0);
   const created = await (await request.get("http://127.0.0.1:4179/test/last-channel-create")).json();
   expect(created.body).toEqual({name: "draft-name", description: "draft-description"});
   expect(created.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);

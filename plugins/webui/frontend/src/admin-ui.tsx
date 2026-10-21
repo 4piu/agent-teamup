@@ -9,38 +9,52 @@ import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {PositionInSidebar} from "./sidebar-order-ui";
 import {Alert, Button, Dialog, Input, Textarea, Time, TruncatedText} from "./ui";
+import {HTTPError} from "./transport";
+import {focusFallback, focusLost} from "./ui/focus-trap";
 
-type Perform = (action: () => Promise<void>) => Promise<boolean>;
+type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
 
 /** One administration surface's busy flag, last error, and action runner. */
-function useAdministration(): {busy: boolean; error?: string; perform: Perform; clearError: () => void} {
+function useAdministration(): {busy: boolean; error?: string; perform: Perform; clearError: () => void; fail: (message: string) => void} {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const perform = async (action: () => Promise<void>): Promise<boolean> => {
+  const perform = async (action: () => Promise<void>, describe: (cause: unknown) => string = (cause) => cause instanceof Error ? cause.message : "Room administration failed."): Promise<boolean> => {
     setBusy(true); setError(undefined);
-    try { await action(); return true; } catch (cause) { setError(cause instanceof Error ? cause.message : "Room administration failed."); return false; }
+    try { await action(); return true; } catch (cause) { setError(describe(cause)); return false; }
     finally { setBusy(false); }
   };
-  return {busy, error, perform, clearError: () => setError(undefined)};
+  return {busy, error, perform, clearError: () => setError(undefined), fail: setError};
 }
 
-function ChannelCreation({room, controller, busy, perform}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform}) {
+/** What a refused channel create or rename says to a person (contract A5): never the server's wording, which goes to the console. */
+export function channelSaveFailure(cause: unknown): string {
+  if (cause instanceof HTTPError) { console.error(cause.message); return "Couldn't save the channel. Try again."; }
+  return cause instanceof Error ? cause.message : "Room administration failed.";
+}
+
+function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: string) => void; onCreated: () => void; onCancel: () => void}) {
   return <>
     {room.channelCreation && <div className="notice warning" role="status">
       <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
       {room.channelCreation.state === "uncertain" && <Button variant="outline" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</Button>}
     </div>}
-    <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description, instruction) => perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction))} />
+    <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} onCancel={onCancel}
+      submit={async (name, description, instruction) => {
+        if (!name.trim()) { fail("Enter a channel name."); return false; }
+        const created = await perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction), channelSaveFailure);
+        if (created) onCreated();
+        return created;
+      }} />
   </>;
 }
 
 /** "New channel" from the channel list: the room-administration create form in its own dialog. */
 export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
-  const {busy, error, perform} = useAdministration();
-  return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" onClose={close}>
-    {error && <p className="validation-error" role="alert">{error}</p>}
-    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} />
+  const {busy, error, perform, fail} = useAdministration();
+  return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" actions="none" onClose={close}>
+    {error && <Alert tone="error" title={error} />}
+    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} fail={fail} onCreated={close} onCancel={close} />
   </Dialog>;
 }
 
@@ -74,13 +88,14 @@ export function ChannelPanel({room, controller, channelID, close, order, panelRe
   </Dialog>;
 }
 
-function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>}) {
+function CreateChannel({disabled, pending, submit, onCancel}: {disabled: boolean; pending: boolean; submit: (name: string, description: string, instruction: string) => Promise<boolean>; onCancel: () => void}) {
   const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [instruction, setInstruction] = useState("");
   return <form className="compact-form" aria-labelledby="new-channel-heading" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description, instruction)) { setName(""); setDescription(""); setInstruction(""); } }}>
     <label>Name<Input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<Input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
     <label>Instruction<Textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
-    <Button variant="outline" disabled={disabled || pending || !name.trim()} type="submit">Create</Button>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onCancel}>Cancel</Button>
+      <Button variant="default" className="primary" disabled={disabled || pending} type="submit">Create</Button></div>
   </form>;
 }
 
@@ -140,7 +155,7 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     let cohortRevision = cohortBase.current.revision;
     if (metadataChanged) {
       const base = metadataBase.current.revision;
-      if (!await perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: base}, channel.global ? channel.name : name, description)))) return;
+      if (!await perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: base}, channel.global ? channel.name : name, description)), channelSaveFailure)) return;
       const after = controller.current().snapshot?.channels.find((value) => value.id === channel.id);
       metadataBase.current = {revision: after?.revision ?? base + 1, name: channel.global ? channel.name : name, description};
       // Our own update moved the revision by one; more means someone else changed it too.
@@ -152,6 +167,8 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     if (instructionChanged && !await perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText)))) return;
     if (cohortChanged && !await perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortRevision}, cohortIDs)))) return;
     setSaved(true);
+    // Save and Cancel leave once nothing differs; focus stays in the form rather than falling to the page (contract A5).
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) formRef.current?.querySelector<HTMLElement>("input:not(:disabled)")?.focus(); }));
   };
   // Cancel drops the whole draft, back to what is saved now: name, description,
   // instruction and agent selection together. Nothing is written.
@@ -162,8 +179,11 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     setName(channel.name); setDescription(channel.description ?? ""); setInstructionText(instruction?.text ?? ""); setCohortIDs(cohort);
     setSaved(false); clearError(); redrawReview((value) => value + 1);
   };
+  const formRef = useRef<HTMLFormElement>(null);
+  // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
+  const settleFocus = (done: boolean) => { if (done) requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) focusFallback(); })); };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
-  return <form className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+  return <form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label>Name<Input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
     <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
     {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
@@ -191,10 +211,10 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
       {owner && <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
     </div>}
     {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
-      onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>
+      onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))).then(settleFocus); }}>
       <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}
     {confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
-      onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>
+      onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))).then(settleFocus); }}>
       <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}
   </form>;
 }

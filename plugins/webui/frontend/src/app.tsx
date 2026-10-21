@@ -775,7 +775,14 @@ export function App({controller, browserAccess}: AppProps) {
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {
-	window.requestAnimationFrame(() => target.current?.focus());
+	// A dialog that has just closed may still hold the page inert for a frame or two (its unmount is a render behind the close),
+	// and a focus() on an inert page does nothing, so the request is repeated until the control has focus.
+	let frames = 0;
+	const attempt = () => {
+		target.current?.focus();
+		if (target.current && document.activeElement !== target.current && ++frames < 10) window.requestAnimationFrame(attempt);
+	};
+	window.requestAnimationFrame(attempt);
 }
 
 /**

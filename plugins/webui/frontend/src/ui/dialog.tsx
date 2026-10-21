@@ -3,7 +3,7 @@ import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
-import {useTabLoop} from "./focus-trap";
+import {focusFallback, focusLost, useTabLoop} from "./focus-trap";
 import {TruncatedText} from "./truncated-text";
 
 /**
@@ -53,7 +53,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
       if (main) main.inert = mainWasInert;
       if (dialog.open) dialog.close();
       const target = returnTo?.current ?? opener;
-      requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) target?.focus(); });
+      requestAnimationFrame(() => { if (focusLost()) { if (target?.isConnected) target.focus(); else focusFallback(); } });
     };
   }, [open]);
   useEffect(() => {

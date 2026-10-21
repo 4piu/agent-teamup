@@ -103,16 +103,76 @@ test("New channel opens from the channel list and the channel appears there", as
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "New channel"}).click();
   const dialog = page.getByRole("dialog", {name: "New channel"});
-  await expect(dialog.getByRole("button", {name: "Close"})).toBeFocused();
+  await expect(dialog.getByRole("textbox", {name: "Name"})).toBeFocused();
+  // Footer: Cancel, then Create; no header Close beside them (contract §5.2).
+  expect(await dialog.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.textContent!.trim()))).toEqual(["Cancel", "Create"]);
   await dialog.getByRole("textbox", {name: "Name"}).fill("design");
   await dialog.getByRole("button", {name: "Create"}).click();
-  await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("");
-  await dialog.getByRole("button", {name: "Close"}).click();
+  // A created channel closes the panel and returns focus to the control that opened it.
+  await expect(dialog).toHaveCount(0);
   // On a phone the list sat in the closed drawer, so focus returns to its button.
   const opener = page.viewportSize()!.width < 600 ? page.getByRole("button", {name: "Channels", exact: true}) : page.getByRole("button", {name: "New channel"});
   await expect(opener).toBeFocused();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await expect(page.locator(".channel-button").filter({hasText: "# design"})).toBeVisible();
+});
+
+test("New channel has a Cancel that closes it, and a refusal is explained in the contract wording", async ({page}) => {
+  await loadDemo(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  const newChannel = page.getByRole("button", {name: "New channel"});
+  await newChannel.click();
+  const dialog = page.getByRole("dialog", {name: "New channel"});
+  await dialog.getByRole("textbox", {name: "Name"}).fill("kept-draft");
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", {name: page.viewportSize()!.width < 600 ? "Channels" : "New channel", exact: true})).toBeFocused();
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await newChannel.click();
+  await page.request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
+  await dialog.getByRole("textbox", {name: "Name"}).fill("global");
+  await dialog.getByRole("button", {name: "Create", exact: true}).click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveCount(1);
+  // Contract A5: exactly this wording; the server's own message goes to the console only.
+  await expect(alert).toHaveText("Couldn't save the channel. Try again.");
+  await expect(dialog.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
+  await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("global");
+});
+
+test("a blank channel name asks for one, and a refused rename or Save keeps focus in the form", async ({page}) => {
+  await loadDemo(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: "New channel"}).click();
+  const create = page.getByRole("dialog", {name: "New channel"});
+  await create.getByRole("textbox", {name: "Name"}).fill("   ");
+  await create.getByRole("button", {name: "Create", exact: true}).click();
+  await expect(create.getByRole("alert")).toHaveText("Enter a channel name.");
+  await create.getByRole("button", {name: "Cancel", exact: true}).click();
+  await openChannel(page, "webui");
+  const details = await openDetails(page);
+  await page.route("**/api/v1/channels/*", (route) => route.request().method() === "PATCH"
+    ? route.fulfill({status: 400, contentType: "application/json", body: JSON.stringify({error: {code: "invalid_request", message: "invalid chat request: raw server text"}})}) : route.continue());
+  await details.getByRole("textbox", {name: "Name"}).fill("webui-renamed");
+  await details.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(details.getByRole("alert")).toHaveText("Couldn't save the channel. Try again.");
+  await page.unroute("**/api/v1/channels/*");
+  await details.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(details.getByRole("status")).toHaveText("Saved.");
+  // Save left with its button; focus stays in the form, never on the page.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  await expect(details.locator(":focus")).toHaveCount(1);
+});
+
+test("archiving a channel leaves focus in the dialog that is still open, not on the page", async ({page}) => {
+  await loadDemo(page);
+  await openChannel(page, "webui");
+  const details = await openDetails(page);
+  await details.getByRole("button", {name: "Archive channel", exact: true}).click();
+  await page.getByRole("dialog", {name: /^Archive # /}).getByRole("button", {name: "Archive", exact: true}).click();
+  await expect(details.getByText("Archived: read-only, history kept")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  await expect(details.locator(":focus")).toHaveCount(1);
 });
 
 for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {

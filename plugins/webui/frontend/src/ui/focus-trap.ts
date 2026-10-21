@@ -13,6 +13,19 @@ export function tabbables(dialog: HTMLElement): HTMLElement[] {
   });
 }
 
+/** Whether focus has fallen to the page (the control that had it is gone). */
+export const focusLost = () => document.activeElement === document.body || document.activeElement === null;
+
+/**
+ * Where focus goes when the control it should return to no longer exists (contract A5): the first control of the dialog still
+ * open, else the composer of the channel shown, else that channel's heading. Never the page body.
+ */
+export function focusFallback(): void {
+  const open = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1);
+  const target = (open ? tabbables(open)[0] : undefined) ?? document.querySelector<HTMLElement>("#composer-text:not(:disabled)") ?? document.querySelector<HTMLElement>("#messages-heading");
+  target?.focus();
+}
+
 /**
  * Keeps Tab and Shift+Tab inside a modal dialog. A native modal dialog makes the page behind it inert, but Tab past its last
  * control still leaves the document for the browser. The loop wraps in the key handler when it can see the end, and, because

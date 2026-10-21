@@ -58,12 +58,14 @@ describe("room shell", () => {
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
     // Channel settings live in Channel details; creation in New channel.
-    const markup = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />)
-      + renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
+    const details = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />);
+    const creation = renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
+    const markup = details + creation;
     // Channel details shows Save and Cancel only once a value differs from what is saved (AT-40);
-    // an emptied instruction is an ordinary save.
-    expect(markup).not.toMatch(/>Save<\/button>/);
-    expect(markup).not.toContain(">Cancel<");
+    // an emptied instruction is an ordinary save. New channel always ends in Cancel, then Create (contract A5).
+    expect(details).not.toMatch(/>Save<\/button>/);
+    expect(details).not.toContain(">Cancel<");
+    expect(creation.match(/<button[^>]*>(Cancel|Create)<\/button>/g)?.map((button) => button.replace(/<[^>]*>/g, ""))).toEqual(["Cancel", "Create"]);
     expect(markup.match(/<textarea[^>]*>/)?.[0]).not.toContain("required");
     // Creation sets the instruction too, under the panel's own title.
     expect(markup).not.toContain("<h3>Create channel</h3>");

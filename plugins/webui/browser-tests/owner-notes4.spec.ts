@@ -159,7 +159,7 @@ for (const failInstruction of [false, true]) {
       contentType: "application/json", body: JSON.stringify({error: {code: "unavailable", message: "Instruction store unavailable"}})}));
     await dialog.getByRole("button", {name: "Create", exact: true}).click();
     if (failInstruction) await expect(dialog.getByRole("alert")).toContainText("# design was created, but its instruction was not saved");
-    else await expect(dialog.getByRole("textbox", {name: "Name", exact: true})).toHaveValue("");
+    else await expect(dialog).toHaveCount(0);
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const created = snapshot.channels.filter((item: {name: string}) => item.name === "design");
     expect(created).toHaveLength(1);
