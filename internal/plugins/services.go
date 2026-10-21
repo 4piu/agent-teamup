@@ -92,6 +92,20 @@ func (host *Host) PublishService(
 	if err != nil {
 		return ServicePublication{}, err
 	}
+	if *request.Ready {
+		published := map[string]int{}
+		for _, operation := range operations {
+			published[operation.ID] = operation.Version
+		}
+		for _, resource := range process.publishedResources {
+			if published[resource.ReadOperation.OperationID] != resource.ReadOperation.OperationVersion {
+				return ServicePublication{}, fmt.Errorf("%w: published resource read operation is missing", ErrPublishedReadMissing)
+			}
+		}
+		if err := host.repository.markServiceReady(ctx, authenticated); err != nil {
+			return ServicePublication{}, err
+		}
+	}
 	now := host.now().UTC()
 	publication := ServicePublication{
 		ServiceID: process.serviceID, PluginID: process.pluginID, Ready: *request.Ready,

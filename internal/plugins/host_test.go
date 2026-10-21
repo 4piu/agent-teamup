@@ -653,8 +653,8 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM durable_events"); got != beforeEvents {
-		t.Fatalf("health publications appended durable events: before=%d after=%d", beforeEvents, got)
+	if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM durable_events"); got != beforeEvents+2 {
+		t.Fatalf("health publications durable events: before=%d after=%d, want first ready and reset events", beforeEvents, got)
 	}
 	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
 		Ready: boolPointer(true), Operations: []PublishedOperation{{

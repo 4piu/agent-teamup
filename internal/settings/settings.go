@@ -54,8 +54,11 @@ type Settings struct {
 	LowDelayMS int64 `json:"low_delay_ms"`
 	// AmendMS postpones every earlier entry in the batch each time a later
 	// entry joins it, at most MaxAmendments times per entry.
-	AmendMS       int64 `json:"amend_ms"`
-	MaxAmendments int64 `json:"max_amendments"`
+	AmendMS               int64 `json:"amend_ms"`
+	MaxAmendments         int64 `json:"max_amendments"`
+	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
+	ServiceChangeBurst    int64 `json:"service_change_burst"`
+	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
 }
 
 // MaxMessageBytesCeiling is the largest max_message_bytes a configuration
@@ -84,6 +87,7 @@ func Defaults() Settings {
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
+		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
 	}
 }
 
@@ -119,6 +123,8 @@ func (s Settings) Validate() error {
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
 		{"max_attachment_bytes", s.MaxAttachmentBytes, 1, MaxAttachmentBytesCeiling},
+		{"service_change_rate_per_s", s.ServiceChangeRatePerS, 1, 10000},
+		{"service_change_burst", s.ServiceChangeBurst, 1, 100000},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
@@ -131,6 +137,7 @@ func (s Settings) Validate() error {
 		{"normal_delay_ms", s.NormalDelayMS, 0, 3600000},
 		{"amend_ms", s.AmendMS, 0, 600000},
 		{"max_amendments", s.MaxAmendments, 0, 100},
+		{"event_batch_window_ms", s.EventBatchWindowMS, 0, 2000},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)

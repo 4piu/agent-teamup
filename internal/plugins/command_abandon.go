@@ -174,7 +174,7 @@ func (repository *ProjectRepository) AbandonServiceCommand(ctx context.Context, 
 			return out, err
 		}
 		out.Abandon = ServiceCommandAbandon{ControlID: controlID, Outcome: "forced", Cleanup: "pending"}
-		if err := repository.appendServiceCommandEvent(ctx, tx, actorEvent(role, memberID), out.Command, "service.command.forced", now); err != nil {
+		if _, err := repository.appendServiceCommandEvent(ctx, tx, actorEvent(role, memberID), out.Command, "service.command.forced", now); err != nil {
 			return out, err
 		}
 	default:

@@ -126,26 +126,28 @@ type Host struct {
 	recoveryAttempts map[string]int
 	recoveryPending  map[string]bool
 	recoveryEpoch    map[string]uint64
+	changeBuckets    map[string]serviceChangeBucket
 }
 
 type ownedProcess struct {
-	pluginID          string
-	serviceID         string
-	sessionID         string
-	generation        uint64
-	cmd               *exec.Cmd
-	done              chan struct{}
-	waitErr           error
-	state             RuntimeState
-	startedAt         time.Time
-	stopReason        string
-	runtimeReason     string
-	operations        []Operation
-	publication       *ServicePublication
-	version           string
-	manifestPath      string
-	controlSocketPath string
-	diagnostics       *serviceLog
+	pluginID           string
+	serviceID          string
+	sessionID          string
+	generation         uint64
+	cmd                *exec.Cmd
+	done               chan struct{}
+	waitErr            error
+	state              RuntimeState
+	startedAt          time.Time
+	stopReason         string
+	runtimeReason      string
+	operations         []Operation
+	publishedResources []PublishedResource
+	publication        *ServicePublication
+	version            string
+	manifestPath       string
+	controlSocketPath  string
+	diagnostics        *serviceLog
 }
 
 type bootstrapDocument struct {
@@ -201,6 +203,7 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 		processes:        make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
 		recoveryAttempts: make(map[string]int), recoveryPending: make(map[string]bool),
 		recoveryEpoch: make(map[string]uint64), transitions: make(map[string]string),
+		changeBuckets: make(map[string]serviceChangeBucket),
 	}, nil
 }
 
@@ -490,13 +493,13 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		return ProcessStatus{}, fmt.Errorf("start plugin process: %w", err)
 	}
 	started = true
-	host.nextGeneration++
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
-		generation: host.nextGeneration, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
-		startedAt:  host.now().UTC(),
-		operations: cloneOperations(bootstrap.Operations),
-		version:    bootstrap.Version, manifestPath: bootstrap.ManifestPath,
+		generation: uint64(bootstrap.Generation), cmd: command, done: make(chan struct{}), state: RuntimeStarting,
+		startedAt:          host.now().UTC(),
+		operations:         cloneOperations(bootstrap.Operations),
+		publishedResources: append([]PublishedResource(nil), bootstrap.PublishedResources...),
+		version:            bootstrap.Version, manifestPath: bootstrap.ManifestPath,
 		controlSocketPath: document.ControlSocketPath,
 		diagnostics:       diagnostics,
 	}
@@ -618,6 +621,11 @@ func (host *Host) wait(process *ownedProcess) {
 	waitErr = errors.Join(waitErr, process.diagnostics.Close())
 	exitedAt := host.now().UTC()
 	fenceContext, cancelFence := context.WithTimeout(context.Background(), host.bootstrapTimeout)
+	lifecycleState := "exited"
+	if unexpectedProcessLoss(process.stopReason) {
+		lifecycleState = "crashed"
+	}
+	_ = host.repository.recordRuntimeState(fenceContext, process.serviceID, int64(process.generation), lifecycleState)
 	fenceErr := host.repository.RevokeServiceSessionIfCurrent(
 		fenceContext, process.serviceID, process.sessionID, "process_exit",
 	)
@@ -1003,18 +1011,32 @@ func (host *Host) ReapExpired(ctx context.Context) error {
 	}
 	host.mu.Lock()
 	pluginIDs := make([]string, 0)
+	type staleGeneration struct {
+		serviceID  string
+		generation int64
+	}
+	stale := make([]staleGeneration, 0)
+	now := host.now().UTC()
 	for pluginID, process := range host.processes {
 		if _, present := active[process.sessionID]; !present {
 			pluginIDs = append(pluginIDs, pluginID)
 		}
+		if process.publication != nil && process.publication.Ready && !now.Before(process.publication.FreshUntil) {
+			stale = append(stale, staleGeneration{process.serviceID, int64(process.generation)})
+		}
 	}
 	host.mu.Unlock()
+	for _, generation := range stale {
+		if err := host.repository.recordRuntimeState(ctx, generation.serviceID, generation.generation, "stale"); err != nil {
+			return err
+		}
+	}
 	for _, pluginID := range pluginIDs {
 		if _, err := host.stopIfRunning(ctx, pluginID, "lease_expired"); err != nil {
 			return err
 		}
 	}
-	return nil
+	return host.repository.reapEventModel(ctx)
 }
 
 func (host *Host) BeginDrain() bool {

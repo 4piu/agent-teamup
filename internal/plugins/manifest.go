@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
@@ -198,6 +199,9 @@ func validateManifest(manifest *Manifest) error {
 	if err := validateOperations(manifest.ComponentKind, manifest.Operations); err != nil {
 		return err
 	}
+	if err := validatePublishedResources(manifest.ComponentKind, manifest.PublishedResources, manifest.Operations); err != nil {
+		return err
+	}
 	if manifest.ResourceDisclosures != nil {
 		canonical, err := canonicalJSONObject(manifest.ResourceDisclosures, MaxManifestBytes)
 		if err != nil {
@@ -206,6 +210,92 @@ func validateManifest(manifest *Manifest) error {
 		manifest.ResourceDisclosures = canonical
 	}
 	return nil
+}
+
+func validatePublishedResources(kind ComponentKind, resources []PublishedResource, operations []Operation) error {
+	if len(resources) > MaxPublishedResourceTypes {
+		return fmt.Errorf("published_resources exceeds %d items", MaxPublishedResourceTypes)
+	}
+	if kind != ComponentService && len(resources) != 0 {
+		return errors.New("only services may publish resources")
+	}
+	byOperation := make(map[string]Operation, len(operations))
+	for _, operation := range operations {
+		byOperation[operation.ID] = operation
+	}
+	seen := map[string]bool{}
+	for index, resource := range resources {
+		prefix := fmt.Sprintf("published_resources[%d]", index)
+		if resource.Type == "" || len(resource.Type) > 32 || resource.Type != strings.ToLower(resource.Type) ||
+			resource.Type[0] < 'a' || resource.Type[0] > 'z' || strings.IndexFunc(resource.Type, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') }) >= 0 {
+			return fmt.Errorf("%s.type is invalid", prefix)
+		}
+		if seen[resource.Type] {
+			return fmt.Errorf("%s.type is duplicated", prefix)
+		}
+		seen[resource.Type] = true
+		if len(resource.IDPattern) == 0 || len(resource.IDPattern) > 128 || resource.IDPattern[0] != '^' || resource.IDPattern[len(resource.IDPattern)-1] != '$' {
+			return fmt.Errorf("%s.id_pattern must be an anchored pattern of at most 128 bytes", prefix)
+		}
+		if _, err := regexp.Compile(resource.IDPattern); err != nil {
+			return fmt.Errorf("%s.id_pattern: %w", prefix, err)
+		}
+		if resource.MaxActive < 1 || resource.MaxActive > 100000 {
+			return fmt.Errorf("%s.max_active must be between 1 and 100000", prefix)
+		}
+		read := resource.ReadOperation
+		operation, ok := byOperation[read.OperationID]
+		if !ok || operation.Version != read.OperationVersion || operation.Destructive || !callerSetContains(operation.AllowedCallers, CallerOperator) || !callerSetContains(operation.AllowedCallers, CallerAgent) {
+			return fmt.Errorf("%s.read_operation must name a non-destructive operator and agent operation at its declared version", prefix)
+		}
+		if read.IDField == "" || !schemaRequiresString(operation.InputSchema, read.IDField) ||
+			!schemaRequiresIntegerMinimum(operation.ResultSchema, "service_generation", 1) ||
+			!schemaRequiresString(operation.ResultSchema, "resource_id") ||
+			!schemaRequiresIntegerMinimum(operation.ResultSchema, "resource_revision", 1) {
+			return fmt.Errorf("%s.read_operation schemas do not satisfy the published resource handshake", prefix)
+		}
+	}
+	return nil
+}
+
+func callerSetContains(values []CallerRole, wanted CallerRole) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaProperty(schema json.RawMessage, name string) (map[string]any, bool) {
+	var root struct {
+		Required   []string                  `json:"required"`
+		Properties map[string]map[string]any `json:"properties"`
+	}
+	if json.Unmarshal(schema, &root) != nil {
+		return nil, false
+	}
+	required := false
+	for _, field := range root.Required {
+		if field == name {
+			required = true
+			break
+		}
+	}
+	value, ok := root.Properties[name]
+	return value, ok && required
+}
+func schemaRequiresString(schema json.RawMessage, name string) bool {
+	p, ok := schemaProperty(schema, name)
+	return ok && p["type"] == "string"
+}
+func schemaRequiresIntegerMinimum(schema json.RawMessage, name string, minimum float64) bool {
+	p, ok := schemaProperty(schema, name)
+	if !ok || p["type"] != "integer" {
+		return false
+	}
+	value, ok := p["minimum"].(float64)
+	return ok && value >= minimum
 }
 
 func validateEntrypoint(entrypoint Entrypoint) error {

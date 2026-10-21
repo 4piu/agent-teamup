@@ -42,6 +42,32 @@ func marshalManifest(t *testing.T, value map[string]any) []byte {
 	return data
 }
 
+func TestPublishedResourceManifestHandshake(t *testing.T) {
+	operation := Operation{ID: "worker.inspect", Version: 1, Destructive: false, AllowedCallers: []CallerRole{CallerOperator, CallerAgent},
+		InputSchema:  json.RawMessage(`{"type":"object","required":["binding_id"],"properties":{"binding_id":{"type":"string"}}}`),
+		ResultSchema: json.RawMessage(`{"type":"object","required":["service_generation","resource_id","resource_revision"],"properties":{"service_generation":{"type":"integer","minimum":1},"resource_id":{"type":"string"},"resource_revision":{"type":"integer","minimum":1}}}`)}
+	resource := PublishedResource{Type: "binding", IDPattern: `^bnd_[a-z0-9]{3}$`, MaxActive: 256, ReadOperation: PublishedResourceReadOperation{OperationID: operation.ID, OperationVersion: 1, IDField: "binding_id"}}
+	if err := validatePublishedResources(ComponentService, []PublishedResource{resource}, []Operation{operation}); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*PublishedResource, *Operation){
+		"unanchored":     func(r *PublishedResource, _ *Operation) { r.IDPattern = `bnd_.*` },
+		"quota":          func(r *PublishedResource, _ *Operation) { r.MaxActive = 0 },
+		"destructive":    func(_ *PublishedResource, o *Operation) { o.Destructive = true },
+		"missing caller": func(_ *PublishedResource, o *Operation) { o.AllowedCallers = []CallerRole{CallerOperator} },
+		"missing input":  func(r *PublishedResource, _ *Operation) { r.ReadOperation.IDField = "missing" },
+		"weak result":    func(_ *PublishedResource, o *Operation) { o.ResultSchema = json.RawMessage(`{"type":"object"}`) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, o := resource, operation
+			mutate(&r, &o)
+			if err := validatePublishedResources(ComponentService, []PublishedResource{r}, []Operation{o}); err == nil {
+				t.Fatal("invalid published resource accepted")
+			}
+		})
+	}
+}
+
 func writeExecutable(t *testing.T, path, marker string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

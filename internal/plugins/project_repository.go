@@ -599,6 +599,25 @@ WHERE plugin_id = ? AND revision = ?`,
 	if err := repository.appendEnablementEvent(ctx, tx, actor, candidate, now); err != nil {
 		return EnablementResult{}, err
 	}
+	if candidate.ComponentKind == ComponentService {
+		var generation int64
+		err := tx.QueryRowContext(ctx, `SELECT generation FROM plugin_service_generations WHERE service_id=?`, candidate.ServiceID).Scan(&generation)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return EnablementResult{}, err
+		}
+		if err == nil {
+			sequence, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: candidate.ServiceID, Generation: generation}, "service.runtime.updated", "uninstalled")
+			if err != nil {
+				return EnablementResult{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state='uninstalled',runtime_state_sequence=? WHERE service_id=?`, sequence, candidate.ServiceID); err != nil {
+				return EnablementResult{}, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM service_resources WHERE service_id=?`, candidate.ServiceID); err != nil {
+			return EnablementResult{}, err
+		}
+	}
 	if err := repository.appendEnablementActivity(ctx, tx, actor, "plugin.disable", candidate, now); err != nil {
 		return EnablementResult{}, err
 	}

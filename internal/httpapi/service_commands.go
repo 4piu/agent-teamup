@@ -37,6 +37,7 @@ const (
 
 type serviceCommandDocument struct {
 	CreationSequence  int64                        `json:"creation_sequence"`
+	AcceptedSequence  int64                        `json:"accepted_sequence"`
 	ID                string                       `json:"command_id"`
 	ServiceID         string                       `json:"service_id"`
 	OperationID       string                       `json:"operation_id"`
@@ -61,7 +62,7 @@ type serviceCommandDocument struct {
 
 func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocument {
 	document := serviceCommandDocument{
-		CreationSequence: value.CreationSequence, ID: value.ID, ServiceID: value.ServiceID,
+		CreationSequence: value.CreationSequence, AcceptedSequence: value.AcceptedSequence, ID: value.ID, ServiceID: value.ServiceID,
 		OperationID: value.OperationID, OperationVersion: value.OperationVersion,
 		Destructive: value.Destructive, Arguments: value.Arguments,
 		RequesterRole: value.RequesterRole, RequesterMemberID: value.RequesterMemberID,
@@ -127,7 +128,7 @@ func (server *Server) submitServiceCommand(
 		status = http.StatusOK
 	}
 	writeJSON(writer, status, map[string]any{
-		"command": serviceCommandToDocument(result.Command), "idempotency_replayed": result.Replayed,
+		"command": serviceCommandToDocument(result.Command), "accepted_sequence": result.Command.AcceptedSequence, "idempotency_replayed": result.Replayed,
 	})
 }
 

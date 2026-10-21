@@ -106,6 +106,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/services/{service_id}":                       {"get"},
 		"/v1/services/{service_id}:health-and-operations": {"post"},
 		"/v1/services/{service_id}/commands":              {"post"},
+		"/v1/services/{service_id}/changes":               {"post"},
 		"/v1/service-commands":                            {"get"},
 		"/v1/service-commands/{command_id}":               {"get"},
 		"/v1/service-commands:claim":                      {"post"},
@@ -162,6 +163,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"AcknowledgeResponse", "MailboxWake", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
+		"ServiceChange", "ServiceChangesRequest", "ServiceChangeResult", "ServiceChangesResponse",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage", "ServiceCommandAbandonRequest", "ServiceCommandAbandonResponse",
 		"ServiceCommandCancelObligation", "ServiceCommandCancelRecordRequest", "ServiceCommandCancelRecordResult", "ServiceCommandReportReceipt", "ServiceCommandReportResponse",
@@ -177,10 +179,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
-	if len(serviceContextProperties) != 5 || len(serviceContextRequired) != 5 {
-		t.Fatalf("ServiceContext must expose exactly its five bounded lifecycle fields: %#v", serviceContextSchema)
+	if len(serviceContextProperties) != 6 || len(serviceContextRequired) != 6 {
+		t.Fatalf("ServiceContext must expose exactly its six bounded lifecycle fields: %#v", serviceContextSchema)
 	}
-	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count", "agents_after_server_restart", "launch_purpose"} {
+	for _, name := range []string{"service_id", "service_generation", "enablement_revision", "intentional_stop_count", "agents_after_server_restart", "launch_purpose"} {
 		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {
 			t.Errorf("ServiceContext is missing required field %s: %#v", name, serviceContextSchema)
 		}

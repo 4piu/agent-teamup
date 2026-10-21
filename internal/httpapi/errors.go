@@ -19,6 +19,10 @@ type apiError struct {
 }
 
 func mapPluginError(err error) apiError {
+	var limited *plugins.ServiceChangeRateLimited
+	if errors.As(err, &limited) {
+		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: limited.Error(), Details: map[string]any{"retry_after": limited.RetryAfter}}
+	}
 	var busy *plugins.BusyError
 	if errors.As(err, &busy) {
 		return apiError{Status: http.StatusConflict, Code: "busy", Message: "another change to this plugin is in progress",
@@ -71,6 +75,18 @@ func mapPluginErrorCause(err error) apiError {
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	case errors.Is(err, plugins.ErrServicePublicationInvalid):
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid service health publication"}
+	case errors.Is(err, plugins.ErrServiceChangeInvalid):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
+	case errors.Is(err, plugins.ErrServiceChangeFence):
+		return apiError{Status: http.StatusForbidden, Code: "service_session_fenced", Message: err.Error()}
+	case errors.Is(err, plugins.ErrServiceNotReady):
+		return apiError{Status: http.StatusConflict, Code: "service_not_ready", Message: err.Error()}
+	case errors.Is(err, plugins.ErrResourceTypeUndeclared):
+		return apiError{Status: http.StatusUnprocessableEntity, Code: "undeclared_resource_type", Message: err.Error()}
+	case errors.Is(err, plugins.ErrResourceQuotaExceeded):
+		return apiError{Status: http.StatusConflict, Code: "resource_quota_exceeded", Message: err.Error()}
+	case errors.Is(err, plugins.ErrPublishedReadMissing):
+		return apiError{Status: http.StatusUnprocessableEntity, Code: "published_read_missing", Message: err.Error()}
 	case errors.Is(err, plugins.ErrServicePublicationFence), errors.Is(err, plugins.ErrServiceSessionFence):
 		return apiError{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "service session is not authenticated"}
 	case errors.Is(err, plugins.ErrServiceCommandInvalid):

@@ -155,7 +155,7 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 		if err != nil {
 			return out, err
 		}
-		if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), out.Command, "service.command."+string(out.Command.State), out.Command.UpdatedAt); err != nil {
+		if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), out.Command, "service.command."+string(out.Command.State), out.Command.UpdatedAt); err != nil {
 			return out, err
 		}
 	}

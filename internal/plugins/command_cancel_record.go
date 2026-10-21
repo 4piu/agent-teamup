@@ -106,7 +106,7 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 		if err != nil {
 			return out, err
 		}
-		if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), target, "service.command.cancelling", target.UpdatedAt); err != nil {
+		if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), target, "service.command.cancelling", target.UpdatedAt); err != nil {
 			return out, err
 		}
 	}
@@ -119,7 +119,7 @@ func (repository *ProjectRepository) RecordServiceCommandCancel(ctx context.Cont
 	if err != nil {
 		return out, err
 	}
-	if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), cancel, "service.command.succeeded", cancel.UpdatedAt); err != nil {
+	if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), cancel, "service.command.succeeded", cancel.UpdatedAt); err != nil {
 		return out, err
 	}
 	encoded, _ := json.Marshal(out)

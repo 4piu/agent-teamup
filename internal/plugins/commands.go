@@ -64,6 +64,7 @@ const (
 
 type ServiceCommand struct {
 	CreationSequence   int64                `json:"creation_sequence"`
+	AcceptedSequence   int64                `json:"accepted_sequence"`
 	ID                 string               `json:"command_id"`
 	ServiceID          string               `json:"service_id"`
 	ServiceSessionID   string               `json:"-"`
@@ -439,9 +440,14 @@ correlation_id, state, created_at_us, updated_at_us
 	if err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
-	if err := repository.appendServiceCommandEvent(ctx, tx, actorEvent(role, memberID), command, "service.command.accepted", now); err != nil {
+	acceptedSequence, err := repository.appendServiceCommandEvent(ctx, tx, actorEvent(role, memberID), command, "service.command.accepted", now)
+	if err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_commands SET accepted_event_sequence=? WHERE command_id=?`, acceptedSequence, command.ID); err != nil {
+		return SubmitServiceCommandResult{}, fmt.Errorf("store accepted event sequence: %w", err)
+	}
+	command.AcceptedSequence = acceptedSequence
 	if err := repository.appendServiceCommandActivity(ctx, tx, actorEvent(role, memberID), command, "service.command.invoke", now); err != nil {
 		return SubmitServiceCommandResult{}, err
 	}
@@ -546,10 +552,10 @@ func (repository *ProjectRepository) appendServiceCommandEvent(
 	command ServiceCommand,
 	eventType string,
 	now time.Time,
-) error {
+) (int64, error) {
 	eventID, err := identity.GenerateFrom("evt", repository.entropy)
 	if err != nil {
-		return fmt.Errorf("generate service command event ID: %w", err)
+		return 0, fmt.Errorf("generate service command event ID: %w", err)
 	}
 	payload, err := json.Marshal(struct {
 		ServiceID        string              `json:"service_id"`
@@ -558,7 +564,7 @@ func (repository *ProjectRepository) appendServiceCommandEvent(
 		State            ServiceCommandState `json:"state"`
 	}{command.ServiceID, command.OperationID, command.OperationVersion, command.State})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var memberID any
 	if actor.memberID != "" {
@@ -570,19 +576,19 @@ func (repository *ProjectRepository) appendServiceCommandEvent(
 	}
 	sequence, err := storage.AllocateProjectSequence(ctx, tx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
 sequence, event_id, event_type, schema_version, committed_at_us, actor_role,
 actor_member_id, affected_entity_type, affected_entity_id, affected_revision,
-operation, idempotency_key, correlation_id, payload_json
-) VALUES(?, ?, ?, 1, ?, ?, ?, 'service_command', ?, ?, ?, ?, ?, ?)`,
+operation, idempotency_key, correlation_id, target_service_id, payload_json
+) VALUES(?, ?, ?, 1, ?, ?, ?, 'service_command', ?, ?, ?, ?, ?, ?, ?)`,
 		sequence, eventID, eventType, now.UnixMicro(), actor.role, memberID, command.ID, command.Revision,
-		command.OperationID, command.IdempotencyKey, correlation, string(payload))
+		command.OperationID, command.IdempotencyKey, correlation, command.ServiceID, string(payload))
 	if err != nil {
-		return fmt.Errorf("append %s event: %w", eventType, err)
+		return 0, fmt.Errorf("append %s event: %w", eventType, err)
 	}
-	return nil
+	return sequence, nil
 }
 
 func (repository *ProjectRepository) appendServiceCommandActivity(
@@ -682,7 +688,7 @@ WHERE command_id = ? AND state = 'accepted'`, now.UnixMicro(), now.UnixMicro(), 
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, "service.command.dispatched", command.UpdatedAt); err != nil {
+	if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, "service.command.dispatched", command.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -769,7 +775,7 @@ WHERE command_id = ? AND state = 'accepted'`, now.UnixMicro(), now.UnixMicro(), 
 		return ServiceCommand{}, err
 	}
 	actorInfo := actorEvent(role, memberID)
-	if err := repository.appendServiceCommandEvent(ctx, tx, actorInfo, command, "service.command.cancelled", command.UpdatedAt); err != nil {
+	if _, err := repository.appendServiceCommandEvent(ctx, tx, actorInfo, command, "service.command.cancelled", command.UpdatedAt); err != nil {
 		return ServiceCommand{}, err
 	}
 	if err := repository.appendServiceCommandActivity(ctx, tx, actorInfo, command, "service.command.resolve", command.UpdatedAt); err != nil {
@@ -871,7 +877,7 @@ WHERE command_id = ? AND state = ?`, request.Outcome, now.UnixMicro(), now.UnixM
 		return ServiceCommand{}, err
 	}
 	eventType := "service.command." + string(command.State)
-	if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, eventType, command.UpdatedAt); err != nil {
+	if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, eventType, command.UpdatedAt); err != nil {
 		return ServiceCommand{}, err
 	}
 	if err := repository.appendServiceCommandActivity(ctx, tx, systemCommandEvent(), command, "service.command.resolve", command.UpdatedAt); err != nil {
@@ -941,7 +947,7 @@ WHERE command_id = ? AND state = ?`, state, now.UnixMicro(), now.UnixMicro(),
 			return err
 		}
 		eventType := "service.command." + string(state)
-		if err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, eventType, command.UpdatedAt); err != nil {
+		if _, err := repository.appendServiceCommandEvent(ctx, tx, systemCommandEvent(), command, eventType, command.UpdatedAt); err != nil {
 			return err
 		}
 		if err := repository.appendServiceCommandActivity(ctx, tx, systemCommandEvent(), command, "service.command.resolve", command.UpdatedAt); err != nil {
@@ -1153,7 +1159,7 @@ func (repository *ProjectRepository) ListServiceCommandsOrdered(ctx context.Cont
 	return page, nil
 }
 
-const serviceCommandSelect = `SELECT creation_sequence, command_id, service_id,
+const serviceCommandSelect = `SELECT creation_sequence, coalesce(accepted_event_sequence,0), command_id, service_id,
 service_session_id, operation_id, operation_version, operation_destructive,
 arguments_json, result_schema_json, requester_role, requester_member_id,
 idempotency_key, request_digest_sha256, correlation_id, state, revision,
@@ -1193,7 +1199,7 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 	var digest []byte
 	var createdAtUS, updatedAtUS int64
 	var dispatchedAtUS, terminalAtUS sql.NullInt64
-	err := scanner.Scan(&command.CreationSequence, &command.ID, &command.ServiceID,
+	err := scanner.Scan(&command.CreationSequence, &command.AcceptedSequence, &command.ID, &command.ServiceID,
 		&command.ServiceSessionID, &command.OperationID, &command.OperationVersion, &destructive,
 		&arguments, &resultSchema, &command.RequesterRole, &requesterMemberID,
 		&command.IdempotencyKey, &digest, &correlationID, &command.State, &command.Revision,

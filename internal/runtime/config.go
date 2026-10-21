@@ -224,6 +224,12 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.AmendMS
 	case "max_amendments":
 		return &s.MaxAmendments
+	case "service_change_rate_per_s":
+		return &s.ServiceChangeRatePerS
+	case "service_change_burst":
+		return &s.ServiceChangeBurst
+	case "event_batch_window_ms":
+		return &s.EventBatchWindowMS
 	default:
 		return nil
 	}

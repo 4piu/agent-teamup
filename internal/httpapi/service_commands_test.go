@@ -31,7 +31,7 @@ type fixtureServiceCommands struct {
 func newFixtureServiceCommands(handle string) *fixtureServiceCommands {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	return &fixtureServiceCommands{handle: handle, command: plugins.ServiceCommand{
-		CreationSequence: 1, ID: fixtureCommandID, ServiceID: fixtureServiceID,
+		CreationSequence: 1, AcceptedSequence: 1, ID: fixtureCommandID, ServiceID: fixtureServiceID,
 		ServiceSessionID: "ses_00000000000000000000000000",
 		OperationID:      "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"hello"}`),
 		RequesterRole: plugins.CallerOperator, IdempotencyKey: "private-key",

@@ -371,6 +371,9 @@ The delay settings are project config keys, each optional:
 | `low_delay_ms` | 1800000 | 0–86400000, or `-1` for never |
 | `amend_ms` | 20000 | 0–600000 |
 | `max_amendments` | 3 | 0–100 |
+| `service_change_rate_per_s` | 100 | 1–10000 |
+| `service_change_burst` | 500 | 1–100000 |
+| `event_batch_window_ms` | 100 | 0–2000 |
 
 When a managed Codex worker's turn fails for a temporary reason (the model is at capacity, a rate limit, a
 connection failure), its activity shows Unavailable with the retry time, and the connector starts a turn with a wake

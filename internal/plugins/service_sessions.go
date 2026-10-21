@@ -20,14 +20,16 @@ var (
 // ServiceBootstrap is the one-time secret-bearing result passed to a launched
 // service. The handle must never be persisted, logged, or placed in argv.
 type ServiceBootstrap struct {
-	Issued       session.Issued
-	PluginID     string
-	ServiceID    string
-	ConfigPath   string
-	Entrypoint   Entrypoint
-	Operations   []Operation
-	Version      string
-	ManifestPath string
+	Issued             session.Issued
+	PluginID           string
+	ServiceID          string
+	ConfigPath         string
+	Entrypoint         Entrypoint
+	Operations         []Operation
+	PublishedResources []PublishedResource
+	Generation         int64
+	Version            string
+	ManifestPath       string
 }
 
 // LaunchPurpose records why a service session was issued. It is fixed when
@@ -136,6 +138,7 @@ type ServiceSession struct {
 	PluginID           string
 	ServiceID          string
 	EnablementRevision int64
+	Generation         int64
 }
 
 // ServiceContext is the current enabled service generation and its durable
@@ -147,6 +150,7 @@ type ServiceSession struct {
 // launched by the server start.
 type ServiceContext struct {
 	ServiceID                string                   `json:"service_id"`
+	ServiceGeneration        int64                    `json:"service_generation"`
 	EnablementRevision       int64                    `json:"enablement_revision"`
 	IntentionalStopCount     int64                    `json:"intentional_stop_count"`
 	AgentsAfterServerRestart AgentsAfterServerRestart `json:"agents_after_server_restart"`
@@ -300,6 +304,7 @@ func (repository *ProjectRepository) issuePinnedServiceSessionLocked(
 		Arguments:  append([]string(nil), pin.manifest.Entrypoint.Arguments...),
 	}
 	bootstrap.Operations = cloneOperations(pin.manifest.Operations)
+	bootstrap.PublishedResources = append([]PublishedResource(nil), pin.manifest.PublishedResources...)
 	bootstrap.Version = pin.manifest.PluginVersion
 	bootstrap.ManifestPath = pin.manifest.Path
 	return nil
@@ -331,18 +336,33 @@ func (repository *ProjectRepository) issueServiceSessionLocked(
 			_, _ = repository.serviceSessions.Revoke(issued.Handle)
 		}
 	}()
+	var generation int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT generation FROM plugin_service_generations WHERE service_id=?),0)+1`, enablement.ServiceID).Scan(&generation); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_service_generations(service_id,generation,runtime_state)
+VALUES(?,?,'starting') ON CONFLICT(service_id) DO UPDATE SET generation=excluded.generation,runtime_state='starting',runtime_state_sequence=NULL`, enablement.ServiceID, generation); err != nil {
+		return fmt.Errorf("advance service generation: %w", err)
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO plugin_service_sessions(
 session_id, service_id, enablement_revision, server_instance_id, status,
-issued_at_us, last_renewed_at_us, expires_at_us
-) VALUES(?, ?, ?, ?, 'active', ?, ?, ?)`,
+issued_at_us, last_renewed_at_us, expires_at_us, generation
+) VALUES(?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
 		issued.Session.ID, enablement.ServiceID, enablement.Revision, repository.serverInstanceID,
-		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro())
+		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro(), generation)
 	if err != nil {
 		return fmt.Errorf("insert plugin service session: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_service_current_sessions(service_id, session_id)
 VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 		return fmt.Errorf("set current plugin service session: %w", err)
+	}
+	startingSequence, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: enablement.ServiceID, Generation: generation}, "service.runtime.updated", "starting")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state_sequence=? WHERE service_id=?`, startingSequence, enablement.ServiceID); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit plugin service session: %w", err)
@@ -352,6 +372,7 @@ VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 	*bootstrap = ServiceBootstrap{
 		Issued: issued, PluginID: enablement.PluginID, ServiceID: enablement.ServiceID,
 		ConfigPath: enablement.ConfigPath,
+		Generation: generation,
 	}
 	return nil
 }
@@ -435,7 +456,7 @@ func (repository *ProjectRepository) ServiceContext(
 		return ServiceContext{}, ErrServiceSessionFence
 	}
 	return ServiceContext{
-		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
+		ServiceID: service.ServiceID, ServiceGeneration: service.Generation, EnablementRevision: service.EnablementRevision,
 		IntentionalStopCount:     intentionalStopCount,
 		AgentsAfterServerRestart: launch.agents, LaunchPurpose: launch.purpose,
 	}, nil
@@ -462,7 +483,8 @@ func (repository *ProjectRepository) LookupService(
 	}
 	var pluginID string
 	var enablementRevision int64
-	err = repository.store.DB().QueryRowContext(ctx, `SELECT e.plugin_id, e.revision
+	var generation int64
+	err = repository.store.DB().QueryRowContext(ctx, `SELECT e.plugin_id, e.revision, s.generation
 FROM plugin_service_sessions s
 JOIN plugin_service_current_sessions c
   ON c.service_id = s.service_id AND c.session_id = s.session_id
@@ -471,7 +493,7 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
   AND s.status = 'active' AND s.expires_at_us > ?
   AND e.enabled = 1 AND e.revision = s.enablement_revision`, snapshot.ID,
 		snapshot.ActingServiceID, repository.serverInstanceID, repository.now().UTC().UnixMicro()).
-		Scan(&pluginID, &enablementRevision)
+		Scan(&pluginID, &enablementRevision, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ServiceSession{}, ErrServiceSessionFence
 	}
@@ -479,7 +501,7 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
 		return ServiceSession{}, fmt.Errorf("lookup plugin service session: %w", err)
 	}
 	return ServiceSession{Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision}, nil
+		EnablementRevision: enablementRevision, Generation: generation}, nil
 }
 
 func (repository *ProjectRepository) authenticateService(
@@ -528,10 +550,10 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		return ServiceSession{}, 0, ErrServiceSessionFence
 	}
 	var pluginID string
-	var enablementRevision int64
+	var enablementRevision, generation int64
 	if err := tx.QueryRowContext(ctx,
-		"SELECT plugin_id, revision FROM plugin_enablements WHERE service_id = ?", snapshot.ActingServiceID,
-	).Scan(&pluginID, &enablementRevision); err != nil {
+		`SELECT e.plugin_id,e.revision,s.generation FROM plugin_enablements e JOIN plugin_service_sessions s ON s.service_id=e.service_id AND s.session_id=? WHERE e.service_id=?`, snapshot.ID, snapshot.ActingServiceID,
+	).Scan(&pluginID, &enablementRevision, &generation); err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
 		return ServiceSession{}, 0, fmt.Errorf("resolve plugin service identity: %w", err)
 	}
@@ -552,7 +574,7 @@ WHERE service_id = ? AND close_code IN ('server_shutdown', 'plugin_disabled', 'o
 	}
 	return ServiceSession{
 		Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision,
+		EnablementRevision: enablementRevision, Generation: generation,
 	}, intentionalStopCount, nil
 }
 

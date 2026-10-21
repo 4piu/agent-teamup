@@ -38,6 +38,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
 		MaxAttachmentBytes: 1 << 20, MaxMessageAttachments: 9,
 		NormalDelayMS: 90000, LowDelayMS: -1, AmendMS: 5000, MaxAmendments: 7,
+		ServiceChangeRatePerS: 200, ServiceChangeBurst: 700, EventBatchWindowMS: 200,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
@@ -162,7 +163,7 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	for name, defaultValue := range fields {
 		t.Run(name, func(t *testing.T) {
 			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
-				if (name == "normal_delay_ms" || name == "amend_ms" || name == "max_amendments" || name == "low_delay_ms") && value == "0" {
+				if (name == "normal_delay_ms" || name == "amend_ms" || name == "max_amendments" || name == "low_delay_ms" || name == "event_batch_window_ms") && value == "0" {
 					continue // 0 is a valid delay, amendment or cap.
 				}
 				if name == "low_delay_ms" && value == "-1" {

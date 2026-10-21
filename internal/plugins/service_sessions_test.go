@@ -20,6 +20,9 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if bootstrap.Generation != 1 {
+		t.Fatalf("first generation=%d", bootstrap.Generation)
+	}
 	if bootstrap.ServiceID != enabled.Enablement.ServiceID || bootstrap.Issued.Session.Role != session.RoleService ||
 		bootstrap.Issued.Session.ActingServiceID != bootstrap.ServiceID {
 		t.Fatalf("service bootstrap = %#v", bootstrap)
@@ -227,6 +230,9 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if second.Generation != 2 {
+		t.Fatalf("second generation=%d", second.Generation)
+	}
 	manager, err := session.NewManager("replacement-instance", session.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +247,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 		t.Fatalf("old service after reconciliation = %v", err)
 	}
 	third, err := restarted.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
-	if err != nil || third.ServiceID != second.ServiceID {
+	if err != nil || third.ServiceID != second.ServiceID || third.Generation != 3 {
 		t.Fatalf("post-restart service = %#v, %v", third, err)
 	}
 }

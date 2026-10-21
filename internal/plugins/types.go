@@ -11,6 +11,7 @@ const (
 	MaxEntrypointArgsBytes       = 16 << 10
 	MaxManagedAdapters           = 32
 	MaxOperations                = 64
+	MaxPublishedResourceTypes    = 16
 	MaxOperationDescriptionBytes = 1 << 10
 	MaxOperationSchemaBytes      = 64 << 10
 
@@ -86,20 +87,34 @@ type Operation struct {
 	ResultSchema   json.RawMessage `json:"result_schema"`
 }
 
+type PublishedResourceReadOperation struct {
+	OperationID      string `json:"operation_id"`
+	OperationVersion int    `json:"operation_version"`
+	IDField          string `json:"id_field"`
+}
+
+type PublishedResource struct {
+	Type          string                         `json:"type"`
+	IDPattern     string                         `json:"id_pattern"`
+	MaxActive     int                            `json:"max_active"`
+	ReadOperation PublishedResourceReadOperation `json:"read_operation"`
+}
+
 // Manifest is one validated plugin component. Path is populated by
 // LoadManifest and is not part of the JSON document.
 type Manifest struct {
-	Path                string           `json:"-"`
-	ManifestVersion     int              `json:"manifest_version"`
-	PluginID            string           `json:"plugin_id"`
-	ComponentKind       ComponentKind    `json:"component_kind"`
-	DisplayName         string           `json:"display_name"`
-	PluginVersion       string           `json:"plugin_version"`
-	Protocol            ProtocolRange    `json:"protocol"`
-	Entrypoint          Entrypoint       `json:"entrypoint"`
-	ManagedAdapters     []ManagedAdapter `json:"managed_adapters,omitempty"`
-	Operations          []Operation      `json:"operations"`
-	ResourceDisclosures json.RawMessage  `json:"resource_disclosures,omitempty"`
+	Path                string              `json:"-"`
+	ManifestVersion     int                 `json:"manifest_version"`
+	PluginID            string              `json:"plugin_id"`
+	ComponentKind       ComponentKind       `json:"component_kind"`
+	DisplayName         string              `json:"display_name"`
+	PluginVersion       string              `json:"plugin_version"`
+	Protocol            ProtocolRange       `json:"protocol"`
+	Entrypoint          Entrypoint          `json:"entrypoint"`
+	ManagedAdapters     []ManagedAdapter    `json:"managed_adapters,omitempty"`
+	Operations          []Operation         `json:"operations"`
+	PublishedResources  []PublishedResource `json:"published_resources,omitempty"`
+	ResourceDisclosures json.RawMessage     `json:"resource_disclosures,omitempty"`
 }
 
 // ValidatePluginID validates the public plugin identity grammar without

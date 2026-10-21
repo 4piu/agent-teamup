@@ -297,6 +297,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/services/{service_id}", server.authenticatedNoQuery(server.getService))
 	mux.HandleFunc("POST /v1/services/{service_action}", server.serviceAction)
 	mux.HandleFunc("POST /v1/services/{service_id}/commands", server.authenticatedNoQuery(server.submitServiceCommand))
+	mux.HandleFunc("POST /v1/services/{service_id}/changes", server.publishServiceChanges)
 	mux.HandleFunc("GET /v1/service-commands", server.authenticated(server.listServiceCommands))
 	mux.HandleFunc("GET /v1/service-commands/{command_id}", server.authenticatedNoQuery(server.getServiceCommand))
 	mux.HandleFunc("POST /v1/service-commands:claim", server.claimServiceCommand)
@@ -324,7 +325,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/attachments", "/v1/attachments/{attachment_id}", "/v1/project/limits",
 		"/v1/project/agents-after-server-restart", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
-		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
+		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
 		"/v1/service-controls", "/v1/service-controls/{control_action}", "/v1/service-bindings/{binding_action}",
 		"/v1/services/{service_id}/work-holds", "/v1/services/{service_id}/work-holds/{hold_id}",

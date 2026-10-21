@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -16,6 +17,51 @@ type ServiceDirectory interface {
 	Services(context.Context) ([]plugins.ServiceView, error)
 	Service(context.Context, string) (plugins.ServiceView, error)
 	PublishService(context.Context, session.Credential, string, plugins.ServicePublicationRequest) (plugins.ServicePublication, error)
+}
+
+type serviceChangePublisher interface {
+	PublishServiceChanges(context.Context, session.Credential, string, plugins.ServiceChangesRequest) (plugins.ServiceChangesResult, error)
+}
+
+func (server *Server) publishServiceChanges(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	if server.serviceDirectory == nil {
+		writeServiceDirectoryUnavailable(writer)
+		return
+	}
+	serviceID := request.PathValue("service_id")
+	if identity.Validate(serviceID, "svc") != nil {
+		writeError(writer, invalidRequest(errors.New("invalid service ID")))
+		return
+	}
+	var body plugins.ServiceChangesRequest
+	if err := decodeStrictLimit(request, &body, 64<<10); err != nil {
+		writeError(writer, apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()})
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	publisher, ok := server.serviceDirectory.(serviceChangePublisher)
+	if !ok {
+		writeServiceDirectoryUnavailable(writer)
+		return
+	}
+	result, err := publisher.PublishServiceChanges(request.Context(), credential, serviceID, body)
+	if err != nil {
+		var limited *plugins.ServiceChangeRateLimited
+		if errors.As(err, &limited) {
+			writer.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfter))
+		}
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, result)
 }
 
 type ServiceAuthentication interface {

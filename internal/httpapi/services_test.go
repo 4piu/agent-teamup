@@ -16,6 +16,45 @@ const fixtureServiceID = "svc_00000000000000000000000000"
 type fixtureServiceDirectory struct {
 	handle      string
 	publication plugins.ServicePublicationRequest
+	changes     plugins.ServiceChangesRequest
+	changeErr   error
+}
+
+func (fixture *fixtureServiceDirectory) PublishServiceChanges(_ context.Context, credential session.Credential, _ string, request plugins.ServiceChangesRequest) (plugins.ServiceChangesResult, error) {
+	if string(credential) != fixture.handle {
+		return plugins.ServiceChangesResult{}, session.ErrUnauthenticated
+	}
+	fixture.changes = request
+	if fixture.changeErr != nil {
+		return plugins.ServiceChangesResult{}, fixture.changeErr
+	}
+	return plugins.ServiceChangesResult{AcceptedThroughSequence: 9, Results: []plugins.ServiceChangeResult{{Status: "applied"}}}, nil
+}
+
+func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle := strings.Repeat("A", 43)
+	directory := &fixtureServiceDirectory{handle: handle}
+	fixture.server.serviceDirectory = directory
+	body := `{"changes":[{"resource_type":"binding","resource_id":"bnd_a","revision":1}]}`
+	response := fixture.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/changes", body, handle, nil)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" || !strings.Contains(response.Body.String(), `"accepted_through_sequence":9`) {
+		t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{{plugins.ErrServiceChangeFence, 403, "service_session_fenced"}, {plugins.ErrServiceNotReady, 409, "service_not_ready"}, {plugins.ErrResourceQuotaExceeded, 409, "resource_quota_exceeded"}, {plugins.ErrResourceTypeUndeclared, 422, "undeclared_resource_type"}, {plugins.ErrPublishedReadMissing, 422, "published_read_missing"}, {&plugins.ServiceChangeRateLimited{RetryAfter: 2}, 429, "rate_limited"}} {
+		directory.changeErr = tc.err
+		response = fixture.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/changes", body, handle, nil)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
+			t.Fatalf("err=%v status=%d body=%s", tc.err, response.Code, response.Body.String())
+		}
+		if tc.status == 429 && response.Header().Get("Retry-After") != "2" {
+			t.Fatalf("retry-after=%q", response.Header().Get("Retry-After"))
+		}
+	}
 }
 
 func (fixture *fixtureServiceDirectory) Services(context.Context) ([]plugins.ServiceView, error) {
@@ -125,7 +164,7 @@ func TestServiceContextRequiresCurrentServiceCredential(t *testing.T) {
 
 	response := fixture.request(http.MethodGet, "/v1/session/service-context", "", serviceHandle, nil)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
-		response.Body.String() != `{"service_id":"`+fixtureServiceID+`","enablement_revision":7,"intentional_stop_count":4,`+
+		response.Body.String() != `{"service_id":"`+fixtureServiceID+`","service_generation":1,"enablement_revision":7,"intentional_stop_count":4,`+
 			`"agents_after_server_restart":"last_state","launch_purpose":"server_start"}`+"\n" {
 		t.Fatalf("service context status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
 	}

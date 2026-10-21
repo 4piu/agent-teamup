@@ -32,9 +32,17 @@ func TestServiceCommandAdmissionClaimAndResult(t *testing.T) {
 	if created.Replayed || created.Command.State != ServiceCommandAccepted || created.Command.Revision != 1 {
 		t.Fatalf("created command = %#v", created)
 	}
+	if created.Command.AcceptedSequence < 1 {
+		t.Fatalf("accepted sequence=%d", created.Command.AcceptedSequence)
+	}
+	var storedSequence int64
+	var target string
+	if err := fixture.store.DB().QueryRow(`SELECT c.accepted_event_sequence,e.target_service_id FROM plugin_service_commands c JOIN durable_events e ON e.sequence=c.accepted_event_sequence WHERE c.command_id=?`, created.Command.ID).Scan(&storedSequence, &target); err != nil || storedSequence != created.Command.AcceptedSequence || target != bootstrap.ServiceID {
+		t.Fatalf("accepted event=%d/%q err=%v", storedSequence, target, err)
+	}
 
 	replayed, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, request)
-	if err != nil || !replayed.Replayed || replayed.Command.ID != created.Command.ID {
+	if err != nil || !replayed.Replayed || replayed.Command.ID != created.Command.ID || replayed.Command.AcceptedSequence != created.Command.AcceptedSequence {
 		t.Fatalf("replayed command = %#v, %v", replayed, err)
 	}
 	conflict := request
