@@ -231,7 +231,7 @@ func TestManualV14MigrationPreservesV13History(t *testing.T) {
 		binding.ID, stamp, partial, stamp, binding.ID, stamp, cleaned, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + upgradeV16 + upgradeV17 + upgradeV18 + ` PRAGMA user_version=18; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV14 + upgradeV15 + upgradeV16 + upgradeV17 + upgradeV18 + upgradeV19 + ` PRAGMA user_version=19; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -323,7 +323,8 @@ func TestManualV14MigrationConvertsPendingReports(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE journals SET terminal='outcome_unknown',phase='terminal',failure_code='state_unknown',failure_summary='lost' WHERE command_id=?`, lost.CommandID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(upgradeV14); err != nil {
+	// The tuple is read through the current store, so the later steps (which add columns to the report table) follow v14.
+	if _, err := s.db.Exec(upgradeV14 + upgradeV15 + upgradeV16 + upgradeV17 + upgradeV18 + upgradeV19); err != nil {
 		t.Fatal(err)
 	}
 	tuple, found, err := s.OrdinaryReport(ctx, done.CommandID)
@@ -344,7 +345,7 @@ func TestManualV15MigrationKeepsV14HistoryAndStartsAnEmptyTurnLog(t *testing.T) 
 	ctx := context.Background()
 	path, old := legacyAt(t, 14)
 	binding, journal := legacyEnroll(t, old, "cmd_v15", "v15-native-thread")
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + upgradeV16 + upgradeV17 + upgradeV18 + ` PRAGMA user_version=18; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV15 + upgradeV16 + upgradeV17 + upgradeV18 + upgradeV19 + ` PRAGMA user_version=19; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -385,7 +386,7 @@ VALUES('trn_00000000000000000000000004',?,?, 'wake','inp_00000000000000000000000
 		binding.ID, binding.NativeLocator, digest("x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV16 + upgradeV17 + upgradeV18 + ` PRAGMA user_version=18; COMMIT;`); err != nil {
+	if _, err := old.db.Exec(`PRAGMA foreign_keys=ON; BEGIN; ` + upgradeV16 + upgradeV17 + upgradeV18 + upgradeV19 + ` PRAGMA user_version=19; COMMIT;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {

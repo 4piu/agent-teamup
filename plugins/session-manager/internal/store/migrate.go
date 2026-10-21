@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 18
+const managerSchemaVersion = 19
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -394,6 +394,29 @@ CREATE TABLE manager_direct_steers (
  PRIMARY KEY(author_member_id,idempotency_key));
 CREATE INDEX manager_direct_steers_turn ON manager_direct_steers(turn_id);`
 
+// upgradeV19 lets a report be refused for good. rejection_count is how many times the core answered 400 to the report; the
+// first 400 on a success report replaces its body with a small failed one (it stays pending), and a second 400 ends in the
+// new terminal state rejected_terminal, which due selection never picks. The CHECK is rebuilt, so the table is recreated.
+const upgradeV19 = `CREATE TABLE operation_reports_v19 (
+ report_key TEXT PRIMARY KEY,
+ command_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('ordinary','reconciliation','recovery','cancellation')),
+ effect_epoch INTEGER, body_json TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','acknowledged','rejected_terminal')),
+ application TEXT CHECK(application IN ('applied','duplicate','late_evidence','conflict_recorded')),
+ attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT,
+ created_at TEXT NOT NULL, acknowledged_at TEXT,
+ rejection_count INTEGER NOT NULL DEFAULT 0 CHECK(rejection_count >= 0),
+ CHECK((state = 'acknowledged') = (application IS NOT NULL)));
+INSERT INTO operation_reports_v19(report_key,command_id,kind,effect_epoch,body_json,state,application,attempts,next_attempt_at,created_at,acknowledged_at)
+ SELECT report_key,command_id,kind,effect_epoch,body_json,state,application,attempts,next_attempt_at,created_at,acknowledged_at FROM operation_reports;
+DROP TABLE operation_reports;
+ALTER TABLE operation_reports_v19 RENAME TO operation_reports;
+CREATE UNIQUE INDEX operation_reports_ordinary ON operation_reports(command_id) WHERE kind = 'ordinary';
+CREATE UNIQUE INDEX operation_reports_recovery ON operation_reports(command_id) WHERE kind = 'recovery';
+CREATE INDEX operation_reports_due ON operation_reports(next_attempt_at) WHERE state = 'pending';
+`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -487,7 +510,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v18, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: v18}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV19); err != nil {
+		return nil, err
+	}
+	v19, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: v18, 19: v19}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -663,6 +693,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {17, 18, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV18)
+		return err
+	}}, {18, 19, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV19)
 		return err
 	}}}
 }

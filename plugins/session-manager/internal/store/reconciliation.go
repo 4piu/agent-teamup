@@ -393,15 +393,17 @@ type OperationReport struct {
 	Body                                     ReportBody
 	Attempts                                 int
 	NextAttemptAt                            time.Time
+	// RejectionCount is how many times the core answered 400 to this report.
+	RejectionCount int
 }
 
-const reportSelect = `SELECT report_key,command_id,kind,COALESCE(effect_epoch,0),body_json,state,COALESCE(application,''),attempts,next_attempt_at FROM operation_reports`
+const reportSelect = `SELECT report_key,command_id,kind,COALESCE(effect_epoch,0),body_json,state,COALESCE(application,''),attempts,next_attempt_at,rejection_count FROM operation_reports`
 
 func scanReport(row interface{ Scan(...any) error }) (OperationReport, error) {
 	var r OperationReport
 	var body string
 	var next sql.NullString
-	if err := row.Scan(&r.Key, &r.CommandID, &r.Kind, &r.EffectEpoch, &body, &r.State, &r.Application, &r.Attempts, &next); err != nil {
+	if err := row.Scan(&r.Key, &r.CommandID, &r.Kind, &r.EffectEpoch, &body, &r.State, &r.Application, &r.Attempts, &next, &r.RejectionCount); err != nil {
 		return OperationReport{}, err
 	}
 	if err := json.Unmarshal([]byte(body), &r.Body); err != nil {
@@ -514,6 +516,72 @@ func (s *Store) ReservationReportPending(ctx context.Context, commandID string) 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// ResultRejectedCode and ResultRejectedSummary are the failed report that replaces a success report the core refused as
+// invalid (too large, or not matching its schema). It is small, fixed text.
+const (
+	ResultRejectedCode    = "result_rejected"
+	ResultRejectedSummary = "The result was too large or invalid for the room."
+)
+
+// RejectionOutcome says what RejectReport did with a report the core answered 400.
+type RejectionOutcome string
+
+const (
+	// ReportReplaced: a success report's body was replaced by the failed result_rejected one; it stays pending and is sent
+	// again at once. The large body is gone.
+	ReportReplaced RejectionOutcome = "replaced"
+	// ReportRejectedTerminal: the report can never be accepted (a replacement refused again, or a report that was not a
+	// success); it is excluded from due selection and never sent again.
+	ReportRejectedTerminal RejectionOutcome = "rejected_terminal"
+	// ReportNotPending: nothing to do (already settled, or another kind of report).
+	ReportNotPending RejectionOutcome = "not_pending"
+)
+
+// RejectReport handles the core's 400 invalid_request answer to an ordinary report, in one transaction. The first 400 on a
+// success report replaces its body with the small failed one and keeps it pending (rejection_count 1), so the existing due
+// and settle queries carry it unchanged and the command becomes failed in the core once that is accepted. A 400 on a
+// replacement, or on a report that was already a failure, ends it in rejected_terminal. Other report kinds are untouched.
+//
+// Decision: replace durably instead of retrying or settling locally. Serves: never resend what can never succeed, and never
+// leave a core command open. Evidence: reports of 1 to 2 MB were retried 407 times. Cost: one more terminal state.
+func (s *Store) RejectReport(ctx context.Context, key string, now time.Time) (RejectionOutcome, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var kind, state, body string
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT kind,state,body_json,rejection_count FROM operation_reports WHERE report_key=?`, key).Scan(&kind, &state, &body, &count); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ReportNotPending, nil
+		}
+		return "", err
+	}
+	if kind != "ordinary" || state != "pending" {
+		return ReportNotPending, nil
+	}
+	var parsed ReportBody
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		return "", err
+	}
+	if parsed.Terminal == "succeeded" && count == 0 {
+		replacement, err := json.Marshal(ReportBody{Terminal: "failed", Code: ResultRejectedCode, Summary: ResultRejectedSummary})
+		if err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE operation_reports SET body_json=?,rejection_count=1,attempts=0,next_attempt_at=? WHERE report_key=? AND state='pending'`,
+			string(replacement), now.UTC().Format(time.RFC3339Nano), key); err != nil {
+			return "", err
+		}
+		return ReportReplaced, tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE operation_reports SET state='rejected_terminal',rejection_count=rejection_count+1,next_attempt_at=NULL WHERE report_key=? AND state='pending'`, key); err != nil {
+		return "", err
+	}
+	return ReportRejectedTerminal, tx.Commit()
 }
 
 // DeferReport schedules a tuple's next send after a failed attempt.

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -157,6 +159,21 @@ func (manager *NativeManager) sendReport(ctx context.Context, tuple store.Operat
 	if err == nil {
 		_ = manager.store.AcknowledgeReport(ctx, tuple.Key, application)
 		return
+	}
+	// A 400 invalid_request can never succeed on a resend: the report is replaced once, then stopped (never retried blindly).
+	var refusal *teamup.ResponseError
+	if errors.As(err, &refusal) && refusal.Status == http.StatusBadRequest && refusal.Code == "invalid_request" {
+		outcome, rejectErr := manager.store.RejectReport(ctx, tuple.Key, time.Now())
+		switch {
+		case rejectErr != nil:
+			// Nothing changed: the next pass sees the same report and the same answer.
+		case outcome == store.ReportReplaced:
+			manager.wakeReconciler()
+			return
+		case outcome == store.ReportRejectedTerminal:
+			fmt.Fprintf(os.Stderr, "teamup-session-manager: report %s for command %s was refused by the room (%s) and is not sent again\n", tuple.Key, tuple.CommandID, refusal.Code)
+			return
+		}
 	}
 	_ = manager.store.DeferReport(ctx, tuple.Key, time.Now().Add(backoffDelay(tuple.Attempts, initial, maximum)))
 }
