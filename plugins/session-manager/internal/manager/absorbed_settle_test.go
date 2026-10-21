@@ -134,10 +134,19 @@ func TestConcurrentTurnEndsOfOneSessionAreCoalesced(t *testing.T) {
 		go func() { defer wg.Done(); manager.SettleClaudeSession(bindingID, nativeThread) }()
 	}
 	time.Sleep(50 * time.Millisecond) // let the four arrive during the pass
-	finder.release <- struct{}{}
-	<-finder.entered // the one follow-up
-	finder.release <- struct{}{}
+	// Every scan that starts is let go, so a missing coalescing shows as extra scans rather than a hang.
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case finder.release <- struct{}{}:
+			case <-done:
+				return
+			}
+		}
+	}()
 	wg.Wait()
+	close(done)
 	if finder.count() != 2 {
 		t.Fatalf("scans = %d, want one pass and one follow-up", finder.count())
 	}
