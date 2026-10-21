@@ -208,11 +208,11 @@ test("a stale capability says Steer isn't available now and withdraws the offer 
   await expect(panel.getByRole("button", {name: "Cancel message: first to steer"})).toBeVisible();
 });
 
-test("room actions that could not be read are unknown, never none", async ({page, request}) => {
+test("room actions that could not be read add no clause, and are never shown as none", async ({page, request}) => {
   await request.post(`${mock}/test/managed-conversation`, {data: {action: "room-actions-fail"}});
   const panel = await open(page);
-  await expect(logOf(panel).getByText("Ended · room actions unknown")).toBeVisible();
-  await expect(logOf(panel).getByText(/no room action/)).toHaveCount(0);
+  await expect(logOf(panel).getByText("Ended", {exact: true}).first()).toBeVisible();
+  await expect(logOf(panel).getByText(/no room action|unknown/)).toHaveCount(0);
 });
 
 test("an uncertain direct-message payload can be discarded",async({page})=>{const panel=await open(page);await panel.getByRole("button",{name:/^Discard message/}).click();await expect(panel.getByRole("button",{name:/^Discard message/})).toHaveCount(0);});

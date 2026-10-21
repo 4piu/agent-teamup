@@ -134,12 +134,11 @@ const whenSuffix = (value: string, context: RowContext) => ` · ${context.format
 
 function endRow(entry: Entry, key: string, context: RowContext): Row {
   const badge = badgeOf(entry);
-  const stored = context.roomActions[key];
-  const actions = stored && stored !== "unknown" ? stored : undefined;
-  // "No room action" only for a completed read that was empty; pending and failed reads are "unknown".
-  const room = roomActionText(actions) ?? "room actions unknown";
+  const actions = context.roomActions[key];
+  // "No room action" only for a completed read that was empty; a read that is pending or failed adds no clause at all.
+  const room = roomActionText(actions);
   const label = badge.label === "Completed" ? "Ended" : badge.label;
-  return {kind: "end", id: `${key}:end`, entry, text: `${label} · ${room}`, tone: badge.tone === "live" ? "neutral" : badge.tone,
+  return {kind: "end", id: `${key}:end`, entry, text: room ? `${label} · ${room}` : label, tone: badge.tone === "live" ? "neutral" : badge.tone,
     events: entry.turns.flatMap((turn) => turn.control_events).map((event) => controlEventLabel(event, context.formatTime)),
     notes: (entry.notes ?? []).map(noteLabel), actions};
 }

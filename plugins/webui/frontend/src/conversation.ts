@@ -326,7 +326,8 @@ export interface ConversationState {
   /** Message actions in flight or failed, by turn ID. */
   actions: Record<string, {busy: boolean; error?: string}>;
   full: Record<string, FullItem>;
-  roomActions: Record<string, RoomActions | "unknown">;
+  /** The room actions of entries whose read completed. An entry with no value here has none read yet, or its last read failed. */
+  roomActions: Record<string, RoomActions>;
 }
 
 const describe = (error: unknown) => error instanceof Error ? error.message : "The request failed.";
@@ -339,6 +340,9 @@ export class ConversationController {
   private reading?: Promise<void>;
   private again = false;
   private generation = 0;
+  private roomActionPass = 0;
+  private readonly roomActionReads = new Set<string>();
+  private readonly roomActionAttempts = new Map<string, number>();
 
   constructor(private readonly port: ManagerPort, readonly bindingID: string, private readonly clock: Clock,
     private readonly newKey: () => string, private readonly memberID?: string, private readonly transport?: RoomTransport) {}
@@ -528,15 +532,17 @@ export class ConversationController {
     this.patch({actions: rest});
   }
 
-  /** Room actions for the entries on show whose window is closed, once each. */
+  /** Room actions for the entries on show whose window is closed: one read each per pass, never two at once, and a success is kept. */
   private async loadRoomActions(): Promise<void> {
     if (!this.transport || !this.memberID) return;
-    const generation = this.generation;
+    const generation = this.generation, pass = ++this.roomActionPass;
     for (const entry of this.state.entries) {
       const key = entryKey(entry), window = entryWindow(entry);
-      if (!window || entry.native?.running || this.state.roomActions[key] !== undefined) continue;
-      this.state = {...this.state, roomActions: {...this.state.roomActions, [key]: "unknown"}};
-      const actions = await fetchRoomActions(this.transport, this.memberID, window.from, window.to);
+      if (!window || entry.native?.running || this.state.roomActions[key] !== undefined || this.roomActionReads.has(key) || (this.roomActionAttempts.get(key) ?? 0) >= pass) continue;
+      this.roomActionReads.add(key);
+      this.roomActionAttempts.set(key, pass);
+      let actions: RoomActions | undefined;
+      try { actions = await fetchRoomActions(this.transport, this.memberID, window.from, window.to); } finally { this.roomActionReads.delete(key); }
       if (generation !== this.generation) return;
       if (actions) this.patch({roomActions: {...this.state.roomActions, [key]: actions}});
     }

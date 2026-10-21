@@ -502,6 +502,35 @@ describe("the last-turn fact", () => {
     });
     expect(paths[1]).toContain("&cursor=next%20page");
   });
+  it("retries a failed room-action read on the next pass only, and never re-reads a success", async () => {
+    const port = new FakePort();
+    const {transport, paths} = roomActionsTransport([new Error("offline"), {sent: [{message_id: "m1", channel_id: "c1"}], acknowledged: [], has_more: false, next_cursor: null}]);
+    const controller = new ConversationController(port, BINDING, new FakeClock(), () => "key", "mem_w", transport);
+    for (let index = 0; index < 4; index++) port.replies.push(() => command("c", page([entry(T0)])));
+    const key = entryKey(entry(T0));
+    await controller.refresh(); await settle();
+    expect(paths).toHaveLength(1);
+    expect(controller.current().roomActions).toEqual({});
+    await controller.refresh(); await settle();
+    expect(paths).toHaveLength(2);
+    expect(controller.current().roomActions[key]).toEqual({sent: [{messageID: "m1", channelID: "c1"}], acknowledged: []});
+    await controller.refresh(); await settle();
+    expect(paths).toHaveLength(2);
+  });
+  it("never has two reads in flight for one entry", async () => {
+    const port = new FakePort();
+    let release!: (value: unknown) => void;
+    const paths: string[] = [];
+    const transport = {fetchJSON(path: string) { paths.push(path); return new Promise((resolve) => { release = resolve; }); }} as unknown as RoomTransport;
+    const controller = new ConversationController(port, BINDING, new FakeClock(), () => "key", "mem_w", transport);
+    for (let index = 0; index < 2; index++) port.replies.push(() => command("c", page([entry(T0)])));
+    await controller.refresh(); await settle();
+    await controller.refresh(); await settle();
+    expect(paths).toHaveLength(1);
+    release({sent: [], acknowledged: [], has_more: false, next_cursor: null});
+    await settle();
+    expect(controller.current().roomActions[entryKey(entry(T0))]).toEqual({sent: [], acknowledged: []});
+  });
   it("reads the newest turn once per binding change, with its room actions", async () => {
     const port = new FakePort();
     const {transport, paths} = roomActionsTransport([{sent: [], acknowledged: [{message_id:"m1"},{message_id:"m2"}], has_more: false, next_cursor: null}]);

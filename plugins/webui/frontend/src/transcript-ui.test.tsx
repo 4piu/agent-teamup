@@ -26,7 +26,8 @@ describe("the transcript markup", () => {
     expect(markup).toContain('tabindex="0"');
     expect(markup).toMatch(/<li class="t-row" data-side="sender"[^>]*>.*<span class="visually-hidden">You, [^<]*: <\/span>/);
     expect(markup).toMatch(/<li class="t-row" data-side="worker"[^>]*>.*<span class="visually-hidden">Worker One, [^<]*: <\/span>/);
-    expect(markup).toContain("Ended · room actions unknown");
+    expect(markup).toContain(">Ended<");
+    expect(markup).not.toMatch(/room actions\s+unknown/);
   });
   it("renders assistant Markdown through the sanitized renderer, so an HTML string is inert", () => {
     const markup = render(state([joined([{id: "r", kind: "assistant", text: text("**bold** <script>alert(1)</script> <img src=x onerror=alert(1)>")}])]));

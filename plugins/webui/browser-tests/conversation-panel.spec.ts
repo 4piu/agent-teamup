@@ -1,0 +1,38 @@
+import {expect, test} from "@playwright/test";
+import {openPaired} from "./auth-helpers";
+import {openMemberCard, personRow} from "./member-card-helpers";
+
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const worker = "opencode-worker a1b2c3";
+
+test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
+
+// The mock refuses what the real proxy refuses, so a call the proxy would turn away fails here too; /test hooks are exempt.
+test("the mock refuses a route the real proxy does not allow, and serves room actions", async ({page}) => {
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  // Called from the page, like the app's own requests, so the paired cookie applies.
+  const base = (await (await page.request.get(`${mock}/test/auth`)).json()).path as string;
+  const call = (method: string, path: string) => page.evaluate(async ([m, p]) => {
+    const reply = await fetch(p, {method: m, headers: {"content-type": "application/json"}, body: m === "GET" ? undefined : "{}"});
+    return {status: reply.status, text: await reply.text()};
+  }, [method, `${base}${path}`]);
+  const refused = await call("GET", "api/v1/deliveries");
+  expect(refused.status).toBe(404);
+  expect(refused.text).toContain("route is not available to the browser");
+  expect((await call("GET", "api/v1/session:use")).status).toBe(404); // listed for POST only
+  expect((await call("GET", "api/v1/members/mem_1/room-actions/extra")).status).toBe(404);
+  expect((await call("GET", "api/v1/members/mem_1/room-actions?from_us=1&to_us=2")).status).toBe(200);
+});
+
+// An ended turn whose room actions were read shows their counts, never an unknown.
+test("an ended turn shows the room actions it read", async ({page}) => {
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  const card = await openMemberCard(page, personRow(page, worker));
+  await card.getByRole("button", {name: "Conversation", exact: true}).click();
+  const log = page.getByRole("dialog", {name: `Conversation with ${worker}`}).getByRole("log", {name: `Conversation with ${worker}`});
+  await expect(log.getByText("Ended · sent 2, acknowledged 1", {exact: true}).first()).toBeVisible();
+  await expect(log.getByText(/unknown/)).toHaveCount(0);
+});

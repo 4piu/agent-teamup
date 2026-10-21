@@ -109,15 +109,15 @@ describe("the turn end", () => {
     expect(ended({"n:n1": {sent: [{messageID: "m", channelID: "c"}], acknowledged: [{messageID: "a"}, {messageID: "b"}, {messageID: "c"}]}}).text).toBe("Ended · sent 1, acknowledged 3");
     expect(ended({"n:n1": {sent: [], acknowledged: []}}).text).toBe("Ended · no room action");
   });
-  it("says unknown while the read is pending and after it failed, never none", () => {
-    expect(ended({}).text).toBe("Ended · room actions unknown");
-    expect(ended({"n:n1": "unknown"}).text).toBe("Ended · room actions unknown");
+  it("adds no room-action clause while the read is pending or after it failed, and never says none", () => {
+    expect(ended({}).text).toBe("Ended");
+    expect(ended({}).text).not.toMatch(/no room action|unknown/);
   });
   it("follows the disposition, the raw unmapped value and control events, and has no divider while running", () => {
     const failed = rowsOf([entry(T1, {disposition: "failed", turns: [turn("trn_a", {disposition: "failed", control_events: [{kind: "stop_task", at: T1, result: "applied"}]})]})]).find((row) => row.kind === "end") as Extract<Row, {kind: "end"}>;
-    expect(failed).toMatchObject({text: "Failed · room actions unknown", tone: "warn", events: ["Stop requested @10:01 (applied)"]});
+    expect(failed).toMatchObject({text: "Failed", tone: "warn", events: ["Stop requested @10:01 (applied)"]});
     const unmapped = rowsOf([entry(T1, {disposition: "unmapped", native: native("n1", [], {native_terminal: "weird_stop"})})]).find((row) => row.kind === "end") as Extract<Row, {kind: "end"}>;
-    expect(unmapped.text).toBe("weird_stop · room actions unknown");
+    expect(unmapped.text).toBe("weird_stop");
     expect(kinds(rowsOf([entry(T1, {native: native("n1", [], {running: true})})]))).not.toContain("end");
   });
   it("announces each turn end once, and not those over when the panel opened", () => {
@@ -127,7 +127,7 @@ describe("the turn end", () => {
     const running = rowsOf([entry(T1, {native: native("n1", [], {running: true})}), entry(T0, {native: native("n0", [])})]);
     expect(announcer.observe(running)).toBeUndefined();
     const finished = rowsOf([entry(T1, {native: native("n1", [])}), entry(T0, {native: native("n0", [])})]);
-    expect(announcer.observe(finished)).toBe("Turn ended · room actions unknown");
+    expect(announcer.observe(finished)).toBe("Turn ended");
     expect(announcer.observe(finished)).toBeUndefined();
   });
 });

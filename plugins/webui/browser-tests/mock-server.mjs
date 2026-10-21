@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom, realRoom, longArgv, longCwd} from "./demo-room.mjs";
 import {searchExcerpt} from "./mock-search.mjs";
+import {browserRouteAllowed} from "./mock-allowlist.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
@@ -376,7 +377,7 @@ createServer(async (request, response) => {
     } else if (input.action === "reset") resetConversation();
     else if (input.action === "long") longConversation = true;
     else if (input.action === "steer-mode") steerMode = String(input.mode);
-    else if (input.action === "running") addRunningEntry(); else if (input.action === "room-actions-fail") roomActionsFail = true;
+    else if (input.action === "running") addRunningEntry(); else if (input.action === "running-long") addRunningEntry(true); else if (input.action === "room-actions-fail") roomActionsFail = true;
     return json(response, {ok:true});
   }
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
@@ -422,6 +423,8 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/core-up" && request.method === "POST") { coreDown = false; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
+  // Like the real proxy: a route the browser may not reach is refused before anything answers it.
+  if (path.startsWith("/api/") && !browserRouteAllowed(request.method, path.slice("/api".length))) { response.writeHead(404, {...securityHeaders, "content-type": "text/plain; charset=utf-8"}); return response.end("route is not available to the browser\n"); }
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
   if (request.method === "GET" && path === "/app.js") return asset(response, "app.js", "text/javascript; charset=utf-8");
   if (request.method === "GET" && path === "/app.css") return asset(response, "app.css", "text/css; charset=utf-8");
@@ -926,6 +929,12 @@ function serviceCommand(input) {
           real(404,"python3 -m http.server 8000 --directory /tmp/very-long-directory-name-for-a-scratch-server","escaped","process",86400),real(405,"/usr/bin/tail -f /var/log/some/long/path/to/a/logfile-with-a-long-name-0123456789.log","descendant","unclassified",7200),real(406,"sleep 3600","descendant","process",60),
           real(407,"opencode helper --stdio","descendant","helper",5400)],unreadable:0,totals:{processes:5,unclassified:1,helpers:1},next_cursor:null,has_more:false,classification_summary:"1 process escaped its worker and is still running"};break;
       }
+      if(processPageMode==="many"){
+        // Ten non-helper processes with long command lines: the expanded list alone is taller than a phone screen.
+        const long=(index)=>`node /home/hooman/Documents/Project/agent-teamup/plugins/webui/node_modules/vitest/vitest.mjs run --reporter=verbose --testNamePattern=case-${index} ${"--flag-with-a-long-name ".repeat(8)}`;
+        result={scan_id:"scan-many",scanned_at:"2026-10-12T11:59:40Z",os:"linux",baseline_version:"opencode-1",rows:Array.from({length:10},(_,index)=>row(500+index,long(index))),unreadable:0,
+          totals:{processes:10,unclassified:0,helpers:0},next_cursor:null,has_more:false};break;
+      }
       const second=args.cursor==="process-page-2";
       const oversized=processPageMode==="oversized"&&!second;
       result={scan_id:`scan-demo-${processGeneration}`,scanned_at:new Date().toISOString(),os:"linux",baseline_version:"opencode-1",rows:oversized?[]:second?[row(303,"vite --host")]:[row(301,processGeneration===1?"go test ./...":"python latest.py"),row(302,"opencode helper","descendant","helper")],unreadable:2,
@@ -1008,12 +1017,12 @@ const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_
   created_at:conversationTime(0),submitted_at:conversationTime(0),started_at:conversationTime(1),ended_at:conversationTime(2),...extra});
 const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
 let conversationEntries = [];
-function addRunningEntry() {
+function addRunningEntry(long = false) {
   const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
   conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
     {id:"run_prompt",kind:"prompt",text:{text:"raw",truncated:false,bytes:3},display_text:{text:"Run the long migration",truncated:false,bytes:22}},
     {id:"run_reply",kind:"assistant",text:{text:"Starting the **migration** now.\n\n<b>not bold</b>",truncated:false,bytes:50}},
-    {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
+    {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:long?`./migrate --all ${"--with-a-very-long-option-name ".repeat(20)}`:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
 }
 let longConversation = false;
 let steerMode = "accept";
