@@ -371,6 +371,17 @@ The delay settings are project config keys, each optional:
 | `low_delay_ms` | 1800000 | 0–86400000, or `-1` for never |
 | `amend_ms` | 20000 | 0–600000 |
 | `max_amendments` | 3 | 0–100 |
+
+Three more optional keys bound plugin change publication and event delivery.
+A service may publish changes to its resources at `service_change_rate_per_s`
+changes per second, with bursts up to `service_change_burst` changes; a
+publication over the limit is refused with `429` and a `Retry-After` in
+seconds. After any room change is stored, event streams wait
+`event_batch_window_ms` and then deliver everything stored in that window
+together; `0` delivers at once.
+
+| Key | Default | Range |
+|---|---|---|
 | `service_change_rate_per_s` | 100 | 1–10000 |
 | `service_change_burst` | 500 | 1–100000 |
 | `event_batch_window_ms` | 100 | 0–2000 |
