@@ -483,11 +483,10 @@ test("AT-134: another open tab applies one accepted message without rereading th
     other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
     const admitted = await sendAT134Message(page, `AT-134 two-tab local apply ${Date.now()}`);
     await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
-    const base = new URL(other.url()).pathname.replace(/\/$/, "");
     await testInfo.attach("reader-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
-    expect.soft(reads.filter((path) => path === `${base}/api/v1/messages/${admitted.message.id}`)).toHaveLength(1);
-    expect.soft(reads.filter((path) => path === `${base}/api/v1/snapshot`)).toEqual([]);
-    expect.soft(reads.filter((path) => path.startsWith(`${base}/api/v1/messages?`))).toEqual([]);
+    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("/api/v1/messages?"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
 });
@@ -508,11 +507,10 @@ test("AT-134: an open For you view rereads once from a local message revision wi
     other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
     const admitted = await sendAT134Message(page, `AT-134 open-view revision ${Date.now()}`);
     await expect(other.locator(`[data-for-you-id="${admitted.message.id}"]`)).toHaveCount(1);
-    const base = new URL(other.url()).pathname.replace(/\/$/, "");
     await testInfo.attach("open-view-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
-    expect.soft(reads.filter((path) => path === `${base}/api/v1/messages/${admitted.message.id}`)).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.includes("involving_member_id="))).toHaveLength(1);
-    expect.soft(reads.filter((path) => path === `${base}/api/v1/snapshot`)).toEqual([]);
+    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
