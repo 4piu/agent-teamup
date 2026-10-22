@@ -390,7 +390,7 @@ createServer(async (request, response) => {
       for(const list of [value.members,value.live.members]){const member=list.find((item)=>item.id==="mem_worker1");if(member){member.activity={...member.activity,status:"idle",observed_at:conversationTime(6)};member.revision++;}}
       publishSnapshot(value);
     } else if (input.action === "reset") resetConversation();
-    else if (input.action === "long") longConversation = true;
+    else if (input.action === "long") { longConversation = true; longCount = Math.max(1, Number(input.count) || 40); longShaped = Boolean(input.shaped); }
     else if (input.action === "steer-mode") steerMode = String(input.mode);
     else if (input.action === "running") addRunningEntry(); else if (input.action === "running-long") addRunningEntry(true); else if (input.action === "room-actions-fail") roomActionsFail = true;
     return json(response, {ok:true});
@@ -1041,17 +1041,23 @@ function addRunningEntry(long = false) {
     {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:long?`./migrate --all ${"--with-a-very-long-option-name ".repeat(20)}`:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
 }
 let longConversation = false;
+let longCount = 40;
+// With shaped, every turn is a question and an answer, so every turn carries two hidden speaker labels.
+let longShaped = false;
 let steerMode = "accept";
 let roomActionsFail = false;
 // A long history for the paging checks: forty small turns, newest first, each with a reply long enough to scroll.
-const longEntries = () => Array.from({length: 40}, (_, index) => {
-  const number = 40 - index;
-  return {source:"native_only",trigger:"self",turns:[],native:nativeTurn(`native_long_${number}`,[{id:`long_reply_${number}`,kind:"assistant",text:{text:`Long history reply ${number}\n\nA second paragraph so the row has some height.`,truncated:false,bytes:70}}]),
+const longEntries = () => Array.from({length: longCount}, (_, index) => {
+  const number = longCount - index;
+  const prompt = longShaped ? [{id:`long_prompt_${number}`,kind:"prompt",text:{text:`raw prompt ${number}`,truncated:false,bytes:12},display_text:{text:`Question ${number}: what is the state of item ${number}?`,truncated:false,bytes:48}}] : [];
+  return {source:"native_only",trigger:longShaped?"direct":"self",turns:[],native:nativeTurn(`native_long_${number}`,[...prompt,{id:`long_reply_${number}`,kind:"assistant",text:{text:`Long history reply ${number}\n\nA second paragraph so the row has some height.`,truncated:false,bytes:70}}]),
     disposition:"completed",notes:[],at:conversationTime(-100 + number)};
 });
 function resetConversation() {
   directCounter = 0;
   longConversation = false;
+  longCount = 40;
+  longShaped = false;
   steerMode = "accept";
   roomActionsFail = false;
   conversationEntries = [

@@ -98,3 +98,41 @@ test("an ended turn shows the room actions it read", async ({page}) => {
   await expect(log.getByText("Ended · sent 2, acknowledged 1", {exact: true}).first()).toBeVisible();
   await expect(log.getByText(/unknown/)).toHaveCount(0);
 });
+
+// The transcript's visually hidden speaker labels are positioned against the transcript scroller, so they cannot escape it.
+// With a real-sized history, the dialog does not scroll, and bringing the last hidden label into view moves only the
+// transcript.
+test("a hidden speaker label brought into view scrolls only the transcript", async ({page, request}) => {
+  await request.post(`${mock}/test/managed-conversation`, {data: {action: "long", count: 70, shaped: true}});
+  const wide = page.viewportSize()!.width >= 600;
+  if (wide) await page.setViewportSize({width: 1440, height: 900});
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
+  const card = await openMemberCard(page, personRow(page, worker));
+  await card.getByRole("button", {name: "Conversation", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: `Conversation with ${worker}`});
+  const log = panel.getByRole("log", {name: `Conversation with ${worker}`});
+  await expect(log.getByText("Question 70", {exact: false}).first()).toBeVisible();
+  const more = panel.getByRole("button", {name: /Load earlier/});
+  for (let pages = 0; pages < 4 && await more.count() > 0; pages++) {
+    await more.click();
+    // The button either goes (the last page arrived) or comes back enabled.
+    await expect(async () => { if (await more.count() > 0) await expect(more).toBeEnabled(); }).toPass();
+  }
+  const labels = log.locator(".visually-hidden");
+  expect(await labels.count()).toBeGreaterThanOrEqual(120); // 70 turns, a question and an answer each
+  const before = await panel.evaluate((dialog) => ({scrollHeight: dialog.scrollHeight, clientHeight: dialog.clientHeight}));
+  expect(before.scrollHeight).toBe(before.clientHeight);
+  const after = await panel.evaluate((dialog) => {
+    const scroller = dialog.querySelector(".transcript-scroll") as HTMLElement;
+    scroller.scrollTop = 0;
+    const labels = dialog.querySelectorAll(".transcript .visually-hidden");
+    labels[labels.length - 1].scrollIntoView({block: "center"});
+    return {dialogTop: dialog.scrollTop, dialogHeight: dialog.scrollHeight, clientHeight: dialog.clientHeight, scrollerTop: scroller.scrollTop, pageTop: document.scrollingElement?.scrollTop ?? 0};
+  });
+  expect(after.dialogTop).toBe(0);
+  expect(after.dialogHeight).toBe(after.clientHeight);
+  expect(after.pageTop).toBe(0);
+  expect(after.scrollerTop).toBeGreaterThan(0);
+});

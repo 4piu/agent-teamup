@@ -38,7 +38,7 @@
 
 /* The transcript (AT-83): the sender's bubbles on the right, the worker's on the left, room-side lines centred. */
 .transcript-frame { position: relative; flex: 1; min-height: 10rem; display: flex; flex-direction: column; }
-.transcript-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4); overflow-anchor: none; }
+.transcript-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4); overflow-anchor: none; }
 .transcript { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .transcript > li { min-width: 0; }
 .t-row { display: flex; gap: var(--space-2); align-items: flex-start; }
