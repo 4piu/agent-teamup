@@ -4,6 +4,7 @@ package at141
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -61,6 +62,12 @@ func TestT5OldConnectorAcrossInstall(t *testing.T) {
 func migrate(t *testing.T, roomID, projectPath string) {
 	t.Helper()
 	path := filepath.Join(projectPath, ".teamup", "data", "room.sqlite3")
+	if migrator, ok := migrators[builtBinary]; ok {
+		if output, err := exec.Command(migrator, roomID, path).CombinedOutput(); err != nil {
+			t.Fatalf("migrate with the build under test: %v\n%s", err, output)
+		}
+		return
+	}
 	store, err := storage.OpenWithOptions(roomID, path, storage.Options{})
 	if err != nil {
 		t.Fatalf("migrate: %v", err)

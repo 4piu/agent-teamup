@@ -72,6 +72,10 @@ func TestMain(m *testing.M) {
 
 var binDirectory string
 
+// migrators maps a built teamup binary to the migration helper built from the
+// same source; a binary without one is migrated by this checkout's storage.
+var migrators = map[string]string{}
+
 // buildCommit builds teamup at a commit from a git archive, leaving the
 // repository untouched.
 func buildCommit(commit string) (string, error) {
@@ -90,6 +94,17 @@ func buildCommit(commit string) (string, error) {
 	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build %s: %v\n%s", commit, err, output)
+	}
+	// The hand migration must use the same build's storage package, so its
+	// migrations are the ones that build expects.
+	migrator := filepath.Join(binDirectory, "migrate-"+commit)
+	build = exec.Command("go", "build", "-o", migrator, "./acceptance/at141/t6/migrate")
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
+	if output, err := build.CombinedOutput(); err == nil {
+		migrators[binary] = migrator
+	} else if _, statErr := os.Stat(filepath.Join(source, "acceptance", "at141", "t6", "migrate")); statErr == nil {
+		return "", fmt.Errorf("build the migration helper at %s: %v\n%s", commit, err, output)
 	}
 	return binary, nil
 }
