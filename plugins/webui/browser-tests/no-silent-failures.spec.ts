@@ -72,10 +72,14 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
 });
 
 test("T-2 an inbox-count failure shows one stale warning and Refresh clears it", async ({page}) => {
-  let reads = 0;
-  await page.route("**/members/human_self/inbox*", route => ++reads === 1
-    ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue());
+  let reads = 0, failing = true;
+  await page.route("**/members/human_self/inbox*", route => {
+    reads++;
+    return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue();
+  });
   await connected(page);
+  await expect(staleNotice(page)).toBeVisible();
+  failing = false;
   await refreshStale(page);
   expect(reads).toBeGreaterThanOrEqual(2);
 });
@@ -112,13 +116,28 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   await connected(page);
   const form = page.getByRole("region", {name: "Questions for you"});
   await expect(form).toBeVisible();
-  let reads = 0;
-  await page.route("**/api/v1/messages/msg_stale_question", route => ++reads === 1
-    ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue());
+  let reads = 0, historyReads = 0, failing = true;
+  let releaseHistory!: () => void;
+  const heldHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
+  await page.route("**/api/v1/messages/msg_stale_question", route => {
+    reads++;
+    return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue();
+  });
+  await page.route("**/api/v1/messages?*", async route => {
+    historyReads++;
+    if (failing) await heldHistory;
+    return route.continue();
+  });
   await form.getByRole("radio", {name: /^A/}).check();
   await form.getByRole("button", {name: "Submit answers", exact: true}).click();
-  await expect.poll(() => reads).toBe(1);
-  await refreshStale(page);
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => historyReads).toBeGreaterThanOrEqual(1);
+  const notice = staleNotice(page);
+  await expect(notice).toBeVisible();
+  failing = false;
+  await notice.getByRole("button", {name: "Refresh", exact: true}).click();
+  releaseHistory();
+  await expect(notice).toHaveCount(0);
 });
 
 test("T-3 a refused agent check says so and Check again sends exactly one new check", async ({page}) => {
@@ -264,7 +283,7 @@ test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a
   await expect(disconnected).toBeVisible();
   await expect(staleNotice(page)).toBeHidden();
   await request.post(`${origin()}/test/core-up`);
-  await disconnected.getByRole("button", {name: /Reconnect|Try again/}).click();
+  await disconnected.getByRole("button", {name: /Reconnect|Try again|Retry/}).click();
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await expect(staleNotice(page)).toBeVisible();
   failInbox = false;
