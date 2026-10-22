@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -53,7 +54,9 @@ type Controller struct {
 	sessionID    string
 	capabilities map[string]bool
 	initialized  bool
-	nativeTurn   bool
+	// terminated is set when terminate signals the process on purpose after a stream violation.
+	terminated atomic.Bool
+	nativeTurn bool
 	// configuring is set while SetModel's switch and readback run, so
 	// Submit refuses new native input until they end (configuration.go).
 	configuring bool
@@ -530,7 +533,9 @@ func (c *Controller) waitForExit(ctx context.Context, duration time.Duration) bo
 	case err := <-c.wait:
 		if err != nil {
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || !exit.Exited() {
+			// A signal death is an error for Close, except when terminate ended the process on purpose: that exit is the
+			// confirmed end of a failed controller, not a failure to close it.
+			if (!errors.As(err, &exit) || !exit.Exited()) && !c.terminated.Load() {
 				c.closeErr = err
 			}
 		}
@@ -905,6 +910,7 @@ func (c *Controller) terminate() {
 	if c.cmd == nil || c.cmd.Process == nil {
 		return
 	}
+	c.terminated.Store(true)
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		select {
 		case <-c.done:
