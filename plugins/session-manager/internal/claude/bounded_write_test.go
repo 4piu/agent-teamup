@@ -51,6 +51,19 @@ func assertDefinite(t *testing.T, err error) {
 	}
 }
 
+func TestBoundedWriteContextAddsDefaultDeadline(t *testing.T) {
+	started := time.Now()
+	ctx, cancel := boundedWriteContext(context.Background())
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("background write context has no deadline")
+	}
+	if delay := deadline.Sub(started); delay < 9*time.Second || delay > 11*time.Second {
+		t.Fatalf("default write deadline delay = %v, want approximately 10s", delay)
+	}
+}
+
 func TestSubmitAndInterruptCancelWhileWriterSlotHeld(t *testing.T) {
 	for _, operation := range []string{"submit", "interrupt"} {
 		t.Run(operation, func(t *testing.T) {
