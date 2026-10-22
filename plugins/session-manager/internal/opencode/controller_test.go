@@ -350,3 +350,39 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 		t.Fatalf("unbounded models=%#v reads=%d err=%v", models, reads, err)
 	}
 }
+
+// The plugin reports a definite attach failure as a typed reply; OpenCode turns anything it throws into an opaque 500.
+func TestAttachManagedTypedErrorIsDefiniteAndOpaqueFailureIsNot(t *testing.T) {
+	sessionID := "ses_0123456789abcdefghijklmnop"
+	for name, test := range map[string]struct {
+		status   int
+		body     string
+		wantCode string
+		typed    bool
+	}{
+		"connect_failed":    {200, `{"output":{"error":{"code":"connect_failed"}}}`, "connect_failed", true},
+		"identity_mismatch": {200, `{"output":{"error":{"code":"identity_mismatch"}}}`, "identity_mismatch", true},
+		"unknown code":      {200, `{"output":{"error":{"code":"something_else"}}}`, "", false},
+		"opaque 500":        {500, `{"_tag":"RpcInternalError","type":"rpc.internal","message":"RPC call failed"}`, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			controller := &Controller{workspace: "/work", baseURL: parsed, password: "secret", client: server.Client()}
+			managed := teamup.ManagedContext{SessionHandle: "handle", SubjectNamespace: "opencode", SubjectValue: sessionID,
+				Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", Revision: 1}}}
+			_, err = controller.AttachManaged(context.Background(), sessionID, managed)
+			var attach *AttachError
+			if test.typed != errors.As(err, &attach) || err == nil || (test.typed && attach.Code != test.wantCode) {
+				t.Fatalf("err=%v typed=%v", err, attach)
+			}
+		})
+	}
+}

@@ -27,6 +27,7 @@ type fakeOpenCodeController struct {
 	done              chan struct{}
 	closeOnce         sync.Once
 	memberID          string
+	attachErr         error
 	created           int
 	createdSession    string
 	loaded            []string
@@ -101,6 +102,9 @@ func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managed
 }
 func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID string) (managedopencode.Attachment, error) {
 	controller.attached = append(controller.attached, sessionID)
+	if controller.attachErr != nil {
+		return managedopencode.Attachment{}, controller.attachErr
+	}
 	return managedopencode.Attachment{MemberID: controller.memberID, NativeSubject: sessionID}, nil
 }
 func (controller *fakeOpenCodeController) WaitIdle(_ context.Context, sessionID string) error {
@@ -169,6 +173,7 @@ type fakeOpenCodeRuntime struct {
 	moveErr              error
 	moveEffectOnError    bool
 	moveStaysOld         bool
+	attachErr            error
 	sessionList          func(*string) (managedopencode.SessionListPage, error)
 }
 
@@ -188,7 +193,7 @@ func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, authority Register
 		models: append([]managedopencode.ModelOption(nil), runtime.models...), active: runtime.active, switchErr: runtime.switchErr,
 		sessionDirectory: runtime.nextSessionDirectory, moveErr: runtime.moveErr,
 		moveEffectOnError: runtime.moveEffectOnError, moveStaysOld: runtime.moveStaysOld,
-		sessionList: runtime.sessionList,
+		sessionList: runtime.sessionList, attachErr: runtime.attachErr,
 	}
 	runtime.nextObservedModel = nil
 	runtime.nextSessionDirectory = ""
@@ -663,4 +668,33 @@ func (controller *fakeOpenCodeController) Prompt(_ context.Context, session, id,
 		return err
 	}
 	return controller.promptErr
+}
+
+// D3: a typed connect_failed or identity_mismatch reply is a definite failed start; an opaque failure stays unknown.
+func TestOpenCodeSpawnAttachFailureIsDefiniteOnlyWhenTyped(t *testing.T) {
+	for name, test := range map[string]struct {
+		err      error
+		terminal string
+		code     string
+		binding  string
+	}{
+		"typed connect_failed":    {&managedopencode.AttachError{Code: "connect_failed"}, "failed", "connect_failed", "failed"},
+		"typed identity_mismatch": {&managedopencode.AttachError{Code: "identity_mismatch"}, "failed", "connect_failed", "failed"},
+		"opaque http failure":     {errors.New("OpenCode API returned HTTP 500"), "outcome_unknown", "state_unknown", "creating"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, state, runtime := openCodeManagerFixture(t)
+			runtime.attachErr = test.err
+			outcome := manager.Spawn(authorizedContext(), SpawnRequest{
+				CommandID: testCommand, InputDigest: testDigest("opencode-attach-" + name), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+			})
+			if outcome.Terminal != test.terminal || outcome.Code != test.code {
+				t.Fatalf("outcome=%+v", outcome)
+			}
+			bindings, _, err := state.List(authorizedContext(), "", 10)
+			if err != nil || len(bindings) != 1 || bindings[0].BindingState != test.binding {
+				t.Fatalf("bindings=%+v err=%v", bindings, err)
+			}
+		})
+	}
 }

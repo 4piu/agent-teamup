@@ -113,6 +113,13 @@ type Attachment struct {
 	NativeSubject string `json:"native_subject"`
 }
 
+// AttachError is a definite failure the plugin reported as a typed reply: connect_failed (the bridge did not connect) or
+// identity_mismatch (it connected and returned an identity that is not this session's). Any other error, or an HTTP
+// failure without a typed reply, is an unknown outcome and is not an *AttachError.
+type AttachError struct{ Code string }
+
+func (e *AttachError) Error() string { return "OpenCode Teamup attach failed: " + e.Code }
+
 type Controller struct {
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
@@ -443,15 +450,26 @@ func (controller *Controller) AttachManaged(ctx context.Context, sessionID strin
 	}
 	body := map[string]any{"input": map[string]any{"session_id": sessionID, "managed_context": managed}}
 	var response struct {
-		Output Attachment `json:"output"`
+		Output struct {
+			Attachment
+			Error *struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		} `json:"output"`
 	}
 	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/attach", controller.locationQuery(), body, &response); err != nil {
 		return Attachment{}, err
 	}
+	if response.Output.Error != nil {
+		if response.Output.Error.Code == "connect_failed" || response.Output.Error.Code == "identity_mismatch" {
+			return Attachment{}, &AttachError{Code: response.Output.Error.Code}
+		}
+		return Attachment{}, errors.New("OpenCode Teamup attach returned an unknown error code")
+	}
 	if response.Output.MemberID == "" || response.Output.NativeSubject != sessionID {
 		return Attachment{}, errors.New("OpenCode Teamup attachment identity did not match the requested session")
 	}
-	return response.Output, nil
+	return response.Output.Attachment, nil
 }
 
 func (controller *Controller) DeleteSession(ctx context.Context, sessionID string) error {

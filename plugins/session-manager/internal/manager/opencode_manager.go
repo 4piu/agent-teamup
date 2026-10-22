@@ -105,7 +105,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	attachment, err := controller.AttachManaged(attachCtx, session.ID, acquisition.context)
 	cancelAttach()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode enrollment attachment outcome is unknown")
+		return manager.finishAttachFailure(ctx, request.CommandID, err, "the Teamup OpenCode enrollment attachment outcome is unknown")
 	}
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	err = manager.store.RecordMemberEvidence(persistCtx, request.CommandID, attachment.MemberID)
@@ -218,7 +218,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	attachment, err := controller.AttachManaged(attachCtx, session.ID, acquisition.context)
 	cancelAttach()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode attachment outcome is unknown")
+		return manager.finishAttachFailure(ctx, request.CommandID, err, "the Teamup OpenCode attachment outcome is unknown")
 	}
 	persistCtx, cancelPersist = persistenceContext(ctx)
 	err = manager.store.RecordMemberEvidence(persistCtx, request.CommandID, attachment.MemberID)
@@ -373,7 +373,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	attachment, err := controller.AttachManaged(attachCtx, binding.NativeLocator, acquisition.context)
 	cancelAttach()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode reattachment outcome is unknown")
+		return manager.finishAttachFailure(ctx, request.CommandID, err, "the Teamup OpenCode reattachment outcome is unknown")
 	}
 	if attachment.MemberID != binding.MemberID {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned OpenCode conversation recovered a different Teamup member")
@@ -511,4 +511,15 @@ func decodeOpenCodeProfileSnapshot(raw json.RawMessage) (config.Profile, error) 
 		return config.Profile{}, errors.New("invalid stored OpenCode profile snapshot")
 	}
 	return snapshot.Profile, nil
+}
+
+// finishAttachFailure ends a start whose managed attach failed. A typed connect_failed or identity_mismatch reply from the
+// plugin is a definite failure (a failed start the owner can remove; the UI shows its code as K4); anything else, such as an
+// opaque HTTP 500, stays an unknown outcome with the caller's text.
+func (manager *NativeManager) finishAttachFailure(ctx context.Context, commandID string, err error, unknownSummary string) service.Outcome {
+	var attach *managedopencode.AttachError
+	if errors.As(err, &attach) {
+		return manager.finishFailure(ctx, commandID, "failed", "connect_failed", "OpenCode started but did not connect to Teamup")
+	}
+	return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", unknownSummary)
 }

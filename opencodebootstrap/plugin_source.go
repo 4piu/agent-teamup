@@ -520,7 +520,7 @@ export default {
         methods: {
           attach: {
             input: object({ session_id: { type: "string" }, managed_context: { type: "object" } }, ["session_id", "managed_context"]),
-            output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
+            output: object({ member_id: { type: "string" }, native_subject: { type: "string" }, error: object({ code: { type: "string" } }, ["code"]) }, []),
           },
           drain: {
             input: object({ session_id: { type: "string" } }, ["session_id"]),
@@ -535,15 +535,22 @@ export default {
 		  const old = managedContexts.get(input.session_id);
 		  if (old && ["control_mode", "service_id", "enablement_revision", "binding_id", "acquisition_id", "revision"].some((field) => old.owner[field] !== managed.owner[field])) throw new Error("The managed OpenCode acquisition changed");
 		  managedContexts.set(input.session_id, managed);
-          const bridge = await ensureBridge(input.session_id, true);
-          const identity = await bridge.request("bridge.identity", {});
+          // A definite connect failure is a typed reply, not a thrown error: OpenCode turns a thrown error into an
+          // opaque HTTP 500, which the manager can only treat as an unknown outcome.
+          let identity;
+          try {
+            const bridge = await ensureBridge(input.session_id, true);
+            identity = await bridge.request("bridge.identity", {});
+          } catch {
+            return { error: { code: "connect_failed" } };
+          }
           // The bridge's identity is exactly {member_id, native_subject, authority_epoch}; the epoch is only shape-checked
           // here (core and the bridge fence it), and attach still returns the two declared keys to the manager. Contract
           // tests run this plugin against the real bridge reply so the two cannot drift apart unnoticed.
           if (!hasExactKeys(identity, ["member_id", "native_subject", "authority_epoch"]) || typeof identity.member_id !== "string" ||
               identity.member_id.length === 0 || identity.native_subject !== input.session_id ||
               !Number.isSafeInteger(identity.authority_epoch) || identity.authority_epoch < 1) {
-            throw new Error("Teamup bridge returned a mismatched attachment identity");
+            return { error: { code: "identity_mismatch" } };
           }
           return { member_id: identity.member_id, native_subject: identity.native_subject };
         },

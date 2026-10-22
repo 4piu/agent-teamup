@@ -29,7 +29,7 @@ func TestPluginAcceptsTheBridgesRealIdentityReply(t *testing.T) {
 		t.Fatal("the bridge sent no identity reply")
 	}
 
-	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`} {
+	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`, "bridge refuses identity": "ERROR"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			fake := filepath.Join(root, "teamup")
@@ -44,7 +44,7 @@ process.stdin.on("data", (chunk) => {
     const frame = JSON.parse(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1);
     if (frame.kind === "hello") output({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
     else if (frame.kind === "goodbye") process.exit(0);
-    else if (frame.method === "bridge.identity") output({ version: 1, kind: "response", id: frame.id, payload: ` + identity + ` });
+    else if (frame.method === "bridge.identity") output(` + identityFrame(identity) + `);
     else if (frame.method === "bridge.ping") output({ version: 1, kind: "response", id: frame.id, payload: { ok: true, chat_enabled: true } });
     else output({ version: 1, kind: "response", id: frame.id, payload: { recorded: true, changed: false } });
   }
@@ -113,9 +113,28 @@ process.stdout.write(JSON.stringify(out));
 				if result.OK == nil || result.OK.MemberID != "mem_00000000000000000000000004" || result.OK.NativeSubject != testSessionID || false {
 					t.Fatalf("the plugin refused the bridge's real identity reply: %s", output)
 				}
-			} else if result.OK != nil || result.Error == "" {
-				t.Fatalf("a legacy two-field identity was accepted: %s", output)
+			} else {
+				// A definite failure is a typed reply, never a thrown error and never an accepted identity.
+				var typed struct {
+					OK struct {
+						MemberID string `json:"member_id"`
+						Error    struct {
+							Code string `json:"code"`
+						} `json:"error"`
+					} `json:"ok"`
+				}
+				want := map[string]string{"legacy two-field reply": "identity_mismatch", "bridge refuses identity": "connect_failed"}[name]
+				if json.Unmarshal(output, &typed) != nil || result.Error != "" || typed.OK.MemberID != "" || typed.OK.Error.Code != want {
+					t.Fatalf("want a typed %s reply, got %s", want, output)
+				}
 			}
 		})
 	}
+}
+
+func identityFrame(identity string) string {
+	if identity == "ERROR" {
+		return `{ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "bridge could not connect" } }`
+	}
+	return `{ version: 1, kind: "response", id: frame.id, payload: ` + identity + ` }`
 }
