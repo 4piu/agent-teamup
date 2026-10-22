@@ -101,16 +101,15 @@ func appendFileAt(root string, record Record) error {
 	if identity.Validate(record.MemberID, "mem") != nil {
 		return errors.New("wake trace requires member identity")
 	}
-	directory := filepath.Join(root, ".teamup", "logs", "connectors")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	directory, err := ensureLogDirectory(root)
+	if err != nil {
 		return err
 	}
-	_ = os.Chmod(directory, 0o700)
 	path := filepath.Join(directory, record.MemberID+".wake.jsonl")
 	lockPath := path + ".lock"
 	fileMu.Lock()
 	defer fileMu.Unlock()
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := openWakeFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -120,6 +119,18 @@ func appendFileAt(root string, record Record) error {
 	}
 	defer unlockFile(lock)
 	record.NativeThread = ""
+	record.SessionID = ""
+	switch record.Component {
+	case "claude", "codex":
+	default:
+		record.Component = "connector"
+	}
+	switch record.Stage {
+	case "received", "dropped_not_current", "dropped_no_unread", "wake_queued", "wake_failed", "wake_uncertain",
+		"dropped_retired", "queue_attempt", "queue_result", "steer_attempt", "steer_result", "start_attempt", "start_result", "deferred", "dropped_empty":
+	default:
+		record.Stage = "other"
+	}
 	if record.Kind != "normal" && record.Kind != "priority" {
 		record.Kind = ""
 	}
@@ -153,7 +164,7 @@ func appendFileAt(root string, record Record) error {
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	output, err := openWakeFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -161,6 +172,26 @@ func appendFileAt(root string, record Record) error {
 	_ = output.Chmod(0o600)
 	_, err = output.Write(buffer)
 	return err
+}
+
+func ensureLogDirectory(root string) (string, error) {
+	info, err := os.Lstat(root)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", errors.New("unsafe wake trace project root")
+	}
+	current := root
+	for _, name := range []string{".teamup", "logs", "connectors"} {
+		current = filepath.Join(current, name)
+		if err = os.Mkdir(current, 0o700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err = os.Lstat(current)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", errors.New("unsafe wake trace directory")
+		}
+		_ = os.Chmod(current, 0o700)
+	}
+	return current, nil
 }
 
 func write(writer io.Writer, record Record) {

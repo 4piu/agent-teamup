@@ -92,8 +92,12 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 	room.nativeActivity.Status = "busy"
 	refuseSteer = true
 	fallback := codexTestWake(generation, "priority")
+	reportsBeforeRefusal := countWakeReportRequests(wire.Requests())
 	if room.submitMailboxWake(ctx, fallback) || !fallback.steerTried || len(calls) != 4 {
 		t.Fatal("definite refused steer did not wait for idle")
+	}
+	if got := countWakeReportRequests(wire.Requests()); got != reportsBeforeRefusal {
+		t.Fatalf("retryable refused steer reported a terminal result: reports=%d want=%d", got, reportsBeforeRefusal)
 	}
 	if room.submitMailboxWake(ctx, fallback) || len(calls) != 4 {
 		t.Fatal("waiting wake repeatedly steered the busy turn")
@@ -101,6 +105,9 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 	room.nativeActivity.Status = "idle"
 	if !room.submitMailboxWake(ctx, fallback) || len(calls) != 5 || calls[4].method != StartTurnMethodID {
 		t.Fatalf("refused steer did not fall back to idle start: %+v", calls)
+	}
+	if got := countWakeReportRequests(wire.Requests()); got != reportsBeforeRefusal+1 {
+		t.Fatalf("successful idle fallback reports=%d want=%d", got, reportsBeforeRefusal+1)
 	}
 	room.nativeActivity.Status = "busy"
 	refuseSteer, uncertainSteer = false, true
@@ -112,6 +119,16 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 			t.Fatalf("native hint fetched, claimed or acknowledged content: %+v", request)
 		}
 	}
+}
+
+func countWakeReportRequests(requests []roomtest.Request) int {
+	count := 0
+	for _, request := range requests {
+		if request.Method == http.MethodPost && request.Path == "/v1/session/wake-reports" {
+			count++
+		}
+	}
+	return count
 }
 
 func TestCodexMailboxWakeRefusesRetiredGenerationAndCancellation(t *testing.T) {

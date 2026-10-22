@@ -48,7 +48,7 @@ func TestAlwaysOnLogRotatesWithinTwoMiBAndContainsNoFreeFormData(t *testing.T) {
 		scanner := bufio.NewScanner(file)
 		for scanner.Scan() {
 			line := scanner.Bytes()
-			if bytes.Contains(line, []byte("SECRET")) {
+			if bytes.Contains(line, []byte("SECRET")) || bytes.Contains(line, []byte("ses_")) {
 				t.Fatalf("secret in %s", line)
 			}
 			var value map[string]any
@@ -66,6 +66,66 @@ func TestAlwaysOnLogRotatesWithinTwoMiBAndContainsNoFreeFormData(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Dir(base)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("directory mode=%v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+func TestWriterRefusesSymlinkAndBoundsClassifications(t *testing.T) {
+	root := t.TempDir()
+	member := "mem_00000000000000000000000000"
+	directory := filepath.Join(root, ".teamup", "logs", "connectors")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "outside")
+	if err := os.WriteFile(target, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, member+".wake.jsonl")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := NewWriter(root, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Append(Record{Component: "SECRET", Stage: "SECRET", SessionID: "ses_SECRET", Reason: "SECRET", Outcome: "SECRET"}); err == nil {
+		t.Fatal("symlinked wake log accepted")
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "safe" {
+		t.Fatalf("symlink target=%q err=%v", data, err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Append(Record{Component: "SECRET", Stage: "SECRET", SessionID: "ses_SECRET", Reason: "SECRET", Outcome: "SECRET"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("SECRET")) || bytes.Contains(data, []byte("ses_")) {
+		t.Fatalf("unbounded field reached log: %s", data)
+	}
+}
+
+func TestWriterRefusesSymlinkedLogDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, ".teamup")); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := NewWriter(root, "mem_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Append(Record{Component: "codex", Stage: "received"}); err == nil {
+		t.Fatal("symlinked log directory accepted")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("outside entries=%v err=%v", entries, err)
 	}
 }
 

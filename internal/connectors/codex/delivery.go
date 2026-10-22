@@ -188,8 +188,13 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		room.traceWake(pending, "steer_attempt", "")
 		outcome := runNativeManaged(ctx, room.managedDriver, SteerMethodID, inputID, text)
 		room.traceWake(pending, "steer_result", outcome.state)
+		if outcome.state == "failed" {
+			// A refused steer has no native effect and this hint remains pending
+			// for the idle-start boundary. It is not a terminal wake outcome.
+			return false
+		}
 		room.reportNativeWake(ctx, wake, outcome)
-		return outcome.state != "failed"
+		return true
 	}
 	if activity != "idle" {
 		room.traceWakeDeferred(pending)

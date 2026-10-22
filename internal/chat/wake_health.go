@@ -33,19 +33,19 @@ type WakeHealthNotice struct {
 
 func (r *Repository) prepareWakeCorrelationLocked(ctx context.Context, memberID, sessionID, kind string) (string, error) {
 	var wakeID string
-	err := r.store.DB().QueryRowContext(ctx, `SELECT wake_id FROM wake_correlations WHERE member_id=? AND session_id=? AND kind=? AND terminal_stage IS NULL`, memberID, sessionID, kind).Scan(&wakeID)
-	if err == nil {
+	var received sql.NullInt64
+	err := r.store.DB().QueryRowContext(ctx, `SELECT wake_id,received_at_us FROM wake_correlations WHERE member_id=? AND session_id=? AND kind=? AND terminal_stage IS NULL AND received_at_us IS NULL`, memberID, sessionID, kind).Scan(&wakeID, &received)
+	if err == nil && !received.Valid {
 		return wakeID, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	wakeID, err = r.generateID("wke")
 	if err != nil {
 		return "", err
 	}
-	_, err = r.store.DB().ExecContext(ctx, `INSERT INTO wake_correlations(member_id,session_id,kind,wake_id) VALUES(?,?,?,?)
-ON CONFLICT(member_id,session_id,kind) DO UPDATE SET wake_id=excluded.wake_id,armed_at_us=NULL,received_at_us=NULL,terminal_stage=NULL,terminal_reason=NULL`, memberID, sessionID, kind, wakeID)
+	_, err = r.store.DB().ExecContext(ctx, `INSERT INTO wake_correlations(member_id,session_id,kind,wake_id) VALUES(?,?,?,?)`, memberID, sessionID, kind, wakeID)
 	return wakeID, err
 }
 
@@ -117,8 +117,9 @@ func (r *Repository) ReportWake(ctx context.Context, credential session.Credenti
 		return ErrSessionFence
 	}
 	var kind string
+	var targetArmed sql.NullInt64
 	var existing sql.NullString
-	if err = r.store.DB().QueryRowContext(ctx, `SELECT kind,terminal_stage FROM wake_correlations WHERE member_id=? AND session_id=? AND wake_id=?`, snapshot.ActingMemberID, snapshot.ID, request.WakeID).Scan(&kind, &existing); err != nil {
+	if err = r.store.DB().QueryRowContext(ctx, `SELECT kind,armed_at_us,terminal_stage FROM wake_correlations WHERE member_id=? AND session_id=? AND wake_id=?`, snapshot.ActingMemberID, snapshot.ID, request.WakeID).Scan(&kind, &targetArmed, &existing); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSessionFence
 		}
@@ -148,7 +149,11 @@ func (r *Repository) ReportWake(ctx context.Context, credential session.Credenti
 		return err
 	}
 	if request.Stage == "received" {
-		_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=?`, now, snapshot.ActingMemberID, snapshot.ID)
+		if targetArmed.Valid {
+			_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=? AND armed_at_us<=?`, now, snapshot.ActingMemberID, snapshot.ID, targetArmed.Int64)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=? AND wake_id=?`, now, snapshot.ActingMemberID, snapshot.ID, request.WakeID)
+		}
 	} else {
 		_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET terminal_stage=?,terminal_reason=? WHERE member_id=? AND session_id=? AND wake_id=?`, request.Stage, request.Reason, snapshot.ActingMemberID, snapshot.ID, request.WakeID)
 	}
@@ -158,10 +163,10 @@ func (r *Repository) ReportWake(ctx context.Context, credential session.Credenti
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	for _, k := range []string{"normal", "priority"} {
-		if timer := r.wakeLeaseTimers[snapshot.ID+":"+k]; timer != nil {
-			timer.Stop()
-			delete(r.wakeLeaseTimers, snapshot.ID+":"+k)
+	for _, candidate := range []string{"normal", "priority"} {
+		var active int
+		if queryErr := r.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM wake_correlations WHERE member_id=? AND session_id=? AND kind=? AND armed_at_us IS NOT NULL AND received_at_us IS NULL AND terminal_stage IS NULL`, snapshot.ActingMemberID, snapshot.ID, candidate).Scan(&active); queryErr == nil && active == 0 {
+			r.stopWakeLeaseLocked(snapshot.ID, candidate)
 		}
 	}
 	if request.Stage == "failed" || request.Stage == "uncertain" {
@@ -171,6 +176,14 @@ func (r *Repository) ReportWake(ctx context.Context, credential session.Credenti
 		return r.clearWakeIncidentLocked(ctx, snapshot.ActingMemberID)
 	}
 	return nil
+}
+
+func (r *Repository) stopWakeLeaseLocked(sessionID, kind string) {
+	key := sessionID + ":" + kind
+	if timer := r.wakeLeaseTimers[key]; timer != nil {
+		timer.Stop()
+		delete(r.wakeLeaseTimers, key)
+	}
 }
 
 func (r *Repository) openWakeIncidentLocked(ctx context.Context, memberID, sessionID, state, reason string) error {
@@ -202,6 +215,13 @@ func (r *Repository) openWakeIncidentLocked(ctx context.Context, memberID, sessi
 }
 
 func (r *Repository) clearWakeIncidentLocked(ctx context.Context, memberID string) error {
+	var present int
+	if err := r.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM wake_health WHERE member_id=?`, memberID).Scan(&present); err != nil {
+		return err
+	}
+	if present == 0 {
+		return nil
+	}
 	if err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM wake_health WHERE member_id=?`, memberID)
 		return err

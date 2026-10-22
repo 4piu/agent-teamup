@@ -30,13 +30,14 @@ CREATE TABLE wake_correlations (
     member_id TEXT NOT NULL REFERENCES members(member_id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES logical_sessions(session_id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('normal','priority')),
-    wake_id TEXT NOT NULL UNIQUE,
+    wake_id TEXT PRIMARY KEY,
     armed_at_us INTEGER CHECK(armed_at_us IS NULL OR armed_at_us >= 0),
     received_at_us INTEGER CHECK(received_at_us IS NULL OR received_at_us >= 0),
     terminal_stage TEXT CHECK(terminal_stage IS NULL OR terminal_stage IN ('succeeded','failed','uncertain')),
-    terminal_reason TEXT,
-    PRIMARY KEY(member_id, session_id, kind)
+    terminal_reason TEXT
 ) STRICT;
+CREATE UNIQUE INDEX wake_correlations_one_pending_kind ON wake_correlations(member_id,session_id,kind)
+WHERE received_at_us IS NULL AND terminal_stage IS NULL;
 
 CREATE TABLE wake_health (
     member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE CASCADE,
