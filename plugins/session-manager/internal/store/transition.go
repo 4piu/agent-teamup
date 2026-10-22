@@ -84,6 +84,13 @@ func completeTransition(b Binding, j Journal, terminal string, patch Patch) (com
 		if b.PauseState == "resuming" {
 			b.PauseState = "paused"
 		}
+	} else if terminal == "failed" && j.Operation == "worker.clear" && b.ControllerState == "starting" {
+		// Clear enters starting only after the old controller's verified
+		// shutdown and the durable cleared boundary. A definite startup
+		// failure leaves it stopped and startable, keeping that boundary.
+		b.ControllerState = "none"
+		b.TurnState = "idle"
+		b.AttachmentState = "unknown"
 	} else if terminal == "failed" && j.Operation == "controller.release" {
 		b.ControllerState = "ready"
 	}

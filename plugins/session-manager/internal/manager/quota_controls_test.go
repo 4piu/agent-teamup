@@ -1,11 +1,50 @@
 package manager
 
 import (
+	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"testing"
 )
+
+type quotaPrepareFailure struct{ ClaudeRuntime }
+
+func (quotaPrepareFailure) Prepare(config.Profile) (config.Profile, error) {
+	return config.Profile{}, errors.New("runtime unavailable before launch")
+}
+
+func TestQuotaClearStartupFailureKeepsClearedWorkerStartable(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	original := manager.claudeRuntime
+	manager.claudeRuntime = quotaPrepareFailure{original}
+	request := MutationRequest{CommandID: "cmd_quota_clear_failed", InputDigest: testDigest("quota-clear-failed"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	outcome := manager.Mutate(authorizedContext(), request)
+	manager.claudeRuntime = original
+	if outcome.Terminal != "failed" || outcome.Code != "setup_required" {
+		t.Fatalf("clear=%+v", outcome)
+	}
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.ControllerState != "none" || binding.TurnState != "idle" || binding.AttachmentState != "unknown" || binding.NativeLocator != "" || binding.ActiveCommandID != "" || binding.MemberID != *spawned.MemberID || runtime.launches[0].closed != 1 {
+		t.Fatalf("failed clear did not leave a stopped, cleared worker: %+v old closed=%d", binding, runtime.launches[0].closed)
+	}
+	archived, err := state.ConversationSessions(authorizedContext(), binding.ID)
+	if err != nil || len(archived) != 1 || archived[0] != *spawned.NativeConversationID {
+		t.Fatalf("old history=%v err=%v", archived, err)
+	}
+	if replay := manager.Mutate(authorizedContext(), request); replay.Terminal != outcome.Terminal || replay.Code != outcome.Code || runtime.launchedNew != 1 {
+		t.Fatalf("clear replay=%+v launches=%d", replay, runtime.launchedNew)
+	}
+	restarted := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_after_failed_clear", InputDigest: testDigest("restart-after-clear"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: binding.ID, ExpectedRevision: binding.Revision}}))
+	if restarted.NativeConversationID == nil || *restarted.NativeConversationID == *spawned.NativeConversationID || restarted.MemberID == nil || *restarted.MemberID != *spawned.MemberID || runtime.launchedNew != 2 || runtime.launchedResume != 0 {
+		t.Fatalf("restarted=%+v runtime=%+v", restarted, runtime)
+	}
+}
 
 func TestQuotaClearClaudeKeepsMemberStartsNewAndReplays(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)

@@ -31,6 +31,24 @@ func TestQuotaControlRequiresIdleUnreservedWorker(t *testing.T) {
 	}
 }
 
+func TestQuotaClearFailurePreservesTheClearedBoundaryAndFailureEvidence(t *testing.T) {
+	for _, tc := range []struct{ name, controller, terminal, want string }{
+		{"definite startup failure", "starting", "failed", "none"},
+		{"busy before clearing", "ready", "failed", "ready"},
+		{"uncertain startup", "starting", "outcome_unknown", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := transitionBinding()
+			before.NativeLocator = ""
+			before.ControllerState = tc.controller
+			got, err := completeTransition(before, Journal{Operation: "worker.clear", Origin: JournalOriginCoreCommand}, tc.terminal, Patch{})
+			if err != nil || got.binding.ControllerState != tc.want || got.binding.NativeLocator != "" || got.binding.MemberID != before.MemberID || got.journalTerminal != tc.terminal {
+				t.Fatalf("completion=%+v error=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestQuotaClearPausedArchiveSurvivesTurnRetentionAndRefusesOldIdentity(t *testing.T) {
 	s := testStore(t, testProjectID)
 	ctx := context.Background()
