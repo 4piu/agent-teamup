@@ -29,6 +29,8 @@ test("C-2: Retry completes only when the replacement stream delivers its first v
   await expect(page.getByText("Reconnecting…", {exact: true})).toBeVisible();
   release();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await expect(page.locator(".ui-notice-stack").getByText("Reconnecting…", {exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Retrying…", exact: true})).toHaveCount(0);
   expect(requests.filter(path => path.endsWith("/api/v1/snapshot"))).toHaveLength(1);
   expect(requests.filter(path => path.endsWith("/api/v1/events"))).toHaveLength(1);
 });
