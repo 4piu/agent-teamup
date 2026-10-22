@@ -1,5 +1,5 @@
 import {pairFromTerminal} from "./auth-helpers";
-import {expect, test} from "@playwright/test";
+import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
@@ -436,4 +436,68 @@ test("real core preserves exact browser admission and shows live read state", as
       expect(closedResponse.status).toBe(204);
     }
   }
+});
+
+/**
+ * AT-134 case list, written from the reader's point of view:
+ * - A message sent in another open tab appears once, in order, without the reader losing or reloading the room around it.
+ * - A message in another channel stays out of the open channel; an existing copy of the sender's own message is not duplicated.
+ * - Unread counts refresh only for a person addressed by the message; bystanders do not pay for an inbox read.
+ * - Mentions, For you and Questions each refresh once while open and do no work while closed. The real-browser probe below uses For you.
+ * - A deleted message disappears quietly; a failed or malformed exact read falls back to one safe room refresh and shows a lasting retry state if that refresh cannot finish.
+ * - A locally applied message survives an older room refresh racing it.
+ * - The same behavior holds with two tabs and realistic history, and no internal error text or brief connection notice appears.
+ */
+async function sendAT134Message(page: Page, text: string): Promise<MessageAdmissionResponse> {
+  await clearDefaultRecipients(page);
+  await chooseRecipient(page, {label: "Disposable Worker"});
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
+  const response = page.waitForResponse((value) => value.request().method() === "POST" && value.url().endsWith("/api/v1/messages"));
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const admitted = await response;
+  expect(admitted.status()).toBe(201);
+  return await admitted.json() as MessageAdmissionResponse;
+}
+
+test("AT-134: another open tab applies one accepted message without rereading the room", async ({page, context}, testInfo) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const other = await context.newPage();
+  try {
+    await pairFromTerminal(other, launchURL, () => browserOutput);
+    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    const reads: string[] = [];
+    other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
+    const admitted = await sendAT134Message(page, `AT-134 two-tab local apply ${Date.now()}`);
+    await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
+    const base = new URL(other.url()).pathname.replace(/\/$/, "");
+    await testInfo.attach("reader-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
+    expect.soft(reads.filter((path) => path === `${base}/api/v1/messages/${admitted.message.id}`)).toHaveLength(1);
+    expect.soft(reads.filter((path) => path === `${base}/api/v1/snapshot`)).toEqual([]);
+    expect.soft(reads.filter((path) => path.startsWith(`${base}/api/v1/messages?`))).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
+  } finally { await other.close(); }
+});
+
+test("AT-134: an open For you view rereads once from a local message revision without a room refresh", async ({page, context}, testInfo) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const other = await context.newPage();
+  try {
+    await pairFromTerminal(other, launchURL, () => browserOutput);
+    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await other.getByRole("button", {name: "For you", exact: true}).click();
+    await expect(other.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
+    const reads: string[] = [];
+    other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
+    const admitted = await sendAT134Message(page, `AT-134 open-view revision ${Date.now()}`);
+    await expect(other.locator(`[data-for-you-id="${admitted.message.id}"]`)).toHaveCount(1);
+    const base = new URL(other.url()).pathname.replace(/\/$/, "");
+    await testInfo.attach("open-view-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
+    expect.soft(reads.filter((path) => path === `${base}/api/v1/messages/${admitted.message.id}`)).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.includes("involving_member_id="))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path === `${base}/api/v1/snapshot`)).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
+  } finally { await other.close(); }
 });
