@@ -473,12 +473,46 @@ func (manager *NativeManager) retainClaudeControl(bindingID string, control *man
 	go manager.observeClaudeControllerExit(bindingID, control)
 }
 
+// claudeExitProofAttempts and claudeExitProofInterval bound how long the exit observer waits for the owned process group to
+// be proved gone. The proof can fail only because a group member (such as the connector child) is still dying when the
+// leader is reaped; giving up on the first miss left the binding "ready" for good (AT-150 T-2). A group member that
+// really survives still ends in the old outcome after these attempts: recovery stays blocked.
+var (
+	claudeExitProofAttempts = 20
+	claudeExitProofInterval = 250 * time.Millisecond
+)
+
+// confirmClaudeExit closes the exited controller and proves its native process gone, retrying a transient miss.
+func (manager *NativeManager) confirmClaudeExit(bindingID string, control *managedClaudeControl) error {
+	return manager.confirmNativeExit(func() bool {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		return manager.claudeControls[bindingID] == control
+	}, control.controller, control.owner, control.exit)
+}
+
+func (manager *NativeManager) confirmNativeExit(stillCurrent func() bool, controller nativeControllerLifecycle, owner *store.ControlRelease, proof *nativeExitProof) error {
+	var err error
+	for attempt := 0; attempt < claudeExitProofAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(claudeExitProofInterval)
+			if !stillCurrent() {
+				return err
+			}
+		}
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+		err = manager.closeCapturedNative(closeCtx, controller, owner, proof)
+		cancelClose()
+		if err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
 func (manager *NativeManager) observeClaudeControllerExit(bindingID string, control *managedClaudeControl) {
 	<-control.controller.Done()
-	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
-	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
-	cancelClose()
-	if errClose != nil {
+	if manager.confirmClaudeExit(bindingID, control) != nil {
 		return
 	}
 

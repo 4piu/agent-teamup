@@ -624,3 +624,42 @@ func codexObserverWaits(controller *fakeNativeController) int {
 }
 
 var _ codexNotificationObserver = (*fakeNativeController)(nil)
+
+type flakyExitController struct {
+	closes   int
+	failures int
+	done     chan struct{}
+}
+
+func (controller *flakyExitController) Close(context.Context) error {
+	controller.closes++
+	if controller.closes <= controller.failures {
+		return errors.New("the owned native process group has not terminated")
+	}
+	return nil
+}
+func (controller *flakyExitController) Done() <-chan struct{} { return controller.done }
+
+// The exit observer retries a transient miss of the process-group proof instead of giving up on the first one, which left
+// the binding "ready" for good (AT-150 T-2); a persistent miss still ends blocked after the bounded attempts.
+func TestClaudeExitObserverRetriesATransientProofMiss(t *testing.T) {
+	previousInterval, previousAttempts := claudeExitProofInterval, claudeExitProofAttempts
+	claudeExitProofInterval, claudeExitProofAttempts = time.Millisecond, 5
+	defer func() { claudeExitProofInterval, claudeExitProofAttempts = previousInterval, previousAttempts }()
+	manager, _, _ := nativeManagerFixture(t)
+	for name, test := range map[string]struct {
+		failures  int
+		wantErr   bool
+		wantClose int
+	}{"transient": {failures: 2, wantClose: 3}, "persistent": {failures: 100, wantErr: true, wantClose: 5}} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			close(done)
+			controller := &flakyExitController{failures: test.failures, done: done}
+			err := manager.confirmNativeExit(func() bool { return true }, controller, nil, &nativeExitProof{})
+			if (err != nil) != test.wantErr || controller.closes != test.wantClose {
+				t.Fatalf("err=%v closes=%d want err=%v closes=%d", err, controller.closes, test.wantErr, test.wantClose)
+			}
+		})
+	}
+}
