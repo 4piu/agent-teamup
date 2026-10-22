@@ -161,6 +161,8 @@ type fakeClaudeRuntime struct {
 	nextSubmitErr  error
 	nextResultErr  error
 	nextResultText string
+	// nextLaunchErr makes the next launch (new or resume) fail with this error, once.
+	nextLaunchErr error
 }
 
 func (runtime *fakeClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -203,6 +205,10 @@ func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ RegisteredBindi
 }
 func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error) {
 	runtime.launchedResume++
+	if err := runtime.nextLaunchErr; err != nil {
+		runtime.nextLaunchErr = nil
+		return nil, err
+	}
 	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr, resultText: runtime.nextResultText}
 	if runtime.onLaunch != nil {
 		runtime.onLaunch(controller)

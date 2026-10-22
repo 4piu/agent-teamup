@@ -186,10 +186,14 @@ func TestLaunchGateWithNoGapNeverBlocks(t *testing.T) {
 	clock := newFakeLaunchClock()
 	gate := newLaunchGate(0, clock)
 	var slots []*launchSlot
+	// If a gap of zero ever queued, the third caller would wait for ever on the fake clock; the deadline turns that into a
+	// quick failure with a clear message.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
 	for i := 0; i < 3; i++ {
-		slot, err := gate.acquire(context.Background())
+		slot, err := gate.acquire(ctx)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("caller %d was held at a gate with no gap: %v", i+1, err)
 		}
 		slots = append(slots, slot) // none started yet: still no one blocks
 	}

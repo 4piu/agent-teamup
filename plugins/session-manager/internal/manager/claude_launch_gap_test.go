@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -125,6 +126,38 @@ func TestClaudeSpawnsShareTheLaunchGap(t *testing.T) {
 	clock.Advance(3 * time.Second)
 	if outcome := <-second; outcome.Terminal != "succeeded" || runtime.launchedNew != 2 {
 		t.Fatalf("second spawn = %+v launches=%d", outcome, runtime.launchedNew)
+	}
+	_ = manager.CloseOwned(authorizedContext())
+}
+
+// A launch that fails still counts: the next launch waits a full gap after the failed one started, as the launch it
+// would have been is a try on the same account.
+func TestFailedClaudeLaunchStillAdvancesTheGap(t *testing.T) {
+	manager, state, runtime, clock, binding := crashedClaudeWorker(t)
+	runtime.nextLaunchErr = errors.New("claude would not start")
+	first := resumeAsync(authorizedContext(), manager, binding, "cmd_8123456789abcdefghjkmnpqrs")
+	waitForGate(t, manager.launchGate, 1)
+	clock.Advance(3 * time.Second) // the gap after the spawn
+	if outcome := <-first; outcome.Terminal == "succeeded" || runtime.launchedResume != 1 {
+		t.Fatalf("the failing launch = %+v resumes=%d", outcome, runtime.launchedResume)
+	}
+	current, err := state.Get(authorizedContext(), binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := resumeAsync(authorizedContext(), manager, current, "cmd_9123456789abcdefghjkmnpqrs")
+	waitForGate(t, manager.launchGate, 1)
+	clock.Advance(2 * time.Second)
+	select {
+	case outcome := <-second:
+		t.Fatalf("the launch after a failed one did not wait the full gap: %+v", outcome)
+	case <-time.After(50 * time.Millisecond):
+	}
+	clock.Advance(time.Second)
+	select {
+	case <-second: // The worker the failed launch left may not be launchable again; the point is only when it was let through.
+	case <-time.After(2 * time.Second):
+		t.Fatal("the launch a full gap after the failed one was never let through")
 	}
 	_ = manager.CloseOwned(authorizedContext())
 }
