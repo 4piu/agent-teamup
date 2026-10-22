@@ -461,6 +461,20 @@ async function sendAT134Message(page: Page, text: string): Promise<MessageAdmiss
   return await admitted.json() as MessageAdmissionResponse;
 }
 
+async function sendAT134Mention(page: Page, text: string): Promise<MessageAdmissionResponse> {
+  await clearDefaultRecipients(page);
+  await chooseRecipient(page, {label: "Disposable Worker"});
+  const box = page.getByRole("textbox", {name: "Message", exact: true});
+  await box.fill(`${text} @own`);
+  await expect(page.getByRole("listbox", {name: "Members to mention"})).toBeVisible();
+  await box.press("Enter");
+  const response = page.waitForResponse((value) => value.request().method() === "POST" && value.url().endsWith("/api/v1/messages"));
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const admitted = await response;
+  expect(admitted.status()).toBe(201);
+  return await admitted.json() as MessageAdmissionResponse;
+}
+
 async function createAT134Channel(page: Page, name: string) {
   await page.getByRole("button", {name: "New channel", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "New channel", exact: true});
@@ -510,6 +524,33 @@ test("AT-134: an open For you view rereads once from a local message revision wi
     await testInfo.attach("open-view-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
     expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.includes("involving_member_id="))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
+    expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
+  } finally { await other.close(); }
+});
+
+test("AT-134: an open Mentions view rereads through the locally applied message without a room refresh", async ({page, context}, testInfo) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const other = await context.newPage();
+  try {
+    await pairFromTerminal(other, launchURL, () => browserOutput);
+    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    const channel = `at134-mention-${Date.now()}`;
+    await createAT134Channel(page, channel);
+    await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
+    await other.getByRole("button", {name: "Mentions", exact: true}).click();
+    const view = other.getByRole("region", {name: "Mentions", exact: true});
+    await expect(view).not.toHaveAttribute("aria-busy", "true");
+    const reads: string[] = [];
+    other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
+    const text = `AT-134 open-mentions revision ${Date.now()}`;
+    const admitted = await sendAT134Mention(page, text);
+    await expect(view.locator("li").filter({hasText: text})).toHaveCount(1);
+    await testInfo.attach("open-mentions-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
+    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.includes("mentions_member_id="))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
