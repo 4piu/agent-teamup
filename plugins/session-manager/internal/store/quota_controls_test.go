@@ -69,6 +69,12 @@ func TestQuotaClearRestartFailureRequiresDurableBoundaryAndReportsSuccess(t *tes
 	if _, err := s.ClearConversation(ctx, request.CommandID, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNativeIdentity(ctx, request.CommandID, before.SubjectNamespace, "failed-restart-native"); err != nil {
+		t.Fatal(err)
+	}
 	done, err := s.Complete(ctx, request.CommandID, "succeeded", patch)
 	if err != nil || done.ControllerState != "none" || done.NativeLocator != "" || done.DesiredRunning || done.LastFailure == nil || done.LastFailure.Code != "setup_required" {
 		t.Fatalf("cleared=%+v error=%v", done, err)
@@ -77,6 +83,10 @@ func TestQuotaClearRestartFailureRequiresDurableBoundaryAndReportsSuccess(t *tes
 	var result ClearResult
 	if err != nil || !found || journal.Terminal != "succeeded" || journal.FailureCode != "" || journal.FailureSummary != "" || json.Unmarshal(journal.Result, &result) != nil || !result.Cleared || result.RestartFailure == nil || result.RestartFailure.Code != "setup_required" || result.ControllerState != "none" || result.NativeConversationID != nil {
 		t.Fatalf("journal=%+v result=%+v error=%v", journal, result, err)
+	}
+	sessions, err := s.ConversationSessions(ctx, before.ID)
+	if err != nil || len(sessions) != 2 || sessions[0] != "failed-restart-native" || sessions[1] != before.NativeLocator {
+		t.Fatalf("retired restart history=%v error=%v", sessions, err)
 	}
 }
 

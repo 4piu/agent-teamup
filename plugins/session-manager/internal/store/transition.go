@@ -43,6 +43,7 @@ func completeTransition(b Binding, j Journal, terminal string, patch Patch) (com
 		case "worker.clear":
 			b.TurnState = "idle"
 			if patch.ClearRestartFailure != nil {
+				b.NativeLocator = ""
 				b.ControllerState = "none"
 				b.AttachmentState = "unknown"
 				b.DesiredRunning = false

@@ -11,11 +11,45 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 type quotaPrelaunchFailure struct {
 	ClaudeRuntime
 	phase string
+}
+
+func TestQuotaClearClaimRefusalDiscardsCreatedConversationAndRestartsFresh(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	owners := manager.owners.(*fakeControlOwnerClient)
+	owners.setClaimFailure(&teamup.ResponseError{Status: 409, Code: "revision_conflict"}, true)
+	request := MutationRequest{CommandID: "cmd_quota_claim_refusal", InputDigest: testDigest("quota-claim-refusal"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	outcome := manager.Mutate(authorizedContext(), request)
+	owners.setClaimFailure(nil, false)
+	result, ok := outcome.Result.(store.ClearResult)
+	if outcome.Terminal != "succeeded" || !ok || !result.Cleared || result.RestartFailure == nil || result.NativeConversationID != nil || result.ControllerState != "none" {
+		t.Fatalf("clear did not preserve fresh-startable success: %+v", outcome)
+	}
+	if runtime.launchedNew != 2 || runtime.launchedResume != 0 || runtime.launches[1].closed != 1 || runtime.launches[1].submits != 0 {
+		t.Fatalf("failed automatic restart was not created then stopped without input: %+v", runtime)
+	}
+	failedNative := runtime.launches[1].sessionID
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil || binding.NativeLocator != "" || binding.ActiveCommandID != "" || binding.PendingControlClaim != nil || binding.PendingOwnerRelease != nil || binding.ControllerState != "none" || binding.MemberID != *spawned.MemberID {
+		t.Fatalf("cleared binding=%+v error=%v", binding, err)
+	}
+	sessions, err := state.ConversationSessions(authorizedContext(), spawned.BindingID)
+	if err != nil || !reflect.DeepEqual(sessions, []string{failedNative, *spawned.NativeConversationID}) {
+		t.Fatalf("archived sessions=%v error=%v", sessions, err)
+	}
+	if replay := manager.Mutate(authorizedContext(), request); replay.Terminal != outcome.Terminal || !reflect.DeepEqual(replay.Result, outcome.Result) || runtime.launchedNew != 2 {
+		t.Fatalf("replay=%+v launches=%d", replay, runtime.launchedNew)
+	}
+	restarted := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_after_claim_refusal", InputDigest: testDigest("after-claim-refusal"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: binding.ID, ExpectedRevision: binding.Revision}}))
+	if restarted.NativeConversationID == nil || *restarted.NativeConversationID == failedNative || *restarted.NativeConversationID == *spawned.NativeConversationID || restarted.MemberID == nil || *restarted.MemberID != *spawned.MemberID || runtime.launchedNew != 3 || runtime.launchedResume != 0 {
+		t.Fatalf("restart=%+v runtime=%+v", restarted, runtime)
+	}
 }
 
 func (runtime quotaPrelaunchFailure) Prepare(profile config.Profile) (config.Profile, error) {

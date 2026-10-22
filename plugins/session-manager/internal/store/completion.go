@@ -88,6 +88,15 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 			return Binding{}, err
 		}
 	}
+	if patch.ClearRestartFailure != nil && b.NativeLocator != "" {
+		// A failed automatic restart never becomes the next resume target,
+		// even if native creation succeeded before a later definite refusal.
+		// Keep its identity for history and retire it in the same transaction
+		// that publishes the successful, still-cleared operation receipt.
+		if _, e = tx.ExecContext(ctx, `INSERT INTO cleared_conversations(binding_id,native_locator) VALUES(?,?)`, b.ID, b.NativeLocator); e != nil {
+			return Binding{}, e
+		}
+	}
 	fenced, fencedState := removalFenced(b), b.BindingState
 	transition, transitionErr := completeTransition(b, j, terminal, patch)
 	if transitionErr != nil {

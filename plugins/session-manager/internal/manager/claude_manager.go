@@ -429,6 +429,15 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
 		}
 		if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+			if request.Operation == "worker.clear" {
+				// A created conversation whose ownership was refused is not a
+				// resume target. Prove its writer stopped before settling Clear's
+				// successful boundary and discarding this attempted native identity.
+				if closeErr := acquisition.close(controller); closeErr != nil {
+					return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the unsuccessful Claude restart could not be confirmed stopped")
+				}
+				controllerRetained = true // Already closed with exit proof above.
+			}
 			return manager.finishOwnershipError(ctx, request.CommandID, err)
 		}
 		if err = plane.SetManagedContext(acquisition.context); err != nil {
