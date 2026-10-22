@@ -244,7 +244,8 @@ func supportsOpenCodeSpawnModel(models []managedopencode.ModelOption, model, eff
 			continue
 		}
 		if effort == "" {
-			return len(option.Variants) == 0
+			// Default: no variant is sent, so every enabled model is usable.
+			return true
 		}
 		for _, variant := range option.Variants {
 			if variant == effort {

@@ -490,22 +490,69 @@ func TestOpenCodeConfigureVariantlessModelAndActiveTurn(t *testing.T) {
 	}
 }
 
-func TestOpenCodeConfigureRequiresVariantWhenModelDoesNotShareCurrentOne(t *testing.T) {
+// D5: Default (no variant) is valid for every model. A model change that keeps the current effort falls back to Default
+// when the target model does not list that level, rather than refusing; a named level that is not listed still refuses.
+func TestOpenCodeConfigureFallsBackToDefaultWhenModelDoesNotShareCurrentVariant(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
 	runtime.models = []managedopencode.ModelOption{
 		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
 		{Model: "provider/other", DisplayName: "Other", Variants: []string{"high"}},
+		{Model: "provider/plain", DisplayName: "Plain"},
 	}
 	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-variant-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
 	other := "provider/other"
-	outcome := manager.Configure(authorizedContext(), ConfigureRequest{
+	changed := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_variant", InputDigest: testDigest("opencode-variant"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &other},
+	}))
+	switches := runtime.controllers[0].switched
+	if len(switches) != 1 || switches[0].ID != "other" || switches[0].Variant != "" || changed.RequestedSettings.ReasoningEffort != nil {
+		t.Fatalf("a model change did not fall back to Default: %+v switches=%+v", changed.RequestedSettings, switches)
+	}
+	// A named level the model does not list is still refused.
+	unlisted := "low"
+	refused := manager.Configure(authorizedContext(), ConfigureRequest{
+		CommandID: "cmd_opencode_variant_unlisted", InputDigest: testDigest("opencode-variant-unlisted"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: changed.Revision, ReasoningEffort: &unlisted},
 	})
-	if outcome.Terminal != "failed" || outcome.Code != "unsupported_configuration" || len(runtime.controllers[0].switched) != 0 {
-		t.Fatalf("outcome=%+v switches=%+v", outcome, runtime.controllers[0].switched)
+	if refused.Terminal != "failed" || refused.Code != "unsupported_configuration" {
+		t.Fatalf("an unlisted level was accepted: %+v", refused)
+	}
+	// A model with no named variant is usable with Default, and refuses a named level.
+	plain := "provider/plain"
+	empty := ""
+	toPlain := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
+		CommandID: "cmd_opencode_variant_plain", InputDigest: testDigest("opencode-variant-plain"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: changed.Revision, Model: &plain, ReasoningEffort: &empty},
+	}))
+	if toPlain.RequestedSettings.ReasoningEffort != nil {
+		t.Fatalf("Default was not kept for a model without variants: %+v", toPlain.RequestedSettings)
+	}
+	high := "high"
+	named := manager.Configure(authorizedContext(), ConfigureRequest{
+		CommandID: "cmd_opencode_variant_named", InputDigest: testDigest("opencode-variant-named"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: toPlain.Revision, ReasoningEffort: &high},
+	})
+	if named.Terminal != "failed" || named.Code != "unsupported_configuration" {
+		t.Fatalf("a named level on a model without variants was accepted: %+v", named)
+	}
+}
+
+// D5 at spawn: Default is accepted for a model that lists variants too.
+func TestOpenCodeSpawnAcceptsDefaultForAModelWithVariants(t *testing.T) {
+	manager, _, runtime := openCodeManagerFixture(t)
+	runtime.models = []managedopencode.ModelOption{{Model: "provider/model", DisplayName: "M", Variants: []string{"low", "high"}}}
+	profile := manager.config.Profiles["opencode"]
+	profile.Model = "provider/model"
+	profile.ReasoningEffort = ""
+	manager.config.Profiles["opencode"] = profile
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-default-with-variants"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	if spawned.RequestedSettings.ReasoningEffort != nil || runtime.controllers[0].model == nil || runtime.controllers[0].model.Variant != "" {
+		t.Fatalf("spawned=%+v model=%+v", spawned, runtime.controllers[0].model)
 	}
 }
 

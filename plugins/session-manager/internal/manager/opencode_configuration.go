@@ -221,20 +221,21 @@ func openCodeConfigureTarget(current store.Settings, input operations.ConfigureI
 	if option == nil {
 		return store.Settings{}, managedopencode.ModelRef{}, errors.New("the requested OpenCode model is not enabled in this workspace")
 	}
+	// Default (no variant) is valid for every model: the model reference is sent without a variant and OpenCode uses the
+	// model's own default. A named level is checked against the model's own levels only when one is given. A model change
+	// that keeps the current effort falls back to Default when the target model does not list that level.
 	if input.ReasoningEffort != nil {
 		target.ReasoningEffort = stringCopy(input.ReasoningEffort)
-	} else if modelChanged {
-		if len(option.Variants) == 0 {
-			target.ReasoningEffort = nil
-		} else if target.ReasoningEffort == nil || !containsString(option.Variants, *target.ReasoningEffort) {
-			return store.Settings{}, managedopencode.ModelRef{}, errors.New("the target model requires an explicit supported native variant")
-		}
+	} else if modelChanged && target.ReasoningEffort != nil && !containsString(option.Variants, *target.ReasoningEffort) {
+		target.ReasoningEffort = nil
 	}
-	if len(option.Variants) == 0 {
-		if target.ReasoningEffort != nil {
+	if target.ReasoningEffort != nil && *target.ReasoningEffort == "" {
+		target.ReasoningEffort = nil
+	}
+	if target.ReasoningEffort != nil && !containsString(option.Variants, *target.ReasoningEffort) {
+		if len(option.Variants) == 0 {
 			return store.Settings{}, managedopencode.ModelRef{}, errors.New("the requested OpenCode model exposes no named native variant")
 		}
-	} else if target.ReasoningEffort == nil || !containsString(option.Variants, *target.ReasoningEffort) {
 		return store.Settings{}, managedopencode.ModelRef{}, errors.New("the requested OpenCode model and native variant are not jointly supported")
 	}
 	provider, modelID, found := strings.Cut(*target.Model, "/")
