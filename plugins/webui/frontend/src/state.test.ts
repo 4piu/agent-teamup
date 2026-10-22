@@ -954,6 +954,118 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
   const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).readers.map(item=>item.member_id);
   const posts=(transport:FakeTransport,suffix:string)=>transport.calls.filter(c=>c.init?.method==="POST"&&c.path.endsWith(suffix));
 
+  describe("a new message is applied where it belongs, without reading the room (AT-134)",()=>{
+    const accepted=(sequence:number,id:string)=>({sequence,event_type:"message.accepted",committed_at:at,actor_role:"agent",resource_type:"message",resource_id:id});
+    const fire=async(transport:FakeTransport)=>{transport.runTimer(transport.timers.length-1);await settle();};
+    const started=async(...shown:Message[])=>{
+      const transport=new FakeTransport();
+      transport.responses=[snapshot(2),history(...shown)];
+      const controller=new RoomController(transport);await controller.start();
+      transport.sources[0].emit("live.snapshot",live());
+      return {transport,controller,source:transport.sources[0]};
+    };
+    const idsOf=(controller:RoomController)=>controller.current().messages.map((message)=>message.id);
+    const since=(transport:FakeTransport,from:number)=>transport.requests.slice(from);
+
+    it("C-1 reads that one message and nothing else for the open channel, and shows it at its sequence",async()=>{
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]),tracked("msg_9",9,[["mem_agent","unread"]]));
+      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unread"]])]);
+      const before=transport.requests.length;
+      source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
+      expect(since(transport,before)).toEqual(["/api/v1/messages/msg_5"]);
+      expect(idsOf(controller)).toEqual(["msg_1","msg_5","msg_9"]);
+      expect(controller.current().messageChange?.reason).toBe("live");
+      expect(controller.current().messageFeedRevision).toBe(1);
+    });
+
+    it("C-2 a message in another channel renders nothing, reads only itself, and still moves the feed",async()=>{
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
+      transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unread"]],"chn_build")]);
+      const before=transport.requests.length;
+      source.emit("durable.event",accepted(3,"msg_b"));await fire(transport);
+      expect(since(transport,before)).toEqual(["/api/v1/messages/msg_b"]);
+      expect(idsOf(controller)).toEqual(["msg_1"]);
+      expect(controller.current().messageFeedRevision).toBe(1);
+    });
+
+    it("C-3 the caller as a recipient adds one inbox read, and the channel's unread count rises",async()=>{
+      const {transport,controller,source}=await started();
+      const mine=tracked("msg_m",5,[["mem_human","unread"]]);
+      transport.messageReads.set("msg_m",[mine]);
+      transport.inboxResponses=[inbox({messages:[mine],unread_total:1})];
+      const before=transport.requests.length;
+      source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);
+      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m","/api/v1/members/mem_human/inbox"]);
+      expect(controller.current().inbox?.byChannel).toEqual({chn_global:1});
+      expect(controller.current().inbox?.unreadTotal).toBe(1);
+    });
+
+    it("C-4 the sender's own copy is shown once, with the newer read state",async()=>{
+      const own=tracked("msg_own",5,[["mem_agent","unread"]]);
+      const {transport,controller,source}=await started(own);
+      expect(readers(controller,"msg_own")).toEqual([]);
+      transport.messageReads.set("msg_own",[tracked("msg_own",5,[["mem_agent","acknowledged"]])]);
+      source.emit("durable.event",accepted(3,"msg_own"));await fire(transport);
+      expect(idsOf(controller)).toEqual(["msg_own"]);
+      expect(readers(controller,"msg_own")).toEqual(["mem_agent"]);
+    });
+
+    it("C-5 a failed read, a different message, or too many at once is one read of the room; a deleted message is dropped without one",async()=>{
+      const spy=vi.spyOn(console,"warn").mockImplementation(()=>undefined);
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
+      const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
+      // A 500: the old data stays, the notice says so, and one authoritative read follows.
+      transport.messageReads.set("msg_5",[new HTTPError(500)]);
+      source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unread"]]),tracked("msg_5",5,[["mem_agent","unread"]]))];
+      await fire(transport);
+      expect(snapshots()).toBe(2);
+      expect(controller.current().outOfDate).toBe(false);
+      // A different message than the one asked for.
+      transport.messageReads.set("msg_6",[tracked("msg_other",6,[["mem_agent","unread"]])]);
+      source.emit("durable.event",accepted(4,"msg_6"));await fire(transport);
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      await fire(transport);
+      expect(snapshots()).toBe(3);
+      // More than one history page of messages in one window: one read of the room, no message reads.
+      const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_bulk/.test(path)).length;
+      for(let index=0;index<41;index++)source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
+      transport.responses=[snapshot(60),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      await fire(transport);await fire(transport);
+      expect(messageReads()).toBe(0);
+      expect(snapshots()).toBe(4);
+      // A deleted message: dropped with its copy, no read of the room, and the views move.
+      transport.messageReads.set("msg_1",[new HTTPError(404)]);
+      const feed=controller.current().messageFeedRevision??0;
+      source.emit("durable.event",accepted(70,"msg_1"));await fire(transport);
+      expect(idsOf(controller)).toEqual([]);
+      expect(snapshots()).toBe(4);
+      expect(controller.current().messageFeedRevision).toBe(feed+1);
+      spy.mockRestore();
+    });
+
+    it("C-6 a re-read whose snapshot is older than a message applied from the stream keeps that message",async()=>{
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
+      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unread"]])]);
+      source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
+      expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
+      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});await fire(transport);
+      expect(transport.requests.filter((path)=>path==="/api/v1/snapshot")).toHaveLength(2);
+      expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
+    });
+
+    it("a malformed announcement is not trusted: it takes the room-read path like any event the page cannot interpret",async()=>{
+      const {transport,source}=await started();
+      transport.responses=[snapshot(3),history()];
+      source.emit("durable.event",{sequence:3,event_type:"message.accepted"});await fire(transport);
+      expect(transport.requests.filter((path)=>path==="/api/v1/snapshot")).toHaveLength(2);
+      expect(transport.requests.some((path)=>/^\/api\/v1\/messages\//.test(path))).toBe(false);
+    });
+  });
+
   describe("background failures are said, not swallowed (AT-144 D1, D2)",()=>{
     const reactionsUpdate=(sequence:number,id:string)=>({...readUpdate(sequence,id),event_type:"message.reactions.updated"});
     const questionPage=(total:number)=>({items:[],next_after_sequence:0,has_more:false,total});

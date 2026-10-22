@@ -499,6 +499,11 @@ export interface RoomView {
   questionCount?: number;
   /** Bumped whenever a question batch copy changes, so views re-read their lists. */
   questionRevision?: number;
+  /**
+   * Advances once for every batch of new messages the room told this tab about and it read, in any channel, and when one it knew
+   * turned out to be deleted (AT-134). Mentions, For you and Questions read again when it moves.
+   */
+  messageFeedRevision?: number;
   /** A background read failed and older data is still shown (AT-144 D1). Cleared by the next read of the same thing, or by Refresh. */
   outOfDate?: boolean;
   /** Marking messages as read failed (AT-144 D1): the sentence for why, shown with Try again; "retrying" while that request runs. */

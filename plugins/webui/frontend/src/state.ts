@@ -100,6 +100,9 @@ export class RoomController {
   private refetchTimer?: number;
   private readStateTimer?: number;
   private readonly readStatePending = new Set<string>();
+  // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window (AT-134).
+  private acceptedTimer?: number;
+  private readonly acceptedPending = new Set<string>();
   // Entries this view already acknowledged on presentation since the last
   // resynchronization. A failed acknowledgment is not retried until the next
   // resynchronization reads the authoritative state again.
@@ -573,11 +576,15 @@ export class RoomController {
         // stream will not repeat it.
         const shown = new Map(this.state.messages.map((message) => [message.id, message]));
         const history = historyState(page);
-        const messages = history.messages.map((message) => {
+        // Messages this tab applied from the stream that are newer than this snapshot are not in its history; they stay (AT-134 D6).
+        const newer = selectedChannelID === this.state.selectedChannelID
+          ? this.state.messages.filter((message) => message.channel_id === selectedChannelID && message.accepted_sequence > snapshot.through_sequence) : [];
+        const fromHistory = history.messages.map((message) => {
           const current = shown.get(message.id);
           return current ? {...message, mentions: message.mentions?.length ? message.mentions : current.mentions,
             read_state: mergeReadState(current.read_state, message.read_state), reactions: newerReactions(current.reactions, message.reactions)} : message;
         });
+        const messages = newer.length > 0 ? mergeMessages(newer, fromHistory) : fromHistory;
         this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
       } else {
         this.durableCursor = snapshot.through_sequence;
@@ -586,7 +593,10 @@ export class RoomController {
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
       const shown = new Set(this.state.messages.map((message) => message.id));
-      for (const kind of [...this.staleReads]) if (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1))) this.readSucceeded(kind);
+      for (const kind of [...this.staleReads]) {
+        // A message the room announced and this tab could not read is covered by any full read of the room.
+        if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
+      }
       void this.refreshInbox();
     } catch (error) {
       if (stale()) return;
@@ -805,6 +815,9 @@ export class RoomController {
         // Service lifecycle and resource-register events (contract E1) are for plugin consumers: the room view has nothing to re-read.
         if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
+        // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
+        if (document.event_type === "message.accepted" && document.resource_type === "message" &&
+          typeof document.resource_id === "string" && document.resource_id.length > 0) { this.scheduleAcceptedRead(generation, document.resource_id); return; }
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.
         if (document.event_type === "message.reactions.updated" && document.resource_type === "message" &&
@@ -896,6 +909,66 @@ export class RoomController {
       // A durable event on the open stream: what it brings is a live change.
       if (generation === this.generation && !this.stopped) void this.resynchronize("refresh", "live");
     }, 50);
+  }
+
+  private scheduleAcceptedRead(generation: number, messageID: string): void {
+    this.acceptedPending.add(messageID);
+    if (this.acceptedTimer !== undefined || this.stopped) return;
+    this.acceptedTimer = this.transport.later(() => {
+      this.acceptedTimer = undefined;
+      const ids = [...this.acceptedPending];
+      this.acceptedPending.clear();
+      if (generation !== this.generation || this.stopped) return;
+      void this.applyAccepted(generation, ids);
+    }, 50);
+  }
+
+  /**
+   * Reads each announced message once and puts it where it belongs: the open channel gets it at its sequence, every channel's
+   * announcement moves the feed revision so the open views read again, and the inbox is read only for a message addressed to the
+   * caller. More messages than one history page cost more to read one by one than to read the room once, so that is what happens;
+   * so it does for a read that failed or answered with something else (AT-134 D5).
+   */
+  private async applyAccepted(generation: number, ids: string[]): Promise<void> {
+    if (ids.length > historyPageSize) { this.scheduleAuthoritativeRefetch(generation); return; }
+    type Outcome = {id: string; message?: Message; gone?: true; failed?: unknown};
+    const outcomes = await Promise.all(ids.map(async (id): Promise<Outcome> => {
+      try {
+        const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(id)}`);
+        if (typeof message !== "object" || message === null || message.id !== id || typeof message.channel_id !== "string" ||
+          !Number.isSafeInteger(message.accepted_sequence) || !Array.isArray(message.recipient_member_ids)) return {id, failed: new Error("The room returned the wrong message.")};
+        return {id, message};
+      } catch (error) {
+        return error instanceof HTTPError && error.status === 404 ? {id, gone: true} : {id, failed: error};
+      }
+    }));
+    if (generation !== this.generation || this.stopped) return;
+    const memberID = this.state.snapshot?.caller.member_id;
+    let messages = this.state.messages, added = false, removed = false, read = false, addressed = false;
+    for (const outcome of outcomes) {
+      if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed); continue; }
+      read = true;
+      if (outcome.gone) {
+        const kept = messages.filter((item) => item.id !== outcome.id);
+        if (kept.length !== messages.length) { messages = kept; removed = true; }
+        continue;
+      }
+      const [found] = this.noteRead([outcome.message!]);
+      if (memberID && found.recipient_member_ids.includes(memberID)) addressed = true;
+      if (found.channel_id !== this.state.selectedChannelID) continue;
+      added = true;
+      const shown = messages.find((item) => item.id === found.id);
+      messages = shown
+        ? messages.map((item) => item === shown ? {...found, mentions: found.mentions?.length ? found.mentions : shown.mentions,
+          read_state: mergeReadState(shown.read_state, found.read_state), reactions: newerReactions(shown.reactions, found.reactions)} : item)
+        : mergeMessages([found], messages);
+    }
+    if (outcomes.some((outcome) => outcome.failed !== undefined)) this.scheduleAuthoritativeRefetch(generation);
+    if (read) this.patch({...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
+      messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1});
+    if (addressed || removed) void this.refreshInbox();
+    // A question put to the caller moves the badge on the Questions tab, which a re-read of the room used to do.
+    if (outcomes.some((outcome) => outcome.message?.question_batch)) void this.refreshQuestionCount();
   }
 
   private scheduleReadStateRefetch(generation: number, messageID: string): void {

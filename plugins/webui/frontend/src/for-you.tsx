@@ -10,7 +10,9 @@ import {failureText} from "./failure";
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
+export function ForYou({snapshot, feed, controller, memberByID, open, onChannel}: {
+  /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
+  feed?: number;
   snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
@@ -54,7 +56,7 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
     // ownership immediately, including an older page still in flight.
     return () => { latest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, controller, memberID]);
+  }, [snapshot, feed, controller, memberID]);
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
     <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div></header>
