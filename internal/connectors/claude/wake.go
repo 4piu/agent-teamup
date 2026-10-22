@@ -72,25 +72,25 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			}
 			wake = next
 		}
-		traceWake(wake, "received", "")
+		traceWake(ctx, source, wake, "received", "")
 		reportWake(source, ctx, wake, "received", "native_accepted")
 		if !source.IsCurrentSession(wake.Generation) {
-			traceWake(wake, "dropped_not_current", "")
+			traceWake(ctx, source, wake, "dropped_not_current", "")
 			continue
 		}
 		// The session can retire during the summary read, so currency is
 		// checked again right before the wake-up enters Claude.
 		text, unread := currentMailboxLine(ctx, source, wake)
 		if !unread {
-			traceWake(wake, "dropped_no_unread", "")
+			traceWake(ctx, source, wake, "dropped_no_unread", "")
 			continue
 		}
 		if ctx.Err() != nil || !source.IsCurrentSession(wake.Generation) {
-			traceWake(wake, "dropped_not_current", "")
+			traceWake(ctx, source, wake, "dropped_not_current", "")
 			continue
 		}
 		if err := target.Wake(ctx, text); err != nil {
-			reportWakeFailure(ctx, wake, err, diagnostics)
+			reportWakeFailure(ctx, source, wake, err, diagnostics)
 			stage, reason := "uncertain", "native_result_unknown"
 			if definiteWakeFailure(err) {
 				stage, reason = "failed", "native_refused"
@@ -98,29 +98,34 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			reportWake(source, ctx, wake, stage, reason)
 			continue
 		}
-		traceWake(wake, "wake_queued", "")
+		traceWake(ctx, source, wake, "wake_queued", "")
 		reportWake(source, ctx, wake, "succeeded", "native_accepted")
 	}
 }
 
 // traceWake records one Claude wake-up stage when TEAMUP_WAKE_TRACE=1. It
 // carries IDs and counts only, never the mailbox line.
-func traceWake(wake connectorchat.MailboxWake, stage, outcome string) {
-	waketrace.Emit(waketrace.Record{ProjectRoot: wake.ProjectRoot, Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+func traceWake(ctx context.Context, source any, wake connectorchat.MailboxWake, stage, outcome string) {
+	err := waketrace.Emit(waketrace.Record{ProjectRoot: wake.ProjectRoot, Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
 		Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
 		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
+	if reporter, ok := source.(interface {
+		UpdateWakeLogDiagnostic(context.Context, bool) error
+	}); ok {
+		_ = reporter.UpdateWakeLogDiagnostic(connectorchat.Passive(ctx), err != nil)
+	}
 }
 
 // reportWakeFailure records a wake-up Claude did not confirm, once. Only a
 // definite refusal claims the wake-up was not queued; a lost answer may have
 // queued it, so it is reported as uncertain and says nothing about the mail.
-func reportWakeFailure(ctx context.Context, wake connectorchat.MailboxWake, err error, diagnostics io.Writer) {
+func reportWakeFailure(ctx context.Context, source any, wake connectorchat.MailboxWake, err error, diagnostics io.Writer) {
 	failure := wakeFailure(err)
 	stage, line := "wake_uncertain", "teamup: a Claude wake-up may not have been queued (outcome unknown: %s)\n"
 	if definiteWakeFailure(err) {
 		stage, line = "wake_failed", "teamup: a Claude wake-up was not queued (%s); the mail stays unread\n"
 	}
-	traceWake(wake, stage, failure)
+	traceWake(ctx, source, wake, stage, failure)
 	if diagnostics != nil && ctx.Err() == nil {
 		_, _ = fmt.Fprintf(diagnostics, line, failure)
 	}

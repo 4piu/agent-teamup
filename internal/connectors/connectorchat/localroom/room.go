@@ -559,11 +559,30 @@ func (room *Room) statusBody() []byte {
 		"status": status.Status, "reason": status.Reason, "observed_at": status.ObservedAt,
 		"native_support": room.options.NativeSupport,
 	}
+	if status.WakeLogDiagnostic != nil {
+		document["wake_log_diagnostic"] = status.WakeLogDiagnostic
+	}
 	if !runtime.Empty() {
 		document["runtime"] = runtime
 	}
 	body, _ := json.Marshal(document)
 	return body
+}
+
+func (room *Room) UpdateWakeLogDiagnostic(ctx context.Context, unavailable bool) error {
+	room.mu.Lock()
+	current := room.status.WakeLogDiagnostic
+	if current == nil && !unavailable {
+		room.mu.Unlock()
+		return nil
+	}
+	if current != nil && current.Unavailable == unavailable {
+		room.mu.Unlock()
+		return nil
+	}
+	room.status.WakeLogDiagnostic = &WakeLogDiagnostic{Unavailable: unavailable, ObservedAt: time.Now().UTC()}
+	room.mu.Unlock()
+	return room.putStatus(connectorchat.Passive(ctx))
 }
 
 // UpdateStatus records one structured harness observation and publishes it to

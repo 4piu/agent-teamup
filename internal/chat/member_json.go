@@ -40,9 +40,10 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		DismissedAt    *time.Time      `json:"dismissed_at,omitempty"`
 		HumanStatus    *HumanStatus    `json:"human_status"`
 		// Read-only; present only for an online agent's current session.
-		ConnectorBuildState string      `json:"connector_build_state,omitempty"`
-		WakeHealth          *WakeHealth `json:"wake_health,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
+		ConnectorBuildState string               `json:"connector_build_state,omitempty"`
+		WakeHealth          *WakeHealth          `json:"wake_health,omitempty"`
+		ConnectorDiagnostic *ConnectorDiagnostic `json:"connector_diagnostic,omitempty"`
+	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth), member.ConnectorDiagnostic})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }
 

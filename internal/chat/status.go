@@ -85,7 +85,13 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 	if err != nil {
 		return preparedAgentStatus{}, err
 	}
-	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, Runtime: runtimeDocument(runtime, true, "")}
+	if diagnostic := request.WakeLogDiagnostic; diagnostic != nil {
+		diagnostic.ObservedAt = diagnostic.ObservedAt.UTC()
+		if diagnostic.ObservedAt.IsZero() || diagnostic.ObservedAt.After(nowUTC.Add(config.EvidenceFutureSkew)) {
+			return preparedAgentStatus{}, fmt.Errorf("%w: invalid wake log diagnostic time", ErrInvalidRequest)
+		}
+	}
+	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, Runtime: runtimeDocument(runtime, true, ""), WakeLogDiagnostic: request.WakeLogDiagnostic}
 	canonical, err := json.Marshal(status)
 	return preparedAgentStatus{status: status, canonical: canonical, runtime: runtime}, err
 }

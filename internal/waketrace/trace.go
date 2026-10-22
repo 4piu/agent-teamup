@@ -74,16 +74,19 @@ type Record struct {
 // recorded its decisions. Alternatives: always log (noise), or add a public
 // diagnostics API/table (more surface). Cost: stderr output while enabled;
 // observations are not delivery/read proof and cannot reconstruct past events.
-func Emit(record Record) {
+func Emit(record Record) error {
+	var logErr error
 	if record.ProjectRoot != "" {
 		if err := appendFileAt(record.ProjectRoot, record); err != nil {
+			logErr = err
 			_, _ = io.WriteString(os.Stderr, "teamup: wake diagnostic log unavailable\n")
 		}
 	}
 	if os.Getenv("TEAMUP_WAKE_TRACE") != "1" {
-		return
+		return logErr
 	}
 	write(os.Stderr, record)
+	return logErr
 }
 
 func appendFile(record Record) error {
@@ -179,8 +182,13 @@ func appendFileAt(root string, record Record) error {
 }
 
 func ensureLogDirectory(root string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", errors.New("unsafe wake trace project root")
+	}
+	root = resolved
 	info, err := os.Lstat(root)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if err != nil || !info.IsDir() {
 		return "", errors.New("unsafe wake trace project root")
 	}
 	current := root

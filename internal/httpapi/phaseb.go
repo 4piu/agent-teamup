@@ -114,11 +114,12 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 
 func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
 	var body struct {
-		Runtime       json.RawMessage `json:"runtime"`
-		Status        string          `json:"status"`
-		Reason        *chat.Reason    `json:"reason"`
-		ObservedAt    *time.Time      `json:"observed_at"`
-		NativeSupport *struct {
+		Runtime           json.RawMessage           `json:"runtime"`
+		Status            string                    `json:"status"`
+		Reason            *chat.Reason              `json:"reason"`
+		ObservedAt        *time.Time                `json:"observed_at"`
+		WakeLogDiagnostic *chat.ConnectorDiagnostic `json:"wake_log_diagnostic"`
+		NativeSupport     *struct {
 			Start     *bool `json:"start"`
 			Queue     *bool `json:"queue"`
 			Steer     *bool `json:"steer"`
@@ -140,8 +141,9 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 	}
 	status, err := server.repository.PublishAgentStatus(request.Context(), credential, chat.AgentStatusRequest{
 		Status: body.Status, Reason: body.Reason, ObservedAt: body.ObservedAt,
-		Runtime:       body.Runtime,
-		NativeSupport: chat.NativeSupport{Start: *body.NativeSupport.Start, Queue: *body.NativeSupport.Queue, Steer: *body.NativeSupport.Steer, Interrupt: *body.NativeSupport.Interrupt},
+		Runtime:           body.Runtime,
+		WakeLogDiagnostic: body.WakeLogDiagnostic,
+		NativeSupport:     chat.NativeSupport{Start: *body.NativeSupport.Start, Queue: *body.NativeSupport.Queue, Steer: *body.NativeSupport.Steer, Interrupt: *body.NativeSupport.Interrupt},
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
