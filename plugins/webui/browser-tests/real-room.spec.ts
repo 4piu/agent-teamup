@@ -441,10 +441,12 @@ test("real core preserves exact browser admission and shows live read state", as
 /**
  * AT-134 case list, written from the reader's point of view:
  * - A message sent in another open tab appears once, in order, without the reader losing or reloading the room around it.
- * - A message in another channel stays out of the open channel; an existing copy of the sender's own message is not duplicated.
+ * - Every well-formed accepted message advances open Mentions, For you and Questions views, including a message in another channel.
+ * - A message in another channel stays out of the open channel; an existing copy of the sender's own message is still read only when needed and is not duplicated.
  * - Unread counts refresh only for a person addressed by the message; bystanders do not pay for an inbox read.
  * - Mentions, For you and Questions each refresh once while open and do no work while closed. The real-browser probe below uses For you.
- * - A deleted message disappears quietly; a failed or malformed exact read falls back to one safe room refresh and shows a lasting retry state if that refresh cannot finish.
+ * - A 404 removes any shown copy and advances an affected open view; other failed or malformed exact reads do one safe room refresh and use AT-144's Out of date notice if that refresh cannot finish.
+ * - The batch threshold counts every distinct ID which issues an exact read, even when the tab already shows a copy.
  * - A locally applied message survives an older room refresh racing it.
  * - The same behavior holds with two tabs and realistic history, and no internal error text or brief connection notice appears.
  */
@@ -457,6 +459,17 @@ async function sendAT134Message(page: Page, text: string): Promise<MessageAdmiss
   const admitted = await response;
   expect(admitted.status()).toBe(201);
   return await admitted.json() as MessageAdmissionResponse;
+}
+
+async function createAT134Channel(page: Page, name: string) {
+  await page.getByRole("button", {name: "New channel", exact: true}).click();
+  const dialog = page.getByRole("dialog", {name: "New channel", exact: true});
+  await dialog.getByRole("textbox", {name: "Name", exact: true}).fill(name);
+  await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("AT-134 other-channel revision probe");
+  await dialog.getByRole("button", {name: "Create", exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
+  await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
 }
 
 test("AT-134: another open tab applies one accepted message without rereading the room", async ({page, context}, testInfo) => {
@@ -486,6 +499,9 @@ test("AT-134: an open For you view rereads once from a local message revision wi
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
     await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    const channel = `at134-other-${Date.now()}`;
+    await createAT134Channel(page, channel);
+    await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
     await other.getByRole("button", {name: "For you", exact: true}).click();
     await expect(other.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
     const reads: string[] = [];
