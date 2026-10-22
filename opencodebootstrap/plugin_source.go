@@ -520,7 +520,7 @@ export default {
         methods: {
           attach: {
             input: object({ session_id: { type: "string" }, managed_context: { type: "object" } }, ["session_id", "managed_context"]),
-            output: object({ member_id: { type: "string" }, native_subject: { type: "string" }, authority_epoch: { type: "integer" } }, ["member_id", "native_subject", "authority_epoch"]),
+            output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
           },
           drain: {
             input: object({ session_id: { type: "string" } }, ["session_id"]),
@@ -537,14 +537,15 @@ export default {
 		  managedContexts.set(input.session_id, managed);
           const bridge = await ensureBridge(input.session_id, true);
           const identity = await bridge.request("bridge.identity", {});
-          // The bridge's identity is exactly {member_id, native_subject, authority_epoch}; a contract test runs this
-          // plugin against the real bridge reply so the two cannot drift apart unnoticed.
+          // The bridge's identity is exactly {member_id, native_subject, authority_epoch}; the epoch is only shape-checked
+          // here (core and the bridge fence it), and attach still returns the two declared keys to the manager. Contract
+          // tests run this plugin against the real bridge reply so the two cannot drift apart unnoticed.
           if (!hasExactKeys(identity, ["member_id", "native_subject", "authority_epoch"]) || typeof identity.member_id !== "string" ||
               identity.member_id.length === 0 || identity.native_subject !== input.session_id ||
               !Number.isSafeInteger(identity.authority_epoch) || identity.authority_epoch < 1) {
             throw new Error("Teamup bridge returned a mismatched attachment identity");
           }
-          return identity;
+          return { member_id: identity.member_id, native_subject: identity.native_subject };
         },
         drain: async (input) => {
           if (!validSessionID(input.session_id) || !managedContexts.has(input.session_id)) throw new Error("The exact managed OpenCode acquisition is not attached");

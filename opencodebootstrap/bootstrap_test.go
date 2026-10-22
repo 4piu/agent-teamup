@@ -440,7 +440,7 @@ func TestManagedSelectedCoreBootstrapOwnershipRoundTrip(t *testing.T) {
 
 // A managed start refreshes an existing owned plugin to the bundle's source while keeping the copy's own executable and
 // room pin, and leaves a current copy untouched (no write).
-func TestManagedBootstrapRefreshesAStaleOwnedPluginKeepingItsPins(t *testing.T) {
+func TestRefreshPlanRewritesAStaleOwnedPluginKeepingItsPins(t *testing.T) {
 	root := t.TempDir()
 	const pinned = "prj_00000000000000000000000000"
 	const executable = "/opt/teamup/bin/teamup"
@@ -463,9 +463,15 @@ func TestManagedBootstrapRefreshesAStaleOwnedPluginKeepingItsPins(t *testing.T) 
 	if err := os.WriteFile(path, stale, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanManagedBootstrap(root, managedCoreExecutable)
-	if err != nil || !bytes.Equal(plan.Changes[0].After, current) {
-		t.Fatalf("a stale copy was not refreshed with its own pins: err=%v", err)
+	if managed, mErr := PlanManagedBootstrap(root, managedCoreExecutable); mErr != nil || !bytes.Equal(managed.Changes[0].After, stale) {
+		t.Fatalf("a managed start must never rewrite an existing copy: %v", mErr)
+	}
+	if ok, err := PluginCurrent(root); err != nil || ok {
+		t.Fatalf("a stale copy reads as current: %v %v", ok, err)
+	}
+	plan, ok, err := PlanRefresh(root)
+	if err != nil || !ok || !bytes.Equal(plan.Changes[0].After, current) {
+		t.Fatalf("a stale copy was not refreshed with its own pins: ok=%v err=%v", ok, err)
 	}
 	if err := ApplyBootstrap(root, plan); err != nil {
 		t.Fatal(err)
@@ -475,7 +481,7 @@ func TestManagedBootstrapRefreshesAStaleOwnedPluginKeepingItsPins(t *testing.T) 
 		t.Fatal("the refreshed plugin was not written")
 	}
 	info1, _ := os.Stat(path)
-	again, err := PlanManagedBootstrap(root, managedCoreExecutable)
+	again, _, err := PlanRefresh(root)
 	if err != nil || !bytes.Equal(again.Changes[0].After, again.Changes[0].Before) {
 		t.Fatalf("a current copy would be rewritten: %v", err)
 	}
@@ -485,5 +491,25 @@ func TestManagedBootstrapRefreshesAStaleOwnedPluginKeepingItsPins(t *testing.T) 
 	info2, _ := os.Stat(path)
 	if !info2.ModTime().Equal(info1.ModTime()) {
 		t.Fatal("a current plugin was rewritten")
+	}
+}
+
+func TestRefreshPlanNeverWritesAnUnbootstrappedProject(t *testing.T) {
+	root := t.TempDir()
+	if _, ok, err := PlanRefresh(root); err != nil || ok {
+		t.Fatalf("a project with no plugin was planned: ok=%v err=%v", ok, err)
+	}
+	if ok, err := PluginCurrent(root); err != nil || !ok {
+		t.Fatalf("an unbootstrapped project is not stale: %v %v", ok, err)
+	}
+	path := filepath.Join(root, filepath.FromSlash(pluginRelativePath))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("// the owner's own plugin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := PlanRefresh(root); err != nil || ok {
+		t.Fatalf("a non-Teamup plugin was planned for rewrite: ok=%v err=%v", ok, err)
 	}
 }

@@ -20,7 +20,7 @@ import (
 func TestPluginAcceptsTheBridgesRealIdentityReply(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node is unavailable")
+		t.Fatal("node is required for the plugin contract test; the gate fails without it")
 	}
 	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7, NativeSubject: testSessionID})
 	responses, _ := runManaged(t, room, []string{request("identity", "bridge.identity", `{}`)}, 0)
@@ -93,17 +93,24 @@ process.stdout.write(JSON.stringify(out));
 			}
 			var result struct {
 				OK *struct {
-					MemberID       string `json:"member_id"`
-					NativeSubject  string `json:"native_subject"`
-					AuthorityEpoch int64  `json:"authority_epoch"`
+					MemberID      string `json:"member_id"`
+					NativeSubject string `json:"native_subject"`
 				} `json:"ok"`
-				Error string `json:"error"`
+				Raw   map[string]json.RawMessage `json:"-"`
+				Error string                     `json:"error"`
 			}
 			if err := json.Unmarshal(output, &result); err != nil {
 				t.Fatalf("output=%s", output)
 			}
 			if name == "real bridge reply" {
-				if result.OK == nil || result.OK.MemberID != "mem_00000000000000000000000004" || result.OK.NativeSubject != testSessionID || result.OK.AuthorityEpoch != 7 {
+				// What attach returns to the manager is exactly the two declared keys.
+				var keys struct {
+					OK map[string]json.RawMessage `json:"ok"`
+				}
+				if json.Unmarshal(output, &keys) != nil || len(keys.OK) != 2 {
+					t.Fatalf("attach must return exactly member_id and native_subject: %s", output)
+				}
+				if result.OK == nil || result.OK.MemberID != "mem_00000000000000000000000004" || result.OK.NativeSubject != testSessionID || false {
 					t.Fatalf("the plugin refused the bridge's real identity reply: %s", output)
 				}
 			} else if result.OK != nil || result.Error == "" {
