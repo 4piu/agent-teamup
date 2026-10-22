@@ -59,13 +59,18 @@ func moduleRoot() string {
 
 // room is one scratch project with its own isolated home and a real server.
 type room struct {
-	t    *testing.T
-	root string
-	path string
-	env  []string
+	t      *testing.T
+	root   string
+	path   string
+	env    []string
+	binary string
 }
 
-func newRoom(t *testing.T) *room {
+func newRoom(t *testing.T) *room { t.Helper(); return newRoomWith(t, builtBinary, builtBinary) }
+
+// newRoomWith initialises the room with one teamup binary (which writes its
+// config) and installs another.
+func newRoomWith(t *testing.T, initBinary, binary string) *room {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "tu-at141-")
 	if err != nil {
@@ -81,7 +86,7 @@ func newRoom(t *testing.T) *room {
 			t.Fatal(err)
 		}
 	}
-	r := &room{t: t, root: root, path: filepath.Join(root, "project")}
+	r := &room{t: t, root: root, path: filepath.Join(root, "project"), binary: initBinary}
 	r.env = append(os.Environ(),
 		"GOMODCACHE="+cache[0], "GOCACHE="+cache[1],
 		"HOME="+filepath.Join(root, "home"),
@@ -97,12 +102,7 @@ func newRoom(t *testing.T) *room {
 	r.mustRun(root, "init", r.path)
 	// The wake is what's tested, not the normal-priority delay.
 	r.setConfig("normal_delay_ms", 0)
-	install := exec.Command("sh", filepath.Join(moduleRoot(), "scripts", "install.sh"), "local", "--project", r.path, "--binary", builtBinary)
-	install.Dir = moduleRoot()
-	install.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
-	if output, err := install.CombinedOutput(); err != nil {
-		t.Fatalf("install: %v\n%s", err, output)
-	}
+	r.install(binary)
 	r.mustRun(r.path, "connector", "claude", "install")
 	r.up()
 	t.Cleanup(func() {
@@ -113,6 +113,47 @@ func newRoom(t *testing.T) *room {
 	})
 	return r
 }
+
+// install installs a teamup binary into the project, as an install does.
+func (r *room) install(binary string) {
+	r.t.Helper()
+	install := exec.Command("sh", filepath.Join(moduleRoot(), "scripts", "install.sh"), "local", "--project", r.path, "--binary", binary)
+	install.Dir = moduleRoot()
+	install.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := install.CombinedOutput(); err != nil {
+		r.t.Fatalf("install %s: %v\n%s", binary, err, output)
+	}
+	r.binary = binary
+}
+
+// buildAt builds teamup at another commit from a git archive, leaving the
+// repository untouched. The result is cached for the test binary's lifetime.
+func buildAt(t *testing.T, commit string) string {
+	t.Helper()
+	if built, ok := builtAt[commit]; ok {
+		return built
+	}
+	source, err := os.MkdirTemp("/tmp", "tu-at141-src-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(source) })
+	archive := exec.Command("sh", "-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh", moduleRoot(), commit, source)
+	if output, err := archive.CombinedOutput(); err != nil {
+		t.Fatalf("archive %s: %v\n%s", commit, err, output)
+	}
+	binary := filepath.Join(filepath.Dir(builtBinary), "teamup-"+commit)
+	build := exec.Command("go", "build", "-o", binary, "./cmd/teamup-core")
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", commit, err, output)
+	}
+	builtAt[commit] = binary
+	return binary
+}
+
+var builtAt = map[string]string{}
 
 func (r *room) setConfig(name string, value any) {
 	path := filepath.Join(r.path, ".teamup", "config.json")
@@ -136,7 +177,7 @@ func (r *room) setConfig(name string, value any) {
 func (r *room) command(directory string, extra []string, arguments ...string) *exec.Cmd {
 	binary := filepath.Join(r.path, ".teamup", "bin", "teamup-core")
 	if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() {
-		binary = builtBinary
+		binary = r.binary // before install, only bootstrap commands are valid
 	}
 	command := exec.Command(binary, arguments...)
 	command.Dir = directory
@@ -297,6 +338,19 @@ func (r *room) joinClaude(sessionID string) *claude {
 		"CLAUDE_CODE_MESSAGING_SOCKET=" + socketPath,
 		"CLAUDE_CODE_MESSAGING_TOKEN=acceptance-token",
 	}, "connector", "claude", "mcp")
+	stderr, err := os.Create(filepath.Join(r.root, "connector-"+sessionID[:8]+".stderr"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c.process.Stderr = stderr
+	r.t.Cleanup(func() {
+		_ = stderr.Close()
+		if r.t.Failed() {
+			if output, _ := os.ReadFile(stderr.Name()); len(output) > 0 {
+				r.t.Logf("connector stderr:\n%s", output)
+			}
+		}
+	})
 	client := mcp.NewClient(&mcp.Implementation{Name: "at141-acceptance", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
