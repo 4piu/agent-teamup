@@ -45,6 +45,7 @@ import "./accent-presets.css";
 import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
+import {failureText} from "./failure";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -564,7 +565,7 @@ export function App({controller, browserAccess}: AppProps) {
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
           {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={async () => {
-            try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(cause instanceof Error ? cause.message : "Exact retry failed."); }
+            try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(failureText(cause)); }
           }}>Retry exact request in original channel</Button>}
         </div>)}
       {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
@@ -732,7 +733,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <Button variant="outline" type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</Button>
+            <Button variant="outline" type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry exact request</Button>
             <Button variant="outline" type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</Button>
           </div>}
         </div>}
@@ -935,7 +936,7 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
       <blockquote>{notice.body.excerpt}</blockquote>
       <Button variant="ghost" type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
         setError(undefined);
-        try { await controller.dismissNotice(notice.id); } catch (cause) { setError(cause instanceof Error ? cause.message : "Dismiss failed."); }
+        try { await controller.dismissNotice(notice.id); } catch (cause) { setError(failureText(cause)); }
       }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</Button>
     </li>)}</ul>
   </section>;

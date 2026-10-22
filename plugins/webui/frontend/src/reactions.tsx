@@ -4,6 +4,7 @@ import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
 import {Button, Dialog, Popover, PopoverClose} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
+import {failureText} from "./failure";
 
 
 export function reactionLabel(item: ReactionSummary): string {
@@ -39,7 +40,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     setPending(action); setFailed(undefined);
     if (!controller) return;
     try { await controller.react(message.id, action.emoji, action.add, action.key); }
-    catch (error) { setFailed({...action, message: error instanceof Error ? error.message : "The reaction request failed."}); }
+    catch (error) { setFailed({...action, message: failureText(error)}); }
     finally { mutationBusy.current = false; setPending(undefined); }
   };
   // Focus goes back to what opened the picker, or to Add reaction if that button is gone (a "+N more" that disappeared).
@@ -113,8 +114,8 @@ function ReactionPicker({message, controller, archived, pending, anchor, choose,
       catch (cause) {
         if (cause instanceof HTTPError && cause.status === 409) {
           try { const page = await controller.reactions(message.id) as ReactionSummaryListPage; setSummarySequence(page.sequence); setSummaries(page.items); setSummaryCursor(page.next_cursor ?? undefined); }
-          catch (restart) { setSummaryError(restart instanceof Error ? restart.message : "Could not refresh reactions."); }
-        } else setSummaryError(cause instanceof Error ? cause.message : "Could not load more reactions.");
+          catch (restart) { setSummaryError(failureText(restart)); }
+        } else setSummaryError(failureText(cause));
       } finally { setSummaryBusy(false); }
     })()}>{summaryBusy ? "Loading…" : "More reactions"}</Button>}
     {summaryError && <p role="alert">Couldn&apos;t load more reactions.</p>}</section>}
@@ -140,7 +141,7 @@ function ReactionDetail({messageID, summary, controller, close}: {messageID: str
       setMembers(more ? [...members, ...page.items] : page.items); setCursor(page.next_cursor ?? undefined); setLoaded(true);
     } catch (cause) {
       if (cause instanceof HTTPError && cause.status === 409 && more) { setMembers([]); setCursor(undefined); setLoaded(false); return void load(false); }
-      setError(cause instanceof Error ? cause.message : "Could not load reactors.");
+      setError(failureText(cause));
     } finally { setBusy(false); }
   };
   useEffect(() => { if (!started.current) { started.current = true; void load(); } }, [messageID, summary.emoji]);

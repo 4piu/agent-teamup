@@ -201,7 +201,7 @@ describe("loading the conversation", () => {
     expect(controller.current().status).toBe("ready");
     port.replies.push(new Error("offline"));
     await controller.refresh();
-    expect(controller.current()).toMatchObject({status: "ready", refreshError: "offline", entries: [{at: T0}]});
+    expect(controller.current()).toMatchObject({status: "ready", refreshError: "The room had a problem with this. Try again; if it keeps happening, restart the room.", entries: [{at: T0}]});
   });
   it("carries the history-unavailable reason and still shows the Teamup log", async () => {
     const {controller, port} = make();
@@ -249,7 +249,7 @@ describe("paging", () => {
     controller.start(); await settle();
     port.replies.push(new Error("offline"));
     await controller.loadOlder();
-    expect(controller.current()).toMatchObject({loadingOlder: false, olderError: "offline", nextCursor: "c1", entries: [{at: T0}]});
+    expect(controller.current()).toMatchObject({loadingOlder: false, olderError: "The room had a problem with this. Try again; if it keeps happening, restart the room.", nextCursor: "c1", entries: [{at: T0}]});
   });
 });
 

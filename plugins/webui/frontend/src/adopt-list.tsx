@@ -4,6 +4,7 @@ import type {RuntimeView} from "./runtime";
 import {PagingError, ScrollMore} from "./scroll-more";
 import {TransportResponseLostError} from "./transport";
 import {Button, Time} from "./ui";
+import {failureText} from "./failure";
 
 /** One row of worker.enroll-candidates: a conversation the app already has. */
 export interface AdoptCandidate {
@@ -77,7 +78,7 @@ export function AdoptList({controller, runtime, harnessID, appLabel, selected, o
       .then((command) => setCommandIDs((current) => [...current, command.command_id]))
       .catch((cause) => {
         if (cause instanceof TransportResponseLostError) lost.current = request.cursor ?? "";
-        else setSubmitError(cause instanceof Error ? cause.message : "the request failed");
+        else setSubmitError(failureText(cause));
       });
   }, [controller, harnessID, request, idle, pending, failure, commandIDs.length]);
 
@@ -101,7 +102,7 @@ export function AdoptList({controller, runtime, harnessID, appLabel, selected, o
           if (mine !== null && args?.harness_id === harnessID && (args.cursor ?? "") === mine) setCommandIDs((current) => [...current, command.command_id]);
           else setRequest((current) => ({...current, attempt: current.attempt + 1}));
         })
-        .catch((cause) => { if (!(cause instanceof TransportResponseLostError)) setSubmitError(cause instanceof Error ? cause.message : "the request failed"); })
+        .catch((cause) => { if (!(cause instanceof TransportResponseLostError)) setSubmitError(failureText(cause)); })
         .finally(() => setRetrying(false));
       return;
     }

@@ -1,4 +1,5 @@
 import {beforeEach, expect, it, vi} from "vitest";
+import {OwnWording} from "./failure";
 const hooks=vi.hoisted(()=>({slots:[] as any[],cursor:0,effects:[] as (()=>void)[]}));
 vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("react")>(),
  useState:(initial:any)=>{const i=hooks.cursor++;if(!(i in hooks.slots))hooks.slots[i]=typeof initial==="function"?initial():initial;return[hooks.slots[i],(value:any)=>{hooks.slots[i]=typeof value==="function"?value(hooks.slots[i]):value}]},
@@ -91,7 +92,7 @@ it("choosing an expiry saves it at once for that browser, Never as null, and the
  expireSelect(f).props.onChange({target:{value:"current"}});await Promise.resolve();expect(f.setExpiry).toHaveBeenCalledTimes(2);
 });
 it("a failed expiry save shows its notice and the stored value stays selected",async()=>{
- const f=fixture();f.setExpiry.mockRejectedValueOnce(new Error("Trusted browsers changed elsewhere. Review the list and try again."));
+ const f=fixture();f.setExpiry.mockRejectedValueOnce(new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."));
  expireSelect(f).props.onChange({target:{value:"90"}});
  await vi.waitFor(()=>{f.render();expect(f.find(n=>n.props?.error?.message).props.error.message).toBe("Trusted browsers changed elsewhere. Review the list and try again.")});
  expect(expireSelect(f).props.value).toBe("7");

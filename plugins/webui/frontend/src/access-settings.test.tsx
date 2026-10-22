@@ -1,5 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
+import {OwnWording} from "./failure";
 import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
 import * as trustedModule from "./trusted-clients-settings";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
@@ -34,8 +35,8 @@ describe("the expiry presets", () => {
     expect(save).toHaveBeenCalledTimes(2);
   });
   it("reports a failed save with its message", async () => {
-    expect(await saveExpiry(async () => { throw new Error("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
-    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("Could not save the expiry.");
+    expect(await saveExpiry(async () => { throw new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
+    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("The room had a problem with this. Try again; if it keeps happening, restart the room.");
   });
 });
 

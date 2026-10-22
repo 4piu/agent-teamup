@@ -7,6 +7,7 @@ import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 import {Button, Dialog, Input, Select, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
+import {failureText} from "./failure";
 
 /**
  * The owner's runtime and worker panel (plan D6). Workers come first, one card
@@ -420,4 +421,4 @@ function ConfigurationChoices({result}: {result: Record<string, unknown>}) {
 function record(value: unknown): Record<string, unknown> | undefined { return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function display(value: unknown): string { return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : value === null ? "none" : "unknown"; }
 
-function describe(error: unknown): string { return error instanceof Error ? error.message : "Operation failed."; }
+function describe(error: unknown): string { return failureText(error); }

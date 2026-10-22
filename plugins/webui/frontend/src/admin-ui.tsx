@@ -11,6 +11,7 @@ import {PositionInSidebar} from "./sidebar-order-ui";
 import {Alert, Button, Dialog, Input, Textarea, Time, TruncatedText} from "./ui";
 import {HTTPError} from "./transport";
 import {focusFallback, focusLost} from "./ui/focus-trap";
+import {failureText} from "./failure";
 
 type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
 
@@ -18,7 +19,7 @@ type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => stri
 function useAdministration(): {busy: boolean; error?: string; perform: Perform; clearError: () => void; fail: (message: string) => void} {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const perform = async (action: () => Promise<void>, describe: (cause: unknown) => string = (cause) => cause instanceof Error ? cause.message : "Room administration failed."): Promise<boolean> => {
+  const perform = async (action: () => Promise<void>, describe: (cause: unknown) => string = (cause) => failureText(cause)): Promise<boolean> => {
     setBusy(true); setError(undefined);
     try { await action(); return true; } catch (cause) { setError(describe(cause)); return false; }
     finally { setBusy(false); }
@@ -29,7 +30,7 @@ function useAdministration(): {busy: boolean; error?: string; perform: Perform; 
 /** What a refused channel create or rename says to a person (contract A5): never the server's wording, which goes to the console. */
 export function channelSaveFailure(cause: unknown): string {
   if (cause instanceof HTTPError) { console.error(cause.message); return "Couldn't save the channel. Try again."; }
-  return cause instanceof Error ? cause.message : "Room administration failed.";
+  return failureText(cause);
 }
 
 function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: string) => void; onCreated: () => void; onCancel: () => void}) {

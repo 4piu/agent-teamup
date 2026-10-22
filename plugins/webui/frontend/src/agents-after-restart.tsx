@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {HTTPError,TransportResponseLostError,type RoomTransport} from "./transport";
 import {Alert, Button, FormRow, FormSection, Radio} from "./ui";
+import {failureText} from "./failure";
 
 export type AgentsAfterRestartValue="off"|"last_state"|"on";
 type Current={state:"valid";value:AgentsAfterRestartValue;source:"config"|"default"}|{state:"invalid";stored:unknown};
@@ -22,11 +23,11 @@ export class AgentsAfterRestartStore {
   private set(value:AgentsAfterRestartState){this.state=value;for(const listener of this.listeners)listener(value);}
   async load(){const prior=currentOf(this.state);this.set({kind:"loading"});try{const result=await this.transport.fetchJSON<{value:AgentsAfterRestartValue;source:"config"|"default"}>(endpoint);this.set({kind:"valid",value:result.value,source:result.source});}
     catch(error){this.readFailure(error,prior);}}
-  private readFailure(error:unknown,prior?:Current){const response=responseError(error);if(response){const code=errorCode(response);if(response.status===409&&code==="setting_invalid"){this.set({kind:"invalid",stored:(response.document as {stored:unknown}).stored});return;}if(response.status===503&&code==="config_unavailable"){this.set({kind:"unavailable"});return;}if(response.status===404){this.set({kind:"older"});return;}}this.set({kind:"error",message:error instanceof Error?error.message:"The setting could not be loaded.",prior});}
+  private readFailure(error:unknown,prior?:Current){const response=responseError(error);if(response){const code=errorCode(response);if(response.status===409&&code==="setting_invalid"){this.set({kind:"invalid",stored:(response.document as {stored:unknown}).stored});return;}if(response.status===503&&code==="config_unavailable"){this.set({kind:"unavailable"});return;}if(response.status===404){this.set({kind:"older"});return;}}this.set({kind:"error",message:failureText(error),prior});}
   async save(value:AgentsAfterRestartValue){const prior=currentOf(this.state);if(!prior)return;const expected=prior.state==="valid"?prior.value:prior.stored;
     try{const result=await this.transport.fetchJSON<{value:AgentsAfterRestartValue;source:"config"|"default"}>(endpoint,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({value,expected_value:expected})});this.set({kind:"valid",value:result.value,source:result.source});}
     catch(error){const response=responseError(error);if(response){const code=errorCode(response),doc=response.document as {current?:Current}|undefined;if(response.status===409&&code==="setting_changed"&&doc?.current){this.set(doc.current.state==="valid"?{kind:"valid",value:doc.current.value,source:doc.current.source,notice:"Changed elsewhere; showing the current setting."}:{kind:"invalid",stored:doc.current.stored,notice:"Changed elsewhere; showing the current setting."});return;}if(response.status===409&&code==="setting_invalid"){this.set({kind:"invalid",stored:(response.document as {stored:unknown}).stored});return;}if(response.status===503&&code==="config_unavailable"){this.set({kind:"unavailable"});return;}if(response.status===404){this.set({kind:"older"});return;}}
-      this.set({kind:"error",message:error instanceof Error?error.message:"The setting could not be changed.",prior});}
+      this.set({kind:"error",message:failureText(error),prior});}
   }
 }
 

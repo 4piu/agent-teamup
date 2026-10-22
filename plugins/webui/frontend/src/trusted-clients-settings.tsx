@@ -6,6 +6,7 @@ import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./
 import {PairingCountdown} from "./pairing-countdown";
 import {Alert, Button, Dialog, FormRow, FormSection, Input, Select, Time} from "./ui";
 import {formatTime, type TimeOptions} from "./time-format";
+import {failureText} from "./failure";
 
 type Notice = {message: string};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
@@ -28,7 +29,7 @@ export function expiryOptions(stored: string | null | undefined): {options: Arra
 export async function saveExpiry(save: (days: string | null) => Promise<void>, value: string): Promise<string | undefined> {
   if (value === "current") return undefined;
   try { await save(value === "never" ? null : value); return undefined; }
-  catch (reason) { return reason instanceof Error ? reason.message : "Could not save the expiry."; }
+  catch (reason) { return failureText(reason); }
 }
 
 /** "Expires 24 Oct 2026, 18:20", "Never expires", or a plain note when the date is too far ahead to show. timeZone is for tests. */
@@ -161,7 +162,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
       if (normalized !== client.name) await store.rename(client.id, normalized);
       else setName(client.name);
     }
-    catch (reason) {setError({message: reason instanceof Error ? reason.message : "Could not update this browser."});}
+    catch (reason) {setError({message: failureText(reason)});}
     finally {busy.current = false;setPending(false);}
   };
   // Choosing an expiry saves it at once; a failure shows its notice and the stored value stays selected.
@@ -175,7 +176,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   const revoke = async () => {
     if (busy.current) return;busy.current = true;setPending(true);setError(null);
     try {await store.revoke(client.id);setMode("view");}
-    catch (reason) {setError({message: reason instanceof Error ? reason.message : "Could not update this browser."});}
+    catch (reason) {setError({message: failureText(reason)});}
     finally {busy.current = false;setPending(false);}
   };
   return <li data-client-id={client.id}><div className="trusted-browser-row">

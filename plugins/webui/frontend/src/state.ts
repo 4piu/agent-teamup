@@ -11,6 +11,7 @@ import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
+import {failureText, OwnWording} from "./failure";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
@@ -360,7 +361,7 @@ export class RoomController {
   }
 
   async submitMessage(request: MessageCreateRequest, files: File[] = []): Promise<MessageAdmissionResponse> {
-    if (this.pendingMessages.has(request.channel_id)) throw new Error("Resolve the previous exact message submission before sending another message.");
+    if (this.pendingMessages.has(request.channel_id)) throw new OwnWording("Resolve the previous exact message submission before sending another message.");
     // Files are immutable browser blobs. Retain this exact ordered snapshot,
     // not the editable draft, for every uncertain response's exact-key retry.
     const pending = {request: structuredClone(request), files: [...files], idempotencyKey: crypto.randomUUID(), state: "sending" as const};
@@ -371,7 +372,7 @@ export class RoomController {
   async retryUncertainMessage(channelID = this.state.selectedChannelID): Promise<MessageAdmissionResponse> {
     const pending = this.pendingMessages.get(channelID ?? "");
     if (!pending || pending.state !== "uncertain") {
-      throw new Error("There is no uncertain message submission to retry.");
+      throw new OwnWording("There is no uncertain message submission to retry.");
     }
     return await this.performMessageSubmission(pending);
   }
@@ -384,8 +385,8 @@ export class RoomController {
 
   async setBYOCPause(memberID: string, paused: boolean): Promise<FenceResult> {
     const member = this.state.live?.members.find((item) => item.id === memberID) ?? this.state.snapshot?.members.find((item) => item.id === memberID);
-    if (this.state.snapshot?.caller.role !== "operator" || member?.control_mode !== "byoc") throw new Error("Only operator BYOC delivery controls use this action.");
-    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new Error("Resolve the existing member action first.");
+    if (this.state.snapshot?.caller.role !== "operator" || member?.control_mode !== "byoc") throw new OwnWording("Only operator BYOC delivery controls use this action.");
+    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new OwnWording("Resolve the existing member action first.");
     this.preparingMembers.add(memberID);
     this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Reading current delivery fence…"}}});
     try {
@@ -403,7 +404,7 @@ export class RoomController {
   }
   async retryMemberAction(memberID: string): Promise<FenceResult> {
     const pending = this.pendingMemberActions.get(memberID);
-    if (!pending || this.state.memberActions?.[memberID]?.state !== "uncertain") throw new Error("No uncertain member action to retry.");
+    if (!pending || this.state.memberActions?.[memberID]?.state !== "uncertain") throw new OwnWording("No uncertain member action to retry.");
     return this.performMemberAction(memberID,pending);
   }
   private async performMemberAction(memberID: string, pending: {path:string;body:string}): Promise<FenceResult> {
@@ -430,14 +431,14 @@ export class RoomController {
    * one leaves the channel without an instruction and says so.
    */
   async createChannel(body: {name: string; description?: string}, instruction = ""): Promise<void> {
-    if (this.pendingChannelCreation) throw new Error("Resolve the previous exact channel creation before creating another channel.");
+    if (this.pendingChannelCreation) throw new OwnWording("Resolve the previous exact channel creation before creating another channel.");
     const pending = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
     await this.performChannelCreation(pending);
   }
   async retryChannelCreation(): Promise<void> {
     const pending = this.pendingChannelCreation;
-    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new Error("There is no uncertain channel creation to retry.");
+    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording("There is no uncertain channel creation to retry.");
     await this.performChannelCreation(pending);
   }
   private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string}): Promise<void> {
@@ -461,7 +462,7 @@ export class RoomController {
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
       catch (error) {
-        throw new Error(`# ${channel.name} was created, but its instruction was not saved (${error instanceof Error ? error.message : "unknown error"}). Set it in the channel's details.`);
+        throw new OwnWording(`# ${channel.name} was created, but its instruction was not saved (${failureText(error)}). Set it in the channel's details.`);
       }
       return;
     }
@@ -928,7 +929,7 @@ export class RoomController {
    */
   async questionBatches(input: {state: "open" | "answered"; after?: number; limit?: number}): Promise<QuestionBatchPage> {
     const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID) throw new Error("Only a room member has questions to answer.");
+    if (!memberID) throw new OwnWording("Only a room member has questions to answer.");
     const query = new URLSearchParams({state: input.state, after_sequence: String(input.after ?? 0), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
     if (typeof page !== "object" || page === null || !Array.isArray(page.items) || !Number.isSafeInteger(page.next_after_sequence) ||
@@ -1088,7 +1089,7 @@ export class RoomController {
    */
   async dismissNotice(noticeID: string): Promise<void> {
     const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID) throw new Error("Only a human member can dismiss notices.");
+    if (!memberID) throw new OwnWording("Only a human member can dismiss notices.");
     if (this.state.noticeActions?.[noticeID]) return;
     this.patch({noticeActions: {...this.state.noticeActions, [noticeID]: "Dismissing…"}});
     try {
@@ -1185,7 +1186,7 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
 }
 
 function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : "The project room is unavailable.";
+  return failureText(error);
 }
 
 function connectionIssue(error: unknown): NonNullable<RoomView["connectionIssue"]> {

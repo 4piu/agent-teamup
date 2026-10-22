@@ -9,6 +9,7 @@ import "./questions.css";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
+import {failureText} from "./failure";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number}
@@ -93,7 +94,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       if (request !== latest.current) return;
       current.current = next; setResults(next);
     } catch (cause) {
-      if (request === latest.current) setError(cause instanceof Error ? cause.message : "Could not load your questions.");
+      if (request === latest.current) setError(failureText(cause));
     } finally { if (request === latest.current) setBusy(false); }
   };
 
@@ -119,7 +120,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const show = async (message: Message) => {
     setNotice(undefined);
     try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
-    catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
+    catch (cause) { setNotice(failureText(cause)); }
   };
   const switchTab = (next: Tab) => {
     if (next === tab) return;

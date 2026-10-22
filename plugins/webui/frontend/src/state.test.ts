@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
+import {goneText, serverText} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
@@ -303,7 +304,8 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     await controller.loadOlder(true);
-    expect(controller.olderError).toBe("page unavailable");
+    expect(controller.olderError).toBe(serverText);
+    expect(controller.olderError).not.toContain("page unavailable");
     const count = transport.requests.length;
     await controller.loadOlder(true);
     await controller.loadOlder(true);
@@ -335,19 +337,19 @@ describe("RoomController synchronization", () => {
 
   it("dismisses only paging error presentation and restores it on a failed explicit retry", async () => {
     const transport = new FakeTransport();
-    transport.responses = [snapshot(12), page(10, true, 6), new Error("first failure"), new Error("fresh failure"), page(4)];
+    transport.responses = [snapshot(12), page(10, true, 6), new HTTPError(500), new HTTPError(404), page(4)];
     const controller = new RoomController(transport);
     await controller.start();
     await controller.loadOlder(true);
     const before = transport.requests.length;
     controller.dismissOlderError();
     expect(controller.olderErrorHidden).toBe(true);
-    expect(controller.olderError).toBe("first failure");
+    expect(controller.olderError).toBe(serverText);
     await controller.loadOlder(true);
     expect(transport.requests).toHaveLength(before);
     await controller.loadOlder();
     expect(controller.olderErrorHidden).toBe(false);
-    expect(controller.olderError).toBe("fresh failure");
+    expect(controller.olderError).toBe(goneText);
     controller.dismissOlderError();
     await controller.loadOlder();
     expect(controller.olderError).toBeUndefined();
@@ -402,7 +404,8 @@ describe("RoomController synchronization", () => {
     transport.runTimer(2); await settle();
     expect(controller.current().connection).toBe("disconnected");
     expect(controller.current().userRetryFailed).toBeUndefined();
-    expect(controller.current().error).toContain("room down");
+    expect(controller.current().error).toBe(serverText);
+    expect(controller.current().error).not.toContain("room down");
     transport.responses = [snapshot(5), page(4)];
     transport.runTimer(3); await settle();
     // The next attempt does not flip back to reconnecting while it runs.

@@ -1,6 +1,7 @@
 import {validateServiceObject} from "./composition";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import {failureText, OwnWording} from "./failure";
 
 export const managerPluginID = "teamup.session-manager";
 export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-steer", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
@@ -194,7 +195,7 @@ const terminalStates = new Set(["succeeded", "failed", "outcome_unknown", "cance
  * Alternative: show the full message inline. Cost: a typed presentation
  * hint, with the original explanation still available to callers and logs.
  */
-export class WorkerActionRefusal extends Error {
+export class WorkerActionRefusal extends OwnWording {
   constructor(readonly line: string, detail: string) { super(detail); }
 }
 function workerActionRefusal(kind: "closed" | "uncertain" | "failed" | "manager" | "changed" | "pending"): WorkerActionRefusal {
@@ -346,8 +347,8 @@ export class RuntimeController {
   }
 
   async pluginEnable(plugin: PluginStatus): Promise<void> {
-    if (plugin.component_kind === "client") throw new Error("Client plugins are registered and launched manually; project enablement does not apply.");
-    if (this.state.pluginPending[plugin.plugin_id]) throw new Error("Another plugin action is in progress.");
+    if (plugin.component_kind === "client") throw new OwnWording("Client plugins are registered and launched manually; project enablement does not apply.");
+    if (this.state.pluginPending[plugin.plugin_id]) throw new OwnWording("Another plugin action is in progress.");
     this.patch({pluginPending: {...this.state.pluginPending, [plugin.plugin_id]: "enable"}});
     try {
       await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}/enablement`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({expected_revision: plugin.enablement_revision ?? 0})});
@@ -355,20 +356,20 @@ export class RuntimeController {
     } finally { this.clearPluginPending(plugin.plugin_id, "enable"); }
   }
   async pluginAction(pluginID: string, action: "disable" | "stop" | "restart"): Promise<void> {
-    if (this.state.plugins.find((plugin) => plugin.plugin_id === pluginID)?.component_kind === "client") throw new Error("Client plugins have no managed runtime actions.");
-    if (this.state.pluginPending[pluginID]) throw new Error("Another plugin action is in progress.");
+    if (this.state.plugins.find((plugin) => plugin.plugin_id === pluginID)?.component_kind === "client") throw new OwnWording("Client plugins have no managed runtime actions.");
+    if (this.state.pluginPending[pluginID]) throw new OwnWording("Another plugin action is in progress.");
     this.patch({pluginPending: {...this.state.pluginPending, [pluginID]: action}});
     try { await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(pluginID)}:${action}`, {method: "POST"}); await this.refresh(); }
     finally { this.clearPluginPending(pluginID, action); }
   }
 
   async submitManager(operationID: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Promise<ServiceCommand> {
-    if (this.state.waitingForList) throw new Error("A worker action is already waiting for the current refresh.");
-    if (this.state.admissionBusy || this.pendingCommand) throw new Error("Another command admission or exact-request retry is still in progress.");
-    if (this.state.listRefreshing && operationID !== "worker.list") throw new Error("Worker provenance refresh must finish before another manager command is admitted.");
+    if (this.state.waitingForList) throw new OwnWording("A worker action is already waiting for the current refresh.");
+    if (this.state.admissionBusy || this.pendingCommand) throw new OwnWording("Another command admission or exact-request retry is still in progress.");
+    if (this.state.listRefreshing && operationID !== "worker.list") throw new OwnWording("Worker provenance refresh must finish before another manager command is admitted.");
     const service = managerService(this.state.plugins, this.state.services);
     const operation = managerOperation(service, operationID);
-    if (!service || !operation) throw new Error("That exact manager operation is not currently available.");
+    if (!service || !operation) throw new OwnWording("That exact manager operation is not currently available.");
     const argumentsValue = managerArguments(operationID, fields);
     const validation = validateServiceObject(JSON.stringify(argumentsValue), [{label: operation.id, schema: operation.input_schema, maximum_bytes: 262144}]);
     if (validation.errors.length > 0) throw new Error(validation.errors.join(" "));
@@ -442,7 +443,7 @@ export class RuntimeController {
    */
   retryUncertainCommand(): Promise<ServiceCommand> {
     if (this.recovery && this.recovery.pending === this.pendingCommand) return this.recovery.promise;
-    if (!this.pendingCommand) return Promise.reject(new Error("There is no uncertain command to retry."));
+    if (!this.pendingCommand) return Promise.reject(new OwnWording("There is no uncertain command to retry."));
     const recovery = {pending: this.pendingCommand, promise: this.retryUncertainCommandOnce()};
     this.recovery = recovery;
     const clear = () => { if (this.recovery === recovery) this.recovery = undefined; };
@@ -450,12 +451,12 @@ export class RuntimeController {
     return recovery.promise;
   }
   private async retryUncertainCommandOnce(): Promise<ServiceCommand> {
-    if (!this.pendingCommand || !this.state.uncertainCommand) throw new Error("There is no uncertain command to retry.");
+    if (!this.pendingCommand || !this.state.uncertainCommand) throw new OwnWording("There is no uncertain command to retry.");
     const operationID = this.pendingCommand.operation.id;
     this.pendingCommand.generation = this.generation;
     if (operationID === "worker.list" && !this.listContext) {
       const service = managerService(this.state.plugins, this.state.services);
-      if (!service || service.service_id !== this.pendingCommand.serviceID) throw new Error("The manager service changed before the exact retry.");
+      if (!service || service.service_id !== this.pendingCommand.serviceID) throw new OwnWording("The manager service changed before the exact retry.");
       this.listContext = {generation: this.generation, serviceID: service.service_id, enablementRevision: service.enablement_revision};
       this.listAccumulator = [];
       this.patch({listRefreshing: true, provenanceKnown: false});
@@ -666,4 +667,4 @@ export function decodeBindingSummary(value: unknown): WorkerBindingSummary | und
   else decoded.process_summary={processes:process.processes,unclassified:process.unclassified,helpers:process.helpers,scanned_at:process.scanned_at,scan_age_seconds:process.scan_age_seconds,stale_after_seconds:process.stale_after_seconds,...(oldest?{oldest_non_helper:{argv0:oldest.argv0,elapsed_seconds:oldest.elapsed_seconds}}:{})};
   return decoded;
 }
-function describe(error: unknown): string { return error instanceof Error ? error.message : "Runtime request failed."; }
+function describe(error: unknown): string { return failureText(error); }

@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
 import {Alert, Button, FormRow, FormSection, Input} from "./ui";
+import {failureText} from "./failure";
 
 /**
  * The top bar's title: the project's alias, or "Teamup". It also names the
@@ -49,7 +50,7 @@ export function ProjectRenameAction({store}: {store: ProjectStore}) {
     if (!dirty || busy || stale || tooLong) return;
     setBusy(true); setError(undefined);
     try { await store.save(base, trimmed ? trimmed : null); const alias = store.current().alias; setBase(alias); setValue(alias ?? ""); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "The project name was not saved."); }
+    catch (cause) { setError(failureText(cause)); }
     finally { setBusy(false); }
   };
   const loadError = store.loadError();

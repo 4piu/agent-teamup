@@ -1,5 +1,6 @@
 import {HTTPError, TransportResponseLostError} from "./transport";
 import type {Message, Question, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
+import {failureText} from "./failure";
 
 /** One question's unsent answer: chosen choice IDs and the custom text. */
 export interface DraftAnswer { choice_ids: string[]; text: string }
@@ -93,10 +94,10 @@ export function classifyQuestionFailure(error: unknown): QuestionFailure {
     if (error.status === 409 && body?.code === "question_batch_closed") return {kind: "closed",
       state: typeof body.details?.state === "string" ? body.details.state : undefined,
       sequence: typeof body.details?.sequence === "number" ? body.details.sequence : undefined};
-    return {kind: "refused", message: error.message};
+    return {kind: "refused", message: failureText(error)};
   }
   // Anything else failed before a request left the browser.
-  return {kind: "refused", message: error instanceof Error ? error.message : "The request failed."};
+  return {kind: "refused", message: failureText(error)};
 }
 
 /** The browser storage this store can use: localStorage, or a test double. */

@@ -10,6 +10,7 @@ import {TransportResponseLostError} from "./transport";
 import type {ServiceCommand} from "./types";
 import "./dialog-results.css";
 import {Button, Dialog, Input, Select} from "./ui";
+import {failureText} from "./failure";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -136,7 +137,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
     const now = controller.runtime.current();
     if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     requested.current = true;
-    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setChoicesError(cause instanceof Error ? cause.message : "Could not load the apps."));
+    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setChoicesError(failureText(cause)));
   }, [controller, service, idle, attempt]);
 
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
@@ -208,7 +209,7 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         const next = admissionAfterError(cause);
         setAdmission(next);
         // A lost response is reported by the result line, not as a refusal.
-        if (next.state === "idle") setError(cause instanceof Error ? cause.message : "Could not add the agent.");
+        if (next.state === "idle") setError(failureText(cause));
       } finally { sending.current = false; }
     }}>
       {/* Every control that defines the operation freezes with it: from

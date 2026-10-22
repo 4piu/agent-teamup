@@ -7,6 +7,7 @@ import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Input, ListRow, Time, TruncatedText} from "./ui";
+import {failureText} from "./failure";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -80,8 +81,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       setStale(false);
     } catch (cause) {
       if (request !== latest.current) return;
-      const document = (cause as {document?: {error?: {message?: string}}}).document;
-      setError(document?.error?.message ?? (cause instanceof Error ? cause.message : "Search failed."));
+      setError(failureText(cause));
     } finally {
       if (request === latest.current) setBusy(false);
     }

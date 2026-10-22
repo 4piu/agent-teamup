@@ -7,6 +7,12 @@ import {HTTPError, TransportResponseLostError} from "./transport";
  */
 export type FailureKind = "uncertain" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "server";
 
+/**
+ * An Error whose message its owner wrote for the screen, such as a refusal the
+ * session manager reported in its own words. It is shown as it is.
+ */
+export class OwnWording extends Error {}
+
 export const unreachableText = "Can't reach the room. Check your connection and try again.";
 export const sessionText = "The room didn't accept this from this browser. Reload the page.";
 export const goneText = "This no longer exists.";
@@ -65,7 +71,7 @@ function rateLimitedText(body: ErrorBody): string {
 
 /** The kind of a failure, from its status and code. */
 export function failureKind(error: unknown): FailureKind {
-  if (error instanceof TransportResponseLostError) return "uncertain";
+  if (error instanceof TransportResponseLostError || error instanceof OwnWording) return "uncertain";
   if (error instanceof HTTPError) {
     const {status} = error;
     if (status === 401 || status === 403) return "session";
@@ -84,7 +90,7 @@ export function failureKind(error: unknown): FailureKind {
 /** The sentence a screen shows for a failure, and nothing else of it. */
 export function describeFailure(error: unknown): string {
   switch (failureKind(error)) {
-    case "uncertain": return (error as Error).message;
+    case "uncertain": return (error as Error).message; // the lost-reply sentence, or text its owner wrote
     case "unreachable": return unreachableText;
     case "session": return sessionText;
     case "conflict": {

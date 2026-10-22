@@ -7,6 +7,7 @@ import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, ListRow, Select, Time} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
+import {failureText} from "./failure";
 
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
   const media = item.media_type.split(";")[0].toLowerCase();
@@ -44,8 +45,7 @@ export function attachmentFailure(cause: unknown): string {
   const details = (cause as {document?: {error?: {details?: {setting?: string; limit?: number}}}})?.document?.error?.details;
   if (details?.setting === "max_attachment_bytes" && typeof details.limit === "number") return `File exceeds the ${attachmentBytes(details.limit)} limit.`;
   if (details?.setting === "max_message_attachments" && typeof details.limit === "number") return `Choose at most ${details.limit} files.`;
-  const message = (cause as {document?: {error?: {message?: unknown}}})?.document?.error?.message;
-  return typeof message === "string" ? message : cause instanceof Error ? cause.message : "Attachment request failed.";
+  return failureText(cause);
 }
 
 export function useAttachmentLimits(controller: RoomController, connection: RoomView["connection"]) {
@@ -169,7 +169,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} onActivate={activate}
       meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={error}
       trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
-        <IconButton icon="message" label="Show message" onClick={()=>void showMessage(item).catch(cause=>setError(cause instanceof Error?cause.message:"Could not open the message."))}/>
+        <IconButton icon="message" label="Show message" onClick={()=>void showMessage(item).catch(cause=>setError(failureText(cause)))}/>
         <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
     {image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}
     {confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}

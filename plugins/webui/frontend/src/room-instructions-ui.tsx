@@ -5,6 +5,7 @@ import {instructionError, type RoomInstructionsStore} from "./room-instructions"
 import type {RoomInstructions, RoomSnapshot} from "./types";
 import "./room-instructions.css";
 import {Alert, Button, FormRow, FormSection, Textarea, Time} from "./ui";
+import {failureText} from "./failure";
 
 function PolicyText({value}: {value: RoomInstructions}) {
   return <div className="room-policy-text" tabIndex={0} role="group" aria-label="Current room instructions">{value.text || (value.revision === 0 ? "Not yet set" : "Cleared")}</div>;
@@ -59,7 +60,7 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
     catch (cause) {
       if (cause instanceof HTTPError && cause.status === 409) { setConflict(true); }
       else if (cause instanceof TransportResponseLostError) { setUncertain(true); setChecked(false); setError("Save outcome is unknown. Check current instructions before saving again."); }
-      else setError(cause instanceof HTTPError ? "Room instructions were not saved. " + cause.message : cause instanceof Error ? cause.message : "Room instructions were not saved.");
+      else setError(`Room instructions were not saved. ${failureText(cause)}`);
     } finally { setBusy(false); }
   };
   return <form className="room-policy-editor" onSubmit={event => { event.preventDefault(); void save(); }}>

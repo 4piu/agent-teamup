@@ -1,4 +1,5 @@
 import type {Channel, DismissBody, Member, RoomSnapshot} from "./types";
+import {OwnWording} from "./failure";
 
 export interface RoomPermissions {
   roomAdministration: boolean;
@@ -27,11 +28,11 @@ export const adminBodies = {
     return {expected_revision: channel.revision, name, description};
   },
   archiveChannel(channel: Channel) {
-    if (channel.global) throw new Error("The global channel cannot be archived.");
+    if (channel.global) throw new OwnWording("The global channel cannot be archived.");
     return {expected_revision: channel.revision};
   },
   deleteChannel(channel: Channel) {
-    if (channel.global) throw new Error("The global channel cannot be deleted.");
+    if (channel.global) throw new OwnWording("The global channel cannot be deleted.");
     return {expected_revision: channel.revision};
   },
   cohort(channel: Channel, memberIDs: string[]) {

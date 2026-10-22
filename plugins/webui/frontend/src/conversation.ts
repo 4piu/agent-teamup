@@ -2,6 +2,7 @@ import type {ManagerOperationID, RuntimeController} from "./runtime";
 import {managerOperation, managerService} from "./runtime";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {ServiceCommand, WorkerBindingSummary} from "./types";
+import {failureText, OwnWording} from "./failure";
 
 // A managed worker's conversation (contract AT-71 §8): the merged view of the harness's own history and Teamup's
 // turn log, the direct-message composer, and the "last turn" fact on the member row. Everything here is DOM-free:
@@ -71,7 +72,7 @@ export interface HistoryState { available: boolean; unavailable?: {code: string;
 export interface ConversationPage { entries: Entry[]; history: HistoryState; next_cursor: string | null }
 
 /** A refusal or failure the manager reported, in its own words. */
-export class ManagerFailure extends Error {
+export class ManagerFailure extends OwnWording {
   constructor(readonly code: string, summary: string) { super(summary); }
 }
 
@@ -96,7 +97,7 @@ export class RuntimePort implements ManagerPort {
     return new Promise((resolve, reject) => {
       let unsubscribe: () => void = () => {};
       unsubscribe = this.runtime.subscribe((state) => {
-        if (!state.open) { queueMicrotask(() => unsubscribe()); reject(new Error("The worker view closed.")); return; }
+        if (!state.open) { queueMicrotask(() => unsubscribe()); reject(new OwnWording("The worker view closed.")); return; }
         if (state.uncertainCommand) { queueMicrotask(() => unsubscribe()); reject(new LostReply()); return; }
         if (!state.admissionBusy && !state.listRefreshing && !state.waitingForList) { queueMicrotask(() => unsubscribe()); resolve(); }
       });
@@ -121,13 +122,13 @@ export class RuntimePort implements ManagerPort {
       unsubscribe = this.runtime.subscribe((state) => {
         const current = state.commands.find((item) => item.command_id === command.command_id);
         if (current && isTerminal(current)) { queueMicrotask(() => unsubscribe()); resolve(current); }
-        else if (!state.open) { queueMicrotask(() => unsubscribe()); reject(new Error("The worker view closed.")); }
+        else if (!state.open) { queueMicrotask(() => unsubscribe()); reject(new OwnWording("The worker view closed.")); }
       });
     });
   }
 }
 /** The previous manager request's reply was lost; it must be retried exactly or dropped before another is sent. */
-export class LostReply extends Error {
+export class LostReply extends OwnWording {
   constructor() { super("The previous manager request may have been admitted; its reply was lost."); }
 }
 const isTerminal = (command: ServiceCommand) => ["succeeded", "failed", "outcome_unknown", "cancelled"].includes(command.state);
@@ -330,7 +331,7 @@ export interface ConversationState {
   roomActions: Record<string, RoomActions>;
 }
 
-const describe = (error: unknown) => error instanceof Error ? error.message : "The request failed.";
+const describe = (error: unknown) => failureText(error);
 
 export class ConversationController {
   private state: ConversationState = {status: "loading", entries: [], history: {available: true}, nextCursor: null, loadingOlder: false, composer: {sending: false}, actions: {}, full: {}, roomActions: {}};

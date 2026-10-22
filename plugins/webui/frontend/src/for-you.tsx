@@ -5,6 +5,7 @@ import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
 import {MentionPreview} from "./mentions";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
+import {failureText} from "./failure";
 
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
@@ -43,7 +44,7 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
         next: page.next_at_or_before_sequence ?? undefined, hasMore: page.has_more};
       current.current = next; setResults(next);
     } catch (cause) {
-      if (request === latest.current) setError(cause instanceof Error ? cause.message : "Could not load your messages.");
+      if (request === latest.current) setError(failureText(cause));
     } finally { if (request === latest.current) setBusy(false); }
   };
 
@@ -64,7 +65,7 @@ export function ForYou({snapshot, controller, memberByID, open, onChannel}: {
       {results?.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
-          catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not open that message."); }
+          catch (cause) { setNotice(failureText(cause)); }
         };const sender=memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id;
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}

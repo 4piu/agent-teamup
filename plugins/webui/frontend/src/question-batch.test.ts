@@ -96,7 +96,7 @@ describe("failures", () => {
     expect(classifyQuestionFailure(new HTTPError(404, {error: {code: "not_found", message: "message not found"}}))).toEqual({kind: "gone"});
     for (const code of ["channel_archived", "channel_busy"]) expect(classifyQuestionFailure(new HTTPError(409, {error: {code, message: code}})).kind).toBe("refused");
     expect(classifyQuestionFailure(new HTTPError(400, {error: {code: "invalid_request", message: "answers are over 4096 bytes"}})))
-      .toEqual({kind: "refused", message: "answers are over 4096 bytes (400)"});
+      .toEqual({kind: "refused", message: "The room didn't accept this. Check what you entered and try again."});
   });
 });
 
@@ -183,7 +183,7 @@ describe("browser records (contract E7)", () => {
     const [first] = tab.pending("msg_q");
     await gap();
     const second = store(storage).addPending("msg_q", payload("second"));
-    expect(await retryPending(tab, double, "msg_q")).toEqual({kind: "refused", message: "the channel is archived (409)"});
+    expect(await retryPending(tab, double, "msg_q")).toEqual({kind: "refused", message: "This channel was archived."});
     expect(tab.pending("msg_q")).toEqual([second]);
     expect(tab.pending("msg_q")).not.toContainEqual(first);
     expect(tab.draft("msg_q").q3.text).toBe("keep me");

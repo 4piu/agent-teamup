@@ -8,6 +8,7 @@ import {correlateBindings, managerOperation, managerPluginID, managerService, ma
 import type {RoomController} from "./state";
 import "./dialog-results.css";
 import type {Member, RoomView, ServiceCommand, WorkerBindingSummary} from "./types";
+import {failureText} from "./failure";
 
 type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
@@ -31,7 +32,7 @@ export function orderActions(order: MenuOrder): MenuAction[] {
 
 interface ActionError {line: string; detail?: string}
 const actionError = (cause: unknown): ActionError => cause instanceof WorkerActionRefusal
-  ? {line: cause.line, detail: cause.message} : {line: cause instanceof Error ? cause.message : "That action failed."};
+  ? {line: cause.line, detail: cause.message} : {line: failureText(cause)};
 
 /**
  * Everything one person's "⋯" menu offers, in the words of a chat app
@@ -366,7 +367,7 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     const attemptID = ++listAttempt.current;
     setReading(true);
     void controller.runtime.submitManager("worker.configure-options", {binding_id: binding.binding_id})
-      .catch((cause) => setListError({attemptID, message: cause instanceof Error ? cause.message : "Could not load the model list."}))
+      .catch((cause) => setListError({attemptID, message: failureText(cause)}))
       .finally(() => setReading(false));
   }, [controller, service, binding?.binding_id]);
   useEffect(() => {

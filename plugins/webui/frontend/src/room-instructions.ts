@@ -1,5 +1,6 @@
 import type {RoomInstructions} from "./types";
 import {HTTPError, type RoomTransport} from "./transport";
+import {OwnWording} from "./failure";
 
 export const roomInstructionBytes = 65_536;
 export function instructionError(text: string): string | undefined {
@@ -31,7 +32,7 @@ export class RoomInstructionsStore {
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   private publish(view: View): void { this.view = view; for (const listener of this.listeners) listener(); }
   accept(value: unknown): void {
-    if (!validRoomInstructions(value)) throw new Error("Room instructions could not be read.");
+    if (!validRoomInstructions(value)) throw new OwnWording("Room instructions could not be read.");
     const prior = this.view.value;
     if (prior && value.room_id !== prior.room_id) throw new Error("Room instructions belong to a different room.");
     if (!prior || value.revision >= prior.revision) this.publish({value});
