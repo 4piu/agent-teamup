@@ -1,15 +1,22 @@
 package manager
 
 import (
+	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexdriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
+
+type statusDriverController struct{ *fakeNativeController }
+
+func (statusDriverController) StartTurn(context.Context, string, string, string) (codex.Turn, error) {
+	return codex.Turn{}, errors.New("status-only fixture")
+}
 
 func TestDefaultCodexObserverTracksOwnedTurnStartAndCompletion(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
@@ -89,8 +96,8 @@ func TestCodexActivityRebuildUsesPagedHistoryBeforePublishingIdle(t *testing.T) 
 	manager.mu.Unlock()
 	controller.mu.Lock()
 	controller.readStatus = "idle"
-	controller.readTurns = []codex.Turn{}
-	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}
 	controller.mu.Unlock()
 	control.mu.Lock()
 	control.activityRebuilt = false
@@ -105,7 +112,7 @@ func TestCodexActivityRebuildUsesPagedHistoryBeforePublishingIdle(t *testing.T) 
 	}
 }
 
-func TestCodexInProgressThreadReadPublishesBusyWhileNativeReadStaysExact(t *testing.T) {
+func TestCodexOpenLatchPublishesBusyWhileDriverStatusStaysIdle(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("in-progress-native-truth"),
@@ -114,16 +121,21 @@ func TestCodexInProgressThreadReadPublishesBusyWhileNativeReadStaysExact(t *test
 	controller := runtime.controllers[0]
 	waitForCodexObserver(t, controller)
 	controller.mu.Lock()
-	controller.readStatus = "active"
-	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
+	controller.readStatus = "idle"
+	controller.readTurns = []codex.Turn{}
 	controller.mu.Unlock()
 	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
 	published := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
 		return binding.TurnState == "working" && binding.AvailabilityCode == "busy"
 	})
-	native, err := controller.Read(authorizedContext(), nativeThread, true)
-	if err != nil || native.Status.Type != "active" || len(native.Turns) != 1 || native.Turns[0].Status != "inProgress" {
-		t.Fatalf("native truth changed by publication overlay: thread=%+v err=%v", native, err)
+	driver, err := codexdriver.New(created.BindingID, statusDriverController{controller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := driver.Execute(authorizedContext(), codexdriver.Request{Version: codexdriver.ProtocolVersion, MethodID: codexdriver.StatusMethodID,
+		BindingID: created.BindingID, NativeThreadID: nativeThread})
+	if native.Outcome != "succeeded" || native.Status != "idle" {
+		t.Fatalf("driver status changed by publication overlay: %+v", native)
 	}
 	if published.TurnState != "working" {
 		t.Fatalf("published state=%+v", published)
@@ -274,7 +286,14 @@ func TestCodexGapPersistsUnknownBeforeHeldRebuild(t *testing.T) {
 	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "completed"}}
 	controller.afterRead = func() { close(readStarted); <-releaseRead }
 	controller.mu.Unlock()
-	controller.emitNotification("thread/status/changed", map[string]any{})
+	controller.mu.Lock()
+	controller.notificationSeq += 2
+	controller.notifications = append(controller.notifications, codex.Notification{Sequence: controller.notificationSeq, Method: "thread/status/changed", Params: []byte(`{"threadId":"` + nativeThread + `"}`)})
+	if controller.notify != nil {
+		close(controller.notify)
+		controller.notify = make(chan struct{})
+	}
+	controller.mu.Unlock()
 	select {
 	case <-readStarted:
 	case <-time.After(2 * time.Second):
@@ -301,30 +320,20 @@ func TestCodexRestartRebuildsBusyForLongRunningTurn(t *testing.T) {
 	manager.mu.Lock()
 	previous := manager.controls[created.BindingID]
 	manager.mu.Unlock()
-	recovered := *previous
-	recovered.mu = sync.Mutex{}
-	recovered.openTurnID = ""
-	recovered.activityRebuilt = false
-	recovered.activityEpoch = 0
-	recovered.activityObserver = nil
-	manager.mu.Lock()
-	manager.controls[created.BindingID] = &recovered
-	manager.mu.Unlock()
-	if !manager.reconcileCodexUnknown(created.BindingID, &recovered) {
+	if !manager.reconcileCodexUnknown(created.BindingID, previous) {
 		t.Fatal("restart could not persist recovered unknown")
 	}
 	unknown, _ := state.Get(authorizedContext(), created.BindingID)
-	controller.mu.Lock()
-	controller.readStatus = "active"
-	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
-	controller.listTurns = []codex.NativeTurn{{ID: nativeTurn, Status: "inProgress"}}
-	controller.mu.Unlock()
-	if !manager.reconcileCodexAuthoritativeRead(created.BindingID, &recovered) {
-		t.Fatal("restart rebuild did not store")
-	}
-	working, err := state.Get(authorizedContext(), created.BindingID)
-	if err != nil || working.Revision <= unknown.Revision || working.TurnState != "working" || working.AvailabilityCode != "busy" {
-		t.Fatalf("restart did not recover long turn: unknown=%+v working=%+v err=%v", unknown, working, err)
+	profile := controller.profile
+	restartedController := &fakeNativeController{profile: profile, readStatus: "idle", readTurns: []codex.Turn{},
+		listTurns: []codex.NativeTurn{{ID: nativeTurn, Status: "inProgress"}}}
+	restarted := newManagedControl(profile, nativeThread, nativeAccount, restartedController, previous.plane, previous.owner, previous.exit)
+	manager.retainControl(created.BindingID, restarted)
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > unknown.Revision && binding.TurnState == "working"
+	})
+	if working.Revision != unknown.Revision+1 || working.AvailabilityCode != "busy" {
+		t.Fatalf("restart did not recover long turn: unknown=%+v working=%+v", unknown, working)
 	}
 }
 
