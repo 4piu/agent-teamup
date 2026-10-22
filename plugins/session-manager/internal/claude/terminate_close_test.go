@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -42,5 +43,32 @@ func TestPartialWriteTerminationIsAConfirmedExitForClose(t *testing.T) {
 	defer closeCancel()
 	if err := controller.Close(closeCtx); err != nil {
 		t.Fatalf("Close after our own termination reported %v; the manager would not reconcile the binding", err)
+	}
+}
+
+// A process that dies from a signal the manager did not send is still an error for Close: only terminate's own signal is
+// the expected end of a failed controller (reviewer T2).
+func TestUnexpectedSignalDeathIsStillACloseError(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "claude")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 600\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	controller, err := Launch(context.Background(), LaunchOptions{Executable: script, Directory: dir, ExpectedSessionID: scriptedSession, CloseGrace: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(controller.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-controller.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the killed process was not reaped")
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := controller.Close(closeCtx); err == nil {
+		t.Fatal("a signal death the manager did not cause was not reported by Close")
 	}
 }
