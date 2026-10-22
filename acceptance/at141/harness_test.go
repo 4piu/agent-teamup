@@ -1,0 +1,396 @@
+//go:build acceptance
+
+// Package at141 holds the tester-owned end-to-end acceptance tests for AT-141
+// (a conversation is woken by every new message after a room restart). Owner:
+// Claude-Tester. Developers don't edit these files; a needed change goes to the
+// tester. Run them with: go test -tags acceptance -count=1 -v ./acceptance/at141/
+//
+// The harness is black-box: it builds the teamup binary once, creates scratch
+// rooms under /tmp, starts real server processes, and drives a real BYOC Claude
+// connector over MCP. Claude itself is replaced only at its native messaging
+// socket, where each wake-up arrives as one user frame.
+package at141
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var builtBinary string
+
+func TestMain(m *testing.M) {
+	directory, err := os.MkdirTemp("/tmp", "tu-at141-bin-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	builtBinary = filepath.Join(directory, "teamup")
+	build := exec.Command("go", "build", "-o", builtBinary, "./cmd/teamup-core")
+	build.Dir = moduleRoot()
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build teamup: %v\n%s", err, output)
+		os.Exit(2)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(directory)
+	os.Exit(code)
+}
+
+func moduleRoot() string {
+	output, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Dir(strings.TrimSpace(string(output)))
+}
+
+// room is one scratch project with its own isolated home and a real server.
+type room struct {
+	t    *testing.T
+	root string
+	path string
+	env  []string
+}
+
+func newRoom(t *testing.T) *room {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "tu-at141-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caches, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := strings.Split(strings.TrimSpace(string(caches)), "\n")
+	for _, directory := range []string{"home", "run"} {
+		if err := os.Mkdir(filepath.Join(root, directory), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &room{t: t, root: root, path: filepath.Join(root, "project")}
+	r.env = append(os.Environ(),
+		"GOMODCACHE="+cache[0], "GOCACHE="+cache[1],
+		"HOME="+filepath.Join(root, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
+		"XDG_DATA_HOME="+filepath.Join(root, "data"),
+		"XDG_STATE_HOME="+filepath.Join(root, "state"),
+		"XDG_RUNTIME_DIR="+filepath.Join(root, "run"),
+		"TEAMUP_ENABLE_TEST_COMMANDS=1",
+	)
+	if err := os.Mkdir(r.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.mustRun(root, "init", r.path)
+	// The wake is what's tested, not the normal-priority delay.
+	r.setConfig("normal_delay_ms", 0)
+	install := exec.Command("sh", filepath.Join(moduleRoot(), "scripts", "install.sh"), "local", "--project", r.path, "--binary", builtBinary)
+	install.Dir = moduleRoot()
+	install.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install: %v\n%s", err, output)
+	}
+	r.mustRun(r.path, "connector", "claude", "install")
+	r.up()
+	t.Cleanup(func() {
+		_, _ = r.run(r.path, nil, "server", "down", "--force")
+		if os.Getenv("AT141_KEEP") == "" {
+			_ = os.RemoveAll(root)
+		}
+	})
+	return r
+}
+
+func (r *room) setConfig(name string, value any) {
+	path := filepath.Join(r.path, ".teamup", "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		r.t.Fatal(err)
+	}
+	document[name] = value
+	if data, err = json.Marshal(document); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *room) command(directory string, extra []string, arguments ...string) *exec.Cmd {
+	binary := filepath.Join(r.path, ".teamup", "bin", "teamup-core")
+	if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() {
+		binary = builtBinary
+	}
+	command := exec.Command(binary, arguments...)
+	command.Dir = directory
+	command.Env = append(append([]string{}, r.env...), extra...)
+	return command
+}
+
+func (r *room) run(directory string, extra []string, arguments ...string) (string, error) {
+	output, err := r.command(directory, extra, arguments...).CombinedOutput()
+	return string(output), err
+}
+
+func (r *room) mustRun(directory string, arguments ...string) string {
+	r.t.Helper()
+	output, err := r.run(directory, nil, arguments...)
+	if err != nil {
+		r.t.Fatalf("teamup %v: %v\n%s", arguments, err, output)
+	}
+	return output
+}
+
+// up starts the server and holds it: reads never start it or extend an idle timeout.
+func (r *room) up() { r.t.Helper(); r.mustRun(r.path, "server", "up", "-d") }
+
+// restart stops the real server process and starts a new one.
+func (r *room) restart() {
+	r.t.Helper()
+	before := r.serverPID()
+	r.mustRun(r.path, "server", "down")
+	r.up()
+	if after := r.serverPID(); after == before || after == "" {
+		r.t.Fatalf("server process did not change across the restart: %q -> %q", before, after)
+	}
+}
+
+func (r *room) serverPID() string {
+	for _, line := range strings.Split(r.mustRun(r.path, "server", "status"), "\n") {
+		if strings.HasPrefix(line, "PID: ") {
+			return strings.TrimPrefix(line, "PID: ")
+		}
+	}
+	return ""
+}
+
+func (r *room) roomID() string {
+	for _, line := range strings.Split(r.mustRun(r.path, "server", "status"), "\n") {
+		if strings.HasPrefix(line, "Room: ") {
+			return strings.TrimPrefix(line, "Room: ")
+		}
+	}
+	r.t.Fatal("no room ID in server status")
+	return ""
+}
+
+func (r *room) memberID(displayName string) string {
+	r.t.Helper()
+	var page struct {
+		Members []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+	}
+	output := r.mustRun(r.path, "chat", "members", "--json")
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, member := range page.Members {
+		if member.DisplayName == displayName {
+			return member.ID
+		}
+	}
+	r.t.Fatalf("member %q not found: %s", displayName, output)
+	return ""
+}
+
+func (r *room) globalChannel() string {
+	r.t.Helper()
+	var page struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	output := r.mustRun(r.path, "chat", "channels", "--json")
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, channel := range page.Channels {
+		if channel.Name == "global" {
+			return channel.ID
+		}
+	}
+	r.t.Fatalf("no global channel: %s", output)
+	return ""
+}
+
+// send posts a message from the operator to one member and returns its ID.
+func (r *room) send(to, text, priority string) string {
+	r.t.Helper()
+	output := r.mustRun(r.path, "chat", "send", "--channel", r.globalChannel(), "--to", to, "--text", text, "--priority", priority, "--json")
+	var admission struct {
+		Message struct{ ID string } `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" {
+		r.t.Fatalf("send: %v %s", err, output)
+	}
+	return admission.Message.ID
+}
+
+// claude is a BYOC Claude conversation: the real connector process, joined to
+// the room, with a fake native messaging socket standing in for Claude Code.
+type claude struct {
+	t         *testing.T
+	sessionID string
+	memberID  string
+	session   *mcp.ClientSession
+	process   *exec.Cmd
+	wakes     chan string
+	socketErr chan error
+}
+
+func (r *room) joinClaude(sessionID string) *claude {
+	r.t.Helper()
+	socketPath := filepath.Join(r.root, "claude-native-"+sessionID[:8]+".sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = listener.Close() })
+	c := &claude{t: r.t, sessionID: sessionID, wakes: make(chan string, 32), socketErr: make(chan error, 8)}
+	go func() {
+		for {
+			connection, err := listener.AcceptUnix()
+			if err != nil {
+				return
+			}
+			scanner := bufio.NewScanner(connection)
+			var auth map[string]any
+			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &auth) != nil || auth["type"] != "auth" || auth["token"] != "acceptance-token" {
+				c.socketErr <- errors.New("invalid native socket auth frame")
+				_ = connection.Close()
+				continue
+			}
+			var frame struct {
+				Type    string                         `json:"type"`
+				Message struct{ Role, Content string } `json:"message"`
+			}
+			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.Message.Content == "" {
+				c.socketErr <- errors.New("invalid native socket message frame")
+				_ = connection.Close()
+				continue
+			}
+			c.wakes <- frame.Message.Content
+			_ = connection.Close()
+		}
+	}()
+	c.process = r.command(r.path, []string{
+		"CLAUDE_CODE_SESSION_ID=" + sessionID,
+		"CLAUDE_PROJECT_DIR=" + r.path,
+		"TEAMUP_EXPECTED_ROOM_ID=" + r.roomID(),
+		"CLAUDE_CODE_MESSAGING_SOCKET=" + socketPath,
+		"CLAUDE_CODE_MESSAGING_TOKEN=acceptance-token",
+	}, "connector", "claude", "mcp")
+	client := mcp.NewClient(&mcp.Implementation{Name: "at141-acceptance", Version: "1"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: c.process}, nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c.session = session
+	r.t.Cleanup(func() { _ = session.Close() })
+	joined := c.call("join", map[string]any{"session_id": sessionID, "idempotency_key": "at141-join"})
+	if !strings.Contains(joined, `"outcome":"joined_ready"`) {
+		r.t.Fatalf("join: %s", joined)
+	}
+	c.memberID = r.memberID("Claude " + sessionID[:8])
+	return c
+}
+
+func (c *claude) call(tool string, arguments map[string]any) string {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	result, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: arguments})
+	if err != nil {
+		c.t.Fatalf("%s: %v", tool, err)
+	}
+	var parts []string
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			parts = append(parts, text.Text)
+		}
+	}
+	text := strings.Join(parts, "\n")
+	if result.IsError {
+		return "ERROR: " + text
+	}
+	return text
+}
+
+// connected is the connector's own status: what it reports to Claude.
+func (c *claude) connected() (bool, string) {
+	text := c.call("status", map[string]any{"session_id": c.sessionID})
+	return strings.Contains(text, `"connected":true`), text
+}
+
+// awaitConnected waits for the connector to report connected again.
+func (c *claude) awaitConnected(within time.Duration) {
+	c.t.Helper()
+	deadline := time.Now().Add(within)
+	last := ""
+	for time.Now().Before(deadline) {
+		ok, text := c.connected()
+		if ok {
+			return
+		}
+		last = text
+		time.Sleep(250 * time.Millisecond)
+	}
+	c.t.Fatalf("connector did not report connected within %s; last status: %s", within, last)
+}
+
+// expectWake waits for one wake-up on the native socket.
+func (c *claude) expectWake(within time.Duration, what string) string {
+	c.t.Helper()
+	select {
+	case wake := <-c.wakes:
+		return wake
+	case err := <-c.socketErr:
+		c.t.Fatalf("%s: %v", what, err)
+	case <-time.After(within):
+		c.t.Fatalf("%s: no wake-up reached the conversation within %s", what, within)
+	}
+	return ""
+}
+
+// readAndAcknowledge reads the conversation's inbox and acknowledges one
+// message, as the agent would after a wake, so no reminder is left pending.
+func (c *claude) readAndAcknowledge(messageID string) {
+	c.t.Helper()
+	inbox := c.call("inbox", map[string]any{"session_id": c.sessionID, "after_sequence": 0, "limit": 50})
+	if !strings.Contains(inbox, messageID) {
+		c.t.Fatalf("inbox lacks %s: %s", messageID, inbox)
+	}
+	if acked := c.call("acknowledge", map[string]any{"session_id": c.sessionID, "ids": []string{messageID}}); strings.HasPrefix(acked, "ERROR") {
+		c.t.Fatalf("acknowledge: %s", acked)
+	}
+}
+
+// drainWakes discards wake-ups already delivered.
+func (c *claude) drainWakes() {
+	for {
+		select {
+		case <-c.wakes:
+		case <-time.After(300 * time.Millisecond):
+			return
+		}
+	}
+}
