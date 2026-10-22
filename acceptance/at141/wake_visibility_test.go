@@ -7,29 +7,119 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // AT-141 A3: a failed wake is never silent.
 
-// wakeLog returns the connector wake-log lines that name the member, from
-// every file under the project's .teamup/logs/connectors/.
+// wakeLogPath is the member's connector wake log (AT-141 A4 item 6).
+func (r *room) wakeLogPath(memberID string) string {
+	return filepath.Join(r.path, ".teamup", "logs", "connectors", memberID+".wake.jsonl")
+}
+
+// wakeLog returns the member's wake-log lines, the current file and its .1.
 func (r *room) wakeLog(memberID string) []string {
 	var lines []string
-	files, _ := filepath.Glob(filepath.Join(r.path, ".teamup", "logs", "connectors", "*"))
-	for _, file := range files {
+	for _, file := range []string{r.wakeLogPath(memberID) + ".1", r.wakeLogPath(memberID)} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if strings.Contains(line, memberID) {
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if line != "" {
 				lines = append(lines, line)
 			}
 		}
 	}
 	return lines
+}
+
+// wakeHealth is the member's durable wake_health facet from the room's
+// member list (AT-141 A4 item 1); nil means no warning.
+func (r *room) wakeHealth(memberID string) map[string]any {
+	r.t.Helper()
+	var page struct {
+		Members []map[string]any `json:"members"`
+	}
+	output := r.mustRun(r.path, "chat", "members", "--json")
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, member := range page.Members {
+		if member["id"] == memberID {
+			health, _ := member["wake_health"].(map[string]any)
+			return health
+		}
+	}
+	r.t.Fatalf("member %s not listed", memberID)
+	return nil
+}
+
+// awaitWarning waits for the member's wake_health to open with a state in want.
+func (r *room) awaitWarning(memberID string, within time.Duration, want ...string) map[string]any {
+	r.t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if health := r.wakeHealth(memberID); health != nil {
+			for _, state := range want {
+				if health["state"] == state {
+					return health
+				}
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return nil
+}
+
+// awaitCleared waits for the member's wake_health to be gone.
+func (r *room) awaitCleared(memberID string, within time.Duration) bool {
+	r.t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if r.wakeHealth(memberID) == nil {
+			return true
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return false
+}
+
+// checkWakeLogSafety: the log's modes and content rules (A4 item 6). The
+// forbidden strings are the message texts sent, the session handles seen, and
+// the native token.
+func (r *room) checkWakeLogSafety(memberID string, forbidden ...string) {
+	r.t.Helper()
+	directory := filepath.Dir(r.wakeLogPath(memberID))
+	if info, err := os.Lstat(directory); err != nil || info.Mode().Perm() != 0o700 || !info.IsDir() {
+		r.t.Errorf("wake log directory %s: mode %v, err %v; want a 0700 directory", directory, modeOf(info), err)
+	}
+	if info, err := os.Lstat(r.wakeLogPath(memberID)); err != nil || info.Mode().Perm() != 0o600 || !info.Mode().IsRegular() {
+		r.t.Errorf("wake log %s: mode %v, err %v; want a 0600 regular file", r.wakeLogPath(memberID), modeOf(info), err)
+	}
+	for _, line := range r.wakeLog(memberID) {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			r.t.Errorf("wake log line is not one JSON record: %q", line)
+		}
+		if strings.Contains(line, "ses_") {
+			r.t.Errorf("wake log holds a session handle: %q", line)
+		}
+		for _, secret := range forbidden {
+			if secret != "" && strings.Contains(line, secret) {
+				r.t.Errorf("wake log holds %q: %q", secret, line)
+			}
+		}
+	}
+}
+
+func modeOf(info os.FileInfo) any {
+	if info == nil {
+		return "none"
+	}
+	return info.Mode()
 }
 
 // ownerNotices returns the owner's unread private notices as raw JSON objects.
@@ -75,50 +165,80 @@ func (r *room) noticeAbout(memberID, displayName string) map[string]any {
 	return nil
 }
 
-// T-10: a refused native submit makes the owner notice appear within 10 s and
-// the wake log has the lines. A later successful wake clears it.
-//
-// The row and card warning ("Wake-ups aren't reaching this conversation.
-// Reconnect it in its app.") is checked once the readiness pass has chosen its
-// mechanism; until then this test pins the log and the owner notice.
+// T-10 (AT-141 A3/A4): a refused native submit, on the real Claude connector
+// path, makes the member's wake_health warning and an owner notice appear
+// within 10 s, and the wake log has the lines. A later wake that Claude Code
+// accepts clears the warning. The log stays private and content-free.
 func TestT10FailedWakeIsVisible(t *testing.T) {
 	r := newRoom(t)
 	c := r.joinClaude("41000000-0000-4000-8000-000000000010")
 	displayName := "Claude " + c.sessionID[:8]
 	baseline(t, r, c)
 	c.refuseNative()
-	failed := r.send(c.memberID, "AT-141 T-10 sent while Claude Code refuses wakes", "urgent")
-	deadline := time.Now().Add(10 * time.Second)
-	var notice map[string]any
-	var logged []string
-	for time.Now().Before(deadline) && (notice == nil || !hasFailureLine(logged)) {
-		time.Sleep(500 * time.Millisecond)
-		notice = r.noticeAbout(c.memberID, displayName)
-		logged = r.wakeLog(c.memberID)
-	}
-	if !hasFailureLine(logged) {
-		t.Errorf("T-10: no failed or uncertain wake line for %s under .teamup/logs/connectors/ within 10 s; lines: %q", c.memberID, logged)
+	const failedText = "AT-141 T-10 sent while Claude Code refuses wakes"
+	failed := r.send(c.memberID, failedText, "urgent")
+	health := r.awaitWarning(c.memberID, 10*time.Second, "failed", "uncertain")
+	notice := r.noticeAbout(c.memberID, displayName)
+	logged := r.wakeLog(c.memberID)
+	if health == nil {
+		t.Errorf("T-10: no failed or uncertain wake_health on %s within 10 s of a refused wake", c.memberID)
 	}
 	if notice == nil {
 		t.Errorf("T-10: no owner notice about %s within 10 s of a refused wake", displayName)
 	}
+	if !hasFailureLine(logged) {
+		t.Errorf("T-10: no failed or uncertain line in %s; lines: %q", r.wakeLogPath(c.memberID), logged)
+	}
 	if t.Failed() {
 		return
 	}
-	t.Logf("T-10: notice %v; log %q", notice, logged)
-	// The next good wake clears it.
+	t.Logf("T-10: wake_health %v; notice %v", health, notice)
+	// The next wake Claude Code accepts clears the warning.
 	c.restoreNative()
-	cleared := r.send(c.memberID, "AT-141 T-10 after Claude Code accepts wakes again", "urgent")
+	const clearedText = "AT-141 T-10 after Claude Code accepts wakes again"
+	cleared := r.send(c.memberID, clearedText, "urgent")
 	c.expectWake(30*time.Second, "T-10 a wake after the native socket is back")
-	deadline = time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) && r.noticeAbout(c.memberID, displayName) != nil {
-		time.Sleep(500 * time.Millisecond)
+	if !r.awaitCleared(c.memberID, 10*time.Second) {
+		t.Errorf("T-10: wake_health is still set after an accepted wake: %v", r.wakeHealth(c.memberID))
 	}
-	if still := r.noticeAbout(c.memberID, displayName); still != nil {
-		t.Errorf("T-10: the owner notice is still open after a delivered wake: %v", still)
-	}
+	r.checkWakeLogSafety(c.memberID, failedText, clearedText, "acceptance-token")
 	c.readAndAcknowledge(failed)
 	c.readAndAcknowledge(cleared)
+}
+
+// T-13 (AT-141 A4 item 4): a connector that stops reading. The connector is
+// paused, so the wake frame is written but no `received` report comes back;
+// a pump_stalled warning appears within about 10 s. Once it runs again and
+// Claude Code accepts the wake, the warning clears.
+func TestT13StalledPumpIsVisible(t *testing.T) {
+	r := newRoom(t)
+	c := r.joinClaude("41000000-0000-4000-8000-000000000013")
+	baseline(t, r, c)
+	if err := c.process.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	resumed := false
+	resume := func() {
+		if !resumed {
+			resumed = true
+			_ = c.process.Process.Signal(syscall.SIGCONT)
+		}
+	}
+	t.Cleanup(resume)
+	stalled := r.send(c.memberID, "AT-141 T-13 sent while the connector stopped reading", "urgent")
+	health := r.awaitWarning(c.memberID, 15*time.Second, "stalled")
+	if health == nil {
+		t.Fatalf("T-13: no stalled wake_health within 15 s of a wake the connector never received (now %v)", r.wakeHealth(c.memberID))
+	}
+	if reason, _ := health["reason"].(string); !strings.Contains(reason, "pump_stalled") {
+		t.Errorf("T-13: wake_health reason = %q, want pump_stalled", reason)
+	}
+	resume()
+	c.expectWake(30*time.Second, "T-13 the held wake once the connector runs again")
+	if !r.awaitCleared(c.memberID, 15*time.Second) {
+		t.Errorf("T-13: wake_health is still set after the connector recovered: %v", r.wakeHealth(c.memberID))
+	}
+	c.readAndAcknowledge(stalled)
 }
 
 func hasFailureLine(lines []string) bool {
