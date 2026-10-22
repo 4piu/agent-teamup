@@ -36,7 +36,7 @@ describe("the expiry presets", () => {
   });
   it("reports a failed save with its message", async () => {
     expect(await saveExpiry(async () => { throw new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
-    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("The room had a problem with this. Try again; if it keeps happening, restart the room.");
+    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("Something went wrong on this page. Reload it.");
   });
 });
 

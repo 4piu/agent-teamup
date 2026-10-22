@@ -1,12 +1,14 @@
 import {describe, expect, it, vi} from "vitest";
-import {conflictText, describeFailure, failureKind, failureText, rejectedText, serverText, sessionText, tooLargeText, unreachableText} from "./failure";
+import {conflictText, describeFailure, pageText, failureKind, failureText, rejectedText, serverText, sessionText, tooLargeText, unreachableText} from "./failure";
 import {HTTPError, TransportResponseLostError} from "./transport";
 
 const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
 
 describe("failure sentences (AT-144 D4)", () => {
   it("maps each status to its kind and sentence", () => {
-    expect(describeFailure(new TypeError("Failed to fetch"))).toBe(unreachableText);
+    // Only a real fetch failure on a read says the room can't be reached; a write that lost its answer is uncertain.
+    expect(describeFailure(new TransportResponseLostError(new TypeError("Failed to fetch"), true))).toBe(unreachableText);
+    expect(failureKind(new TransportResponseLostError(new TypeError("Failed to fetch"), false))).toBe("uncertain");
     expect(describeFailure(failure(502, {message: "upstream_unavailable"}))).toBe(unreachableText);
     expect(describeFailure(failure(504))).toBe(unreachableText);
     expect(describeFailure(failure(401))).toBe(sessionText);
@@ -15,14 +17,14 @@ describe("failure sentences (AT-144 D4)", () => {
     expect(describeFailure(failure(409, {code: "revision_conflict", message: "resource revision is stale"}))).toBe(conflictText);
     expect(describeFailure(failure(412))).toBe(conflictText);
     expect(describeFailure(failure(500, {code: "internal_error", message: "an internal server error occurred"}))).toBe(serverText);
-    expect(describeFailure(new Error("anything the UI threw"))).toBe(serverText);
-    expect(describeFailure("not an error")).toBe(serverText);
+    // Anything else is a fault in the page itself, however it is shaped.
+    for (const fault of [new Error("anything the UI threw"), new TypeError("Cannot read properties of undefined"), "not an error", undefined]) expect(describeFailure(fault)).toBe(pageText);
     expect(failureKind(failure(400))).toBe("rejected");
   });
 
   it("never puts the server's text, a status or a code on the screen", () => {
     for (const error of [failure(500, {message: "database is locked"}), failure(409, {code: "binding_conflict", message: "binding conflicts with its registration"}),
-      failure(400, {code: "invalid_request", message: "history cursors are mutually exclusive"}), failure(422, {message: "undeclared_resource_type"}), failure(502), new TypeError("Failed to fetch")]) {
+      failure(400, {code: "invalid_request", message: "history cursors are mutually exclusive"}), failure(422, {message: "undeclared_resource_type"}), failure(502), new TransportResponseLostError(new TypeError("Failed to fetch"), true), new TypeError("Cannot read properties of undefined")]) {
       const text = describeFailure(error);
       expect(text).not.toMatch(/\(\d{3}\)|database|binding|cursor|undeclared|fetch|_/);
     }

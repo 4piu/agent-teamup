@@ -279,7 +279,9 @@ export class RoomController {
   async message(messageID: string): Promise<Message | undefined> {
     try {
       const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-      return typeof message === "object" && message !== null && message.id === messageID ? this.noteRead([message])[0] : undefined;
+      // A different message is not "gone": the room answered something else, so the caller must treat the read as failed.
+      if (typeof message !== "object" || message === null || message.id !== messageID) throw new Error("The room returned the wrong message.");
+      return this.noteRead([message])[0];
     } catch (error) {
       if (error instanceof HTTPError && error.status === 404) return undefined;
       throw error;

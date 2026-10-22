@@ -1,7 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {conflictNotice, effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, SidebarOrderStore, type SidebarOrder} from "./sidebar-order";
 import {HTTPError, TransportResponseLostError, type RoomRequestInit, type RoomTransport} from "./transport";
-import {tooLargeText} from "./failure";
 
 const item = (id: string) => ({id, name: id});
 const ids = (list: {id: string}[]) => list.map((entry) => entry.id);
@@ -106,10 +105,10 @@ describe("the order store", () => {
     const transport = new FakeTransport();
     const store = new SidebarOrderStore(transport);
     await store.save("channels", ["c1", "c2"], "ok");
-    transport.failNext = new HTTPError(413, {error: {code: "order_too_large", message: "The order list is larger than the 256 KiB limit; the saved order is unchanged."}});
+    transport.failNext = new HTTPError(413, {error: {code: "order_too_large", message: "The order list is larger than the 256 KiB limit; the saved order is unchanged.", details: {limit: 262144}}});
     await store.save("channels", ["c2", "c1"], "no");
     expect(store.current().channels).toEqual(["c1", "c2"]);
-    expect(store.notice()).toEqual({kind: "channels", text: tooLargeText});
+    expect(store.notice()).toEqual({kind: "channels", text: "This is over the 256 KB limit."});
     expect(store.announcement()).toBeUndefined();
     expect(store.busy()).toBe(false);
   });

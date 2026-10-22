@@ -6,7 +6,7 @@ import {HTTPError, TransportResponseLostError} from "./transport";
  * mapping turns any failure into one plain sentence (AT-144 D4); the raw text
  * a server or browser produced goes to the console, never to the page.
  */
-export type FailureKind = "uncertain" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "server";
+export type FailureKind = "uncertain" | "page" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "server";
 
 /**
  * An Error whose message its owner wrote for the screen, such as a refusal the
@@ -18,6 +18,7 @@ export const unreachableText = "Can't reach the room. Check your connection and 
 export const sessionText = "The room didn't accept this from this browser. Reload the page.";
 export const goneText = "This no longer exists.";
 export const conflictText = "Someone changed this first. Refresh and try again.";
+export const pageText = "Something went wrong on this page. Reload it.";
 export const serverText = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
 export const rejectedText = "The room didn't accept this. Check what you entered and try again.";
 export const lostStreamText = "Lost the live connection. Reconnecting…";
@@ -94,7 +95,9 @@ function arrived(error: unknown): unknown {
 export function failureKind(failed: unknown): FailureKind {
   const error = arrived(failed);
   if (error instanceof SyntaxError) return "server";
-  if (error instanceof TransportResponseLostError || error instanceof OwnWording) return "uncertain";
+  // Only a real fetch failure means the room could not be reached; a read that lost its answer has nothing uncertain behind it.
+  if (error instanceof TransportResponseLostError) return error.read && error.cause instanceof TypeError ? "unreachable" : "uncertain";
+  if (error instanceof OwnWording) return "uncertain";
   if (error instanceof HTTPError) {
     const {status} = error;
     if (status === 401 || status === 403) return "session";
@@ -108,8 +111,8 @@ export function failureKind(failed: unknown): FailureKind {
     if (status === 400 || status === 413 || status === 422) return "rejected";
     return "server";
   }
-  if (error instanceof TypeError) return "unreachable";
-  return "server";
+  // Anything else is a fault in the page itself, not a failure of the room.
+  return "page";
 }
 
 /** The sentence a screen shows for a failure, and nothing else of it. */
@@ -118,6 +121,7 @@ export function describeFailure(failed: unknown): string {
   switch (failureKind(error)) {
     case "uncertain": return (error as Error).message; // the lost-reply sentence, or text its owner wrote
     case "unreachable": return unreachableText;
+    case "page": return pageText;
     case "session": return sessionText;
     case "conflict": {
       const code = errorBody(error as HTTPError).code;

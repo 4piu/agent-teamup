@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {goneText, lostStreamText, serverText} from "./failure";
+import {goneText, lostStreamText, serverText, unreachableText} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
@@ -300,11 +300,11 @@ describe("RoomController synchronization", () => {
 
   it("blocks automatic paging after failure until an explicit retry succeeds", async () => {
     const transport = new FakeTransport();
-    transport.responses = [snapshot(12), page(10, true, 6), new Error("page unavailable"), page(4, true, 2), page(1)];
+    transport.responses = [snapshot(12), page(10, true, 6), new TransportResponseLostError(new TypeError("page unavailable"), true), page(4, true, 2), page(1)];
     const controller = new RoomController(transport);
     await controller.start();
     await controller.loadOlder(true);
-    expect(controller.olderError).toBe(serverText);
+    expect(controller.olderError).toBe(unreachableText);
     expect(controller.olderError).not.toContain("page unavailable");
     const count = transport.requests.length;
     await controller.loadOlder(true);
@@ -391,7 +391,7 @@ describe("RoomController synchronization", () => {
 
   it("shows disconnected only after three failed reconnect attempts, and stays so until connected", async () => {
     const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2), new Error("room down"), new Error("room down"), new Error("room down")];
+    transport.responses = [snapshot(3), page(2), new TransportResponseLostError(new TypeError("room down"), true), new TransportResponseLostError(new TypeError("room down"), true), new TransportResponseLostError(new TypeError("room down"), true)];
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.snapshot", live());
@@ -404,7 +404,7 @@ describe("RoomController synchronization", () => {
     transport.runTimer(2); await settle();
     expect(controller.current().connection).toBe("disconnected");
     expect(controller.current().userRetryFailed).toBeUndefined();
-    expect(controller.current().error).toBe(serverText);
+    expect(controller.current().error).toBe(unreachableText);
     expect(controller.current().error).not.toContain("room down");
     transport.responses = [snapshot(5), page(4)];
     transport.runTimer(3); await settle();
@@ -416,7 +416,7 @@ describe("RoomController synchronization", () => {
 
   it("Retry on the disconnected notice reconnects now, without waiting for the next backoff, and clears the pending retry", async () => {
     const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2), new Error("room down"), new Error("room down"), new Error("room down")];
+    transport.responses = [snapshot(3), page(2), new TransportResponseLostError(new TypeError("room down"), true), new TransportResponseLostError(new TypeError("room down"), true), new TransportResponseLostError(new TypeError("room down"), true)];
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.snapshot", live());
@@ -493,7 +493,7 @@ describe("RoomController synchronization", () => {
 
   it("cancels a stale stream retry when an invalidation resync starts", async () => {
     const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2), new Error("room down")];
+    transport.responses = [snapshot(3), page(2), new TransportResponseLostError(new TypeError("room down"), true)];
     const controller = new RoomController(transport);
     await controller.start();
     const source = transport.sources[0];
@@ -1067,6 +1067,45 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       transport.messageReads.set("msg_elsewhere",[new HTTPError(404)]);
       await controller.refreshQuestionMessage("msg_elsewhere");
       expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
+    it("a successful Refresh clears every kind, including a message and a question card the re-read does not hold (AT-144 A6 #1)",async()=>{
+      const spy=warn();
+      const {transport,controller,source}=await started();
+      transport.inboxResponses=[new HTTPError(503)];
+      await controller.refreshInbox();
+      transport.messageReads.set("msg_gone_from_view",[new HTTPError(500)]);
+      await expect(controller.refreshQuestionMessage("msg_gone_from_view")).rejects.toBeInstanceOf(HTTPError);
+      transport.messageReads.set("msg_other",[new HTTPError(500)]);
+      source.emit("durable.event",reactionsUpdate(3,"msg_other"));await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      await controller.refreshOutOfDate();await settle();
+      expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
+    it("a re-read that answers with a different message marks the screen out of date and removes nothing (AT-144 A6 #3, N11)",async()=>{
+      const spy=warn();
+      const {transport,controller,source}=await started();
+      // The ticks of msg_1: the room answers with msg_2.
+      transport.messageReads.set("msg_1",[tracked("msg_2",2,[["mem_human","acknowledged"]])]);
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      expect(controller.current().messages.map((message)=>message.id)).toEqual(["msg_1","msg_2"]);
+      await controller.refreshOutOfDate();await settle();
+      // The reactions of msg_2: the room answers with msg_1.
+      transport.messageReads.set("msg_2",[tracked("msg_1",1,[["mem_human","unread"]])]);
+      source.emit("durable.event",reactionsUpdate(4,"msg_2"));await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      // A question card: the room answers with another message, which is not "gone".
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      await controller.refreshOutOfDate();await settle();
+      transport.messageReads.set("msg_q",[tracked("msg_1",1,[["mem_human","unread"]])]);
+      await expect(controller.refreshQuestionMessage("msg_q")).rejects.toThrow();
+      expect(controller.questionGone("msg_q")).toBe(false);
+      expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();
     });
 

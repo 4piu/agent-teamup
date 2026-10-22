@@ -34,7 +34,8 @@ function httpErrorMessage(status: number, document: unknown): string {
   return typeof reason === "string" && reason.trim() ? `${reason.trim()} (${status})` : `Teamup request failed (${status})`;
 }
 export class TransportResponseLostError extends Error {
-  constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
+  /** `read`: the request only read, so a lost answer left nothing uncertain behind it. */
+  constructor(cause?: unknown, readonly read = false) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
 }
 export const reconnectDelay = (attempt: number): number => Math.min(250 * 2 ** attempt, 10_000);
 // Decision: bind resources to an explicit authenticated prefix, not the page URL.
@@ -57,7 +58,7 @@ export function createBrowserTransport(session: BrowserSession, authenticatedBas
       }
       let response: Response;
       try { response = await fetch(browserURL(path, authenticatedBase), {...init, method, headers, credentials: "same-origin"}); }
-      catch (error) { throw new TransportResponseLostError(error); }
+      catch (error) { throw new TransportResponseLostError(error, method === "GET" || method === "HEAD"); }
       if (!response.ok) {
         let document: unknown;
         try { document = init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json(); } catch { /* status remains definitive */ }
@@ -74,7 +75,7 @@ export function createBrowserTransport(session: BrowserSession, authenticatedBas
       }
       if (response.status === 204) return undefined as T;
       try { return (init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json()) as T; }
-      catch (error) { throw new TransportResponseLostError(error); }
+      catch (error) { throw new TransportResponseLostError(error, method === "GET" || method === "HEAD"); }
     },
     events(path: string): EventSourceLike { return sessionEvents(browserURL(path, authenticatedBase), session); },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
