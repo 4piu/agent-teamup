@@ -1,0 +1,81 @@
+import {describe, expect, it, vi} from "vitest";
+import {conflictText, describeFailure, failureKind, failureText, rejectedText, serverText, sessionText, unreachableText} from "./failure";
+import {HTTPError, TransportResponseLostError} from "./transport";
+
+const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
+
+describe("failure sentences (AT-144 D4)", () => {
+  it("maps each status to its kind and sentence", () => {
+    expect(describeFailure(new TypeError("Failed to fetch"))).toBe(unreachableText);
+    expect(describeFailure(failure(401))).toBe(sessionText);
+    expect(describeFailure(failure(403, {code: "forbidden", message: "operation is not authorized"}))).toBe(sessionText);
+    expect(describeFailure(failure(404, {code: "not_found", message: "resource was not found"}))).toBe("This no longer exists.");
+    expect(describeFailure(failure(409, {code: "revision_conflict", message: "resource revision is stale"}))).toBe(conflictText);
+    expect(describeFailure(failure(412))).toBe(conflictText);
+    expect(describeFailure(failure(500, {code: "internal_error", message: "an internal server error occurred"}))).toBe(serverText);
+    expect(describeFailure(new Error("anything the UI threw"))).toBe(serverText);
+    expect(describeFailure("not an error")).toBe(serverText);
+    expect(failureKind(failure(400))).toBe("rejected");
+  });
+
+  it("never puts the server's text, a status or a code on the screen", () => {
+    for (const error of [failure(500, {message: "database is locked"}), failure(409, {code: "binding_conflict", message: "binding conflicts with its registration"}),
+      failure(400, {code: "invalid_request", message: "history cursors are mutually exclusive"}), failure(422, {message: "undeclared_resource_type"}), failure(502), new TypeError("Failed to fetch")]) {
+      const text = describeFailure(error);
+      expect(text).not.toMatch(/\(\d{3}\)|database|binding|cursor|undeclared|fetch|_/);
+    }
+  });
+
+  it("keeps the exact-retry sentence of a lost reply", () => {
+    const lost = new TransportResponseLostError(new TypeError("Failed to fetch"));
+    expect(failureKind(lost)).toBe("uncertain");
+    expect(describeFailure(lost)).toBe("The request may have reached Teamup, but its response was lost.");
+  });
+
+  it("shows a reviewed 400 reason in plain words and any other as the generic sentence", () => {
+    const bad = (message: string) => describeFailure(failure(400, {code: "invalid_request", message}));
+    expect(bad("message content is empty or invalid")).toBe("Write a message first.");
+    expect(bad("attachment file name must not contain '/' or control characters")).toBe("This file's name or type isn't accepted. Rename it and try again.");
+    expect(bad("mention 1 (\"@ada\" at code point 0) names no existing member")).toBe("A person or channel you mentioned is no longer in the room. Remove the mention and send again.");
+    expect(bad("non-global channel name is required")).toBe("Channel names can be any text except blank or “global”.");
+    expect(bad("channel name is required")).toBe("Channel names can be any text except blank or “global”.");
+    expect(bad("instruction text is blank, invalid, or too large")).toBe("The channel instruction is empty or too long.");
+    expect(bad("invalid room instruction revision or text")).toBe("The room instructions are empty or too long.");
+    expect(bad("member display name is required")).toBe("Give this member a name.");
+    expect(bad("search text is empty")).toBe("Type a word to search for.");
+    expect(bad("search text has no searchable words")).toBe("Type a word to search for.");
+    expect(bad("search text is longer than 200 bytes")).toBe("That search is too long.");
+    expect(bad("question \"q1\" needs a choice or text")).toBe("Answer every question first.");
+    expect(bad("The project name must contain 1–128 characters and no control characters, or null to clear it.")).toBe("The project name must be 1 to 128 characters with no control characters.");
+    expect(bad("expire_after_days must be null or a positive whole number of days.")).toBe("Expiry must be a whole number of days.");
+    expect(bad("The order is not valid: each list needs unique, well-formed IDs.")).toBe("The order changed somewhere else. Refresh and try again.");
+    expect(bad("limit must be between 1 and 100")).toBe(rejectedText);
+    expect(bad("invalid cursor")).toBe(rejectedText);
+    expect(describeFailure(failure(400, {code: "native_deletion_unsupported", message: "native conversation deletion is not supported; remove retains it"})))
+      .toBe("This agent's own conversation can't be deleted here.");
+    expect(describeFailure(failure(400, {code: "invalid_request", message: "attachment is larger than max_attachment_bytes", details: {setting: "max_attachment_bytes", limit: 10}})))
+      .toBe("This is larger than the room allows.");
+  });
+
+  it("gives the statuses D4 left open their own sentences", () => {
+    expect(describeFailure(failure(410, {code: "attachment_removed", message: "the operator removed this attachment"}))).toBe("This file was removed.");
+    expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1200}}))).toBe("Too many requests. Try again in 2 seconds.");
+    expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1}}))).toBe("Too many requests. Try again in 1 second.");
+    expect(describeFailure(failure(429, {code: "rate_limited", message: "command rate limit reached"}))).toBe("Too many requests. Wait a moment and try again.");
+    expect(describeFailure(failure(503, {code: "server_stopping"}))).toBe("The room is restarting. Try again in a moment.");
+    expect(describeFailure(failure(503, {code: "channel_cleanup_pending"}))).toBe("This channel is still being deleted. Try again in a moment.");
+    expect(describeFailure(failure(507, {code: "storage_unavailable"}))).toBe("The room can't save right now. Its disk may be full.");
+    expect(describeFailure(failure(409, {code: "channel_archived"}))).toBe("This channel was archived.");
+    expect(describeFailure(failure(409, {code: "channel_deleted"}))).toBe("This channel was deleted.");
+    expect(describeFailure(failure(409, {code: "member_dismissed"}))).toBe("This member is no longer in the room.");
+    expect(describeFailure(failure(409, {code: "resource_conflict"}))).toBe(conflictText);
+  });
+
+  it("sends the raw failure to the console and nowhere else", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = failure(500, {message: "database is locked"});
+    expect(failureText(error)).toBe(serverText);
+    expect(warn).toHaveBeenCalledWith("Teamup request failed", error);
+    warn.mockRestore();
+  });
+});
