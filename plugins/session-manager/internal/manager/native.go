@@ -849,11 +849,35 @@ func (manager *NativeManager) finishFailure(ctx context.Context, commandID, term
 }
 
 func (manager *NativeManager) finishFailurePatch(ctx context.Context, commandID, terminal, code, summary string, patch store.Patch) service.Outcome {
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	defer cancelPersist()
+	if terminal == "failed" {
+		journal, found, err := manager.store.Journal(persistCtx, commandID)
+		if err != nil {
+			return terminalPersistenceFailure(err)
+		}
+		if found && journal.Operation == "worker.clear" {
+			binding, err := manager.store.Get(persistCtx, journal.BindingID)
+			if err != nil {
+				return terminalPersistenceFailure(err)
+			}
+			// Only ClearConversation enters starting, after proving the old
+			// controller absent and durably clearing its native identity.
+			// That boundary succeeded; a definite restart refusal cannot undo it.
+			if binding.ControllerState == "starting" {
+				patch.ClearRestartFailure = &store.ClearRestartFailure{Code: code, Detail: summary}
+				applyFailureProjection(&patch, code)
+				done, err := manager.store.Complete(persistCtx, commandID, "succeeded", patch)
+				if err != nil {
+					return terminalPersistenceFailure(err)
+				}
+				return service.Outcome{Terminal: "succeeded", Result: store.ClearResult{PublicBinding: done.Projection(), Cleared: true, RestartFailure: patch.ClearRestartFailure}}
+			}
+		}
+	}
 	patch.FailureCode = code
 	patch.FailureSummary = summary
 	applyFailureProjection(&patch, code)
-	persistCtx, cancelPersist := persistenceContext(ctx)
-	defer cancelPersist()
 	if _, err := manager.store.Complete(persistCtx, commandID, terminal, patch); err != nil {
 		return terminalPersistenceFailure(err)
 	}
@@ -898,6 +922,12 @@ func (manager *NativeManager) replayBinding(binding store.Binding, journal store
 	}
 	switch journal.Terminal {
 	case "succeeded":
+		if journal.Operation == "worker.clear" {
+			var result store.ClearResult
+			if json.Unmarshal(journal.Result, &result) == nil && result.BindingID != "" && result.RestartFailure != nil {
+				return service.Outcome{Terminal: "succeeded", Result: result}
+			}
+		}
 		if journal.Operation == "worker.compact" {
 			var result any
 			if err := json.Unmarshal(journal.Result, &result); err != nil {

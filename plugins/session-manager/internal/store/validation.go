@@ -164,6 +164,9 @@ func validatePatch(p Patch) error {
 	if (p.FailureCode != "" && !validText(p.FailureCode, 64)) || (p.FailureSummary != "" && !validText(p.FailureSummary, 1024)) {
 		return errors.New("invalid failure text")
 	}
+	if failure := p.ClearRestartFailure; failure != nil && (!validText(failure.Code, 64) || !validText(failure.Detail, 1024)) {
+		return errors.New("invalid clear restart failure text")
+	}
 	if len(p.Result) > 1<<20 || (len(p.Result) > 0 && !json.Valid(p.Result)) {
 		return errors.New("invalid result")
 	}

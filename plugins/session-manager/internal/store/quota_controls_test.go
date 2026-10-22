@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestQuotaControlRequiresIdleUnreservedWorker(t *testing.T) {
 
 func TestQuotaClearFailurePreservesTheClearedBoundaryAndFailureEvidence(t *testing.T) {
 	for _, tc := range []struct{ name, controller, terminal, want string }{
-		{"definite startup failure", "starting", "failed", "none"},
+		{"definite startup failure", "starting", "succeeded", "none"},
 		{"busy before clearing", "ready", "failed", "ready"},
 		{"uncertain startup", "starting", "outcome_unknown", "unknown"},
 	} {
@@ -41,11 +42,41 @@ func TestQuotaClearFailurePreservesTheClearedBoundaryAndFailureEvidence(t *testi
 			before := transitionBinding()
 			before.NativeLocator = ""
 			before.ControllerState = tc.controller
-			got, err := completeTransition(before, Journal{Operation: "worker.clear", Origin: JournalOriginCoreCommand}, tc.terminal, Patch{})
+			patch := Patch{}
+			if tc.terminal == "succeeded" {
+				patch.ClearRestartFailure = &ClearRestartFailure{Code: "setup_required", Detail: "app unavailable"}
+			}
+			got, err := completeTransition(before, Journal{Operation: "worker.clear", Origin: JournalOriginCoreCommand}, tc.terminal, patch)
 			if err != nil || got.binding.ControllerState != tc.want || got.binding.NativeLocator != "" || got.binding.MemberID != before.MemberID || got.journalTerminal != tc.terminal {
 				t.Fatalf("completion=%+v error=%v", got, err)
 			}
 		})
+	}
+}
+
+func TestQuotaClearRestartFailureRequiresDurableBoundaryAndReportsSuccess(t *testing.T) {
+	s := testStore(t, testProjectID)
+	ctx := context.Background()
+	before := managed(t, s, "cmd_old")
+	request := MutationRequest{CommandID: "cmd_clear_restart", InputDigest: digest("clear-restart"), BindingID: before.ID, Operation: "worker.clear", ExpectedRevision: before.Revision}
+	if _, _, _, err := s.Reserve(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	patch := Patch{ClearRestartFailure: &ClearRestartFailure{Code: "setup_required", Detail: "app unavailable"}}
+	if _, err := s.Complete(ctx, request.CommandID, "succeeded", patch); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("pre-boundary restart result=%v", err)
+	}
+	if _, err := s.ClearConversation(ctx, request.CommandID, true); err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.Complete(ctx, request.CommandID, "succeeded", patch)
+	if err != nil || done.ControllerState != "none" || done.NativeLocator != "" || done.DesiredRunning || done.LastFailure == nil || done.LastFailure.Code != "setup_required" {
+		t.Fatalf("cleared=%+v error=%v", done, err)
+	}
+	journal, found, err := s.Journal(ctx, request.CommandID)
+	var result ClearResult
+	if err != nil || !found || journal.Terminal != "succeeded" || journal.FailureCode != "" || journal.FailureSummary != "" || json.Unmarshal(journal.Result, &result) != nil || !result.Cleared || result.RestartFailure == nil || result.RestartFailure.Code != "setup_required" || result.ControllerState != "none" || result.NativeConversationID != nil {
+		t.Fatalf("journal=%+v result=%+v error=%v", journal, result, err)
 	}
 }
 

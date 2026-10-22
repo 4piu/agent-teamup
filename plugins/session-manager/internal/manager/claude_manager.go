@@ -348,9 +348,6 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	}
 	if fresh {
 		binding.NativeLocator = uuid.New().String()
-		if err := manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
-			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
-		}
 	}
 	plane, err := manager.claudeRuntime.OpenControl(binding.ID, binding.NativeLocator)
 	if err != nil {
@@ -366,11 +363,13 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed Claude connector could not be configured")
 	}
-	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
-	}
-	if err = plane.SetManagedContext(acquisition.context); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	if !fresh {
+		if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
+		if err = plane.SetManagedContext(acquisition.context); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude resume boundary could not be recorded")
@@ -415,6 +414,26 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	}
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "process_observation_failed", err.Error())
+	}
+	if fresh {
+		// The chosen UUID is only an intent until LaunchNew proves it created
+		// that conversation. Pre-launch refusals keep the cleared locator empty
+		// so a later start creates a conversation rather than resuming a phantom.
+		if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "reserved"); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
+		if err = plane.SetManagedContext(acquisition.context); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
 	}
 	if err = plane.Bind(controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the resumed conversation")

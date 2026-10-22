@@ -206,6 +206,14 @@ it("conversation results stay visible through native work and explain busy or un
   expect(result("outcome_unknown")).toContain("result is unknown");
 });
 
+it("a cleared conversation reports an automatic restart failure without undoing success", () => {
+  const html = renderToStaticMarkup(<ConversationControlResult member={worker} operation="worker.clear" command={{...options(9, "succeeded"), result: {cleared: true, controller_state: "none", restart_failure: {code: "setup_required", detail: "internal_config_stack"}}}} />);
+  expect(html).toContain("Conversation cleared. The old conversation is kept in history.");
+  expect(html).toContain('role="alert"');
+  expect(html).toContain("The worker is stopped because it could not restart. Resume it when the app is ready.");
+  expect(html).not.toContain("internal_config_stack");
+});
+
 it("a list row's menu starts with Move up and Move down, and names why one is unavailable", () => {
   const run = vi.fn();
   const actions = orderActions({up: run, down: run, upUnavailable: "It is already first."});

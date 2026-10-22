@@ -70,6 +70,9 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
 	}
+	if failure := patch.ClearRestartFailure; failure != nil && (terminal != "succeeded" || j.Operation != "worker.clear" || b.ControllerState != "starting" || failure.Code == "" || failure.Detail == "" || patch.FailureCode != "" || patch.FailureSummary != "") {
+		return Binding{}, ErrUnsafeState
+	}
 	if patch.ClearNativeLocator {
 		// The conversation was never taken, so the claim this enrollment made
 		// on it ends with the locator; a later explicit enrollment can adopt it.
@@ -118,6 +121,11 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		b.LastFailureAt = &nowTime
 		b.LastFailure = &Failure{Code: patch.FailureCode, Summary: patch.FailureSummary, ObservedAt: now}
 	}
+	if failure := patch.ClearRestartFailure; failure != nil {
+		lastFailure, failureCode, failureSummary = now, failure.Code, failure.Detail
+		b.LastFailureAt = &nowTime
+		b.LastFailure = &Failure{Code: failure.Code, Summary: failure.Detail, ObservedAt: now}
+	}
 	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
 	b.UpdatedAt = nowTime
 	availabilityObservedAt := now
@@ -129,7 +137,11 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		b.AvailabilityObservedAt = &nowTime
 	}
 	if terminal == "succeeded" && len(patch.Result) == 0 {
-		patch.Result, e = json.Marshal(b.Projection())
+		var result any = b.Projection()
+		if patch.ClearRestartFailure != nil {
+			result = ClearResult{PublicBinding: b.Projection(), Cleared: true, RestartFailure: patch.ClearRestartFailure}
+		}
+		patch.Result, e = json.Marshal(result)
 		if e != nil {
 			return Binding{}, e
 		}

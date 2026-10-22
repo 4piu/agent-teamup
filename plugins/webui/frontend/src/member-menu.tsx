@@ -271,6 +271,10 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
 
 export function ConversationControlResult({member, operation, command}: {member: Member; operation: "worker.clear" | "worker.compact"; command: ServiceCommand}) {
   if (!["succeeded", "failed", "cancelled", "outcome_unknown", "forced"].includes(command.state)) return <p role="status">{operation === "worker.clear" ? "Starting a new conversation…" : "Compacting the conversation…"}</p>;
+  if (command.state === "succeeded" && operation === "worker.clear" && command.result?.restart_failure) return <div>
+    <p role="status">Conversation cleared. The old conversation is kept in history.</p>
+    <p role="alert">The worker is stopped because it could not restart. Resume it when the app is ready.</p>
+  </div>;
   if (command.state === "succeeded") return <p role="status">{operation === "worker.clear" ? "Conversation cleared. The old conversation is kept in history." : "Conversation compacted."}</p>;
   let message = "The conversation change could not be completed. Check Settings › Diagnostics for details.";
   if (command.state === "outcome_unknown" || command.state === "forced") message = "The conversation change result is unknown. Check Settings › Diagnostics before trying again.";

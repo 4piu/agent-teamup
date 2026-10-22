@@ -192,6 +192,21 @@ type Patch struct {
 	Result                                                                                         json.RawMessage
 	FailureCode, FailureSummary                                                                    string
 	RecoveredControllerAbsent                                                                      bool
+	ClearRestartFailure                                                                            *ClearRestartFailure
+}
+
+// ClearResult preserves the completed conversation boundary even when its
+// optional automatic restart definitely failed. The binding stays flattened
+// so core can authorize a later fresh acquire from the successful receipt.
+type ClearResult struct {
+	PublicBinding
+	Cleared        bool                 `json:"cleared"`
+	RestartFailure *ClearRestartFailure `json:"restart_failure,omitempty"`
+}
+
+type ClearRestartFailure struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
 }
 
 type Evidence string
