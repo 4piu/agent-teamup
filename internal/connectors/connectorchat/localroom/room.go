@@ -763,6 +763,7 @@ func (room *Room) heartbeat(ctx context.Context) {
 			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {
+				room.replayPendingWakeReport(requestCtx)
 				err = room.putStatus(requestCtx)
 			}
 			cancel()

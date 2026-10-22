@@ -22,12 +22,13 @@ func newCodexWire() *roomtest.Wire {
 	wire := roomtest.NewWire()
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
 		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","session":{"id":"ses_fixture"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
+	wire.Set("room", "POST", "/v1/session/wake-reports", roomtest.Reply{Status: 200, Body: `{"state":"recorded"}`})
 	return wire
 }
 
 func codexStreamWakeReply() roomtest.Reply {
 	return roomtest.Reply{Status: http.StatusOK,
-		Body: `event: mailbox.wake` + "\n" + `data: {"type":"mailbox.wake","member_id":"` + codexFixtureMember + `","session_id":"ses_fixture","kind":"normal","reason":"reset","unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}` + "\n\n"}
+		Body: `event: mailbox.wake` + "\n" + `data: {"wake_id":"wke_00000000000000000000000000","type":"mailbox.wake","member_id":"` + codexFixtureMember + `","session_id":"ses_fixture","kind":"normal","reason":"reset","unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}` + "\n\n"}
 }
 
 func awaitCodexInitialStream(t *testing.T, room *localRoom) {

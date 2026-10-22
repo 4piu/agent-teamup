@@ -24,7 +24,7 @@ func mailboxWakeRoom() *Room {
 func mailboxWakeEvent(t *testing.T, room *Room, kind string, count int64) serverEvent {
 	t.Helper()
 	wake := connectorchat.MailboxWake{
-		Type: "mailbox.wake", MemberID: room.Attachment().MemberID,
+		WakeID: "wke_00000000000000000000000000", Type: "mailbox.wake", MemberID: room.Attachment().MemberID,
 		SessionID: room.currentSession().id, Kind: kind, Reason: "admission",
 		MailboxSummary: connectorchat.MailboxSummary{UnreadTotal: count},
 	}
@@ -309,7 +309,7 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "event: live.snapshot\ndata: {}\n\n")
-			fmt.Fprintf(w, "event: mailbox.wake\ndata: {\"type\":\"mailbox.wake\",\"member_id\":%q,\"session_id\":%q,\"kind\":\"priority\",\"reason\":\"reset\",\"unread_total\":2,\"unread_priority\":1,\"unread_notices\":1,\"senders\":[{\"member_id\":\"mem_sender\",\"label\":\"Sender\"}],\"priority_ids\":[%q],\"more\":true}\n\n", dormantMember, logicalID, mailboxMessageID)
+			fmt.Fprintf(w, "event: mailbox.wake\ndata: {\"wake_id\":\"wke_00000000000000000000000000\",\"type\":\"mailbox.wake\",\"member_id\":%q,\"session_id\":%q,\"kind\":\"priority\",\"reason\":\"reset\",\"unread_total\":2,\"unread_priority\":1,\"unread_notices\":1,\"senders\":[{\"member_id\":\"mem_sender\",\"label\":\"Sender\"}],\"priority_ids\":[%q],\"more\":true}\n\n", dormantMember, logicalID, mailboxMessageID)
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		default:

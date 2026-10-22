@@ -218,7 +218,11 @@ func (r *Repository) emitBatchLocked(ctx context.Context, memberID, sessionID st
 	if urgent {
 		kind = WakePriority
 	}
-	frame := MailboxWake{Type: "mailbox.wake", MemberID: memberID, SessionID: sessionID, Kind: kind, Reason: reason,
+	wakeID, err := r.prepareWakeCorrelationLocked(context.WithoutCancel(ctx), memberID, sessionID, kind)
+	if err != nil {
+		return
+	}
+	frame := MailboxWake{WakeID: wakeID, Type: "mailbox.wake", MemberID: memberID, SessionID: sessionID, Kind: kind, Reason: reason,
 		UnreadTotal: summary.Counts.UnreadTotal, UnreadPriority: summary.Counts.UnreadPriority,
 		UnreadNotices: summary.Counts.UnreadNotices, Senders: summary.Senders, PriorityIDs: summary.PriorityIDs,
 		More: summary.More}
@@ -232,6 +236,7 @@ func (r *Repository) emitBatchLocked(ctx context.Context, memberID, sessionID st
 		return r.coverBatchLocked(context.WithoutCancel(ctx), memberID, nil, nil) == nil
 	})
 	if emitted {
+		r.armWakeCorrelationLocked(context.WithoutCancel(ctx), memberID, sessionID, kind, wakeID)
 		waketrace.Emit(waketrace.Record{Component: "server", Stage: "emitted", MemberID: memberID, SessionID: sessionID,
 			Kind: kind, Reason: reason, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority})
 	}
@@ -303,6 +308,9 @@ func (r *Repository) NoteInboxRead(ctx context.Context, memberID, sessionID stri
 		if err := r.coverBatchLocked(ctx, memberID, orEmpty(messageIDs), orEmpty(noticeIDs)); err != nil {
 			return err
 		}
+	}
+	if err := r.clearWakeIncidentLocked(ctx, memberID); err != nil {
+		return err
 	}
 	r.evaluateBatchLocked(context.WithoutCancel(ctx), memberID, WakeReasonAdmission)
 	return nil

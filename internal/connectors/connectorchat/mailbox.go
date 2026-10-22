@@ -52,13 +52,15 @@ type MailboxSummary struct {
 // assigned by the receiving room, never sent by the server. A submitter must
 // check that generation is still current before passing the hint to a harness.
 type MailboxWake struct {
+	WakeID    string `json:"wake_id"`
 	Type      string `json:"type"`
 	MemberID  string `json:"member_id"`
 	SessionID string `json:"session_id"`
 	Kind      string `json:"kind"`
 	Reason    string `json:"reason"`
 	MailboxSummary
-	Generation uint64 `json:"-"`
+	Generation  uint64 `json:"-"`
+	ProjectRoot string `json:"-"`
 }
 
 // MailboxAcknowledgment reports each distinct ID in first-occurrence order.

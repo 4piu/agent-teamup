@@ -25,6 +25,16 @@ type wakeSource interface {
 	IsCurrentSession(uint64) bool
 }
 
+type wakeReporter interface {
+	ReportWake(context.Context, string, string, string) error
+}
+
+func reportWake(source any, ctx context.Context, wake connectorchat.MailboxWake, stage, reason string) {
+	if reporter, ok := source.(wakeReporter); ok {
+		_ = reporter.ReportWake(connectorchat.Passive(ctx), wake.WakeID, stage, reason)
+	}
+}
+
 // runWakes submits each wake-up of the room's current session until the room
 // or ctx ends. A wake-up from a replaced session is dropped before it reaches
 // Claude. Each wake-up Claude did not queue is written once to diagnostics.
@@ -63,6 +73,7 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			wake = next
 		}
 		traceWake(wake, "received", "")
+		reportWake(source, ctx, wake, "received", "native_accepted")
 		if !source.IsCurrentSession(wake.Generation) {
 			traceWake(wake, "dropped_not_current", "")
 			continue
@@ -80,16 +91,22 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 		}
 		if err := target.Wake(ctx, text); err != nil {
 			reportWakeFailure(ctx, wake, err, diagnostics)
+			stage, reason := "uncertain", "native_result_unknown"
+			if definiteWakeFailure(err) {
+				stage, reason = "failed", "native_refused"
+			}
+			reportWake(source, ctx, wake, stage, reason)
 			continue
 		}
 		traceWake(wake, "wake_queued", "")
+		reportWake(source, ctx, wake, "succeeded", "native_accepted")
 	}
 }
 
 // traceWake records one Claude wake-up stage when TEAMUP_WAKE_TRACE=1. It
 // carries IDs and counts only, never the mailbox line.
 func traceWake(wake connectorchat.MailboxWake, stage, outcome string) {
-	waketrace.Emit(waketrace.Record{Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+	waketrace.Emit(waketrace.Record{ProjectRoot: wake.ProjectRoot, Component: "claude", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
 		Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
 		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
 }

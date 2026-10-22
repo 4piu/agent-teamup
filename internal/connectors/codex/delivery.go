@@ -29,6 +29,16 @@ type codexWakeSource interface {
 	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 }
 
+type codexWakeReporter interface {
+	ReportWake(context.Context, string, string, string) error
+}
+
+func reportCodexWake(source any, ctx context.Context, wake connectorchat.MailboxWake, stage, reason string) {
+	if reporter, ok := source.(codexWakeReporter); ok {
+		_ = reporter.ReportWake(connectorchat.Passive(ctx), wake.WakeID, stage, reason)
+	}
+}
+
 type pendingCodexWake struct {
 	wake       connectorchat.MailboxWake
 	steerTried bool
@@ -128,6 +138,7 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			}
 			pending := &pendingCodexWake{wake: wake}
 			room.traceWake(pending, "received", "")
+			reportCodexWake(source, ctx, wake, "received", "native_accepted")
 			if wake.Kind == "priority" {
 				priority = pending
 			} else {
@@ -160,6 +171,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 			room.traceWake(pending, "queue_attempt", "")
 			outcome := room.queueHint(ctx, text)
 			room.traceWake(pending, "queue_result", outcome.state)
+			room.reportNativeWake(ctx, wake, outcome)
 		}
 		return true
 	}
@@ -176,6 +188,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		room.traceWake(pending, "steer_attempt", "")
 		outcome := runNativeManaged(ctx, room.managedDriver, SteerMethodID, inputID, text)
 		room.traceWake(pending, "steer_result", outcome.state)
+		room.reportNativeWake(ctx, wake, outcome)
 		return outcome.state != "failed"
 	}
 	if activity != "idle" {
@@ -194,12 +207,25 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 	room.traceWake(pending, "start_attempt", "")
 	outcome := runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
 	room.traceWake(pending, "start_result", outcome.state)
+	room.reportNativeWake(ctx, wake, outcome)
 	return true
+}
+
+func (room *localRoom) reportNativeWake(ctx context.Context, wake connectorchat.MailboxWake, outcome nativeQueueOutcome) {
+	stage, reason := outcome.state, "native_result_unknown"
+	if stage == "succeeded" {
+		reason = "native_accepted"
+	} else if stage == "failed" {
+		reason = "native_not_executed"
+	} else {
+		stage = "uncertain"
+	}
+	reportCodexWake(room.Room, ctx, wake, stage, reason)
 }
 
 func (room *localRoom) traceWake(pending *pendingCodexWake, stage, outcome string) {
 	wake := pending.wake
-	waketrace.Emit(waketrace.Record{Component: "codex", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+	waketrace.Emit(waketrace.Record{ProjectRoot: room.projectRoot, Component: "codex", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
 		NativeThread: room.subject, Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
 		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
 }

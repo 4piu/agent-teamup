@@ -40,8 +40,9 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		DismissedAt    *time.Time      `json:"dismissed_at,omitempty"`
 		HumanStatus    *HumanStatus    `json:"human_status"`
 		// Read-only; present only for an online agent's current session.
-		ConnectorBuildState string `json:"connector_build_state,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState})
+		ConnectorBuildState string      `json:"connector_build_state,omitempty"`
+		WakeHealth          *WakeHealth `json:"wake_health,omitempty"`
+	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }
 
@@ -52,4 +53,13 @@ func humanStatusUTC(status *HumanStatus) *HumanStatus {
 	value := *status
 	value.UpdatedAt = value.UpdatedAt.UTC()
 	return &value
+}
+
+func wakeHealthUTC(value *WakeHealth) *WakeHealth {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	copy.OpenedAt, copy.UpdatedAt = copy.OpenedAt.UTC(), copy.UpdatedAt.UTC()
+	return &copy
 }

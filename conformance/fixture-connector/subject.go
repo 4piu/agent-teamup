@@ -341,6 +341,7 @@ func (subject *fixtureSubject) events() {
 // wakeFrame is the live, content-free mailbox.wake frame. Unknown fields are
 // rejected so wire drift is visible.
 type wakeFrame struct {
+	WakeID         string `json:"wake_id"`
 	Type           string `json:"type"`
 	MemberID       string `json:"member_id"`
 	SessionID      string `json:"session_id"`
@@ -418,7 +419,7 @@ func parseWake(data []byte) (wakeFrame, bool) {
 	var frame wakeFrame
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&frame); err != nil || ensureJSONEOF(decoder) != nil || frame.Type != "mailbox.wake" ||
+	if err := decoder.Decode(&frame); err != nil || ensureJSONEOF(decoder) != nil || frame.WakeID == "" || frame.Type != "mailbox.wake" ||
 		(frame.Kind != "normal" && frame.Kind != "priority") || frame.Reason == "" || frame.PriorityIDs == nil || frame.Senders == nil {
 		return wakeFrame{}, false
 	}

@@ -4,15 +4,52 @@ package waketrace
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sync"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
+
+const maximumLogBytes = 1 << 20
+
+var fileMu sync.Mutex
+
+// Writer appends bounded wake diagnostics for one connector member. It is
+// exported so black-box conformance tests exercise the same rotation, locking,
+// permissions, and redaction path as connectors.
+type Writer struct {
+	projectRoot string
+	memberID    string
+}
+
+func NewWriter(projectRoot, memberID string) (*Writer, error) {
+	if projectRoot == "" || !filepath.IsAbs(projectRoot) {
+		return nil, errors.New("wake trace requires an absolute project root")
+	}
+	if identity.Validate(memberID, "mem") != nil {
+		return nil, errors.New("wake trace requires member identity")
+	}
+	return &Writer{projectRoot: projectRoot, memberID: memberID}, nil
+}
+
+func (writer *Writer) Append(record Record) error {
+	if record.MemberID != "" && record.MemberID != writer.memberID {
+		return errors.New("wake trace member mismatch")
+	}
+	record.MemberID = writer.memberID
+	return appendFileAt(writer.projectRoot, record)
+}
 
 // Record intentionally has no free-form content, labels, arguments, or errors.
 // Callers supply validated identities and fixed control-plane classifications.
 // Counts describe the received/emitted hint, not a later mailbox observation.
 type Record struct {
+	ProjectRoot    string `json:"-"`
 	Time           string `json:"time"`
 	Component      string `json:"component"`
 	Stage          string `json:"stage"`
@@ -38,10 +75,92 @@ type Record struct {
 // diagnostics API/table (more surface). Cost: stderr output while enabled;
 // observations are not delivery/read proof and cannot reconstruct past events.
 func Emit(record Record) {
+	if record.ProjectRoot != "" {
+		if err := appendFileAt(record.ProjectRoot, record); err != nil {
+			_, _ = io.WriteString(os.Stderr, "teamup: wake diagnostic log unavailable\n")
+		}
+	}
 	if os.Getenv("TEAMUP_WAKE_TRACE") != "1" {
 		return
 	}
 	write(os.Stderr, record)
+}
+
+func appendFile(record Record) error {
+	if identity.Validate(record.MemberID, "mem") != nil {
+		return errors.New("wake trace requires member identity")
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	return appendFileAt(root, record)
+}
+
+func appendFileAt(root string, record Record) error {
+	if identity.Validate(record.MemberID, "mem") != nil {
+		return errors.New("wake trace requires member identity")
+	}
+	directory := filepath.Join(root, ".teamup", "logs", "connectors")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(directory, 0o700)
+	path := filepath.Join(directory, record.MemberID+".wake.jsonl")
+	lockPath := path + ".lock"
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err = lockFile(lock); err != nil {
+		return fmt.Errorf("lock wake trace: %w", err)
+	}
+	defer unlockFile(lock)
+	record.NativeThread = ""
+	if record.Kind != "normal" && record.Kind != "priority" {
+		record.Kind = ""
+	}
+	switch record.Reason {
+	case "admission", "reset", "reminder":
+	default:
+		record.Reason = ""
+	}
+	switch record.Outcome {
+	case "", "succeeded", "failed", "uncertain", "outcome_unknown":
+	default:
+		record.Outcome = "other"
+	}
+	var buffer []byte
+	record.Time = time.Now().UTC().Format(time.RFC3339Nano)
+	buffer, err = json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	buffer = append(buffer, '\n')
+	if info, e := os.Lstat(path); e == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return errors.New("unsafe wake trace file")
+		}
+		if info.Size()+int64(len(buffer)) > maximumLogBytes {
+			_ = os.Remove(path + ".1")
+			if err = os.Rename(path, path+".1"); err != nil {
+				return err
+			}
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	_ = output.Chmod(0o600)
+	_, err = output.Write(buffer)
+	return err
 }
 
 func write(writer io.Writer, record Record) {

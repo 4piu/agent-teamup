@@ -120,6 +120,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
+		"/v1/session/wake-reports":                       {"post"},
 		"/v1/session/human-status":                       {"put"},
 		"/v1/activity":                                   {"post"},
 		"/v1/services/{service_id}/work-holds":           {"get"},
@@ -163,8 +164,8 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
-		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "InboxPage", "InboxSummary",
-		"AcknowledgeResponse", "MailboxWake", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
+		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "WakeHealthNotice", "InboxPage", "InboxSummary",
+		"AcknowledgeResponse", "MailboxWake", "WakeReportRequest", "WakeHealth", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceChange", "ServiceChangesRequest", "ServiceChangeResult", "ServiceChangesResponse",

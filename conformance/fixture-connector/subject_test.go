@@ -78,7 +78,7 @@ func wakeJSON(kind, reason, session string, total, priority int64, priorityIDs .
 	if priorityIDs == nil {
 		priorityIDs = []string{}
 	}
-	data, _ := json.Marshal(map[string]any{"type": "mailbox.wake", "member_id": testMember, "session_id": session,
+	data, _ := json.Marshal(map[string]any{"wake_id": "wke_00000000000000000000000000", "type": "mailbox.wake", "member_id": testMember, "session_id": session,
 		"kind": kind, "reason": reason, "unread_total": total, "unread_priority": priority, "unread_notices": 0,
 		"senders":      []map[string]string{{"member_id": "mem_00000000000000000000000002", "label": "Owner"}},
 		"priority_ids": priorityIDs, "more": false})

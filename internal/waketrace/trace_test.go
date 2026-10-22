@@ -1,14 +1,73 @@
 package waketrace
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestAlwaysOnLogRotatesWithinTwoMiBAndContainsNoFreeFormData(t *testing.T) {
+	t.Chdir(t.TempDir())
+	record := Record{Component: "claude", Stage: "received", MemberID: "mem_00000000000000000000000000", SessionID: "ses_not_a_handle", NativeThread: "SECRET_BODY", Kind: "normal", Reason: "admission", Outcome: "SECRET_TOKEN"}
+	var wait sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for i := 0; i < 2500; i++ {
+				if err := appendFile(record); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wait.Wait()
+	base := filepath.Join(".teamup", "logs", "connectors", record.MemberID+".wake.jsonl")
+	var total int64
+	for _, path := range []string{base + ".1", base} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode=%o", path, info.Mode().Perm())
+		}
+		total += info.Size()
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			if bytes.Contains(line, []byte("SECRET")) {
+				t.Fatalf("secret in %s", line)
+			}
+			var value map[string]any
+			if json.Unmarshal(line, &value) != nil {
+				t.Fatalf("invalid JSONL: %q", line)
+			}
+		}
+		file.Close()
+		if err = scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if total > 2*maximumLogBytes {
+		t.Fatalf("logs total=%d", total)
+	}
+	if info, err := os.Stat(filepath.Dir(base)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("directory mode=%v err=%v", info.Mode().Perm(), err)
+	}
+}
 
 func TestTraceIsOneFixedShapeObservation(t *testing.T) {
 	var output bytes.Buffer

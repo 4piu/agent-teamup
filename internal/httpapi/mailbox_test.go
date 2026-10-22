@@ -283,7 +283,8 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 
 func TestMailboxWakeSSEFrameMatchesOpenAPI(t *testing.T) {
 	encoded, err := encodeLiveEvents([]chat.LiveEvent{{Kind: "mailbox.wake", Wake: &chat.MailboxWake{
-		Type: "mailbox.wake", MemberID: "mem_00000000000000000000000002", SessionID: "ses_00000000000000000000000003",
+		WakeID: "wke_00000000000000000000000000",
+		Type:   "mailbox.wake", MemberID: "mem_00000000000000000000000002", SessionID: "ses_00000000000000000000000003",
 		Kind: "priority", Reason: "reset", UnreadTotal: 2, UnreadPriority: 1,
 		Senders:     []chat.SenderHint{{MemberID: "mem_00000000000000000000000004", Label: "Owner"}},
 		PriorityIDs: []string{"msg_00000000000000000000000005"}, More: false,

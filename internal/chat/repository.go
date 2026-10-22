@@ -49,8 +49,10 @@ type Repository struct {
 	// wakes is each member's batch timer; pendingBatches are the members
 	// whose batch the current write transaction changed, recomputed after it
 	// commits.
-	wakes          map[string]*wakeState
-	pendingBatches []string
+	wakes           map[string]*wakeState
+	wakeLeaseTimers map[string]LiveTimer
+	wakeLeaseAfter  func(time.Duration, func()) LiveTimer
+	pendingBatches  []string
 	// pendingUnlinks are attachment files a transaction removed or deleted
 	// with its rows; they are unlinked only after it commits.
 	pendingUnlinks []string
@@ -104,6 +106,8 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		settings:         selected,
 		gate:             config.Gate,
 		wakes:            make(map[string]*wakeState),
+		wakeLeaseTimers:  make(map[string]LiveTimer),
+		wakeLeaseAfter:   func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err

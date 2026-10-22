@@ -150,6 +150,24 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 	writeJSON(writer, http.StatusOK, status)
 }
 
+func (server *Server) postWakeReport(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+	var body chat.WakeReportRequest
+	if err := decodeStrictRequired(request, &body, 2048, "report_id", "wake_id", "stage", "reason"); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	if err = server.repository.ReportWake(request.Context(), credential, body); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]string{"state": "recorded"})
+}
+
 type publicDurableEventDocument struct {
 	Sequence            int64  `json:"sequence"`
 	EventType           string `json:"event_type"`
@@ -343,6 +361,16 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			lease.Reset(delay)
 		}
 	}
+}
+
+func wakeIDs(events []chat.LiveEvent) []string {
+	var ids []string
+	for _, event := range events {
+		if event.Wake != nil && event.Wake.WakeID != "" {
+			ids = append(ids, event.Wake.WakeID)
+		}
+	}
+	return ids
 }
 
 func isRoomAuthenticationError(err error) bool {

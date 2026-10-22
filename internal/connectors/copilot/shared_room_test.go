@@ -277,7 +277,7 @@ func (fixture *roomFixture) sendWake(t *testing.T, memberID, kind, sender string
 	fixture.mu.Lock()
 	sessionID := fixture.sessionID
 	fixture.mu.Unlock()
-	data, err := json.Marshal(map[string]any{"type": "mailbox.wake", "member_id": memberID, "session_id": sessionID, "kind": kind,
+	data, err := json.Marshal(map[string]any{"wake_id": "wke_00000000000000000000000000", "type": "mailbox.wake", "member_id": memberID, "session_id": sessionID, "kind": kind,
 		"reason": "admission", "unread_total": 1, "unread_priority": 0, "unread_notices": 0,
 		"senders": []map[string]any{{"member_id": "mem_sender", "label": sender}}, "priority_ids": []string{}, "more": false})
 	if err != nil {

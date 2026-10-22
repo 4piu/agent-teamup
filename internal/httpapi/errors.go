@@ -175,6 +175,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"}
 	case errors.Is(err, chat.ErrIdempotencyConflict):
 		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier request"}
+	case errors.Is(err, chat.ErrWakeReportConflict):
+		return apiError{Status: http.StatusConflict, Code: "wake_report_conflict", Message: err.Error()}
 	case errors.Is(err, chat.ErrRecoveryAuthorityConflict):
 		return apiError{Status: http.StatusConflict, Code: "recovery_authority_conflict", Message: err.Error()}
 	case errors.Is(err, chat.ErrStaleRevision):

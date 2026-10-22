@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 // NextMailboxWake waits for the next live wake hint, taking priority before
@@ -42,6 +43,7 @@ func (room *Room) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWak
 			pending, room.normalWake = room.normalWake, nil
 		}
 		if pending != nil {
+			pending.ProjectRoot = room.options.ProjectRoot
 			room.mu.Unlock()
 			return *pending, nil
 		}
@@ -72,7 +74,7 @@ func (room *Room) observeMailboxWake(source session, data string) error {
 	if err := json.Unmarshal([]byte(data), &wake); err != nil {
 		return fmt.Errorf("decode Teamup mailbox wake: %w", err)
 	}
-	if wake.Type != "mailbox.wake" || wake.MemberID == "" || wake.SessionID == "" ||
+	if wake.Type != "mailbox.wake" || identity.Validate(wake.WakeID, "wke") != nil || wake.MemberID == "" || wake.SessionID == "" ||
 		(wake.Kind != "normal" && wake.Kind != "priority") {
 		return errors.New("Teamup event stream returned an invalid mailbox wake")
 	}

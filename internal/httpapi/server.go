@@ -320,6 +320,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/service-commands:claim", server.claimServiceCommand)
 	mux.HandleFunc("POST /v1/service-commands/{command_action}", server.serviceCommandActionRoute)
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
+	mux.HandleFunc("POST /v1/session/wake-reports", server.authenticatedNoQuery(server.postWakeReport))
 	mux.HandleFunc("PUT /v1/session/human-status", server.authenticatedNoQuery(server.putHumanStatus))
 	mux.HandleFunc("GET /v1/events", server.events)
 
@@ -338,7 +339,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/delivery-fence", "/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
-		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
+		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/wake-reports", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}", "/v1/project/limits",
 		"/v1/project/agents-after-server-restart", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
@@ -413,7 +414,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 			(strings.HasPrefix(path, "/v1/members/") && (strings.HasSuffix(path, "/inbox:acknowledge") || strings.HasSuffix(path, "/inbox:seen"))) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
-		return path == "/v1/session/agent-status"
+		return path == "/v1/session/agent-status" || path == "/v1/session/wake-reports"
 	case http.MethodDelete:
 		return path == "/v1/session" || (strings.HasPrefix(path, "/v1/services/") && strings.Contains(path, "/work-holds/"))
 	case http.MethodGet:

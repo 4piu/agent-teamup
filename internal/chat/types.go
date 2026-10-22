@@ -117,12 +117,12 @@ type LiveTimer interface {
 type LiveAfterFunc func(time.Duration, func()) LiveTimer
 
 type LiveConfig struct {
-	EvidenceFutureSkew   time.Duration
-	MaxStatusBytes       int
-	MaxSubscribers       int
-	MaxBufferEvents      int
-	MaxBufferBytes       int
-	AfterFunc            LiveAfterFunc
+	EvidenceFutureSkew time.Duration
+	MaxStatusBytes     int
+	MaxSubscribers     int
+	MaxBufferEvents    int
+	MaxBufferBytes     int
+	AfterFunc          LiveAfterFunc
 }
 
 type MemberKind string
@@ -176,6 +176,16 @@ type Member struct {
 	ConnectorBuildState string
 	// HumanStatus is the human's own status; nil for an agent.
 	HumanStatus *HumanStatus
+	WakeHealth  *WakeHealth
+}
+
+type WakeHealth struct {
+	State             string    `json:"state"`
+	IncidentID        string    `json:"incident_id"`
+	Reason            string    `json:"reason"`
+	OpenedAt          time.Time `json:"opened_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+	OpenedBySessionID string    `json:"opened_by_session_id"`
 }
 
 // HumanStatus is what the person says about themselves. It informs the room
@@ -492,6 +502,7 @@ type LiveEvent struct {
 // MailboxWake is the content-free wake-up frame. It is live
 // only: it has no durable sequence and goes to one session's streams.
 type MailboxWake struct {
+	WakeID         string       `json:"wake_id"`
 	Type           string       `json:"type"`
 	MemberID       string       `json:"member_id"`
 	SessionID      string       `json:"session_id"`

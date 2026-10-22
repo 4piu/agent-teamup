@@ -338,8 +338,10 @@ CASE
     SELECT 1 FROM logical_sessions s
     WHERE s.role = 'operator' AND s.acting_member_id = m.member_id AND s.status = 'active'
   ) THEN 1 ELSE 0 END
-END AS online
-FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id`
+END AS online,
+w.state, w.incident_id, w.reason, w.opened_at_us, w.updated_at_us, w.opened_by_session_id
+FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id
+LEFT JOIN wake_health w ON w.member_id = m.member_id`
 
 type rowScanner interface {
 	Scan(...any) error
@@ -352,11 +354,14 @@ func scanMember(row rowScanner) (Member, error) {
 	var createdAt, updatedAt int64
 	var online int
 	var status HumanStatus
+	var wakeState, incidentID, wakeReason, wakeSession sql.NullString
+	var wakeOpened, wakeUpdated sql.NullInt64
 	if err := row.Scan(
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
 		&status.State, &status.Automatic, &statusUpdated,
 		&profile, &namespace, &subject, &currentSession, &online,
+		&wakeState, &incidentID, &wakeReason, &wakeOpened, &wakeUpdated, &wakeSession,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)
 	}
@@ -366,6 +371,10 @@ func scanMember(row rowScanner) (Member, error) {
 	member.ConnectorSubjectValue = subject.String
 	member.CurrentSessionID = currentSession.String
 	member.Online = online == 1
+	if wakeState.Valid {
+		member.WakeHealth = &WakeHealth{State: wakeState.String, IncidentID: incidentID.String, Reason: wakeReason.String,
+			OpenedAt: fromUnixMicro(wakeOpened.Int64), UpdatedAt: fromUnixMicro(wakeUpdated.Int64), OpenedBySessionID: wakeSession.String}
+	}
 	member.CreatedAt = fromUnixMicro(createdAt)
 	member.UpdatedAt = fromUnixMicro(updatedAt)
 	member.DismissedAt = nullableTime(dismissedAt)
