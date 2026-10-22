@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -47,35 +46,14 @@ func TestNoArgumentNonTTYOutputIsUnchanged(t *testing.T) {
 }
 
 func TestNoArgumentPTYLaunchesTUI(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("script PTY fixture")
-	}
-	script, err := exec.LookPath("script")
-	if err != nil {
-		t.Skip("script command unavailable")
-	}
 	binary := filepath.Join(t.TempDir(), "teamup")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, script, "-qec", binary, "/dev/null")
 	// Run outside the source checkout so an existing .teamup project cannot
 	// replace the fresh-project setup screen this test exercises.
-	command.Dir = t.TempDir()
-	command.Stdin = strings.NewReader("q")
-	output, err := command.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatal("TUI did not exit from PTY input")
-	}
-	if err != nil {
-		t.Fatalf("PTY launch: %v\n%s", err, output)
-	}
-	if !bytes.Contains(output, []byte("Setup guide")) {
-		t.Fatalf("no TUI setup screen: %q", output)
-	}
+	runNoArgumentPTY(t, binary, t.TempDir())
 }
 
 func TestQuoteArgvIsLosslessAndUsesOneCommand(t *testing.T) {
