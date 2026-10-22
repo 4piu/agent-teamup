@@ -91,23 +91,7 @@ func TestT3NotConnectedWhileStreamCannotOpen(t *testing.T) {
 	r := newRoom(t)
 	c := r.joinClaude("41000000-0000-4000-8000-000000000004")
 	baseline(t, r, c)
-	// The connector holds one stream; 63 watchers fill the room to 64.
-	watchers := startWatchers(t, r, 63)
-	if refused := extraWatcherRefused(t, r); !refused {
-		t.Fatal("setup: the room accepted a 65th stream; the limit isn't filled")
-	}
-	// The connector's session expires while paused, freeing its stream slot;
-	// one more watcher takes it, so its reconnect can't open a stream.
-	t.Logf("pausing the connector (pid %d) for %s", c.process.Process.Pid, sessionLease())
-	if err := c.process.Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(sessionLease())
-	watchers = append(watchers, startWatchers(t, r, 1)...)
-	if refused := extraWatcherRefused(t, r); !refused {
-		t.Fatal("setup: the slot freed by the expired session wasn't refilled")
-	}
-	_ = c.process.Process.Signal(syscall.SIGCONT)
+	watchers := refuseStream(t, r, c)
 	sentWhileRefused := r.send(c.memberID, "AT-141 T-3 sent while the stream can't open", "urgent")
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
@@ -121,6 +105,62 @@ func TestT3NotConnectedWhileStreamCannotOpen(t *testing.T) {
 	c.awaitConnected(30 * time.Second)
 	c.expectWake(30*time.Second, "T-3 the message sent while the stream was refused, once it opens")
 	c.readAndAcknowledge(sentWhileRefused)
+}
+
+// T-8 (AT-141 A2): opening or recovering the stream leaves the outstanding
+// wake in place, and a wake that was pending is delivered exactly once. The
+// recovery itself never reads or acknowledges for the agent.
+func TestT8PendingWakeDeliveredOnceAfterRecovery(t *testing.T) {
+	r := newRoom(t)
+	c := r.joinClaude("41000000-0000-4000-8000-000000000008")
+	baseline(t, r, c)
+	watchers := refuseStream(t, r, c)
+	pending := r.send(c.memberID, "AT-141 T-8 pending while the stream can't open", "urgent")
+	select {
+	case wake := <-c.wakes:
+		t.Fatalf("setup: a wake arrived while the stream was refused: %q", wake)
+	case <-time.After(10 * time.Second):
+	}
+	if state := r.readState(pending, c.memberID); state != "unread" {
+		t.Fatalf("T-8: before recovery the pending message is %q, want unread", state)
+	}
+	stop(watchers[len(watchers)-1])
+	c.expectWake(30*time.Second, "T-8 the pending wake, once the stream opens")
+	select {
+	case wake := <-c.wakes:
+		t.Fatalf("T-8: the pending wake was delivered twice; second: %q", wake)
+	case <-time.After(5 * time.Second):
+	}
+	if state := r.readState(pending, c.memberID); state != "unread" {
+		t.Fatalf("T-8: recovery changed the pending message to %q; only the agent may read or acknowledge it", state)
+	}
+	c.readAndAcknowledge(pending)
+}
+
+// refuseStream leaves the connector joined but unable to open its event
+// stream: 63 watchers fill the room with the connector's own stream; the
+// connector is paused past its session lease, so its stream ends and frees a
+// slot; a 64th watcher takes that slot; the connector resumes. It returns the
+// watchers; stopping the last one frees a slot again.
+func refuseStream(t *testing.T, r *room, c *claude) []*exec.Cmd {
+	t.Helper()
+	watchers := startWatchers(t, r, 63)
+	if refused := extraWatcherRefused(t, r); !refused {
+		t.Fatal("setup: the room accepted a 65th stream; the limit isn't filled")
+	}
+	t.Logf("pausing the connector (pid %d) for %s", c.process.Process.Pid, sessionLease())
+	if err := c.process.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(sessionLease())
+	watchers = append(watchers, startWatchers(t, r, 1)...)
+	if refused := extraWatcherRefused(t, r); !refused {
+		t.Fatal("setup: the slot freed by the expired session wasn't refilled")
+	}
+	if err := c.process.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	return watchers
 }
 
 // pause stops the connector process for d, then resumes it.

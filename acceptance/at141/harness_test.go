@@ -36,17 +36,52 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	builtBinary = filepath.Join(directory, "teamup")
-	build := exec.Command("go", "build", "-o", builtBinary, "./cmd/teamup-core")
-	build.Dir = moduleRoot()
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
-	if output, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build teamup: %v\n%s", err, output)
+	binDirectory = directory
+	// AT141_COMMIT names the build under test (a candidate); the default is
+	// this checkout. The tests themselves always come from this branch.
+	if commit := os.Getenv("AT141_COMMIT"); commit != "" {
+		builtBinary, err = buildCommit(commit)
+	} else {
+		builtBinary = filepath.Join(directory, "teamup")
+		build := exec.Command("go", "build", "-o", builtBinary, "./cmd/teamup-core")
+		build.Dir = moduleRoot()
+		build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+		if output, buildErr := build.CombinedOutput(); buildErr != nil {
+			err = fmt.Errorf("build teamup: %v\n%s", buildErr, output)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	fmt.Fprintf(os.Stderr, "build under test: %s\n", builtBinary)
 	code := m.Run()
 	_ = os.RemoveAll(directory)
 	os.Exit(code)
+}
+
+var binDirectory string
+
+// buildCommit builds teamup at a commit from a git archive, leaving the
+// repository untouched.
+func buildCommit(commit string) (string, error) {
+	source, err := os.MkdirTemp("/tmp", "tu-at141-src-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(source)
+	archive := exec.Command("sh", "-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh", moduleRoot(), commit, source)
+	if output, err := archive.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("archive %s: %v\n%s", commit, err, output)
+	}
+	binary := filepath.Join(binDirectory, "teamup-"+commit)
+	build := exec.Command("go", "build", "-o", binary, "./cmd/teamup-core")
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build %s: %v\n%s", commit, err, output)
+	}
+	return binary, nil
 }
 
 func moduleRoot() string {
@@ -127,28 +162,15 @@ func (r *room) install(binary string) {
 	r.binary = binary
 }
 
-// buildAt builds teamup at another commit from a git archive, leaving the
-// repository untouched. The result is cached for the test binary's lifetime.
+// buildAt builds teamup at another commit, cached for the test binary's lifetime.
 func buildAt(t *testing.T, commit string) string {
 	t.Helper()
 	if built, ok := builtAt[commit]; ok {
 		return built
 	}
-	source, err := os.MkdirTemp("/tmp", "tu-at141-src-")
+	binary, err := buildCommit(commit)
 	if err != nil {
 		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(source) })
-	archive := exec.Command("sh", "-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh", moduleRoot(), commit, source)
-	if output, err := archive.CombinedOutput(); err != nil {
-		t.Fatalf("archive %s: %v\n%s", commit, err, output)
-	}
-	binary := filepath.Join(filepath.Dir(builtBinary), "teamup-"+commit)
-	build := exec.Command("go", "build", "-o", binary, "./cmd/teamup-core")
-	build.Dir = source
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", commit, err, output)
 	}
 	builtAt[commit] = binary
 	return binary
@@ -269,6 +291,36 @@ func (r *room) globalChannel() string {
 		}
 	}
 	r.t.Fatalf("no global channel: %s", output)
+	return ""
+}
+
+// readState is one recipient's mailbox state for a message, from the CLI.
+func (r *room) readState(messageID, memberID string) string {
+	r.t.Helper()
+	output := r.mustRun(r.path, "chat", "show", messageID, "--json")
+	type state struct {
+		MemberID string `json:"member_id"`
+		State    string `json:"state"`
+	}
+	var shown struct {
+		ReadState []state `json:"read_state"`
+		Message   *struct {
+			ReadState []state `json:"read_state"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(output), &shown); err != nil {
+		r.t.Fatalf("show %s: %v %s", messageID, err, output)
+	}
+	states := shown.ReadState
+	if shown.Message != nil {
+		states = shown.Message.ReadState
+	}
+	for _, s := range states {
+		if s.MemberID == memberID {
+			return s.State
+		}
+	}
+	r.t.Fatalf("no read state for %s on %s: %s", memberID, messageID, output)
 	return ""
 }
 
