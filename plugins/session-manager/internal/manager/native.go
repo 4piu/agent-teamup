@@ -241,6 +241,8 @@ type NativeManager struct {
 	// dismissal control path (unit tests without a core).
 	controlCore    ControlCoreClient
 	launchLifetime *launchLifetime
+	// settles tracks the post-acquire turn-log reconcile so shutdown can stop and wait for it.
+	settles settleTracker
 	// launchGate spaces Claude launches; it is built from the configured gap on first use, or set by a test.
 	launchGateOnce    sync.Once
 	launchGate        *launchGate

@@ -122,6 +122,9 @@ func TestNoSettlementForAFailedEndOrALostConnection(t *testing.T) {
 // during it.
 func TestConcurrentTurnEndsOfOneSessionAreCoalesced(t *testing.T) {
 	manager, bindingID := spawnedCodex(t)
+	// The spawn started its own background reconcile; let it finish before this test's finder is installed, so only the
+	// settle passes under test can scan through it.
+	manager.waitBackground()
 	_, key := openRecord(t, manager, bindingID)
 	finder := &scanningFinder{byKey: map[string]turnlog.Finding{key: {Found: true}}, entered: make(chan struct{}, 8), release: make(chan struct{})}
 	manager.SetTurnReaders(turnlog.Reconciliation{Finders: map[string]turnlog.Finder{"codex-app-server": finder}})

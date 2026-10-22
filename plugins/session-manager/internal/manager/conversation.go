@@ -233,11 +233,12 @@ func firstNonEmpty(values ...string) string {
 // settleTurnLogAfterAcquire looks open records up again once a Codex or OpenCode
 // worker is live: their histories can be read only then.
 func (manager *NativeManager) settleTurnLogAfterAcquire() {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+	// Tracked: shutdown cancels it and waits for it, and after shutdown none starts.
+	manager.settles.start(func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, persistenceTimeout)
 		defer cancel()
 		_ = manager.reconcileTurnLog(ctx)
-	}()
+	})
 }
 
 // openCodeResender sends a message OpenCode may not have received again, under

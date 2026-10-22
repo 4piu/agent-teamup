@@ -241,6 +241,8 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 // CloseOwned stops only controllers launched and retained by this manager
 // lifetime. Native conversations and bindings are preserved.
 func (manager *NativeManager) CloseOwned(ctx context.Context) error {
+	// First stop the background reconcile: cancel it, admit no more, and wait for it within this shutdown bound.
+	settleErr := manager.settles.close(ctx)
 	manager.mu.Lock()
 	controls := make([]*managedControl, 0, len(manager.controls))
 	for id, controller := range manager.controls {
@@ -338,7 +340,7 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 	for _, control := range openCodeControls {
 		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 	}
-	return joined
+	return errors.Join(joined, settleErr)
 }
 
 func waitForIdleAfterDrain(ctx context.Context, controller CodexController, threadID string) (codex.Thread, error) {
