@@ -16,10 +16,10 @@ import (
 	"github.com/4piu/agent-teamup/internal/waketrace"
 )
 
-// t11Record is one fixed-shape record carrying identifiers the log must not
-// keep: a session handle and a native thread ID.
+// t11Record is one fixed-shape record. Its session ID may be kept (A8); its
+// native thread ID must not be.
 func t11Record(i int) waketrace.Record {
-	return waketrace.Record{Component: "claude", Stage: "received", SessionID: "ses_" + strings.Repeat("x", 26),
+	return waketrace.Record{Component: "claude", Stage: "received", SessionID: "ses_tqtma677n04pddbc6xw7pprypc",
 		NativeThread: "41000000-0000-4000-8000-000000000011", Generation: uint64(i), Kind: "priority",
 		Reason: "admission", UnreadTotal: 1, UnreadPriority: 1}
 }
@@ -94,9 +94,9 @@ func TestT11WakeLogStaysBounded(t *testing.T) {
 				t.Errorf("T-11: a line is not one whole JSON record (interleaved write?): %q", line)
 				continue
 			}
-			if strings.Contains(line, "ses_") || strings.Contains(line, "41000000-0000-4000-8000") {
+			if problem := wakeRecordProblem(record); problem != "" || strings.Contains(line, "41000000-0000-4000-8000") {
 				if leaked == 0 {
-					t.Errorf("T-11: the log keeps a session handle or thread ID, for example: %q", line)
+					t.Errorf("T-11: a record %s or keeps the thread ID, for example: %q", problem, line)
 				}
 				leaked++
 			}
@@ -105,7 +105,7 @@ func TestT11WakeLogStaysBounded(t *testing.T) {
 	if sum > 2<<20 {
 		t.Errorf("T-11: the member's log totals %d bytes; the cap is 2 MB", sum)
 	}
-	t.Logf("T-11: %d records written; %d lines kept in %d bytes across the file and .1; %d lines with a session handle or thread ID", total, lines, sum, leaked)
+	t.Logf("T-11: %d records written; %d lines kept in %d bytes across the file and .1; %d lines with a disallowed field, a credential-like value or the thread ID", total, lines, sum, leaked)
 	// A symlink in place of the log is refused, never written through.
 	other := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.WriteFile(other, nil, 0o600); err != nil {

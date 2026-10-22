@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -105,8 +106,8 @@ func (r *room) checkWakeLogSafety(memberID string, forbidden ...string) {
 		if json.Unmarshal([]byte(line), &record) != nil {
 			r.t.Errorf("wake log line is not one JSON record: %q", line)
 		}
-		if strings.Contains(line, "ses_") {
-			r.t.Errorf("wake log holds a session handle: %q", line)
+		if problem := wakeRecordProblem(record); problem != "" {
+			r.t.Errorf("wake log record %s: %q", problem, line)
 		}
 		for _, secret := range forbidden {
 			if secret != "" && strings.Contains(line, secret) {
@@ -114,6 +115,36 @@ func (r *room) checkWakeLogSafety(memberID string, forbidden ...string) {
 			}
 		}
 	}
+}
+
+// wakeLogFields is the fixed record shape. session_id is an ID, not a
+// credential, and is allowed (AT-141 A8); a bearer session handle never is.
+var wakeLogFields = map[string]bool{"time": true, "component": true, "stage": true, "member_id": true, "session_id": true,
+	"generation": true, "kind": true, "reason": true, "hint_unread_total": true, "hint_unread_priority": true,
+	"outcome": true, "wake_id": true}
+
+// prefixedID is a Teamup ID such as ses_…, mem_… or wke_…; credentialLike is
+// a long opaque token, the shape of a bearer handle (base64url, no prefix).
+var (
+	prefixedID     = regexp.MustCompile(`^[a-z]{2,4}_[0-9a-z]{20,32}$`)
+	credentialLike = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
+)
+
+// wakeRecordProblem names what's wrong with one decoded record, or "".
+func wakeRecordProblem(record map[string]any) string {
+	for key, value := range record {
+		if !wakeLogFields[key] {
+			return fmt.Sprintf("has an unexpected field %q", key)
+		}
+		text, ok := value.(string)
+		if !ok || key == "time" {
+			continue
+		}
+		if credentialLike.MatchString(text) && !prefixedID.MatchString(text) {
+			return fmt.Sprintf("holds a credential-like value in %q", key)
+		}
+	}
+	return ""
 }
 
 func modeOf(info os.FileInfo) any {
