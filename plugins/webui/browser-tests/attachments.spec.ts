@@ -123,7 +123,7 @@ test("a file over the old proxy JSON cap uploads with request progress", async (
     await send(page);
     await expect(page.getByRole("progressbar", {name: "Upload progress"})).toBeVisible();
     release();
-    await expect(page.locator('[data-message-id="msg_upload_1"] .attachment-item')).toContainText("9.0 MiB");
+    await expect(page.locator('[data-message-id="msg_upload_1"] .attachment-item')).toContainText("9 MB");
   } finally { release(); }
 });
 

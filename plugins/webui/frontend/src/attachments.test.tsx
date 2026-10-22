@@ -13,9 +13,9 @@ describe("attachments", () => {
     expect(attachmentKind({media_type: "image/svg+xml", file_name: "a.svg"})).toBe("download");
   });
   it("formats exact totals without losing integer precision", () => {
-    expect(attachmentBytes("9007199254740993")).toBe("8.0 PiB");
-    expect(attachmentBytes("9223372036854775807")).toBe("8.0 EiB");
-    expect(attachmentBytes(25 * 1024 * 1024)).toBe("25.0 MiB");
+    expect(attachmentBytes("9007199254740993")).toBe("8 PB");
+    expect(attachmentBytes("9223372036854775807")).toBe("8 EB");
+    expect(attachmentBytes(25 * 1024 * 1024)).toBe("25 MB");
     expect(attachmentBytes("12")).toBe("12 B");
   });
   it("reports the configured limits briefly at the exact boundary", () => {

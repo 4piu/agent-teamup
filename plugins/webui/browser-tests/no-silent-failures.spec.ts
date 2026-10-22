@@ -208,7 +208,7 @@ const visibleFailures: Failure[] = [
   {name: "removed file", status: 410, code: "attachment_removed", expected: "This file was removed."},
   {name: "rate limit with delay", status: 429, code: "rate_limited", expected: "Too many requests. Try again in 2 seconds.", details: {retry_after_ms: 1201}},
   {name: "rate limit without delay", status: 429, code: "rate_limited", expected: "Too many requests. Wait a moment and try again."},
-  {name: "too large", status: 413, code: "limit_exceeded", expected: /16(\.0)? KiB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
+  {name: "too large", status: 413, code: "limit_exceeded", expected: /16 KB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
   {name: "server", status: 503, code: "internal", expected: "The room had a problem with this. Try again; if it keeps happening, restart the room."},
   {name: "room restarting", status: 503, code: "server_stopping", expected: "The room is restarting. Try again in a moment."},
   {name: "channel cleanup", status: 503, code: "channel_cleanup_pending", expected: "This channel is still being deleted. Try again in a moment."},
