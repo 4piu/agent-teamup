@@ -93,8 +93,11 @@ func TestC4PauseAndResume(t *testing.T) {
 	}
 }
 
-// C-5 (T-3, A1.3): a start that can't connect to Teamup fails definitely,
-// with nothing broken left behind. The connector is made to fail: the
+// C-5 (T-3, A1.3 as amended by A2 and A3.1): a start that can't connect to
+// Teamup fails definitely. It leaves one visible failed entry, a failed worker
+// with its member and nothing stuck starting, and the owner's Remove (the
+// worker's removal, then the member's dismissal, as the Web UI does in one
+// click) clears both. The connector is made to fail: the
 // project's core refuses to run the OpenCode bridge for the length of the
 // start (a broken connector install, which K4 tells the owner to reinstall).
 // On the old build the start fails on its own, at the same step.
@@ -108,7 +111,7 @@ func TestC5StartThatCannotConnect(t *testing.T) {
 	if command["state"] != "failed" || command["terminal_code"] != "connect_failed" {
 		t.Errorf("C-5: want a definite failed start (connect_failed), have %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
-	r.expectNothingLeftBehind(before, "C-5")
+	r.expectOneFailedEntryThenRemove(before, "C-5")
 }
 
 // C-6 and C-7 (A1.2, A1.4): a project upgraded from the build that broke
@@ -175,8 +178,9 @@ func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
 		creating := len(r.bindingsIn("creating"))
 		command, _ := r.spawn(variantModel)
 		summary, _ := command["terminal_summary"].(string)
-		if command["state"] != "failed" || !strings.Contains(summary, "teamup opencode bootstrap") {
-			t.Errorf("C-7: a start with a stale plugin should be refused naming `teamup opencode bootstrap`: %s", compact(command, "state", "terminal_code", "terminal_summary"))
+		// A3.2: the reason names the real install command.
+		if command["state"] != "failed" || !strings.Contains(summary, "teamup connector opencode install") {
+			t.Errorf("C-7: a start with a stale plugin should be refused naming `teamup connector opencode install`: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 		}
 		if !bytes.Equal(r.pluginFile(), oldPlugin) {
 			t.Errorf("C-7: the start wrote into the project's plugin file (A1.2: only the install writes it)")
@@ -383,4 +387,40 @@ func (r *room) use(t *testing.T) func() {
 	parent := r.t
 	r.t = t
 	return func() { r.t = parent }
+}
+
+// expectOneFailedEntryThenRemove: nothing stuck starting; exactly one failed
+// worker, whose member is the only new member; then the owner's Remove clears
+// the worker and the member, leaving neither.
+func (r *room) expectOneFailedEntryThenRemove(before map[string]bool, label string) {
+	r.t.Helper()
+	if stuck := r.bindingsIn("creating"); len(stuck) != 0 {
+		r.t.Errorf("%s: %d workers are left stuck starting: %s", label, len(stuck), compact(stuck[0], workerFields...))
+	}
+	failed := r.bindingsIn("failed")
+	added := r.newMembers(before)
+	if len(failed) != 1 {
+		r.t.Fatalf("%s: want one failed worker, have %d", label, len(failed))
+	}
+	member, _ := failed[0]["member_id"].(string)
+	if len(added) > 1 || (len(added) == 1 && added[0] != member) {
+		r.t.Errorf("%s: new members %v, want at most the failed worker's member %q", label, added, member)
+	}
+	id, _ := failed[0]["binding_id"].(string)
+	inspect := result(r.invoke("worker.inspect", map[string]any{"binding_id": id}))
+	command := r.invoke("worker.remove", map[string]any{"binding_id": id, "expected_revision": inspect["revision"], "conversation": "keep"})
+	if command["state"] != "succeeded" {
+		r.t.Fatalf("%s: removing the failed worker didn't succeed: %s", label, compact(command, "state", "terminal_code", "terminal_summary"))
+	}
+	if member != "" && r.member(member) != nil {
+		if out, err := r.run("chat", "dismiss", member, "--yes"); err != nil {
+			r.t.Errorf("%s: dismissing the failed start's member didn't succeed: %v %s", label, err, truncate(out, 300))
+		}
+	}
+	if left := r.bindingsIn("creating", "failed"); len(left) != 0 {
+		r.t.Errorf("%s: after Remove, %d failed or stuck workers remain", label, len(left))
+	}
+	for _, id := range r.newMembers(before) {
+		r.t.Errorf("%s: after Remove, member %s is still in the room: %s", label, id, compact(r.member(id), "name", "kind", "presence", "state"))
+	}
 }
