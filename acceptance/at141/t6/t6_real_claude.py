@@ -36,7 +36,10 @@ for d in (home, project, bindir, os.path.join(root, "run")):
     os.makedirs(d, mode=0o700)
 env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(root, "config"), XDG_DATA_HOME=os.path.join(root, "data"),
            XDG_STATE_HOME=os.path.join(root, "state"), XDG_RUNTIME_DIR=os.path.join(root, "run"),
-           PATH=bindir + ":" + os.environ["PATH"])
+           PATH=bindir + ":" + os.environ["PATH"],
+           # The connector inherits this from Claude Code and traces every wake: received, dropped, queued, and the
+           # outcome of each native submission. Its stderr lands in Claude Code's MCP log, kept below.
+           TEAMUP_WAKE_TRACE="1")
 claude_pid = None
 
 
@@ -69,6 +72,8 @@ def cleanup():
         except (ProcessLookupError, ChildProcessError): pass
     subprocess.run([os.path.join(project, ".teamup", "bin", "teamup-core"), "server", "down", "--force"], cwd=project,
                    env=env, capture_output=True)
+    for path in glob.glob(os.path.join(home, ".cache", "claude-cli-nodejs", "*", "mcp-logs-teamup", "*.jsonl")):
+        shutil.copy2(path, os.path.join(logdir, f"t6-{variant}-mcp-teamup-{os.path.basename(path)}"))
     if not os.environ.get("AT141_KEEP"):
         shutil.rmtree(root, ignore_errors=True)
         note(f"removed {root} (credential copies included)")
