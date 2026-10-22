@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
 import {goneText, lostStreamText, serverText, unreachableText} from "./failure";
-import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, readBound, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
@@ -1087,6 +1087,20 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       expect(controller.current().messages).toHaveLength(1);
       expect(now.mentions).toEqual([mention]);
       expect(now.reactions).toEqual(reactions);
+    });
+
+    it("the feed head follows the newest message read, so a list that reads again reads up to it (C-7)",async()=>{
+      const {transport,controller,source}=await started();
+      expect(readBound(snapshot(2),controller.current().messageFeedHead)).toBe(2);
+      transport.messageReads.set("msg_a",[tracked("msg_a",6,[["mem_agent","unread"]],"chn_build")]);
+      source.emit("durable.event",accepted(3,"msg_a"));await fire(transport);
+      expect(controller.current().messageFeedHead).toBe(6);
+      expect(readBound(snapshot(2),controller.current().messageFeedHead)).toBe(6);
+      // An older message never moves it back, and a later snapshot that is newer wins.
+      transport.messageReads.set("msg_b",[tracked("msg_b",4,[["mem_agent","unread"]],"chn_build")]);
+      source.emit("durable.event",accepted(4,"msg_b"));await fire(transport);
+      expect(controller.current().messageFeedHead).toBe(6);
+      expect(readBound(snapshot(9),controller.current().messageFeedHead)).toBe(9);
     });
 
     it("a malformed announcement is not trusted: it takes the room-read path like any event the page cannot interpret",async()=>{

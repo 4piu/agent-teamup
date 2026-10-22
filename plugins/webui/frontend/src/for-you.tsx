@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
-import type {RoomController} from "./state";
+import {readBound, type RoomController} from "./state";
 import type {Member, Message, MessagePage, RoomSnapshot} from "./types";
 import {MentionPreview} from "./mentions";
 import {unreadFor} from "./composition";
@@ -10,9 +10,11 @@ import {failureText} from "./failure";
 interface Results {messages: Message[]; next?: number; hasMore: boolean}
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, feed, controller, memberByID, open, onChannel}: {
+export function ForYou({snapshot, feed, head, controller, memberByID, open, onChannel}: {
   /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
   feed?: number;
+  /** The newest message sequence the feed has seen; a re-read goes up to it, as the snapshot may be older. */
+  head?: number;
   snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
@@ -39,7 +41,7 @@ export function ForYou({snapshot, feed, controller, memberByID, open, onChannel}
         if (request !== latest.current) throw new Error("Message refresh was superseded.");
         return controller.involvingMessages(memberID, before);
       },
-        more ? base!.next! : snapshot.through_sequence, floor);
+        more ? base!.next! : readBound(snapshot, head), floor);
       if (request !== latest.current) return;
       const found = [...page.messages].sort((a, b) => b.accepted_sequence - a.accepted_sequence);
       const next = {messages: more ? [...base!.messages, ...found] : found,

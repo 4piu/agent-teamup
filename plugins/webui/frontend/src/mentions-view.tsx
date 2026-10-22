@@ -3,13 +3,13 @@ import {Avatar} from "./avatar";
 import {unreadFor} from "./composition";
 import {MentionPreview} from "./mentions";
 import type {Member,Message,RoomSnapshot} from "./types";
-import type {RoomController} from "./state";
+import {readBound, type RoomController} from "./state";
 import {Alert,Badge,Button,ListRow,Time,TruncatedText} from "./ui";
 import {failureText} from "./failure";
 
-export function MentionsView({snapshot,feed,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;feed?:number;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
+export function MentionsView({snapshot,feed,head,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;feed?:number;head?:number;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
  const [messages,setMessages]=useState<Message[]>(),[next,setNext]=useState<number>(),[more,setMore]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();const current=useRef<Message[]>([]),id=snapshot.caller.member_id;
- const load=async(older=false)=>{if(!id||busy)return;setBusy(true);setError(undefined);try{const page=await controller.mentionedMessages(id,older?next:snapshot.through_sequence);const found=[...page.messages].sort((a,b)=>b.accepted_sequence-a.accepted_sequence),all=older?[...current.current,...found]:found;current.current=all;setMessages(all);setNext(page.next_at_or_before_sequence??undefined);setMore(page.has_more);}catch(e){setError(failureText(e));}finally{setBusy(false);}};
+ const load=async(older=false)=>{if(!id||busy)return;setBusy(true);setError(undefined);try{const page=await controller.mentionedMessages(id,older?next:readBound(snapshot,head));const found=[...page.messages].sort((a,b)=>b.accepted_sequence-a.accepted_sequence),all=older?[...current.current,...found]:found;current.current=all;setMessages(all);setNext(page.next_at_or_before_sequence??undefined);setMore(page.has_more);}catch(e){setError(failureText(e));}finally{setBusy(false);}};
  useEffect(()=>{void load(false);return()=>{current.current=[];}},[snapshot,feed,controller,id]);
  return <section className="for-you mentions-view messages-region" aria-label="Mentions" tabIndex={0} aria-busy={busy}>
   <header className="list-page-header"><div><h2>Mentions</h2><p>Messages where someone mentioned you directly.</p></div></header>

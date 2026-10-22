@@ -66,6 +66,14 @@ function validActivity(value: LiveMember["activity"]): boolean {
     typeof value.historical === "boolean");
 }
 
+/**
+ * The newest sequence a list may read up to: the snapshot's watermark, or the newest message the stream announced since, if
+ * that is later. A list that read only up to an older watermark would miss the message that made it read again (AT-134).
+ */
+export function readBound(snapshot: Pick<RoomSnapshot, "through_sequence">, head?: number): number {
+  return Math.max(snapshot.through_sequence, head ?? 0);
+}
+
 export function mergeMessages(current: Message[], older: Message[]): Message[] {
   const byID = new Map<string, Message>();
   for (const message of older) byID.set(message.id, message);
@@ -964,8 +972,9 @@ export class RoomController {
         : mergeMessages([found], messages);
     }
     if (outcomes.some((outcome) => outcome.failed !== undefined)) this.scheduleAuthoritativeRefetch(generation);
+    const head = Math.max(this.state.messageFeedHead ?? 0, ...outcomes.map((outcome) => outcome.message?.accepted_sequence ?? 0));
     if (read) this.patch({...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
-      messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1});
+      messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1, messageFeedHead: head});
     if (addressed || removed) void this.refreshInbox();
     // A question put to the caller moves the badge on the Questions tab, which a re-read of the room used to do.
     if (outcomes.some((outcome) => outcome.message?.question_batch)) void this.refreshQuestionCount();
