@@ -663,3 +663,57 @@ func TestClaudeExitObserverRetriesATransientProofMiss(t *testing.T) {
 		})
 	}
 }
+
+type observedClaude struct {
+	ClaudeController
+	flakyExitController
+}
+
+func (c *observedClaude) Close(ctx context.Context) error { return c.flakyExitController.Close(ctx) }
+func (c *observedClaude) Done() <-chan struct{}           { return c.flakyExitController.Done() }
+
+type closedPlane struct{ ClaudeControlPlane }
+
+func (closedPlane) Close() error { return nil }
+
+// Through the observer itself: a first failed exit proof must not stop it. It retries, and the binding is reconciled
+// (reviewer X4: reverting the observer to one attempt used to stay green).
+func TestClaudeExitObserverReconcilesTheBindingAfterATransientProofMiss(t *testing.T) {
+	previousInterval, previousAttempts := claudeExitProofInterval, claudeExitProofAttempts
+	claudeExitProofInterval, claudeExitProofAttempts = time.Millisecond, 5
+	defer func() { claudeExitProofInterval, claudeExitProofAttempts = previousInterval, previousAttempts }()
+	manager, state, _ := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("observer-retry-spawn"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	before, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || before.ControllerState != "ready" {
+		t.Fatalf("before=%+v err=%v", before, err)
+	}
+	done := make(chan struct{})
+	close(done)
+	controller := &observedClaude{flakyExitController: flakyExitController{failures: 1, done: done}}
+	control := &managedClaudeControl{controller: controller, plane: closedPlane{}, exit: &nativeExitProof{}}
+	manager.mu.Lock()
+	manager.claudeControls[created.BindingID] = control
+	manager.mu.Unlock()
+	finished := make(chan struct{})
+	go func() { manager.observeClaudeControllerExit(created.BindingID, control); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the observer did not finish")
+	}
+	after, err := state.Get(authorizedContext(), created.BindingID)
+	if err != nil || after.ControllerState == "ready" || controller.closes != 2 {
+		t.Fatalf("the binding was not reconciled after a transient miss: controller=%s closes=%d err=%v", after.ControllerState, controller.closes, err)
+	}
+}
+
+// The shipped bound: 20 attempts, 250 ms apart (reviewer X1).
+func TestClaudeExitProofDefaults(t *testing.T) {
+	if claudeExitProofAttempts != 20 || claudeExitProofInterval != 250*time.Millisecond {
+		t.Fatalf("attempts=%d interval=%v", claudeExitProofAttempts, claudeExitProofInterval)
+	}
+}
