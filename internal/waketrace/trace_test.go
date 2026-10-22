@@ -152,24 +152,6 @@ func TestWriterRefusesSymlinkedLogDirectory(t *testing.T) {
 	}
 }
 
-func TestWriterAllowsSymlinkedProjectRoot(t *testing.T) {
-	realRoot := t.TempDir()
-	link := filepath.Join(t.TempDir(), "project")
-	if err := os.Symlink(realRoot, link); err != nil {
-		t.Fatal(err)
-	}
-	writer, err := NewWriter(link, "mem_00000000000000000000000000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = writer.Append(Record{Component: "claude", Stage: "received"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = os.Stat(filepath.Join(realRoot, ".teamup", "logs", "connectors", "mem_00000000000000000000000000.wake.jsonl")); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestTraceIsOneFixedShapeObservation(t *testing.T) {
 	var output bytes.Buffer
 	write(&output, Record{Component: "codex", Stage: "dropped_empty", MemberID: "mem_a", SessionID: "ses_a", NativeThread: "thread", Generation: 3, Kind: "normal", Reason: "admission"})

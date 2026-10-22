@@ -100,7 +100,6 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   // records, launch forms, plugin versions and the command log, unchanged.
   return <div className="diagnostics">
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
-    {agents.filter((member) => member.connector_diagnostic?.unavailable).map((member) => <div className="notice warning" key={`connector-diagnostic-${member.id}`}><strong>{member.display_name}: wake log unavailable</strong><p>The connector could not write its local wake diagnostic log. Wake delivery is unaffected.</p></div>)}
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
       <Button variant="outline" type="button" onClick={() => { setRetryError(undefined); controller.runtime.retryUncertainCommand().catch((error) => setRetryError(failureText(error))); }}>Retry exact request</Button>
       <Button variant="outline" type="button" onClick={() => { setRetryError(undefined); controller.runtime.discardUncertainCommand(); }}>Discard retry token</Button></div>

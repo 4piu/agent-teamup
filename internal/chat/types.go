@@ -175,9 +175,8 @@ type Member struct {
 	// human and for an agent that isn't online.
 	ConnectorBuildState string
 	// HumanStatus is the human's own status; nil for an agent.
-	HumanStatus         *HumanStatus
-	WakeHealth          *WakeHealth
-	ConnectorDiagnostic *ConnectorDiagnostic
+	HumanStatus *HumanStatus
+	WakeHealth  *WakeHealth
 }
 
 type WakeHealth struct {
@@ -450,17 +449,11 @@ type PublicEventPage struct {
 }
 
 type AgentStatusRequest struct {
-	Runtime           json.RawMessage      `json:"runtime,omitempty"`
-	Status            string               `json:"status"`
-	Reason            *Reason              `json:"reason"`
-	ObservedAt        *time.Time           `json:"observed_at"`
-	NativeSupport     NativeSupport        `json:"native_support"`
-	WakeLogDiagnostic *ConnectorDiagnostic `json:"wake_log_diagnostic,omitempty"`
-}
-
-type ConnectorDiagnostic struct {
-	Unavailable bool      `json:"unavailable"`
-	ObservedAt  time.Time `json:"observed_at"`
+	Runtime       json.RawMessage `json:"runtime,omitempty"`
+	Status        string          `json:"status"`
+	Reason        *Reason         `json:"reason"`
+	ObservedAt    *time.Time      `json:"observed_at"`
+	NativeSupport NativeSupport   `json:"native_support"`
 }
 
 // MemberActivity is the last observed activity, independent of presence.
@@ -473,14 +466,13 @@ type MemberActivity struct {
 }
 
 type CurrentAgentStatus struct {
-	Runtime           json.RawMessage      `json:"runtime"`
-	Status            string               `json:"status"`
-	Reason            *Reason              `json:"reason"`
-	ObservedAt        *time.Time           `json:"observed_at"`
-	NativeSupport     NativeSupport        `json:"native_support"`
-	MemberID          string               `json:"member_id"`
-	PublishedAt       time.Time            `json:"published_at"`
-	WakeLogDiagnostic *ConnectorDiagnostic `json:"wake_log_diagnostic,omitempty"`
+	Runtime       json.RawMessage `json:"runtime"`
+	Status        string          `json:"status"`
+	Reason        *Reason         `json:"reason"`
+	ObservedAt    *time.Time      `json:"observed_at"`
+	NativeSupport NativeSupport   `json:"native_support"`
+	MemberID      string          `json:"member_id"`
+	PublishedAt   time.Time       `json:"published_at"`
 }
 
 type LiveMember struct {

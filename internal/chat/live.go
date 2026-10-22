@@ -28,16 +28,16 @@ func (registration LiveRegistration) DurableWake() <-chan struct{} { return regi
 func (registration LiveRegistration) Done() <-chan struct{}        { return registration.done }
 
 type liveHub struct {
-	mu           sync.Mutex
-	clock        Clock
-	config       LiveConfig
-	members      map[string]liveMemberState
-	statuses     map[string]*agentStatusRecord
-	statusBytes  int
-	runtime      LiveRuntime
-	nextSequence uint64
-	nextToken    uint64
-	subscribers  map[uint64]*liveSubscriber
+	mu             sync.Mutex
+	clock          Clock
+	config         LiveConfig
+	members        map[string]liveMemberState
+	statuses       map[string]*agentStatusRecord
+	statusBytes    int
+	runtime        LiveRuntime
+	nextSequence   uint64
+	nextToken      uint64
+	subscribers    map[uint64]*liveSubscriber
 	// serverBuild is this process's build; connectorBuilds are what each
 	// member's current external connector reported when it attached.
 	serverBuild     buildinfo.Identity
@@ -114,7 +114,7 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		clock: clock, config: config, members: make(map[string]liveMemberState),
 		statuses: make(map[string]*agentStatusRecord),
 		runtime:  LiveRuntime{State: "ready"}, subscribers: make(map[uint64]*liveSubscriber),
-		serverBuild: buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
+		serverBuild:    buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
 	}, nil
 }
 
@@ -186,9 +186,6 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 		(current.current.ObservedAt == nil || current.sessionID != sessionID || prepared.status.ObservedAt.After(*current.current.ObservedAt))
 	if current != nil && current.current.ObservedAt == nil && prepared.status.ObservedAt == nil {
 		activityChanged = current.sessionID != sessionID || current.current.NativeSupport != prepared.status.NativeSupport
-	}
-	if current != nil && !sameConnectorDiagnostic(current.current.WakeLogDiagnostic, prepared.status.WakeLogDiagnostic) {
-		activityChanged = true
 	}
 	if !activityChanged && !runtimeChanged {
 		return hub.statusProjectionLocked(memberID), nil
@@ -302,9 +299,6 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	canonical.Activity = hub.memberActivityLocked(canonical)
 	canonical.Runtime = hub.memberRuntimeLocked(canonical)
 	canonical.ConnectorBuildState = hub.connectorBuildStateLocked(canonical)
-	if record := hub.statuses[memberID]; record != nil && record.sessionID == state.sessionID {
-		canonical.ConnectorDiagnostic = record.current.WakeLogDiagnostic
-	}
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && !record.historical(state) {
 		status := hub.statusProjectionLocked(memberID)
@@ -616,15 +610,7 @@ func cloneCurrentAgentStatus(status CurrentAgentStatus) CurrentAgentStatus {
 		t := *status.ObservedAt
 		result.ObservedAt = &t
 	}
-	if status.WakeLogDiagnostic != nil {
-		copy := *status.WakeLogDiagnostic
-		result.WakeLogDiagnostic = &copy
-	}
 	return result
-}
-
-func sameConnectorDiagnostic(a, b *ConnectorDiagnostic) bool {
-	return a == nil && b == nil || a != nil && b != nil && a.Unavailable == b.Unavailable && a.ObservedAt.Equal(b.ObservedAt)
 }
 
 func cloneMemberActivity(activity *MemberActivity) *MemberActivity {

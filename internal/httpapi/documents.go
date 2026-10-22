@@ -28,9 +28,8 @@ type memberDocument struct {
 	HumanStatus    *humanStatusDocument `json:"human_status"`
 	// ConnectorBuildState is read-only: "same", "different" or "unknown" for
 	// an online agent's current session, absent otherwise.
-	ConnectorBuildState string                    `json:"connector_build_state,omitempty"`
-	WakeHealth          *chat.WakeHealth          `json:"wake_health,omitempty"`
-	ConnectorDiagnostic *chat.ConnectorDiagnostic `json:"connector_diagnostic,omitempty"`
+	ConnectorBuildState string           `json:"connector_build_state,omitempty"`
+	WakeHealth          *chat.WakeHealth `json:"wake_health,omitempty"`
 }
 
 type humanStatusDocument struct {
@@ -57,7 +56,8 @@ func memberToDocument(value chat.Member) memberDocument {
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
 		Profile: string(value.Profile),
 		Runtime: value.Runtime, HumanStatus: humanStatusToDocument(value.HumanStatus),
-		ConnectorBuildState: value.ConnectorBuildState, WakeHealth: value.WakeHealth, ConnectorDiagnostic: value.ConnectorDiagnostic,
+		ConnectorBuildState: value.ConnectorBuildState,
+		WakeHealth:          value.WakeHealth,
 	}
 }
 

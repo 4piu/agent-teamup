@@ -23,7 +23,6 @@ export interface Member {
    * reports no build) is never a warning.
    */
   connector_build_state?: "same" | "different" | "unknown" | string;
-  connector_diagnostic?: {unavailable: boolean; observed_at: string} | null;
   control_mode: "byoc" | "managed" | null;
   revision: number;
   authority_epoch: number;

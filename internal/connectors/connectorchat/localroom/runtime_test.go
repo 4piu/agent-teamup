@@ -140,22 +140,6 @@ func TestUpdateRuntimeKeepsItemsWhenThePublicationFails(t *testing.T) {
 	}
 }
 
-func TestWakeLogDiagnosticPublishesSeparatelyFromActivity(t *testing.T) {
-	recorder := &statusRecorder{}
-	room := testRoom(recorder.client())
-	before := room.status.Status
-	if err := room.UpdateWakeLogDiagnostic(context.Background(), true); err != nil {
-		t.Fatal(err)
-	}
-	body := string(room.statusBody())
-	if room.status.Status != before || !strings.Contains(body, `"wake_log_diagnostic":{"unavailable":true`) {
-		t.Fatalf("diagnostic changed activity or was absent: status=%s body=%s", room.status.Status, body)
-	}
-	if err := room.UpdateWakeLogDiagnostic(context.Background(), false); err != nil || !strings.Contains(string(room.statusBody()), `"unavailable":false`) {
-		t.Fatalf("diagnostic recovery was not published: %v %s", err, room.statusBody())
-	}
-}
-
 // A definite server rejection restores the previous cache, so a rejected
 // future observation cannot suppress later valid ones.
 func TestRejectedRuntimeRestoresThePreviousCache(t *testing.T) {

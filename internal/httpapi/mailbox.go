@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -109,8 +108,7 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 		noticeIDs = append(noticeIDs, notice.ID)
 	}
 	// The current session covers only the messages and notices actually returned.
-	foreground := request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive
-	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs, noticeIDs, foreground); err != nil {
+	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs, noticeIDs); err != nil {
 		writeError(writer, mapError(err))
 		return
 	}

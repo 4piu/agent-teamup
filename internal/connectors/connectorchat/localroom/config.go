@@ -51,15 +51,9 @@ type Options struct {
 // AgentStatus retains the time of actual native evidence. Heartbeats do not
 // fabricate a newer observation from old work-state information.
 type AgentStatus struct {
-	Status            string
-	Reason            *connectorchat.Reason
-	ObservedAt        *time.Time
-	WakeLogDiagnostic *WakeLogDiagnostic
-}
-
-type WakeLogDiagnostic struct {
-	Unavailable bool      `json:"unavailable"`
-	ObservedAt  time.Time `json:"observed_at"`
+	Status     string
+	Reason     *connectorchat.Reason
+	ObservedAt *time.Time
 }
 
 // Validate reports whether the status is publishable.
