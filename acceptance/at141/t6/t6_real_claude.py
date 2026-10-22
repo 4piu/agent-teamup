@@ -109,7 +109,10 @@ try:
     claude_pid, fd = pty.fork()
     if claude_pid == 0:
         os.chdir(project)
-        os.execvpe("claude", ["claude", "--model", "haiku"], env)
+        args = ["claude", "--model", "haiku"]
+        if os.environ.get("AT141_CLAUDE_DEBUG"):  # where an MCP server's stderr (the wake trace) is kept
+            args += ["--debug-file", os.path.join(logdir, f"t6-{variant}-claude-debug.txt")]
+        os.execvpe("claude", args, env)
     screen = open(os.path.join(logdir, f"t6-{variant}.screen"), "ab")
 
     def pump(seconds):
