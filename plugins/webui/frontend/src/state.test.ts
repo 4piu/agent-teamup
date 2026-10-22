@@ -1057,6 +1057,38 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
     });
 
+    it("exactly one history page of announced messages is read one by one; one more is a single read of the room",async()=>{
+      const {transport,controller,source}=await started();
+      const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_page_/.test(path)).length;
+      const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
+      for(let index=0;index<40;index++){
+        transport.messageReads.set(`msg_page_${index}`,[tracked(`msg_page_${index}`,10+index,[["mem_agent","unread"]])]);
+        source.emit("durable.event",accepted(3+index,`msg_page_${index}`));
+      }
+      await fire(transport);
+      expect(reads()).toBe(40);
+      expect(snapshots()).toBe(1);
+      expect(idsOf(controller)).toHaveLength(40);
+      transport.responses=[snapshot(60),history()];
+      for(let index=0;index<41;index++)source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
+      await fire(transport);await fire(transport);
+      expect(reads()).toBe(40);
+      expect(snapshots()).toBe(2);
+    });
+
+    it("a message already shown keeps its mentions and its newer reactions when the new read lacks them",async()=>{
+      const mention={start:0,length:6,kind:"member" as const,id:"mem_human",name:"Boss",state:"active",source:"@Boss"};
+      const reactions={sequence:5,items:[{emoji:"👍",count:1,reacted_by_caller:false,member_ids:["mem_agent"],more_members:0}],more_emoji:0,next_cursor:null};
+      const shown={...tracked("msg_kept",4,[["mem_agent","unread"]]),mentions:[mention],reactions};
+      const {transport,controller,source}=await started(shown);
+      transport.messageReads.set("msg_kept",[{...tracked("msg_kept",4,[["mem_agent","unread"]]),mentions:[],reactions:{sequence:3,items:[],more_emoji:0,next_cursor:null}}]);
+      source.emit("durable.event",accepted(3,"msg_kept"));await fire(transport);
+      const now=controller.current().messages.find((message)=>message.id==="msg_kept")!;
+      expect(controller.current().messages).toHaveLength(1);
+      expect(now.mentions).toEqual([mention]);
+      expect(now.reactions).toEqual(reactions);
+    });
+
     it("a malformed announcement is not trusted: it takes the room-read path like any event the page cannot interpret",async()=>{
       const {transport,source}=await started();
       transport.responses=[snapshot(3),history()];
