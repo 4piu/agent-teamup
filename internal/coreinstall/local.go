@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -261,6 +262,7 @@ func Install(options Options) error {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
 	fmt.Printf("installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
+	refreshOpenCodePlugin(os.Stdout, *projectRoot, target)
 	if oldExists {
 		reportStaleConnectors(os.Stdout, "/proc", target, activated)
 	}
@@ -571,4 +573,19 @@ func hexDigest(value string) bool {
 		}
 	}
 	return true
+}
+
+// refreshOpenCodePlugin asks the freshly installed core to re-render an existing Teamup-owned OpenCode plugin from its own
+// bundle, so an upgrade leaves no stale plugin behind. A project without one is never written. A failure is reported, not
+// fatal: the upgrade has happened, and "teamup connector opencode install" does the same by hand.
+func refreshOpenCodePlugin(out io.Writer, projectRoot, core string) {
+	command := exec.Command(core, "connector", "opencode", "refresh")
+	command.Dir = projectRoot
+	output, err := command.CombinedOutput()
+	if text := strings.TrimSpace(string(output)); text != "" {
+		fmt.Fprintln(out, text)
+	}
+	if err != nil {
+		fmt.Fprintf(out, "could not refresh the OpenCode plugin (run 'teamup connector opencode install' in the project): %v\n", err)
+	}
 }

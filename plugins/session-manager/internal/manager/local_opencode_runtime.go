@@ -72,6 +72,9 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	if err = teamupopencode.ApplyBootstrap(profile.Workspace, plan); err != nil {
 		return config.Profile{}, errors.New("the owned OpenCode connector could not be installed")
 	}
+	if current, currentErr := teamupopencode.PluginCurrent(profile.Workspace); currentErr == nil && !current {
+		return config.Profile{}, ErrOpenCodePluginStale
+	}
 	pluginPath := filepath.Join(profile.Workspace, ".opencode", "plugins", "teamup.js")
 	info, err := os.Lstat(pluginPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 || info.Size() > maximumOpenCodePluginBytes {

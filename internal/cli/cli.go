@@ -457,6 +457,9 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 		}
 		return runOpenCodeBootstrap(args[0] == "install", dryRun, stdout, stderr)
 	}
+	if args[0] == "refresh" && len(args) == 1 {
+		return runOpenCodeRefresh(stdout, stderr)
+	}
 	if len(args) == 5 && args[0] == "tool" && args[1] == "--session-id" && args[3] == "--method" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -717,6 +720,37 @@ func runAmpBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Amp auto-discovers the Teamup project plugin; restart or reload the project plugin and review its exact root-thread tools before use.")
 	}
+	return ExitOK
+}
+
+// runOpenCodeRefresh re-renders an existing Teamup-owned OpenCode plugin of the current project from this build's bundle,
+// keeping the file's own executable and room pin. It never writes a project that has no owned plugin. The install runs it
+// from the freshly installed core so an upgrade leaves no stale plugin.
+func runOpenCodeRefresh(stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	plan, ok, err := opencodebootstrap.PlanRefresh(selected.Root)
+	if err != nil {
+		return commandError(stderr, "prepare OpenCode plugin refresh", err)
+	}
+	if !ok {
+		_, _ = fmt.Fprintln(stdout, "OpenCode plugin: not installed in this project; nothing to refresh.")
+		return ExitOK
+	}
+	if bytes.Equal(plan.Changes[0].Before, plan.Changes[0].After) {
+		_, _ = fmt.Fprintln(stdout, "OpenCode plugin: already current.")
+		return ExitOK
+	}
+	if err := opencodebootstrap.ApplyBootstrap(selected.Root, plan); err != nil {
+		return commandError(stderr, "refresh OpenCode plugin", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "OpenCode plugin: refreshed to this build. Restart or reload a running project location in OpenCode.")
 	return ExitOK
 }
 

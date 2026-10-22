@@ -19,7 +19,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	}
 	profile, err := prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
-		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
+		return failure("setup_required", openCodeSetupSummary(err, "the pinned OpenCode executable and Teamup project plugin are required"))
 	}
 	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
 	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: managedopencode.AdapterID, SubjectNamespace: managedopencode.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
@@ -129,7 +129,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
-		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
+		return failure("setup_required", openCodeSetupSummary(err, "the pinned OpenCode executable and Teamup project plugin are required"))
 	}
 	model, err := openCodeModel(profile)
 	if err != nil {
@@ -281,7 +281,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	}
 	profile, err = prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", openCodeSetupSummary(err, "the pinned OpenCode executable and Teamup project plugin are unavailable"))
 	}
 	if err = acquisition.beforeLaunch(ctx, false); err != nil {
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
@@ -522,4 +522,16 @@ func (manager *NativeManager) finishAttachFailure(ctx context.Context, commandID
 		return manager.finishFailure(ctx, commandID, "failed", "connect_failed", "OpenCode started but did not connect to Teamup")
 	}
 	return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", unknownSummary)
+}
+
+// ErrOpenCodePluginStale is returned by Prepare when the project's Teamup-owned OpenCode plugin does not match this
+// bundle. The manager never rewrites an owner's project file: an install or upgrade refreshes it, or the owner runs
+// "teamup connector opencode install" in the project.
+var ErrOpenCodePluginStale = errors.New("the Teamup OpenCode project plugin is out of date")
+
+func openCodeSetupSummary(err error, fallback string) string {
+	if errors.Is(err, ErrOpenCodePluginStale) {
+		return "the Teamup OpenCode project plugin is out of date; run 'teamup connector opencode install' in the project, or reinstall Teamup"
+	}
+	return fallback
 }
