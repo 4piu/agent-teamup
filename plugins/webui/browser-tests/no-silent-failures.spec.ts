@@ -196,15 +196,25 @@ test("T-6 a failed room-action read has an inline Retry which restores the actio
   await expect(panel.getByText(/sent 2, acknowledged 1/)).toBeVisible();
 });
 
-type Failure = {name: string; status: number; code: string; expected: string | RegExp; details?: Record<string, unknown>};
+type Failure = {name: string; status: number; code: string; expected: string | RegExp; message?: string; details?: Record<string, unknown>};
 const visibleFailures: Failure[] = [
   {name: "network", status: 502, code: "upstream_unavailable", expected: "Can't reach the room. Check your connection and try again."},
   {name: "permission", status: 403, code: "forbidden", expected: "The room didn't accept this from this browser. Reload the page."},
   {name: "gone", status: 404, code: "not_found", expected: "This no longer exists."},
   {name: "conflict", status: 409, code: "revision_conflict", expected: "Someone changed this first. Refresh and try again."},
-  {name: "too large", status: 413, code: "limit_exceeded", expected: /16 KB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
+  {name: "archived channel", status: 409, code: "channel_archived", expected: "This channel was archived."},
+  {name: "deleted channel", status: 409, code: "channel_deleted", expected: "This channel was deleted."},
+  {name: "dismissed member", status: 409, code: "member_dismissed", expected: "This member is no longer in the room."},
+  {name: "removed file", status: 410, code: "attachment_removed", expected: "This file was removed."},
+  {name: "rate limit with delay", status: 429, code: "rate_limited", expected: "Too many requests. Try again in 2 seconds.", details: {retry_after_ms: 1201}},
+  {name: "rate limit without delay", status: 429, code: "rate_limited", expected: "Too many requests. Wait a moment and try again."},
+  {name: "too large", status: 413, code: "limit_exceeded", expected: /16(\.0)? KiB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
   {name: "server", status: 503, code: "internal", expected: "The room had a problem with this. Try again; if it keeps happening, restart the room."},
-  {name: "unreviewed input", status: 422, code: "fixture_secret", expected: "The room didn't accept this. Check what you entered and try again."}
+  {name: "room restarting", status: 503, code: "server_stopping", expected: "The room is restarting. Try again in a moment."},
+  {name: "channel cleanup", status: 503, code: "channel_cleanup_pending", expected: "This channel is still being deleted. Try again in a moment."},
+  {name: "storage unavailable", status: 507, code: "storage_unavailable", expected: "The room can't save right now. Its disk may be full."},
+  {name: "reviewed empty message", status: 400, code: "invalid_request", message: "message content is empty or invalid", expected: "Write a message first."},
+  {name: "unreviewed input", status: 400, code: "invalid_request", message: "fixture_secret unlisted reason", expected: "The room didn't accept this. Check what you entered and try again."}
 ];
 
 for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its reviewed plain sentence`, async ({page}) => {
@@ -213,14 +223,14 @@ for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its r
   await connected(page);
   await page.route("**/api/v1/messages", route => route.request().method() === "POST" ? route.fulfill({status: failure.status,
     headers: {"X-Teamup-Proxy-Admission": "not-sent"}, contentType: "application/json",
-    body: JSON.stringify({error: {code: failure.code, message: `fixture_secret raw cause ${failure.status}`, details: failure.details}})}) : route.continue());
+    body: JSON.stringify({error: {code: failure.code, message: failure.message ?? `fixture_secret raw cause ${failure.status}`, details: failure.details}})}) : route.continue());
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(`Show the ${failure.name} failure`);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   const error = page.locator(".composer").getByRole("alert");
   await expect(error).toContainText(failure.expected);
   await expect(error).not.toContainText(raw);
   await expect(error).not.toHaveAttribute("title");
-  await expect.poll(() => warnings.some(value => value.includes("fixture_secret"))).toBe(true);
+  await expect.poll(() => warnings.some(value => value.includes(failure.message ?? "fixture_secret"))).toBe(true);
 });
 
 test("T-7 an unreadable reply uses only the reviewed server-problem sentence", async ({page}) => {
