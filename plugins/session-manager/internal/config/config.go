@@ -495,11 +495,11 @@ func (document Document) ClaudeLaunchGap() (time.Duration, error) {
 	if document.ManagedClaudeLaunchGapMs == nil {
 		return DefaultClaudeLaunchGap, nil
 	}
-	gap := time.Duration(*document.ManagedClaudeLaunchGapMs) * time.Millisecond
-	if *document.ManagedClaudeLaunchGapMs < 0 || gap > MaximumClaudeLaunchGap {
+	// The integer is checked before it becomes a duration, so a huge value cannot overflow past the bound.
+	if value := *document.ManagedClaudeLaunchGapMs; value < 0 || value > int(MaximumClaudeLaunchGap/time.Millisecond) {
 		return 0, errors.New("managed_claude_launch_gap_ms must be between 0 and 60000")
 	}
-	return gap, nil
+	return time.Duration(*document.ManagedClaudeLaunchGapMs) * time.Millisecond, nil
 }
 
 // DefaultTurnLogMaxTurnsPerWorker keeps about a week of busy-worker history

@@ -253,7 +253,9 @@ const maxClaudeFailureExcerpt = 200
 // fixed text.
 func claudeFailureSummary(text string) string {
 	const fixed = "Claude could not complete managed onboarding"
-	line, _, _ := strings.Cut(strings.TrimSpace(strings.ToValidUTF8(text, "")), "\n")
+	// Normalise CRLF, take the first logical line (before any trimming, so a blank first line is blank), remove control
+	// characters, then trim.
+	line, _, _ := strings.Cut(strings.ReplaceAll(strings.ToValidUTF8(text, ""), "\r\n", "\n"), "\n")
 	line = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1

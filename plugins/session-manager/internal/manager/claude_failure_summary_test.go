@@ -27,17 +27,15 @@ func TestClaudeFailureSummaryKeepsTheFirstLineOfClaudesText(t *testing.T) {
 	if got := claudeFailureSummary("\x1b[31mbad\x00 news\x07\r\nsecond"); got != "Claude: [31mbad news" {
 		t.Fatalf("controls = %q", got)
 	}
-	for _, empty := range []string{"", "   ", "\n\nonly later lines", "\x00\x01"} {
-		if empty == "\n\nonly later lines" {
-			// Leading blank lines are dropped before the first line is taken.
-			if got := claudeFailureSummary(empty); got != "Claude: only later lines" {
-				t.Fatalf("leading blanks = %q", got)
-			}
-			continue
-		}
+	// A blank or control-only first line keeps the fixed text, and never exposes a later line.
+	for _, empty := range []string{"", "   ", "\n\nsecret second line", "\r\nsecret second line", "\x00\x01", "\x00\nsecret second line", "  \r\n second"} {
 		if got := claudeFailureSummary(empty); got != fixed {
 			t.Fatalf("%q = %q", empty, got)
 		}
+	}
+	// CRLF ends the first line.
+	if got := claudeFailureSummary("first\r\nsecond"); got != "Claude: first" {
+		t.Fatalf("crlf = %q", got)
 	}
 	// Invalid UTF-8 never reaches the summary.
 	if got := claudeFailureSummary("bad \xff\xfe bytes"); !utf8.ValidString(got) || got != "Claude: bad  bytes" {

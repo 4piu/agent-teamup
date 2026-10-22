@@ -1,6 +1,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -573,7 +574,7 @@ func TestClaudeLaunchGapDefaultsAndBounds(t *testing.T) {
 			t.Fatalf("%d ms refused: %v", ms, err)
 		}
 	}
-	for _, ms := range []int{-1, 60001} {
+	for _, ms := range []int{-1, 60001, math.MaxInt, math.MaxInt64 / int(time.Millisecond), math.MaxInt64/int(time.Millisecond) + 1, math.MinInt} {
 		value := ms
 		document.ManagedClaudeLaunchGapMs = &value
 		if err := document.Validate(); err == nil {
@@ -604,6 +605,7 @@ func TestClaudeLaunchGapIsReadFromThePluginPrivateJSON(t *testing.T) {
 		t.Fatalf("a missing key = %v", got)
 	}
 	for _, body := range []string{
+		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":9223372036854775807,"profiles":{}}`,
 		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":-1,"profiles":{}}`,
 		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":60001,"profiles":{}}`,
 		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":"3000","profiles":{}}`,
