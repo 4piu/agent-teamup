@@ -87,6 +87,13 @@ func newRoomWith(t *testing.T, initBinary, binary string) *room {
 		}
 	}
 	r := &room{t: t, root: root, path: filepath.Join(root, "project"), binary: initBinary}
+	// Registered first, so a failure anywhere below still removes the room.
+	t.Cleanup(func() {
+		_, _ = r.run(r.path, nil, "server", "down", "--force")
+		if os.Getenv("AT141_KEEP") == "" {
+			_ = os.RemoveAll(root)
+		}
+	})
 	r.env = append(os.Environ(),
 		"GOMODCACHE="+cache[0], "GOCACHE="+cache[1],
 		"HOME="+filepath.Join(root, "home"),
@@ -105,12 +112,6 @@ func newRoomWith(t *testing.T, initBinary, binary string) *room {
 	r.install(binary)
 	r.mustRun(r.path, "connector", "claude", "install")
 	r.up()
-	t.Cleanup(func() {
-		_, _ = r.run(r.path, nil, "server", "down", "--force")
-		if os.Getenv("AT141_KEEP") == "" {
-			_ = os.RemoveAll(root)
-		}
-	})
 	return r
 }
 
