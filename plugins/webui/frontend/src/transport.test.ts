@@ -53,6 +53,18 @@ describe("activation transport boundary", () => {
       release();await Promise.all([read,upload]);expect(fetcher).toHaveBeenCalledTimes(1);expect(xhrCount).toBe(1);
     } finally {vi.unstubAllGlobals();}
   });
+  // AT-144 A6 (P4): only a read that lost its answer to a fetch failure says the room can't be reached.
+  it("marks a lost answer as a read only for GET and HEAD, so the page can say the room can't be reached", async () => {
+    const {vi} = await import("vitest");
+    const {createBrowserTransport, TransportResponseLostError} = await import("./transport");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    try {
+      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
+      const lost = async (path: string, method?: string) => transport.fetchJSON(path, method ? {method} : undefined).catch((error) => error as TransportResponseLostError);
+      for (const method of [undefined, "GET", "HEAD"]) expect(await lost("/api/v1/snapshot", method)).toMatchObject({read: true});
+      for (const method of ["POST", "PUT", "DELETE"]) expect(await lost("/api/v1/messages", method)).toMatchObject({read: false});
+    } finally {vi.unstubAllGlobals();}
+  });
   it("presence reconnects passively after a positive auth check and stops when retired", async () => {
     const {vi} = await import("vitest");const {sessionEvents} = await import("./transport");
     vi.useFakeTimers();const sources: {onerror?:()=>void;close:()=>void}[]=[];
