@@ -12,14 +12,20 @@ export function isManaged(member: Pick<Member, "control_mode">, binding?: Pick<W
   return member.control_mode === "managed" || binding?.binding_state === "managed";
 }
 
+const startedApps: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
+
 /**
  * "Couldn't start: {why}" for an agent whose start the manager definitely failed: its binding is in the failed state, and the room
- * still holds the member the start created. The reason is the sentence the manager gave for the start command, never raw text.
+ * still holds the member the start created. The reason is a fixed sentence chosen by the start command's terminal code, never the
+ * manager's own wording: a connect failure says the app started but didn't connect, and any other code says only that it didn't start.
  */
-export function failedStart(binding: Pick<WorkerBindingSummary, "binding_state" | "member_id" | "origin_command_id"> | undefined, commands: Pick<ServiceCommand, "command_id" | "terminal_summary">[]): string | undefined {
+export function failedStart(binding: Pick<WorkerBindingSummary, "binding_state" | "member_id" | "origin_command_id"> | undefined, commands: Pick<ServiceCommand, "command_id" | "terminal_code" | "arguments">[]): string | undefined {
   if (!binding || binding.binding_state !== "failed" || !binding.member_id) return undefined;
-  const why = commands.find((command) => command.command_id === binding.origin_command_id)?.terminal_summary?.trim();
-  return why ? `Couldn't start: ${why}` : "Couldn't start.";
+  const command = commands.find((candidate) => candidate.command_id === binding.origin_command_id);
+  if (command?.terminal_code !== "connect_failed") return "Couldn't start.";
+  const harness = command.arguments?.harness_id;
+  const name = typeof harness === "string" ? startedApps[harness] : undefined;
+  return `Couldn't start: ${name ?? "The app"} started but didn't connect to Teamup. Restart the agent. If it happens again, reinstall Teamup's connector for ${name ?? "the app"}.`;
 }
 
 /** The one status chip of a member's row, by the first row of the contract's table that matches. */
@@ -105,4 +111,16 @@ export function rowFact(member: Member, binding: WorkerBindingSummary | undefine
   }
   if (badge.label !== "Working" && turn) return {kind: "last-turn", warn: false, text: turn.text, at: turn.at};
   return undefined;
+}
+
+/** What a person's row shows besides the name: the one status chip and the one fact line, with a failed start read from the manager's commands. */
+export function rowStatus(member: Member, binding: WorkerBindingSummary | undefined, last: LastTurn | undefined, commands: Pick<ServiceCommand, "command_id" | "terminal_code" | "arguments">[]): {badge: RowBadge; fact: RowFact | undefined} {
+  const badge = memberBadge(member, binding);
+  return {badge, fact: rowFact(member, binding, last, badge, failedStart(binding, commands))};
+}
+
+/** The card's second chip: whether the agent is managed or self-run, and which app. A start that failed is neither, so only the app shows. */
+export function cardChipText(member: Pick<Member, "control_mode">, binding: WorkerBindingSummary | undefined, app: string | undefined): string {
+  const failed = binding?.binding_state === "failed" && Boolean(binding.member_id);
+  return [failed ? undefined : isManaged(member, binding) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ");
 }

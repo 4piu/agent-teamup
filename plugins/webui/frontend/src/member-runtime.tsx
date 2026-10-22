@@ -4,7 +4,7 @@ import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {conversationAccess, type LastTurn} from "./conversation";
 import {ConversationOpener} from "./conversation-ui";
 import {limitHue} from "./member-card-state";
-import {baseName, failedStart, isManaged, lastTurnText, memberBadge} from "./member-row-state";
+import {baseName, cardChipText, failedStart, isManaged, lastTurnText, memberBadge} from "./member-row-state";
 import {duration} from "./process-ui";
 import type {RoomController} from "./state";
 import {fullTime, formatTime} from "./time-format";
@@ -52,7 +52,7 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
   const badge = memberBadge(member, binding);
   const app = appName(member);
   // A start that failed is neither managed nor self-run: only the app it was for is named.
-  const chipText = [binding?.binding_state === "failed" && binding.member_id ? undefined : isManaged(member, binding) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ");
+  const chipText = cardChipText(member, binding, app);
   return <div className="member-card-head">
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
@@ -76,7 +76,7 @@ export function MemberCardBody({member, effective, binding, last, startFailure, 
   const leftover = leftoverAlert(binding);
   const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
   return <>
-    {startFailure && <Alert tone="warning" title={startFailure} detail="Remove it from its Actions menu, then add it again." className="member-card-alert" />}
+    {startFailure && <Alert tone="warning" title={startFailure} detail="Remove it to clear it, then add it again." className="member-card-alert" />}
     {leftover && <Alert tone="warning" title={leftover} className="member-card-alert" />}
     {note && <p className="member-card-note">{note}</p>}
     <dl className="member-facts">{facts.map((fact) =>

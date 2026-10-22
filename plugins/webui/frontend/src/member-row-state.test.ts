@@ -1,5 +1,6 @@
+import {readFileSync} from "node:fs";
 import {describe, expect, it} from "vitest";
-import {baseName, failedStart, isManaged, lastTurnText, memberBadge, rowFact} from "./member-row-state";
+import {baseName, cardChipText, failedStart, isManaged, lastTurnText, memberBadge, rowFact, rowStatus} from "./member-row-state";
 import type {LastTurn} from "./conversation";
 import type {Member, WorkerBindingSummary} from "./types";
 
@@ -125,10 +126,12 @@ describe("a process name is never a path", () => {
   });
 });
 
-// OpenCode A2: a definite failed start is one failed entry, never an offline agent that runs on its own.
-describe("a failed start (OpenCode A2)", () => {
+// OpenCode A2/A3: a definite failed start is one failed entry, never an offline agent that runs on its own.
+describe("a failed start (OpenCode A2, A3)", () => {
   const failed = binding({binding_state: "failed", controller_state: "none", conversation_state: "unavailable", origin_command_id: "cmd_start"});
-  const commands = [{command_id: "cmd_other", terminal_summary: "elsewhere"}, {command_id: "cmd_start", terminal_summary: "OpenCode started but didn't connect to Teamup."}];
+  const start = (code: string | undefined, harness: unknown = "opencode") => [{command_id: "cmd_other", terminal_code: "connect_failed", arguments: {harness_id: "codex"}},
+    {command_id: "cmd_start", terminal_code: code, arguments: {harness_id: harness}, terminal_summary: "the Teamup OpenCode attachment outcome is unknown"}] as never;
+  const k4 = (name: string) => `Couldn't start: ${name} started but didn't connect to Teamup. Restart the agent. If it happens again, reinstall Teamup's connector for ${name}.`;
 
   it("reads Not started, even for an offline agent that the room holds as self-run", () => {
     expect(labelOf(agent({presence: "offline", control_mode: "byoc"}), failed)).toBe("Not started/danger");
@@ -136,22 +139,50 @@ describe("a failed start (OpenCode A2)", () => {
     expect(labelOf(agent({presence: "offline", control_mode: "byoc"}))).toBe("Offline/outline");
   });
 
-  it("says why from the start command's own sentence, and never invents one", () => {
-    expect(failedStart(failed, commands)).toBe("Couldn't start: OpenCode started but didn't connect to Teamup.");
+  it("says why by the start command's code, in a fixed sentence, and never in the manager's own words", () => {
+    expect(failedStart(failed, start("connect_failed"))).toBe(k4("OpenCode"));
+    expect(failedStart(failed, start("connect_failed", "claude"))).toBe(k4("Claude Code"));
+    expect(failedStart(failed, start("connect_failed", null))).toBe("Couldn't start: The app started but didn't connect to Teamup. Restart the agent. If it happens again, reinstall Teamup's connector for the app.");
+    for (const other of ["spawn_failed", "outcome_unknown", "", undefined]) expect(failedStart(failed, start(other))).toBe("Couldn't start.");
     expect(failedStart(failed, [])).toBe("Couldn't start.");
-    expect(failedStart(failed, [{command_id: "cmd_start", terminal_summary: "  "}])).toBe("Couldn't start.");
+    expect(failedStart(failed, start("connect_failed"))).not.toContain("attachment outcome");
   });
 
   it("applies only to a failed binding that still has its member", () => {
-    expect(failedStart(binding(), commands)).toBeUndefined();
-    expect(failedStart({...failed, member_id: null}, commands)).toBeUndefined();
-    expect(failedStart(undefined, commands)).toBeUndefined();
+    expect(failedStart(binding(), start("connect_failed"))).toBeUndefined();
+    expect(failedStart({...failed, member_id: null}, start("connect_failed"))).toBeUndefined();
+    expect(failedStart(undefined, start("connect_failed"))).toBeUndefined();
     expect(labelOf(agent(), {...failed, member_id: null})).not.toContain("Not started");
   });
 
-  it("is the row's one fact line, ahead of every other", () => {
-    const fact = rowFact(agent({presence: "offline"}), failed, undefined, memberBadge(agent({presence: "offline"}), failed), failedStart(failed, commands));
-    expect(fact).toEqual({kind: "failed", warn: true, text: "Couldn't start: OpenCode started but didn't connect to Teamup."});
+  it("is the row's chip and its one fact line, ahead of every other, as the row builds them", () => {
+    const row = rowStatus(agent({presence: "offline"}), failed, undefined, start("connect_failed"));
+    expect(row.badge).toEqual({label: "Not started", tone: "danger"});
+    expect(row.fact).toEqual({kind: "failed", warn: true, text: k4("OpenCode")});
+    expect(rowStatus(agent({presence: "offline"}), binding({binding_state: "failed", origin_command_id: "cmd_start"}), undefined, []).fact?.text).toBe("Couldn't start.");
+    expect(rowStatus(agent(), binding(), undefined, start("connect_failed")).fact?.text ?? "").not.toContain("Couldn't start");
     expect(rowFact(human(), failed, undefined, memberBadge(human()), "x")).toBeUndefined();
+  });
+
+  it("is neither managed nor self-run on the card: only the app is named", () => {
+    expect(cardChipText({control_mode: "byoc"}, failed, "OpenCode 2.0.32")).toBe("OpenCode 2.0.32");
+    expect(cardChipText({control_mode: "byoc"}, failed, undefined)).toBe("");
+    expect(cardChipText({control_mode: "managed"}, binding(), "OpenCode")).toBe("Managed · OpenCode");
+    expect(cardChipText({control_mode: "byoc"}, undefined, "OpenCode")).toBe("BYOC · OpenCode");
+  });
+});
+
+// The wiring that a unit test of the helpers cannot see: the row and the card must use them, or a failed start would show as before.
+describe("the row and the card use the failed-start helpers", () => {
+  const source = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+  it("builds the row's chip and fact through rowStatus, not from the parts", () => {
+    const row = source("member-row.tsx");
+    expect(row).toContain("rowStatus(member, binding, last, controller.runtime.current().commands)");
+    expect(row).not.toMatch(/\browFact\(|\bmemberBadge\(/);
+  });
+  it("builds the card's chip through cardChipText and its alert from the failed start", () => {
+    const card = source("member-runtime.tsx");
+    expect(card).toContain("cardChipText(member, binding, app)");
+    expect(card).toContain("startFailure={failedStart(binding, controller.runtime.current().commands)}");
   });
 });
