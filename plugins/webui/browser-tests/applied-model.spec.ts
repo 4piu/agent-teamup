@@ -31,22 +31,24 @@ test("model-list loading never flashes an editable model control", async ({page,
   await expect(dialog.getByRole("status")).toHaveText("Loading the model list…");
   await expect(dialog.getByRole("textbox", {name: "Model"})).toHaveCount(0);
   await expect(dialog.getByRole("combobox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("searchbox", {name: "Search models"})).toHaveCount(0);
   await request.post(`${mock}/test/release-held-command`);
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toBeVisible();
 });
 
 test("known model choices reopen without a request and survive one failed refresh", async ({page, request}) => {
   await load(page);
   let dialog = await changeModel(page);
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toBeVisible();
   await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
   await request.post(`${mock}/test/manager-script`, {data: [{operation_id: "worker.configure-options", state: "failed", terminal_summary: "catalog refresh failed"}]});
   dialog = await changeModel(page);
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toBeVisible();
   await expect(dialog.getByText("catalog refresh failed")).toHaveCount(0);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   await expect(dialog.getByRole("alert")).toContainText("catalog refresh failed");
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

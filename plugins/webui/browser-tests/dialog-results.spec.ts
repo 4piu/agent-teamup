@@ -35,13 +35,20 @@ async function start(dialog: Locator, name: string) {
   await dialog.getByRole("textbox", {name: "Name (optional)"}).fill(name);
   await dialog.getByRole("button", {name: "Start", exact: true}).click();
 }
+// The model picker (OpenCode D4): a search box over a list of options.
+const pickerSearch = (dialog: Locator) => dialog.getByRole("searchbox", {name: "Search models"});
+const pickerOptions = (dialog: Locator) => dialog.getByRole("listbox", {name: "Model"}).getByRole("option");
+const chosenModel = async (dialog: Locator) => (await pickerOptions(dialog).evaluateAll((options) =>
+  options.filter((option) => option.getAttribute("aria-selected") === "true").map((option) => option.getAttribute("aria-label") ?? option.textContent))).join(",");
 /** Every control that defines the operation; Close stays outside them. */
 const entry = (dialog: Locator) => [
   dialog.getByRole("button", {name: "Start new", exact: true}), dialog.getByRole("button", {name: "Adopt existing", exact: true}),
-  dialog.getByRole("combobox", {name: "App"}), dialog.getByRole("combobox", {name: "Model"}), dialog.getByRole("combobox", {name: "Effort"}),
+  dialog.getByRole("combobox", {name: "App"}), pickerSearch(dialog), pickerOptions(dialog).first(), pickerOptions(dialog).last(),
+  dialog.getByRole("combobox", {name: "Effort"}),
   dialog.getByRole("textbox", {name: "Name (optional)"}), dialog.getByRole("textbox", {name: "Description (optional)"})];
 async function expectFrozen(dialog: Locator) {
   for (const control of entry(dialog)) await expect(control).toBeDisabled();
+  for (const option of await pickerOptions(dialog).all()) await expect(option).toBeDisabled();
   await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeEnabled();
   await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
   await expect(dialog.getByRole("button", {name: "Add another", exact: true})).toHaveCount(0);
@@ -54,22 +61,24 @@ const spawnPosts = async (request: APIRequestContext) =>
 async function tryToChange(page: Page, dialog: Locator, request: APIRequestContext) {
   const counts = async () => ({posts: await spawnPosts(request), commands: (await commands(request, "worker.spawn")).length});
   const sentBefore = await counts();
-  const controls = {app: dialog.getByRole("combobox", {name: "App"}), model: dialog.getByRole("combobox", {name: "Model"}),
+  const controls = {app: dialog.getByRole("combobox", {name: "App"}), model: pickerSearch(dialog),
     effort: dialog.getByRole("combobox", {name: "Effort"}), name: dialog.getByRole("textbox", {name: "Name (optional)"}),
     description: dialog.getByRole("textbox", {name: "Description (optional)"})};
-  const values = async () => ({app: await controls.app.inputValue(), model: await controls.model.inputValue(), effort: await controls.effort.inputValue(),
+  const values = async () => ({app: await controls.app.inputValue(), model: await chosenModel(dialog), search: await controls.model.inputValue(), effort: await controls.effort.inputValue(),
     name: await controls.name.inputValue(), description: await controls.description.inputValue(),
     mode: await dialog.getByRole("button", {name: "Start new", exact: true}).getAttribute("aria-pressed")});
   const before = await values();
   // A real pointer and keyboard attempt on every operation-defining control.
   await dialog.getByRole("button", {name: "Adopt existing", exact: true}).click({force: true});
-  for (const select of [controls.app, controls.model, controls.effort]) {
+  // A pointer attempt on a model row other than the chosen one.
+  await pickerOptions(dialog).last().click({force: true});
+  for (const select of [controls.app, controls.effort]) {
     await select.click({force: true});
     await page.keyboard.press("ArrowDown");
     // A frozen select cannot take focus either, so the arrow changes nothing.
     expect(await select.evaluate((element: HTMLSelectElement) => { element.focus(); return document.activeElement === element; })).toBe(false);
   }
-  for (const field of [controls.name, controls.description]) {
+  for (const field of [controls.model, controls.name, controls.description]) {
     await field.click({force: true});
     await page.keyboard.type("changed");
     // A frozen field cannot take focus, so no keystroke reaches it.
@@ -259,17 +268,17 @@ async function changeModel(page: Page) {
 test("a known model list is reused until an explicit failed refresh", async ({page, request}) => {
   await load(page);
   let dialog = await changeModel(page);
-  await expect(dialog.getByRole("combobox", {name: "Model"}).locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await expect(pickerOptions(dialog).filter({hasText: "Big Pickle"})).toHaveCount(1);
   await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
   const before = (await commands(request, "worker.configure-options")).length;
   await script(request, [{operation_id: "worker.configure-options", state: "failed", terminal_code: "unsupported_operation", terminal_summary: "this worker's app cannot change models"}]);
   dialog = await changeModel(page);
-  await expect(dialog.getByRole("combobox", {name: "Model"})).toBeVisible();
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toBeVisible();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   expect(await commands(request, "worker.configure-options")).toHaveLength(before);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   await expect(dialog.getByRole("alert")).toContainText("Could not load the model list: this worker's app cannot change models");
-  await expect(dialog.getByRole("combobox", {name: "Model"}).locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await expect(pickerOptions(dialog).filter({hasText: "Big Pickle"})).toHaveCount(1);
   expect(await commands(request, "worker.configure-options")).toHaveLength(before + 1);
 });
 
@@ -303,8 +312,8 @@ test("a dismissed local model-list error returns for the next identical failed a
   });
   await load(page);
   const dialog = await changeModel(page);
-  const model = dialog.getByRole("combobox", {name: "Model"});
-  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  const model = pickerSearch(dialog);
+  await expect(pickerOptions(dialog).filter({hasText: "Big Pickle"})).toHaveCount(1);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   const alert = dialog.getByRole("alert");
   await expect(alert).toContainText("Could not load the model list:");
@@ -327,7 +336,7 @@ test("a dismissed local model-list error returns for the next identical failed a
   await alert.getByRole("button", {name: "Dismiss model list error", exact: true}).click();
   await expect(alert).toHaveCount(0);
   expect(failedAttempts).toBe(1);
-  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
+  await expect(pickerOptions(dialog).filter({hasText: "Big Pickle"})).toHaveCount(1);
   await dialog.getByRole("button", {name: "Refresh model list", exact: true}).click();
   await expect(dialog.getByRole("alert").locator("p")).toHaveText(firstError);
   expect(failedAttempts).toBe(2);

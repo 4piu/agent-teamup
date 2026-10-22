@@ -88,7 +88,8 @@ test("Add agent lists app names only, with no preset field", async ({page, reque
   await expect(apps.locator("option", {hasText: "OpenCode"})).toHaveAttribute("title", "OpenCode is not installed");
   await expect(apps.locator("option", {hasText: "Codex"})).not.toHaveAttribute("title", /.*/);
   await apps.selectOption({label: "Codex"});
-  await dialog.getByRole("combobox", {name: "Model"}).selectOption({index: 1});
+  // The first model row that isn't the app's Default.
+  await dialog.getByRole("listbox", {name: "Model"}).getByRole("option").filter({hasNotText: /^Default/}).first().click();
   await expect(dialog).not.toContainText(essay);
   await expect(dialog).not.toContainText(/preset|more options/i);
   await expect(dialog.locator("form > p")).toHaveCount(0);
@@ -109,6 +110,8 @@ test("Adopt keeps the conversation's own model: no model or effort choice", asyn
   await dialog.getByRole("button", {name: "Adopt existing"}).click();
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Codex"});
   await expect(dialog.getByRole("combobox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("listbox", {name: "Model"})).toHaveCount(0);
+  await expect(dialog.getByRole("searchbox", {name: "Search models"})).toHaveCount(0);
   await expect(dialog.getByRole("textbox", {name: "Model"})).toHaveCount(0);
   await expect(dialog.getByRole("combobox", {name: "Effort"})).toHaveCount(0);
 });
@@ -720,9 +723,10 @@ test("Change model stays open, lists the worker's models and changes its model",
   const dialog = page.getByRole("dialog", {name: "Change opencode-worker a1b2c3's model"});
   await page.waitForTimeout(500);
   await expect(dialog).toBeVisible();
-  const model = dialog.getByRole("combobox", {name: "Model"});
-  await expect(model.locator("option", {hasText: "Big Pickle"})).toHaveCount(1);
-  await model.selectOption({label: "Big Pickle"});
+  const model = dialog.getByRole("listbox", {name: "Model"}).getByRole("option", {name: "opencode/big-pickle", exact: true});
+  await expect(model).toHaveText("Big Pickle");
+  await model.click();
+  await expect(model).toHaveAttribute("aria-selected", "true");
   await dialog.getByRole("button", {name: "Change model"}).click();
   await expect(dialog.getByRole("status")).toContainText("Model set to opencode/big-pickle");
   await dialog.getByRole("button", {name: "Close", exact: true}).click();
@@ -881,7 +885,7 @@ test("Start stays off until the form is complete and names what is missing", asy
   await expect(startReason).toHaveAttribute("title", "Choose an app.");
   await dialog.getByRole("combobox", {name: "App"}).selectOption({label: "Copilot"});
   await expect(startReason).toHaveAttribute("title", "Choose a model.");
-  await dialog.getByRole("combobox", {name: "Model"}).selectOption("gpt-5.6");
+  await dialog.getByRole("listbox", {name: "Model"}).getByRole("option", {name: "gpt-5.6", exact: true}).click();
   await expect(start).toBeEnabled();
   const name = dialog.getByRole("textbox", {name: "Name (optional)"});
   await name.fill("n".repeat(129));
