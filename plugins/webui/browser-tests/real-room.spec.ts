@@ -515,3 +515,49 @@ test("AT-134: an open For you view rereads once from a local message revision wi
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
 });
+
+test("AT-134 exploratory: one failed message read warns while one room fallback recovers", async ({page, context}, testInfo) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const other = await context.newPage();
+  let releaseFallback = () => {};
+  try {
+    await pairFromTerminal(other, launchURL, () => browserOutput);
+    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    const reads: string[] = [];
+    other.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname + new URL(request.url()).search); });
+    let failedMessageReads = 0;
+    await other.route("**/api/v1/messages/*", async (route) => {
+      if (route.request().method() === "GET" && failedMessageReads++ === 0) {
+        await route.fulfill({status: 503, json: {error: {code: "store_unavailable", message: "internal exploratory detail"}}});
+        return;
+      }
+      await route.continue();
+    });
+    let fallbackSnapshots = 0;
+    const fallbackHeld = new Promise<void>((resolve) => { releaseFallback = resolve; });
+    await other.route("**/api/v1/snapshot", async (route) => {
+      fallbackSnapshots++;
+      await fallbackHeld;
+      await route.continue();
+    });
+
+    const admitted = await sendAT134Message(page, `AT-134 failed-read fallback ${Date.now()}`);
+    const warning = other.getByRole("alert").filter({hasText: "Some information may be out of date."});
+    await expect(warning).toBeVisible();
+    await expect(warning.getByRole("button", {name: "Refresh", exact: true})).toBeVisible();
+    await expect(other.getByText("internal exploratory detail", {exact: true})).toHaveCount(0);
+    releaseFallback();
+    await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
+    await expect(warning).toHaveCount(0);
+    await testInfo.attach("exploratory-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
+    expect.soft(failedMessageReads).toBe(1);
+    expect.soft(fallbackSnapshots).toBe(1);
+    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toHaveLength(1);
+    expect.soft(reads.filter((path) => path.includes("/api/v1/messages?"))).toHaveLength(1);
+  } finally {
+    releaseFallback();
+    await other.close();
+  }
+});
