@@ -297,7 +297,7 @@ func coverFilter(column string, ids []string, arguments []any) (string, []any) {
 // presented to the member's current session, then recomputes the rest of the
 // batch. Entries a channel filter or a page left out stay uncovered and keep
 // driving the timer. Reads by other sessions change nothing.
-func (r *Repository) NoteInboxRead(ctx context.Context, memberID, sessionID string, messageIDs, noticeIDs []string) error {
+func (r *Repository) NoteInboxRead(ctx context.Context, memberID, sessionID string, messageIDs, noticeIDs []string, foreground ...bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current, ok := r.live.currentSession(memberID)
@@ -309,8 +309,10 @@ func (r *Repository) NoteInboxRead(ctx context.Context, memberID, sessionID stri
 			return err
 		}
 	}
-	if err := r.clearWakeIncidentLocked(ctx, memberID); err != nil {
-		return err
+	if len(foreground) == 0 || foreground[0] {
+		if err := r.clearWakeIncidentLocked(ctx, memberID); err != nil {
+			return err
+		}
 	}
 	r.evaluateBatchLocked(context.WithoutCancel(ctx), memberID, WakeReasonAdmission)
 	return nil

@@ -87,6 +87,27 @@ func TestWakeIncidentClearsOnSucceededHandoffAndForegroundRead(t *testing.T) {
 	}
 }
 
+func TestPassiveInboxReadDoesNotClearWakeIncident(t *testing.T) {
+	room := newWakeRoom(t)
+	member, sessionID := room.agent.Member.ID, room.agent.Issued.Session.ID
+	room.repo.mu.Lock()
+	wakeID, err := room.repo.prepareWakeCorrelationLocked(room.ctx, member, sessionID, WakeNormal)
+	room.repo.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = room.repo.ReportWake(room.ctx, room.agent.Issued.Handle, WakeReportRequest{ReportID: wakeReportID(t), WakeID: wakeID, Stage: "failed", Reason: "native_refused"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = room.repo.NoteInboxRead(room.ctx, member, sessionID, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := room.repo.GetMember(room.ctx, member)
+	if err != nil || got.WakeHealth == nil {
+		t.Fatalf("passive read cleared health=%#v err=%v", got.WakeHealth, err)
+	}
+}
+
 func TestWakeIncidentAndSingleNoticeSurviveRepositoryRestart(t *testing.T) {
 	room := newWakeRoom(t)
 	member, sessionID := room.agent.Member.ID, room.agent.Issued.Session.ID

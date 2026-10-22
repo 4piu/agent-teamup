@@ -179,8 +179,13 @@ func appendFileAt(root string, record Record) error {
 }
 
 func ensureLogDirectory(root string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", errors.New("unsafe wake trace project root")
+	}
+	root = resolved
 	info, err := os.Lstat(root)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if err != nil || !info.IsDir() {
 		return "", errors.New("unsafe wake trace project root")
 	}
 	current := root
