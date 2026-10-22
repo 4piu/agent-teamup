@@ -2,8 +2,8 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {ModelPicker, ModelPickerView} from "./model-picker-ui";
 
-const models = [{model: "opencode/gemini-4-argon"}, {model: "opencode-go/gemini-4-argon"}, {model: "opencode/flint-40b-free"}];
-const html = (value: string, defaultLabel?: string, list = models) => renderToStaticMarkup(<ModelPicker label="Model" models={list} value={value} onChange={() => undefined} defaultLabel={defaultLabel} />);
+const models: Array<{model: string; display_name?: string}> = [{model: "opencode/gemini-4-argon"}, {model: "opencode-go/gemini-4-argon"}, {model: "opencode/flint-40b-free"}];
+const html = (value: string, defaultLabel?: string, list: typeof models = models) => renderToStaticMarkup(<ModelPicker label="Model" models={list} value={value} onChange={() => undefined} defaultLabel={defaultLabel} />);
 
 describe("the model picker (OpenCode screen, D4)", () => {
   it("has a search box, one heading per provider, and each model once with its full ID as its name", () => {
@@ -19,10 +19,16 @@ describe("the model picker (OpenCode screen, D4)", () => {
     const markup = html("opencode/flint-40b-free");
     expect(markup.match(/aria-selected="true"/g)).toHaveLength(1);
     expect(markup).toMatch(/aria-label="opencode\/flint-40b-free"[^>]*>flint-40b-free</);
-    expect(markup).toContain("Selected: opencode/flint-40b-free");
+    expect(markup).toContain("Selected: flint-40b-free");
     expect(html("", "Default (opencode/flint-40b-free)")).toContain("Default (opencode/flint-40b-free)");
     expect(html("")).not.toContain("Default (");
     expect(html("", "Default (x)").match(/aria-selected="true"/g)).toHaveLength(1);
+  });
+
+  it("names the chosen model by its display name when it has one", () => {
+    const markup = html("opencode/zx-9", undefined, [{model: "opencode/zx-9", display_name: "Quartz"}, ...models]);
+    expect(markup).toContain("Selected: Quartz");
+    expect(markup).not.toContain("Selected: opencode/zx-9");
   });
 
   it("keeps a current model the list no longer holds visible and selected", () => {

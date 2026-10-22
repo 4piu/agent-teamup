@@ -10,6 +10,7 @@ import "./dialog-results.css";
 import type {Member, RoomView, ServiceCommand, WorkerBindingSummary} from "./types";
 import {failureText} from "./failure";
 import {ModelPicker} from "./model-picker-ui";
+import {RemoveFailedStartForm} from "./remove-failed-start";
 
 type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
@@ -88,6 +89,9 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   const managerEnabled = Boolean(runtime?.plugins.some((plugin) => plugin.plugin_id === managerPluginID && plugin.enabled));
   const ownershipKnown = managed || !permissions?.managerOperations || Boolean(runtime?.loaded && (runtime.provenanceKnown || !managerEnabled));
   const checking = ownershipKnown ? undefined : "Checking whether this agent is managed; try again in a moment.";
+  // A start that failed has no worker to keep: Remove clears it and the member together (OpenCode A3).
+  const failedBinding = runtime ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
+  const failedStartBinding = failedBinding?.binding_state === "failed" && failedBinding.member_id ? failedBinding : undefined;
   const pending = room.memberActions?.[member.id];
   const openConversation = useContext(ConversationOpener);
   const inspection = useInspection(member, runtime, controller);
@@ -147,7 +151,8 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={() => setDialog(undefined)} actions="none">
       <MemberDetailsForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
     {dialog?.kind === "remove" && <Dialog open returnTo={opener} title={`Remove ${member.display_name} from the room?`} onClose={() => setDialog(undefined)} actions="none">
-      <RemoveMemberForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
+      {failedStartBinding ? <RemoveFailedStartForm member={member} binding={failedStartBinding} controller={controller} onDone={() => setDialog(undefined)} />
+        : <RemoveMemberForm member={member} controller={controller} onDone={() => setDialog(undefined)} />}</Dialog>}
     {dialog?.kind === "model" && runtime && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={() => setDialog(undefined)} actions="none">
       <ChangeModelForm member={member} runtime={runtime} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
   </div>;

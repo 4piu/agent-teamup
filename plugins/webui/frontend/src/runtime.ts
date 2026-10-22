@@ -5,7 +5,8 @@ import {failureText, OwnWording} from "./failure";
 
 export const managerPluginID = "teamup.session-manager";
 export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.clear", "worker.compact", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-steer", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
-export type ManagerOperationID = typeof managerOperationIDs[number];
+// worker.remove is sent only by Remove on a failed start (OpenCode A3); it has no operation form of its own in Diagnostics.
+export type ManagerOperationID = typeof managerOperationIDs[number] | "worker.remove";
 export interface RuntimeView {
   open: boolean;
   loading: boolean;
@@ -110,6 +111,9 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
     }
     case "worker.clear":
     case "worker.compact":
+      return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision)};
+    case "worker.remove":
+      return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision), conversation: requiredString(fields.conversation, "conversation choice")};
     case "controller.acquire":
     case "controller.release":
     case "controller.pause":

@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {groupModels, type PickableModel} from "./model-picker";
+import {groupModels, rowName, type PickableModel} from "./model-picker";
 import {Button, Input} from "./ui";
 
 /**
@@ -26,7 +26,7 @@ export function ModelPickerView({label, models, value, query, onQuery, onChange,
       </div>)}
       {groups.length === 0 && typed && <p className="model-picker-empty" role="status">No model matches “{typed}”. <Button variant="ghost" size="sm" type="button" onClick={() => onQuery("")}>Clear</Button></p>}
     </div>
-    {value && <p className="model-picker-chosen" role="status">Selected: {value}</p>}
+    {value && <p className="model-picker-chosen" role="status">Selected: {rowName(all.find((entry) => entry.model === value) ?? {model: value})}</p>}
   </div>;
 }
 
