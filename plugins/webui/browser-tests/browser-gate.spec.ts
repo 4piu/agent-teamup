@@ -120,6 +120,23 @@ test("a failed retry shows Can't reach the room. with Try again and no project-a
   expect(attempts).toBe(3);
 });
 
+test("C-13: after the server restarts and forgets the activation, the open tab re-activates silently and keeps working", async ({page, request}) => {
+  await openPaired(page);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  let activations = 0;
+  await page.route("**/browser-session:activate", async (route) => { activations++; await route.continue(); });
+  // The mock forgets every activation and ends the streams, as a restarted launcher does; the trust cookie stays valid.
+  await request.post(`${mock}/test/auth`, {data: {restart: true}});
+  await expect.poll(() => activations, {timeout: 20_000}).toBe(1);
+  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible({timeout: 20_000});
+  const composer = page.getByRole("textbox", {name: "Message", exact: true});
+  await composer.fill("sent after the restart");
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  await expect(page.locator("[data-message-id]").filter({hasText: "sent after the restart"})).toBeVisible();
+  expect(activations).toBe(1);
+  expect(await flashed(page)).toEqual({overlay: false, inert: false});
+});
+
 test("C-8: a denied browser still shows its message and the project-address link, after one attempt", async ({page}) => {
   let attempts = 0;
   await page.route("**/browser-session:activate", (route) => { attempts++; return route.fulfill({status: 401, contentType: "application/json", body: JSON.stringify({error: {code: "expired", message: "This browser was unused too long and must be paired again."}})}); });

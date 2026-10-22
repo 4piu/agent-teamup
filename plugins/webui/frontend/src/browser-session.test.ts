@@ -5,6 +5,7 @@ const entry={projectID:"p",publicPrefix:"/p/"}, path=`/p/c/${"n".repeat(43)}/`;
 const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"a".repeat(32)}`,csrf_token:"csrf"}));
 const alive=()=>new Response(JSON.stringify({renew_after_ms:30000}));
 const withAlive=(regular:ReturnType<typeof vi.fn<typeof fetch>>)=>vi.fn<typeof fetch>((input,init)=>String(input).endsWith("browser-session:alive")?Promise.resolve(alive()):regular(input,init));
+const withAliveOnly=(regular:ReturnType<typeof vi.fn<typeof fetch>>)=>withAlive(regular);
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>{resolve=done;});return{promise,resolve};};
 describe("browser activation gate",()=>{
  it("coalesces startup, gates room calls, and never activates from passive waits",async()=>{
@@ -22,14 +23,16 @@ describe("browser activation gate",()=>{
   vi.useFakeTimers();
   try {
     expect(authDenied(new HTTPError(401,{error:{code:"unauthenticated"}}))).toBe(true);expect(authDenied(new HTTPError(401,{error:{code:"other"}}))).toBe(false);expect(authDenied(new TransportResponseLostError())).toBe(false);
-    const fetcher=vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(success());const access=new BrowserAccess(entry,path,fetcher);const starting=access.start();const settled=expect(starting).rejects.toThrow("Can't reach the room.");
+    const fetcher=vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(success()).mockResolvedValueOnce(success());const access=new BrowserAccess(entry,path,fetcher);const starting=access.start();const settled=expect(starting).rejects.toThrow("Can't reach the room.");
     await vi.advanceTimersByTimeAsync(0);expect(access.state).toBe("activating");expect(fetcher).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);await settled;expect(access.state).toBe("network");expect(fetcher).toHaveBeenCalledTimes(2);access.retry();await access.wait();expect(access.state).toBe("ready");
-    const close=vi.fn();access.track({close,addEventListener:()=>{},onopen:null,onerror:null,onmessage:null});access.refused(new HTTPError(401,{error:{code:"expired"}}));expect(close).toHaveBeenCalledOnce();expect(access.state).toBe("denied");await expect(access.wait()).rejects.toThrow();
+    // A refused room request re-activates silently and leaves the streams open; a second refusal in that generation denies (AT-122 A2).
+  const close=vi.fn();access.track({close,addEventListener:()=>{},onopen:null,onerror:null,onmessage:null});access.refused(new HTTPError(401,{error:{code:"expired"}}));expect(close).not.toHaveBeenCalled();expect(access.state).toBe("activating");await access.wait();expect(access.state).toBe("ready");
+  access.refused(new HTTPError(401,{error:{code:"expired"}}));expect(close).toHaveBeenCalledOnce();expect(access.state).toBe("denied");await expect(access.wait()).rejects.toThrow();
   } finally {vi.useRealTimers();}
  });
- it("lost launcher activation is checked by activated-only endpoint, not passive proof",async()=>{
-  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockResolvedValueOnce(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate again"}}),{status:401}));const access=new BrowserAccess(entry,path,fetcher);await access.start();await access.checkStream();expect(access.state).toBe("denied");expect(fetcher.mock.calls[1][0]).toBe(`${path}pairing-code`);expect(fetcher).toHaveBeenCalledTimes(2);
+ it("lost launcher activation is checked by activated-only endpoint, not passive proof, and re-activates silently (AT-122 A2)",async()=>{
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockResolvedValueOnce(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate again"}}),{status:401})).mockResolvedValueOnce(success());const access=new BrowserAccess(entry,path,withAliveOnly(fetcher));await access.start();await access.checkStream();await access.wait();expect(access.state).toBe("ready");expect(fetcher.mock.calls[1][0]).toBe(`${path}pairing-code`);expect(fetcher.mock.calls[2][0]).toBe(`${path}browser-session:activate`);expect(fetcher).toHaveBeenCalledTimes(3);
  });
 });
 
@@ -61,7 +64,8 @@ it("a stale stream check cannot deny or block a newer ready generation",async()=
  const current=access.checkStream();await vi.waitFor(()=>expect(regular).toHaveBeenCalledTimes(4));
  old.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));await previous;expect(access.state).toBe("ready");
  expect(access.checkStream()).toBe(current);
- fresh.resolve(new Response(JSON.stringify({error:{code:"expired"}}),{status:401}));await current;expect(access.state).toBe("denied");
+ regular.mockResolvedValueOnce(success());
+ fresh.resolve(new Response(JSON.stringify({error:{code:"expired"}}),{status:401}));await current;await access.wait();expect(access.state).toBe("ready");expect(regular).toHaveBeenCalledTimes(5);
 });
 
 it("passive network errors do not revoke a ready gate and checks remain singleflight",async()=>{
@@ -186,6 +190,35 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
   const answer=deferred<Response>();const regular=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise),fetcher=withAlive(regular);const calls=regular.mock.calls;const access=new BrowserAccess(entry,path,fetcher,true);await access.start();
   access.visibility(false);access.visibility(true);expect(calls).toHaveLength(2);let released=false;const waiting=access.wait().then(()=>{released=true;});await flush();expect(released).toBe(false);
   answer.resolve(success());await waiting;expect(released).toBe(true);expect(access.state).toBe("ready");
+ }));
+ it("C-13: a refused room request after the launcher forgot the activation re-activates silently and the tab keeps working",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(new Response(JSON.stringify({renew_after_ms:30000}))):Promise.resolve(success()));
+  const access=new BrowserAccess(entry,path,fetcher,true);await access.start();const seen=states(access);const refuse=await access.wait();
+  refuse(new HTTPError(401,{error:{code:"activation_required"}}));expect(access.state).toBe("activating");
+  const waiting=access.wait();await vi.advanceTimersByTimeAsync(0);await waiting;expect(access.state).toBe("ready");expect(seen).toEqual(["activating","ready"]);
+  expect(fetcher.mock.calls.filter(([url])=>String(url).endsWith("browser-session:activate"))).toHaveLength(2);
+ }));
+ it("C-13: a refused lease renewal recovers the same way",()=>withClock(async()=>{
+  let aliveRefusals=1;
+  const fetcher=vi.fn<typeof fetch>((input)=>{const url=String(input);if(url.endsWith("browser-session:alive"))return Promise.resolve(aliveRefusals-->0?new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}):new Response(JSON.stringify({renew_after_ms:30000})));return Promise.resolve(success());});
+  const access=new BrowserAccess(entry,path,fetcher,true);const seen=states(access);await access.start();await vi.advanceTimersByTimeAsync(0);await access.wait();
+  expect(access.state).toBe("ready");expect(seen).not.toContain("denied");expect(seen).not.toContain("network");
+  expect(fetcher.mock.calls.filter(([url])=>String(url).endsWith("browser-session:activate"))).toHaveLength(2);
+ }));
+ it("C-14: a second refusal right after a successful re-activation denies, and a visible return restores the allowance",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(new Response(JSON.stringify({renew_after_ms:30000}))):Promise.resolve(success()));
+  const access=new BrowserAccess(entry,path,fetcher,true);await access.start();
+  (await access.wait())(new HTTPError(401,{error:{code:"activation_required"}}));await access.wait();expect(access.state).toBe("ready");
+  (await access.wait())(new HTTPError(401,{error:{code:"activation_required"}}));expect(access.state).toBe("denied");expect(access.error).not.toBe("");
+  const again=new BrowserAccess(entry,path,fetcher,true);await again.start();
+  (await again.wait())(new HTTPError(401,{error:{code:"activation_required"}}));await again.wait();expect(again.state).toBe("ready");
+  again.visibility(false);again.visibility(true);await again.wait();expect(again.state).toBe("ready");
+  (await again.wait())(new HTTPError(401,{error:{code:"activation_required"}}));expect(again.state).toBe("activating");await again.wait();expect(again.state).toBe("ready");
+ }));
+ it("C-14: an activation POST refused with a 401 auth code denies at once, with no retry",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({error:{code:"unauthenticated",message:"Pair again."}}),{status:401}));
+  const access=new BrowserAccess(entry,path,fetcher,true);await expect(access.start()).rejects.toThrow();await vi.advanceTimersByTimeAsync(30_000);
+  expect(access.state).toBe("denied");expect(access.error).toBe("Pair again.");expect(fetcher).toHaveBeenCalledTimes(1);
  }));
  it("dispose cancels a pending retry and an attempt in flight, so nothing is sent or published later",()=>withClock(async()=>{
   const {fetcher,calls}=scripted("offline","hang");const access=new BrowserAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();

@@ -60,8 +60,11 @@ test("background use never renews activation; expired return stops foreground ca
  await page.evaluate(async()=>{await fetch("pairing-code");await fetch("browser-session");});const unchanged=(await fixture(page)).view.clients[0];expect(unchanged.last_activated_at).toBe(first.last_activated_at);
  await page.request.post(`${mock}/test/auth`,{data:{expire:first.id}});const before=(await fixture(page)).calls.length;await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("unused too long");const calls=(await fixture(page)).calls.slice(before);expect(calls.some((call:{path:string})=>call.path.includes("/api/"))).toBe(false);expect(calls.filter((call:{path:string})=>call.path.endsWith("browser-session:activate"))).toHaveLength(1);expect(state.path).toContain("/c/");
 });
-test("launcher activation loss is terminal until explicit repair, not a reconnect activation loop",async({page})=>{
- await pair(page);await page.request.post(`${mock}/test/auth`,{data:{restart:true}});await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Open the project page");const calls=(await fixture(page)).calls;expect(calls.filter((call:{path:string})=>call.path.endsWith("browser-session:activate"))).toHaveLength(1);await expect(page.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();
+test("launcher activation loss re-activates silently once, with no overlay and no reconnect activation loop (AT-122 A2)",async({page})=>{
+ await pair(page);const activations=async()=>((await fixture(page)).calls as {path:string}[]).filter(call=>call.path.endsWith("browser-session:activate")).length;
+ expect(await activations()).toBe(1);await page.request.post(`${mock}/test/auth`,{data:{restart:true}});
+ await expect.poll(activations,{timeout:20_000}).toBe(2);await page.waitForTimeout(3000);expect(await activations()).toBe(2);
+ await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 });
 test("lockout feedback preserves trusted use and settings at narrow width",async({page},info)=>{
  await page.setViewportSize({width:320,height:640});await pair(page,"Long remembered browser "+"名".repeat(80));
@@ -125,7 +128,9 @@ test("retained composer multipart waits for successful return activation",async(
 test("auth repair owns keyboard focus over retained Settings and restores draft focus after retry",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Focus stays with this draft");await draft.focus();await visibility(page,"hidden");let attempts=0;
  await page.route("**/browser-session:activate",async route=>{if(++attempts<=2)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expect(draft).toHaveValue("Focus stays with this draft");
- await settings(page);const current=(await fixture(page)).view.clients[0];await page.request.post(`${mock}/test/auth`,{data:{restart:true}});const repair=page.getByRole("link",{name:"Open project address",exact:true});await expect(repair).toBeFocused();await page.keyboard.press("Tab");await expect(repair).toBeFocused();await page.keyboard.press("Shift+Tab");await expect(repair).toBeFocused();await page.keyboard.press("Enter");await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(current.id).toMatch(/^wcl_/);
+ await settings(page);const current=(await fixture(page)).view.clients[0];await page.request.post(`${mock}/test/auth`,{data:{restart:true,expire:current.id}});const repair=page.getByRole("link",{name:"Open project address",exact:true});await expect(repair).toBeFocused();await page.keyboard.press("Tab");await expect(repair).toBeFocused();await page.keyboard.press("Shift+Tab");await expect(repair).toBeFocused();await page.keyboard.press("Enter");
+ // The refused activation was the expired client's, so the launcher removed it: the project address now asks to pair again.
+ await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toBeVisible();expect(current.id).toMatch(/^wcl_/);
 });
 
 test("untrusted authenticated bookmark returns to ordinary repair without an HTTP suffix",async({page})=>{

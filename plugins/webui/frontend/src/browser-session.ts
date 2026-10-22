@@ -32,6 +32,8 @@ export class BrowserAccess implements BrowserSession {
   private attemptTimer?: ReturnType<typeof setTimeout>;
   private abort?: AbortController;
   private stopped = false;
+  /** The generation a refused room request last started; a refusal inside it denies (AT-122 A2), so recovery cannot loop. */
+  private recovered = 0;
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Set<EventSourceLike>();
   private checking?: {generation: number; task: Promise<void>};
@@ -113,7 +115,18 @@ export class BrowserAccess implements BrowserSession {
       return error => {if (!this.stopped && generation === this.generation && gate === this.gate) this.refused(error);};
     }
   }
-  refused(error: unknown): void {if (authDenied(error)) this.deny(error);}
+  /**
+   * A 401 with an auth code on a room request, a stream or the lease means the launcher lost this tab's activation (it restarted
+   * and forgot it), not that trust ended: the trust cookie is still valid. So it starts one silent activation episode, and only
+   * a refused activation POST denies (AT-122 A2). If the episode succeeds and the next request in that same generation is
+   * refused again, that one denies, so there is no loop.
+   */
+  refused(error: unknown): void {
+    if (this.stopped || !authDenied(error)) return;
+    if (this.generation === this.recovered) {this.deny(error); return;}
+    this.episode();
+    this.recovered = this.generation;
+  }
   dispose(): void {
     if (this.stopped) return;
     this.stopped = true;this.generation++;this.cancelAttempt();this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
@@ -134,6 +147,7 @@ export class BrowserAccess implements BrowserSession {
   private async renewLease(): Promise<void> {
     if (this.stopped || this.state === "denied") return;
     let next = this.leaseCadence;
+    const generation = this.generation;
     try {
       const response = await launcherJSON<{renew_after_ms: number}>(this.fetcher, `${this.path}browser-session:alive`, {
         method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID})
@@ -141,7 +155,7 @@ export class BrowserAccess implements BrowserSession {
       if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error("The browser tab renewal response is invalid.");
       this.leaseCadence = response.renew_after_ms;this.leaseEstablished = true;this.leaseRetry = 0;next = this.leaseCadence;
     } catch (error) {
-      if (authDenied(error)) {this.deny(error);return;}
+      if (authDenied(error)) {if (generation === this.generation) this.refused(error);return;}
       next = this.leaseEstablished ? this.leaseCadence : reconnectDelay(this.leaseRetry++);
     }
     this.scheduleLease(next);
