@@ -331,6 +331,7 @@ createServer(async (request, response) => {
   }
   if (url.pathname === "/test/command-request-count" && request.method === "GET") return json(response,{count:commandRequestCount});
   if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
+  if (url.pathname === "/test/invalid-durable-event" && request.method === "POST") { for(const stream of roomStreams)stream.write('event: durable.event\ndata: {"sequence":"fixture_secret"}\n\n');return json(response,{ok:true}); }
   if (url.pathname === "/test/seed-real" && request.method === "POST") { seedReal(); return json(response, {ok: true}); }
   if (url.pathname === "/test/at12" && request.method === "POST") {
     const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
@@ -392,7 +393,7 @@ createServer(async (request, response) => {
     } else if (input.action === "reset") resetConversation();
     else if (input.action === "long") { longConversation = true; longCount = Math.max(1, Number(input.count) || 40); longShaped = Boolean(input.shaped); }
     else if (input.action === "steer-mode") steerMode = String(input.mode);
-    else if (input.action === "running") addRunningEntry(); else if (input.action === "running-long") addRunningEntry(true); else if (input.action === "room-actions-fail") roomActionsFail = true;
+    else if (input.action === "running") addRunningEntry(); else if (input.action === "running-long") addRunningEntry(true); else if (input.action === "room-actions-fail") roomActionsFail = true; else if (input.action === "room-actions-ok") roomActionsFail = false;
     return json(response, {ok:true});
   }
   if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
