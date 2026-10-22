@@ -103,7 +103,7 @@ func (launcher *launcher) serveSidebarOrder(writer http.ResponseWriter, request 
 	err := decoder.Decode(&update)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		writeConfigError(writer, http.StatusRequestEntityTooLarge, "order_too_large", sidebarOrderTooLarge(), nil)
+		writeConfigErrorDetails(writer, http.StatusRequestEntityTooLarge, "order_too_large", sidebarOrderTooLarge(), nil, sidebarOrderLimit())
 		return
 	}
 	if err != nil || requireJSONEOF(decoder) != nil || update.ExpectedRevision == nil || *update.ExpectedRevision < 0 ||
@@ -117,10 +117,19 @@ func (launcher *launcher) serveSidebarOrder(writer http.ResponseWriter, request 
 		if document != nil {
 			current = document
 		}
-		writeConfigError(writer, status, code, err.Error(), current)
+		var details map[string]any
+		if status == http.StatusRequestEntityTooLarge {
+			details = sidebarOrderLimit()
+		}
+		writeConfigErrorDetails(writer, status, code, err.Error(), current, details)
 		return
 	}
 	writeBrowserJSON(writer, document)
+}
+
+// sidebarOrderLimit is the limit a too-large order exceeded, in bytes, for the page to name.
+func sidebarOrderLimit() map[string]any {
+	return map[string]any{"limit_bytes": maximumSidebarOrderBytes}
 }
 
 func sidebarOrderTooLarge() string {

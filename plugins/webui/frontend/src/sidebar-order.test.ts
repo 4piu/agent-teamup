@@ -105,7 +105,7 @@ describe("the order store", () => {
     const transport = new FakeTransport();
     const store = new SidebarOrderStore(transport);
     await store.save("channels", ["c1", "c2"], "ok");
-    transport.failNext = new HTTPError(413, {error: {code: "order_too_large", message: "The order list is larger than the 256 KiB limit; the saved order is unchanged.", details: {limit: 262144}}});
+    transport.failNext = new HTTPError(413, {error: {code: "order_too_large", message: "The order list is larger than the 256 KiB limit; the saved order is unchanged.", details: {limit_bytes: 262144}}});
     await store.save("channels", ["c2", "c1"], "no");
     expect(store.current().channels).toEqual(["c1", "c2"]);
     expect(store.notice()).toEqual({kind: "channels", text: "This is over the 256 KB limit."});

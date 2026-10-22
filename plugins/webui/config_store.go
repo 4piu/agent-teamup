@@ -77,9 +77,19 @@ func (launcher *launcher) lockConfig() (func(), error) {
 }
 
 func writeConfigError(writer http.ResponseWriter, status int, code, message string, current any) {
+	writeConfigErrorDetails(writer, status, code, message, current, nil)
+}
+
+// writeConfigErrorDetails adds structured details to the error, such as the limit a request exceeded, so a page can name it
+// in its own words instead of showing the message.
+func writeConfigErrorDetails(writer http.ResponseWriter, status int, code, message string, current any, details map[string]any) {
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(status)
-	body := map[string]any{"error": map[string]any{"code": code, "message": message}}
+	failure := map[string]any{"code": code, "message": message}
+	if details != nil {
+		failure["details"] = details
+	}
+	body := map[string]any{"error": failure}
 	if current != nil {
 		body["current"] = current
 	}

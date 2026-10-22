@@ -175,11 +175,13 @@ func TestSidebarOrderOversizedSaveIsRefusedAndKeepsTheGoodDocument(t *testing.T)
 	if status != http.StatusRequestEntityTooLarge || orderErrorCode(document) != "order_too_large" || !strings.Contains(document["error"].(map[string]any)["message"].(string), "256 KiB") {
 		t.Fatalf("huge = %d %#v", status, document)
 	}
+	requireOrderLimit(t, document)
 	// Under the body bound but over it once stored with indentation: also refused.
 	status, document = orderRequest(t, running, cookie, csrf, http.MethodPut, `{"expected_revision":1,"channels":[],"members":[`+ids(30000)+`]}`)
 	if status != http.StatusRequestEntityTooLarge || orderErrorCode(document) != "order_too_large" {
 		t.Fatalf("stored size = %d %#v", status, document)
 	}
+	requireOrderLimit(t, document)
 	if after, _ := os.ReadFile(orderPath(running)); string(after) != string(good) {
 		t.Fatalf("the prior document changed")
 	}
@@ -223,5 +225,14 @@ func TestConcurrentOrderSavesFromOneRevisionAdmitOne(t *testing.T) {
 	}
 	if won != 1 {
 		t.Fatalf("%d saves from revision 0 succeeded", won)
+	}
+}
+
+// The page names the limit in its own words from this number, not from the message (AT-144 A6).
+func requireOrderLimit(t *testing.T, document map[string]any) {
+	t.Helper()
+	details, _ := document["error"].(map[string]any)["details"].(map[string]any)
+	if limit, _ := details["limit_bytes"].(float64); limit != maximumSidebarOrderBytes {
+		t.Fatalf("details = %#v, want limit_bytes %d", details, maximumSidebarOrderBytes)
 	}
 }

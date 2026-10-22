@@ -24,7 +24,7 @@ export const rejectedText = "The room didn't accept this. Check what you entered
 export const lostStreamText = "Lost the live connection. Reconnecting…";
 export const tooLargeText = "This is larger than the room allows.";
 
-interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; retry_after_ms?: number}}
+interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; limit_bytes?: number; retry_after_ms?: number}}
 
 function errorBody(error: HTTPError): ErrorBody {
   const body = (error.document as {error?: ErrorBody} | null | undefined)?.error;
@@ -58,7 +58,7 @@ const longSearch = /^search text is longer than/;
 
 /** A limit the room named: the size or count, in the words the attachment limits already use. */
 function limitText(body: ErrorBody): string {
-  const limit = body.details?.limit;
+  const limit = body.details?.limit ?? body.details?.limit_bytes;
   if (typeof limit !== "number") return tooLargeText;
   if (body.details?.setting === "max_message_attachments") return `Choose at most ${limit} files.`;
   return `This is over the ${attachmentBytes(limit)} limit.`;
