@@ -8,6 +8,8 @@ MCP connector gets Claude Code's own native messaging socket, as in the live roo
 Usage: t6_real_claude.py <teamup-binary> <variant> <log-dir>
   variant: restart          join, idle, restart the server, idle, urgent message
            compact-restart  the same with /compact before going idle
+           many             no restart: 115 idle urgent wakes in a row from one connector process (AT141_MANY overrides);
+                            each must be acknowledged by the agent within 90 s. Reports the first one that isn't.
            install          the room runs <old-binary> (AT141_OLD_BINARY); then the server is stopped, the new binary is
                             installed, the database migrated (AT141_MIGRATE command), and the server started again
 Pass: the urgent message after the restart reaches Claude Code as a wake (a peer message in its transcript) and the
@@ -142,7 +144,7 @@ try:
     pump(15)
     type_line("Run `echo $CLAUDE_CODE_SESSION_ID` in Bash, then call the teamup MCP tool `join` with that session_id and "
               "idempotency_key t6-join. Then stop and wait; do nothing else until a Teamup wake-up arrives. When one "
-              "arrives, read the inbox and reply to each message exactly as it asks.")
+              "arrives, read the inbox and do exactly what each message asks, with the teamup tools, then stop.")
     agent = None
     for _ in range(90):
         pump(2)
@@ -165,6 +167,29 @@ try:
     if not replies_to(sent):
         raise SystemExit("FAIL setup: the baseline wake didn't get a reply")
     pump(10)
+
+    if variant == "many":
+        def state(mid):
+            shown = json.loads(teamup("chat", "show", mid, "--json"))
+            rs = (shown.get("message") or shown).get("read_state", [])
+            return next((r["state"] for r in rs if r["member_id"] == agent["id"]), None)
+        total = int(os.environ.get("AT141_MANY", "115"))
+        for i in range(1, total + 1):
+            mid = json.loads(teamup("chat", "send", "--channel", global_id, "--to", agent["id"], "--priority", "urgent",
+                                    "--text", f"T-6 many {i}: acknowledge this message, do not reply, then stop.", "--json"))["message"]["id"]
+            ok = False
+            for _ in range(45):
+                pump(2)
+                if state(mid) == "acknowledged":
+                    ok = True; break
+            if not ok:
+                note(f"FAIL: wake {i} of {total} not acknowledged within 90 s (state {state(mid)})")
+                break
+            if i % 10 == 0:
+                note(f"{i} of {total} acknowledged")
+        else:
+            note(f"PASS: all {total} idle wakes acknowledged by one Claude Code session from one connector process")
+        raise SystemExit(0)
 
     if variant == "compact-restart":
         type_line("/compact"); pump(60); note("compacted")

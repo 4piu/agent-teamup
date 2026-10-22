@@ -5,6 +5,7 @@ package at141
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -71,4 +72,53 @@ func migrate(t *testing.T, roomID, projectPath string) {
 		t.Fatalf("production open after the migration: %v", err)
 	}
 	_ = store.Close()
+}
+
+// T-9 (AT-141 part 2): the 2026-10-22 install, step for step, from Claude-PM's
+// transcript. The connector runs the old build throughout, as PID 5300 did:
+//
+//	06:46:02 on-demand off, server down (54 s with no server, the database migrated in place)
+//	06:46:57 install done, on-demand on, server ensure
+//	06:47:48 on-demand off, server down (the manager store migrated)
+//	06:47:57 on-demand on, server ensure
+//
+// then idle, then an urgent message. AT141_OUTAGE scales the first outage (s).
+func TestT9InstallTimelineReplay(t *testing.T) {
+	old := buildAt(t, oldCommit())
+	r := newRoomWith(t, old, old)
+	r.mustRun(r.path, "server", "on-demand", "on")
+	c := r.joinClaude("41000000-0000-4000-8000-000000000009")
+	baseline(t, r, c)
+	roomID := r.roomID()
+	outage := 54 * time.Second
+	if v, err := strconv.Atoi(os.Getenv("AT141_OUTAGE")); err == nil && v > 0 {
+		outage = time.Duration(v) * time.Second
+	}
+	r.mustRun(r.path, "server", "on-demand", "off")
+	r.mustRun(r.path, "server", "down")
+	time.Sleep(outage / 2)
+	r.install(builtBinary)
+	migrate(t, roomID, r.path)
+	time.Sleep(outage / 2)
+	r.mustRun(r.path, "server", "on-demand", "on")
+	r.mustRun(r.path, "server", "ensure")
+	time.Sleep(50 * time.Second)
+	r.mustRun(r.path, "server", "on-demand", "off")
+	r.mustRun(r.path, "server", "down")
+	time.Sleep(9 * time.Second)
+	r.mustRun(r.path, "server", "on-demand", "on")
+	r.mustRun(r.path, "server", "ensure")
+	t.Logf("replayed the install timeline; the connector still runs %s", oldCommit())
+	time.Sleep(60 * time.Second) // idle
+	id := r.send(c.memberID, "AT-141 T-9 urgent after the install timeline", "urgent")
+	select {
+	case wake := <-c.wakes:
+		t.Logf("T-9 outcome: woken: %q", wake)
+		c.readAndAcknowledge(id)
+	case err := <-c.socketErr:
+		t.Fatal(err)
+	case <-time.After(wakeWithin):
+		connected, status := c.connected()
+		t.Fatalf("T-9 outcome: no wake within %s after the install timeline (connector says connected=%v): %s", wakeWithin, connected, status)
+	}
 }
