@@ -572,10 +572,18 @@ func TestCodexObservationFromReplacedControlCannotWriteStore(t *testing.T) {
 		t.Fatal("old control read did not start")
 	}
 	replacementController := &fakeNativeController{profile: oldController.profile}
-	replacement := *oldControl
-	replacement.controller = replacementController
+	// The replacement carries the old control's fields except its controller. It is built field by field: a managedControl
+	// holds a mutex, which a struct copy would copy with it.
+	oldControl.mu.Lock()
+	replacement := &managedControl{
+		owner: oldControl.owner, exit: oldControl.exit, controller: replacementController, plane: oldControl.plane,
+		observeExternal: oldControl.observeExternal, threadID: oldControl.threadID, workspace: oldControl.workspace,
+		sandbox: oldControl.sandbox, accountContext: oldControl.accountContext, openTurnID: oldControl.openTurnID,
+		activityRebuilt: oldControl.activityRebuilt, activityEpoch: oldControl.activityEpoch, activityObserver: oldControl.activityObserver,
+	}
+	oldControl.mu.Unlock()
 	manager.mu.Lock()
-	manager.controls[created.BindingID] = &replacement
+	manager.controls[created.BindingID] = replacement
 	manager.mu.Unlock()
 	close(releaseRead)
 	select {
