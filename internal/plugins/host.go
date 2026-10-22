@@ -626,8 +626,12 @@ func (host *Host) wait(process *ownedProcess) {
 	waitErr = errors.Join(waitErr, process.diagnostics.Close())
 	exitedAt := host.now().UTC()
 	fenceContext, cancelFence := context.WithTimeout(context.Background(), host.bootstrapTimeout)
+	// The stop reason is written under host.mu by a stop; it is copied under the same lock before anything else uses it.
+	host.mu.Lock()
+	stopReason := process.stopReason
+	host.mu.Unlock()
 	lifecycleState := "exited"
-	if unexpectedProcessLoss(process.stopReason) {
+	if unexpectedProcessLoss(stopReason) {
 		lifecycleState = "crashed"
 	}
 	_ = host.repository.recordRuntimeState(fenceContext, process.serviceID, int64(process.generation), lifecycleState)
