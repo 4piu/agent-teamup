@@ -27,6 +27,12 @@ func (output *synchronizedOutput) Write(data []byte) (int, error) {
 	return output.Buffer.Write(data)
 }
 
+func (output *synchronizedOutput) contains(text string) bool {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return bytes.Contains(output.Bytes(), []byte(text))
+}
+
 func (output *synchronizedOutput) string() string {
 	output.mu.Lock()
 	defer output.mu.Unlock()
@@ -103,5 +109,8 @@ func runNoArgumentPTY(t *testing.T, binary, directory string) {
 	case <-readDone:
 	case <-time.After(time.Second):
 		t.Fatal("PTY output reader did not stop")
+	}
+	if !output.contains("Setup guide") {
+		t.Fatalf("TUI setup screen was never rendered\n%s", output.string())
 	}
 }
