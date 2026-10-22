@@ -347,6 +347,9 @@ type claude struct {
 	process   *exec.Cmd
 	wakes     chan string
 	socketErr chan error
+	// The fake native socket, so a test can make Claude Code refuse wakes.
+	socketPath string
+	listener   *net.UnixListener
 }
 
 func (r *room) joinClaude(sessionID string) *claude {
@@ -357,33 +360,8 @@ func (r *room) joinClaude(sessionID string) *claude {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { _ = listener.Close() })
-	c := &claude{t: r.t, sessionID: sessionID, wakes: make(chan string, 32), socketErr: make(chan error, 8)}
-	go func() {
-		for {
-			connection, err := listener.AcceptUnix()
-			if err != nil {
-				return
-			}
-			scanner := bufio.NewScanner(connection)
-			var auth map[string]any
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &auth) != nil || auth["type"] != "auth" || auth["token"] != "acceptance-token" {
-				c.socketErr <- errors.New("invalid native socket auth frame")
-				_ = connection.Close()
-				continue
-			}
-			var frame struct {
-				Type    string                         `json:"type"`
-				Message struct{ Role, Content string } `json:"message"`
-			}
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.Message.Content == "" {
-				c.socketErr <- errors.New("invalid native socket message frame")
-				_ = connection.Close()
-				continue
-			}
-			c.wakes <- frame.Message.Content
-			_ = connection.Close()
-		}
-	}()
+	c := &claude{t: r.t, sessionID: sessionID, wakes: make(chan string, 32), socketErr: make(chan error, 8), socketPath: socketPath, listener: listener}
+	go c.serve(listener)
 	c.process = r.command(r.path, []string{
 		"CLAUDE_CODE_SESSION_ID=" + sessionID,
 		"CLAUDE_PROJECT_DIR=" + r.path,
@@ -476,6 +454,54 @@ func (c *claude) expectWake(within time.Duration, what string) string {
 		c.t.Fatalf("%s: no wake-up reached the conversation within %s", what, within)
 	}
 	return ""
+}
+
+// serve accepts wake submissions on the fake native socket until it closes.
+func (c *claude) serve(listener *net.UnixListener) {
+	for {
+		connection, err := listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		scanner := bufio.NewScanner(connection)
+		var auth map[string]any
+		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &auth) != nil || auth["type"] != "auth" || auth["token"] != "acceptance-token" {
+			c.socketErr <- errors.New("invalid native socket auth frame")
+			_ = connection.Close()
+			continue
+		}
+		var frame struct {
+			Type    string                         `json:"type"`
+			Message struct{ Role, Content string } `json:"message"`
+		}
+		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.Message.Content == "" {
+			c.socketErr <- errors.New("invalid native socket message frame")
+			_ = connection.Close()
+			continue
+		}
+		c.wakes <- frame.Message.Content
+		_ = connection.Close()
+	}
+}
+
+// refuseNative makes Claude Code's side refuse wakes: nothing accepts on the
+// native socket, so every submission fails.
+func (c *claude) refuseNative() {
+	c.t.Helper()
+	_ = c.listener.Close()
+	_ = os.Remove(c.socketPath)
+}
+
+// restoreNative accepts wakes on the native socket again.
+func (c *claude) restoreNative() {
+	c.t.Helper()
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: c.socketPath, Net: "unix"})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.listener = listener
+	c.t.Cleanup(func() { _ = listener.Close() })
+	go c.serve(listener)
 }
 
 // readAndAcknowledge reads the conversation's inbox and acknowledges one
