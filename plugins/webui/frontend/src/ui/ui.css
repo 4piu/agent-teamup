@@ -9,6 +9,7 @@
 @media (prefers-color-scheme:dark){:where(:root:not([data-theme="light"]) .ui-button[data-variant=default]){background:var(--primary-ink);color:var(--primary-foreground)}}
 
 .ui-menu{max-width:min(var(--available-width,100vw),calc(100vw - var(--space-4)))}.ui-menu-item span{min-width:0;overflow-wrap:anywhere}.ui-menu-item{display:flex;align-items:center;gap:var(--space-2)}.ui-menu-item .icon{width:1rem;height:1rem;flex:none}.ui-menu-item[data-unavailable]{opacity:.55}.ui-menu-item[data-unavailable][data-highlighted]{background:var(--accent)}
+.ui-menu-note{margin:0;padding:var(--space-1_5) var(--space-2);color:var(--muted-foreground);font-size:var(--text-xs);overflow-wrap:anywhere}
 .ui-positioner{z-index:var(--z-toast)}
 .ui-choice small{display:block;color:var(--muted-foreground);font-size:var(--text-xs)}.ui-choice strong{display:block}
 

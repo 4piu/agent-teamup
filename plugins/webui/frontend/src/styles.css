@@ -528,6 +528,7 @@ button.danger:disabled { opacity: .6; }
 .accent-swatch input:checked + .swatch { outline: var(--ring-width) solid var(--foreground); outline-offset: 1px; }
 .accent-swatch input:focus-visible + .swatch { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 .webui-settings label { display: flex; align-items: center; gap: var(--space-2); }
+.webui-settings .settings-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
 /* The project's name in the top bar, with a pencil on hover or focus. */
 .project-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }

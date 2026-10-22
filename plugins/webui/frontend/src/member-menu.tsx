@@ -130,7 +130,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   return <div className="member-actions">
     {self && actions.length === 1
       ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
-      : <Menu className="member-menu" onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
+      : <Menu className="member-menu" note={inspection.failed ? "Couldn't check this agent." : undefined} onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
         trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} />} />}
     {pending && <p role="status">{pending.message}</p>}
     {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&

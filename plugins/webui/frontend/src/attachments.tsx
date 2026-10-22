@@ -16,18 +16,8 @@ export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name"
   return "download";
 }
 
-/** Exact decimal aggregates stay exact until human-readable rounding. */
-export function attachmentBytes(value: string | number): string {
-  const source = String(value);
-  if (!/^\d+$/.test(source)) return "Unknown size";
-  const bytes = BigInt(source);
-  if (bytes < 1024n) return `${bytes} B`;
-  const units = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-  let scale = 1024n, unit = 0;
-  while (bytes >= scale * 1024n && unit < units.length - 1) { scale *= 1024n; unit++; }
-  const tenths = (bytes * 10n + scale / 2n) / scale;
-  return `${tenths / 10n}.${tenths % 10n} ${units[unit]}`;
-}
+export {attachmentBytes} from "./bytes";
+import {attachmentBytes} from "./bytes";
 
 export function attachmentErrors(files: File[], limits?: AttachmentLimits): string[] {
   if (files.length === 0) return [];

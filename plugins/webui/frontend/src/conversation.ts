@@ -296,7 +296,7 @@ export async function fetchRoomActions(transport: RoomTransport, memberID: strin
       else return undefined;
     } while (cursor);
     return {sent, acknowledged};
-  } catch { return undefined; }
+  } catch (error) { console.warn("Teamup room actions read failed", error); return undefined; }
 }
 
 /** The window a turn's room actions are asked for: its start to its end. */
@@ -329,6 +329,8 @@ export interface ConversationState {
   full: Record<string, FullItem>;
   /** The room actions of entries whose read completed. An entry with no value here has none read yet, or its last read failed. */
   roomActions: Record<string, RoomActions>;
+  /** Entries whose room actions could not be read; the turn says so and offers Retry (AT-144 D2 #9). */
+  roomActionFailures?: Record<string, true>;
 }
 
 const describe = (error: unknown) => failureText(error);
@@ -542,11 +544,26 @@ export class ConversationController {
       if (!window || entry.native?.running || this.state.roomActions[key] !== undefined || this.roomActionReads.has(key) || (this.roomActionAttempts.get(key) ?? 0) >= pass) continue;
       this.roomActionReads.add(key);
       this.roomActionAttempts.set(key, pass);
-      let actions: RoomActions | undefined;
-      try { actions = await fetchRoomActions(this.transport, this.memberID, window.from, window.to); } finally { this.roomActionReads.delete(key); }
-      if (generation !== this.generation) return;
-      if (actions) this.patch({roomActions: {...this.state.roomActions, [key]: actions}});
+      await this.readRoomActions(key, window, generation);
     }
+  }
+
+  private async readRoomActions(key: string, window: {from: string; to: string}, generation: number): Promise<void> {
+    if (!this.transport || !this.memberID) return;
+    let actions: RoomActions | undefined;
+    try { actions = await fetchRoomActions(this.transport, this.memberID, window.from, window.to); } finally { this.roomActionReads.delete(key); }
+    if (generation !== this.generation) return;
+    const {[key]: _cleared, ...failures} = this.state.roomActionFailures ?? {};
+    if (actions) this.patch({roomActions: {...this.state.roomActions, [key]: actions}, roomActionFailures: failures});
+    else this.patch({roomActionFailures: {...failures, [key]: true}});
+  }
+
+  /** Retry on a turn whose room actions could not be read: one more read of that turn's window, on a click. */
+  async retryRoomActions(key: string): Promise<void> {
+    const entry = this.state.entries.find((value) => entryKey(value) === key), window = entry && entryWindow(entry);
+    if (!window || this.roomActionReads.has(key)) return;
+    this.roomActionReads.add(key);
+    await this.readRoomActions(key, window, this.generation);
   }
 }
 

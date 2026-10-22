@@ -1,4 +1,5 @@
 import {localAnswer, type RoomTransport} from "./transport";
+import {failureText} from "./failure";
 
 /** The owner's saved order for the channel and member lists (AT-29). */
 export interface SidebarOrder { revision: number; channels: string[]; members: string[] }
@@ -121,7 +122,7 @@ export class SidebarOrderStore {
         this.adopt(current);
         this.problem = {kind, text: conflictNotice};
       } else if (answer) {
-        this.problem = {kind, text: answer.message || "The order was not saved."};
+        this.problem = {kind, text: failureText(error)};
       } else {
         // The result of the save is unknown: show what is saved, and say so.
         this.problem = {kind, text: "The order could not be confirmed. The saved order is shown."};

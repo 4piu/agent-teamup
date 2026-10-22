@@ -11,6 +11,7 @@ export interface RowContext {
   workerName: string;
   formatTime(value: string): string;
   roomActions: ConversationState["roomActions"];
+  roomActionFailures?: ConversationState["roomActionFailures"];
 }
 
 export type Row =
@@ -23,7 +24,7 @@ export type Row =
   /** Consecutive tool calls of one native turn; a group of several shows as "<n> tool calls". */
   | {kind: "tools"; id: string; entry: Entry; items: ConversationItem[]}
   | {kind: "note"; id: string; tone: "muted" | "warn"; text: string; at?: string}
-  | {kind: "end"; id: string; entry: Entry; text: string; tone: "ok" | "warn" | "neutral"; events: string[]; notes: string[]; actions?: RoomActions};
+  | {kind: "end"; id: string; entry: Entry; text: string; tone: "ok" | "warn" | "neutral"; events: string[]; notes: string[]; actions?: RoomActions; actionsKey?: string; actionsFailed?: boolean};
 
 /**
  * A turn record the Queued strip owns (§2 states 1 to 3). `state` alone is not enough: a submitted record belongs here only while
@@ -140,7 +141,7 @@ function endRow(entry: Entry, key: string, context: RowContext): Row {
   const label = badge.label === "Completed" ? "Ended" : badge.label;
   return {kind: "end", id: `${key}:end`, entry, text: room ? `${label} · ${room}` : label, tone: badge.tone === "live" ? "neutral" : badge.tone,
     events: entry.turns.flatMap((turn) => turn.control_events).map((event) => controlEventLabel(event, context.formatTime)),
-    notes: (entry.notes ?? []).map(noteLabel), actions};
+    notes: (entry.notes ?? []).map(noteLabel), actions, actionsKey: key, ...(context.roomActionFailures?.[key] && !actions ? {actionsFailed: true} : {})};
 }
 
 // ---- Tool rows --------------------------------------------------------------------------------------------

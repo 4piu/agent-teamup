@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
-import {conflictText, describeFailure, failureKind, failureText, rejectedText, serverText, sessionText, unreachableText} from "./failure";
+import {conflictText, describeFailure, failureKind, failureText, rejectedText, serverText, sessionText, tooLargeText, unreachableText} from "./failure";
 import {HTTPError, TransportResponseLostError} from "./transport";
 
 const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
@@ -7,6 +7,8 @@ const failure = (status: number, error?: {code?: string; message?: string; detai
 describe("failure sentences (AT-144 D4)", () => {
   it("maps each status to its kind and sentence", () => {
     expect(describeFailure(new TypeError("Failed to fetch"))).toBe(unreachableText);
+    expect(describeFailure(failure(502, {message: "upstream_unavailable"}))).toBe(unreachableText);
+    expect(describeFailure(failure(504))).toBe(unreachableText);
     expect(describeFailure(failure(401))).toBe(sessionText);
     expect(describeFailure(failure(403, {code: "forbidden", message: "operation is not authorized"}))).toBe(sessionText);
     expect(describeFailure(failure(404, {code: "not_found", message: "resource was not found"}))).toBe("This no longer exists.");
@@ -54,7 +56,11 @@ describe("failure sentences (AT-144 D4)", () => {
     expect(describeFailure(failure(400, {code: "native_deletion_unsupported", message: "native conversation deletion is not supported; remove retains it"})))
       .toBe("This agent's own conversation can't be deleted here.");
     expect(describeFailure(failure(400, {code: "invalid_request", message: "attachment is larger than max_attachment_bytes", details: {setting: "max_attachment_bytes", limit: 10}})))
-      .toBe("This is larger than the room allows.");
+      .toBe("This is over the 10 B limit.");
+    expect(describeFailure(failure(413, {code: "limit_exceeded", details: {setting: "max_message_bytes", limit: 16384}}))).toBe("This is over the 16 KB limit.");
+    expect(describeFailure(failure(413, {code: "content_too_large", message: "live projection buffer exceeds its limit"}))).toBe(tooLargeText);
+    expect(describeFailure(failure(400, {code: "invalid_request", details: {setting: "max_message_attachments", limit: 4}}))).toBe("Choose at most 4 files.");
+    expect(describeFailure(failure(503, {code: "internal", message: "x"}))).toBe(serverText);
   });
 
   it("gives the statuses D4 left open their own sentences", () => {

@@ -1,4 +1,5 @@
 import {localAnswer, type RoomTransport} from "./transport";
+import {failureText, OwnWording} from "./failure";
 
 /** This project's Web UI settings shared by every browser: its alias. */
 export interface ProjectSettings { revision: number; alias: string | null }
@@ -27,8 +28,7 @@ export class ProjectStore {
   async load(): Promise<void> {
     try { const settings = await this.transport.fetchJSON<ProjectSettings>("/project"); this.failure = undefined; this.set(settings); this.notify(); }
     catch (error) {
-      const document = localAnswer(error)?.document as {error?: {message?: string}} | undefined;
-      this.failure = document?.error?.message ?? "The project name could not be read.";
+      this.failure = failureText(error);
       this.notify();
     }
   }
@@ -42,7 +42,7 @@ export class ProjectStore {
       if (answer) {
         const document = answer.document as {error?: {message?: string}; current?: ProjectSettings} | undefined;
         if (document?.current) this.set(document.current);
-        throw new Error(document?.error?.message ?? "The project name was not saved.");
+        throw new OwnWording(failureText(error));
       }
       throw error;
     }

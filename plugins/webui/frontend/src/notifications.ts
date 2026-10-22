@@ -36,6 +36,16 @@ function supportOf(env: PermissionEnv): NotificationSupport {
   return api.permission === "denied" ? "denied" : "available";
 }
 
+/** What Settings says under the Notifications switch: why it is off or unavailable, in plain words. */
+export function notificationHint(state: NotificationState): string | undefined {
+  if (state.enabled) return undefined;
+  if (state.support === "denied") return "Your browser blocked notifications for this page.";
+  if (state.support === "insecure") return "Notifications need a loopback or HTTPS address.";
+  if (state.support === "unsupported") return "This browser cannot show notifications.";
+  if (state.requestFailed) return "Couldn't turn notifications on. Try again.";
+  return undefined;
+}
+
 /** What the bell shows and says for a state, in one place so markup and tests agree. */
 export function bellView(state: NotificationState): {tooltip: string; status: string; disabled: boolean} {
   if (state.enabled) return {tooltip: "Notifications on", status: "On.", disabled: false};
@@ -150,7 +160,7 @@ export class NotificationBell {
  * start of the text for a message in the open channel, and the channel for
  * new unread messages elsewhere; clicking one brings the tab forward.
  */
-export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void} {
+export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean} {
   const store = useBrowserStorage();
   const selfID = room.snapshot?.caller.member_id;
   const self = useRef(selfID); self.current = selfID;
@@ -193,6 +203,8 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   }, [sound]);
 
   const toggle = useCallback(() => controller.current!.toggle(), []);
+  const [soundBlocked, setSoundBlocked] = useState(soundRefused);
+  useEffect(() => { soundWatchers.add(setSoundBlocked); setSoundBlocked(soundRefused); return () => { soundWatchers.delete(setSoundBlocked); }; }, []);
 
   // Messages in the open channel: only live arrivals from others to me. The
   // chime plays whether or not the tab is in front (owner, 2026-10-13);
@@ -227,7 +239,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     }
   }, [room.inbox, room.selectedChannelID, room.snapshot, enabled]);
 
-  return {enabled, support, requestFailed, toggle, sound, toggleSound};
+  return {enabled, support, requestFailed, toggle, sound, toggleSound, soundBlocked};
 }
 
 export function scopedTag(projectID: string, publicPrefix: string, memberID: string | undefined, tag: string): string {
@@ -243,8 +255,20 @@ function show(title: string, body: string, tag: string): void {
 
 let audio: AudioContext | undefined;
 let soundEnabled = true;
+// Whether the browser refused sound after the person's own click or key press, so Settings can say so (AT-144 D2 #8).
+let soundRefused = false;
+const soundWatchers = new Set<(refused: boolean) => void>();
+function soundAnswer(refused: boolean): void {
+  if (soundRefused === refused) return;
+  soundRefused = refused;
+  for (const watch of soundWatchers) watch(refused);
+}
 function prepareChime(): void {
-  try { audio ??= new AudioContext(); void audio.resume(); } catch { audio = undefined; }
+  try {
+    audio ??= new AudioContext();
+    const context = audio;
+    context.resume().then(() => soundAnswer(context.state !== "running"), () => soundAnswer(true));
+  } catch { audio = undefined; soundAnswer(true); }
 }
 /** A short two-tone chime for a new message to this member, when sound is on. */
 function chime(): void {

@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it} from "vitest";
-import {bellView, NotificationBell, scopedTag, type NotificationApi, type PermissionEnv} from "./notifications";
+import {bellView, notificationHint, NotificationBell, scopedTag, type NotificationApi, type PermissionEnv} from "./notifications";
 
 it("scopes notification tags by application, project, prefix, and person", () => {
   expect(scopedTag("p1", "/same/", "h1", "message")).not.toBe(scopedTag("p2", "/same/", "h1", "message"));
@@ -340,4 +340,14 @@ describe("what the bell says", () => {
     expect(view({}).tooltip).toBe("Notifications off");
     expect(view({enabled: true}).tooltip).toBe("Notifications on");
   });
+});
+
+// AT-144 D2 #8: Settings says why notifications are off, in plain words.
+it("says in plain words why notifications are off, and nothing when they are on", () => {
+  expect(notificationHint({enabled: false, support: "denied", requestFailed: false})).toBe("Your browser blocked notifications for this page.");
+  expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications need a loopback or HTTPS address.");
+  expect(notificationHint({enabled: false, support: "unsupported", requestFailed: false})).toBe("This browser cannot show notifications.");
+  expect(notificationHint({enabled: false, support: "available", requestFailed: true})).toBe("Couldn't turn notifications on. Try again.");
+  expect(notificationHint({enabled: false, support: "available", requestFailed: false})).toBeUndefined();
+  expect(notificationHint({enabled: true, support: "available", requestFailed: false})).toBeUndefined();
 });

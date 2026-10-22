@@ -2,6 +2,7 @@ import {createAvatar} from "@dicebear/core";
 import * as thumbs from "@dicebear/thumbs";
 import {createContext, useContext} from "react";
 import {localAnswer, type RoomTransport} from "./transport";
+import {failureText, OwnWording} from "./failure";
 
 /** Pictures chosen in Edit details, saved in the Web UI's project config. */
 export interface AvatarChoices { revision: number; members: Record<string, {seed: string}> }
@@ -67,8 +68,7 @@ export class AvatarStore {
   async load(): Promise<void> {
     try { const choices = await this.transport.fetchJSON<AvatarChoices>("/avatars"); this.failure = undefined; this.set(choices); this.notify(); }
     catch (error) {
-      const document = localAnswer(error)?.document as {error?: {message?: string}} | undefined;
-      this.failure = document?.error?.message ?? "The pictures could not be read.";
+      this.failure = failureText(error);
       this.notify();
     }
   }
@@ -83,7 +83,7 @@ export class AvatarStore {
       if (answer) {
         const document = answer.document as {error?: {message?: string}; current?: AvatarChoices} | undefined;
         if (document?.current) this.set(document.current);
-        throw new Error(document?.error?.message ?? "The picture was not saved.");
+        throw new OwnWording(failureText(error));
       }
       throw error;
     }

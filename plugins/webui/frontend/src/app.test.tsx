@@ -6,6 +6,7 @@ import {App, backgroundNotices, connectionFailureDetail, disconnectedNotice, rec
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
+import {lostStreamText} from "./failure";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 
 const testStore = () => new BrowserPreferenceStore({projectID:"prj_test",publicPrefix:"/test/"}, () => ({getItem:()=>null,setItem:()=>undefined} as unknown as Storage));
@@ -178,6 +179,12 @@ describe("room shell", () => {
     expect(backgroundNotices({...failed, connection: "connected"}, controller)).toHaveLength(2);
     const retrying = backgroundNotices({...base, readMarks: {reason: "x", retrying: true}}, controller);
     expect(retrying[0]).toMatchObject({detail: "Trying again…", action: undefined});
+  });
+
+  it("names a dropped live connection in its own words (AT-144 D4)", () => {
+    const base: RoomView = {connection: "disconnected", messages: [], hasMore: false, loadingOlder: false, connectionIssue: "response"};
+    expect(connectionFailureDetail({...base, error: lostStreamText})).toBe("Lost the live connection. Reconnecting…");
+    expect(connectionFailureDetail(base)).toBe("The room returned an error.");
   });
 
   it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {

@@ -45,7 +45,7 @@ import "./accent-presets.css";
 import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
-import {failureText} from "./failure";
+import {failureText, lostStreamText} from "./failure";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -767,7 +767,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
+          webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {conversationMemberID && (() => {
     const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);
@@ -946,6 +946,7 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
 // A lost connection never proves the room stopped. Say "stopped" only after
 // that event was observed on the live runtime; diagnostics stay in a tooltip.
 export function connectionFailureDetail(room: RoomView): string {
+  if (room.error === lostStreamText) return lostStreamText;
   if (room.userRetryFailed) return room.connectionIssue === "response" ? "The room still returned an error." : "Still can't reach the room.";
   return room.connectionIssue === "response" ? "The room returned an error." : "Can't reach the room.";
 }

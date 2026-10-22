@@ -121,8 +121,8 @@ export function ConversationBody({conversation, state, member, binding, selfID, 
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const area = useRef<HTMLTextAreaElement>(null);
-  const rows = useMemo(() => buildRows(state.entries, state.history, {selfID, nameOf, workerName: member.display_name, formatTime: formatTime, roomActions: state.roomActions}),
-    [state.entries, state.history, state.roomActions, selfID, nameOf, member.display_name]);
+  const rows = useMemo(() => buildRows(state.entries, state.history, {selfID, nameOf, workerName: member.display_name, formatTime: formatTime, roomActions: state.roomActions, roomActionFailures: state.roomActionFailures}),
+    [state.entries, state.history, state.roomActions, state.roomActionFailures, selfID, nameOf, member.display_name]);
   const queued = useMemo(() => queuedItems(state.entries, (id) => id && id === selfID ? "You" : (id && nameOf(id)) || "Someone"), [state.entries, selfID, nameOf]);
   const working = workingNow(state.entries);
   const processes = processCount(binding);
@@ -199,7 +199,7 @@ function TranscriptRow({row, state, conversation, member, onShowMessage}: {row: 
     case "assistant": return <AssistantBubble row={row} state={state} conversation={conversation} member={member} />;
     case "tools": return <ToolGroup row={row} state={state} conversation={conversation} />;
     case "note": return <li className="t-line" data-row-id={row.id} data-tone={row.tone}><span>{row.text}{row.at ? ` · ${formatTime(row.at)}` : ""}</span></li>;
-    case "end": return <EndDivider row={row} onShowMessage={onShowMessage} />;
+    case "end": return <EndDivider row={row} onShowMessage={onShowMessage} onRetryActions={(key) => void conversation.retryRoomActions(key)} />;
   }
 }
 
@@ -291,9 +291,10 @@ function ToolRow({entry, item, state, conversation}: {entry: Entry; item: Conver
   </div>;
 }
 
-function EndDivider({row, onShowMessage}: {row: Extract<Row, {kind: "end"}>; onShowMessage: (messageID: string, channelID?: string) => void}) {
+function EndDivider({row, onShowMessage, onRetryActions}: {row: Extract<Row, {kind: "end"}>; onShowMessage: (messageID: string, channelID?: string) => void; onRetryActions: (key: string) => void}) {
   return <li className="t-end" data-tone={row.tone} data-row-id={row.id}>
     <span className="t-end-summary"><span className="t-end-text">{row.text}</span>{row.actions && <RoomActionLinks actions={row.actions} onShowMessage={onShowMessage} />}</span>
+    {row.actionsFailed && row.actionsKey && <span className="turn-note" role="alert">Couldn't load what this turn did. <Button variant="ghost" size="sm" type="button" onClick={() => onRetryActions(row.actionsKey!)}>Retry</Button></span>}
     {row.events.length > 0 && <ul className="turn-events">{row.events.map((event, index) => <li key={index}>{event}</li>)}</ul>}
     {row.notes.map((note) => <span key={note} className="turn-note">{note}</span>)}
   </li>;

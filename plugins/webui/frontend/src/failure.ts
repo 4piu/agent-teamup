@@ -1,3 +1,4 @@
+import {attachmentBytes} from "./bytes";
 import {HTTPError, TransportResponseLostError} from "./transport";
 
 /**
@@ -54,8 +55,16 @@ const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
 /** A search that is too long gets its own sentence; the reviewed list above has one per action. */
 const longSearch = /^search text is longer than/;
 
+/** A limit the room named: the size or count, in the words the attachment limits already use. */
+function limitText(body: ErrorBody): string {
+  const limit = body.details?.limit;
+  if (typeof limit !== "number") return tooLargeText;
+  if (body.details?.setting === "max_message_attachments") return `Choose at most ${limit} files.`;
+  return `This is over the ${attachmentBytes(limit)} limit.`;
+}
+
 function badRequestText(body: ErrorBody): string {
-  if (body.details?.setting && typeof body.details.limit === "number") return tooLargeText;
+  if (body.details?.setting && typeof body.details.limit === "number") return limitText(body);
   if (body.code === "native_deletion_unsupported") return "This agent's own conversation can't be deleted here.";
   const reason = typeof body.message === "string" ? body.message.trim() : "";
   if (longSearch.test(reason)) return "That search is too long.";
@@ -76,6 +85,8 @@ export function failureKind(error: unknown): FailureKind {
   if (error instanceof HTTPError) {
     const {status} = error;
     if (status === 401 || status === 403) return "session";
+    // A gateway that could not reach the room: the room is not there to answer.
+    if (status === 502 || status === 504) return "unreachable";
     if (status === 404 || status === 410) return "gone";
     if (status === 409 || status === 412) return "conflict";
     if (status === 429) return "rate-limited";
@@ -103,10 +114,13 @@ export function describeFailure(error: unknown): string {
     }
     case "gone": return errorBody(error as HTTPError).code === "attachment_removed" ? "This file was removed." : goneText;
     case "rate-limited": return rateLimitedText(errorBody(error as HTTPError));
-    case "stopping": return errorBody(error as HTTPError).code === "channel_cleanup_pending"
-      ? "This channel is still being deleted. Try again in a moment." : "The room is restarting. Try again in a moment.";
+    case "stopping": {
+      const code = errorBody(error as HTTPError).code;
+      if (code === "channel_cleanup_pending") return "This channel is still being deleted. Try again in a moment.";
+      return code === "server_stopping" ? "The room is restarting. Try again in a moment." : serverText;
+    }
     case "storage": return "The room can't save right now. Its disk may be full.";
-    case "rejected": return (error as HTTPError).status === 400 ? badRequestText(errorBody(error as HTTPError)) : (error as HTTPError).status === 413 ? tooLargeText : rejectedText;
+    case "rejected": return (error as HTTPError).status === 400 ? badRequestText(errorBody(error as HTTPError)) : (error as HTTPError).status === 413 ? limitText(errorBody(error as HTTPError)) : rejectedText;
     default: return serverText;
   }
 }

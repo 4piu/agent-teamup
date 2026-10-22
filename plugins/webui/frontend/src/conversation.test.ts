@@ -517,6 +517,22 @@ describe("the last-turn fact", () => {
     await controller.refresh(); await settle();
     expect(paths).toHaveLength(2);
   });
+  it("flags a turn whose room actions could not be read, and Retry reads that turn's window once more (AT-144 D2 #9)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const port = new FakePort();
+    const {transport, paths} = roomActionsTransport([new Error("offline"), {sent: [], acknowledged: [{message_id: "m1"}], has_more: false, next_cursor: null}]);
+    const controller = new ConversationController(port, BINDING, new FakeClock(), () => "key", "mem_w", transport);
+    port.replies.push(() => command("c", page([entry(T0)])));
+    const key = entryKey(entry(T0));
+    await controller.refresh(); await settle();
+    expect(controller.current().roomActionFailures).toEqual({[key]: true});
+    expect(controller.current().roomActions).toEqual({});
+    await controller.retryRoomActions(key);
+    expect(paths).toHaveLength(2);
+    expect(controller.current().roomActions[key]).toEqual({sent: [], acknowledged: [{messageID: "m1"}]});
+    expect(controller.current().roomActionFailures).toEqual({});
+    warn.mockRestore();
+  });
   it("never has two reads in flight for one entry", async () => {
     const port = new FakePort();
     let release!: (value: unknown) => void;
