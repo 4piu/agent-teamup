@@ -64,10 +64,19 @@ func PlanManagedBootstrap(projectRoot, executable string) (BootstrapPlan, error)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	// BYOC and managed OpenCode use the same project plugin. Its managed-mode
-	// branch does not need to remove a valid BYOC room pin.
-	if plan.Changes[0].Existed {
-		plan.Changes[0].After = append([]byte(nil), plan.Changes[0].Before...)
+	// BYOC and managed OpenCode use the same project plugin, and its managed-mode branch does not need to remove a
+	// valid BYOC room pin. An existing owned copy keeps its own executable and room pin; only its source is refreshed
+	// to the bundle's, so an installed project never keeps an old copy after an upgrade.
+	if change := &plan.Changes[0]; change.Existed {
+		existingExecutable, existingRoomID, owned := ownedPluginParts(change.Before)
+		if !owned {
+			return BootstrapPlan{}, errors.New("refusing to replace a non-Teamup OpenCode plugin")
+		}
+		refreshed, err := renderPlugin(existingExecutable, existingRoomID)
+		if err != nil {
+			return BootstrapPlan{}, err
+		}
+		change.After = refreshed
 	}
 	return plan, nil
 }
@@ -195,45 +204,51 @@ func renderPluginBody(executable, roomID string) ([]byte, error) {
 }
 
 func ownedPluginExecutable(data []byte) (string, bool) {
+	executable, _, ok := ownedPluginParts(data)
+	return executable, ok
+}
+
+// ownedPluginParts parses an owned plugin's executable and room pin ("" for a managed-only copy).
+func ownedPluginParts(data []byte) (string, string, bool) {
 	if !bytes.HasPrefix(data, []byte(envelopePrefix)) {
-		return "", false
+		return "", "", false
 	}
 	digestStart := len(envelopePrefix)
 	digestEnd := digestStart + sha256.Size*2
 	if len(data) < digestEnd+len(envelopeSuffix) || string(data[digestEnd:digestEnd+len(envelopeSuffix)]) != envelopeSuffix {
-		return "", false
+		return "", "", false
 	}
 	body := data[digestEnd+len(envelopeSuffix):]
 	if fmt.Sprintf("%x", sha256.Sum256(body)) != string(data[digestStart:digestEnd]) {
-		return "", false
+		return "", "", false
 	}
 	start := bytes.Index(body, executablePrefix)
 	if start < 0 {
-		return "", false
+		return "", "", false
 	}
 	start += len(executablePrefix)
 	end := bytes.Index(body[start:], executableSuffix)
 	if end < 0 {
-		return "", false
+		return "", "", false
 	}
 	var executable string
 	if err := json.Unmarshal(body[start:start+end], &executable); err != nil || !validTeamupExecutable(executable) {
-		return "", false
+		return "", "", false
 	}
 	roomStart := bytes.Index(body, roomIDPrefix)
 	if roomStart < 0 || bytes.LastIndex(body, roomIDPrefix) != roomStart {
-		return "", false
+		return "", "", false
 	}
 	roomStart += len(roomIDPrefix)
 	roomEnd := bytes.Index(body[roomStart:], roomIDSuffix)
 	if roomEnd < 0 {
-		return "", false
+		return "", "", false
 	}
 	var roomID string
 	if err := json.Unmarshal(body[roomStart:roomStart+roomEnd], &roomID); err != nil || (roomID != "" && validateRoomID(roomID) != nil) {
-		return "", false
+		return "", "", false
 	}
-	return executable, true
+	return executable, roomID, true
 }
 
 const managedCoreExecutable = "./.teamup/bin/teamup-core"

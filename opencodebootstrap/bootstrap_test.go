@@ -2,7 +2,9 @@ package opencodebootstrap
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,7 +258,7 @@ process.stdin.on("data", (chunk) => {
     } else if (frame.method === "bridge.ping") {
       response(frame.id, { ok: true, chat_enabled: true });
     } else if (frame.method === "bridge.identity") {
-      response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" });
+      response(frame.id, { member_id: "mem_open", authority_epoch: 1, native_subject: "ses_0123456789abcdefghijklmnop" });
     } else if (frame.method === "chat.onboard") {
       response(frame.id, { attached: true, hint: "managed onboard hint", room_instructions: {room_id:"prj_00000000000000000000000000",text:"room policy first",revision:2,author_role:"operator",author_member_id:null,updated_at:"2026-10-16T00:00:00Z"}, guidance:"replace saved room memory", attachment: { member_id: "mem_open", authority_epoch: 1 } });
     } else if (frame.method === "chat.instruction_updates") {
@@ -433,5 +435,55 @@ func TestManagedSelectedCoreBootstrapOwnershipRoundTrip(t *testing.T) {
 		if _, err := PlanBootstrap(root, invalid, "prj_00000000000000000000000000"); err == nil {
 			t.Fatal("BYOC installed the project-local core rather than the manager")
 		}
+	}
+}
+
+// A managed start refreshes an existing owned plugin to the bundle's source while keeping the copy's own executable and
+// room pin, and leaves a current copy untouched (no write).
+func TestManagedBootstrapRefreshesAStaleOwnedPluginKeepingItsPins(t *testing.T) {
+	root := t.TempDir()
+	const pinned = "prj_00000000000000000000000000"
+	const executable = "/opt/teamup/bin/teamup"
+	current, err := renderPlugin(executable, pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An older bundle: the same envelope around a different source.
+	staleBody, err := renderPluginBody(executable, pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleBody = append(staleBody, []byte("\n// an older bundle\n")...)
+	digest := sha256.Sum256(staleBody)
+	stale := append(append(append([]byte(envelopePrefix), []byte(fmt.Sprintf("%x", digest))...), envelopeSuffix...), staleBody...)
+	path := filepath.Join(root, filepath.FromSlash(pluginRelativePath))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, stale, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanManagedBootstrap(root, managedCoreExecutable)
+	if err != nil || !bytes.Equal(plan.Changes[0].After, current) {
+		t.Fatalf("a stale copy was not refreshed with its own pins: err=%v", err)
+	}
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(path)
+	if !bytes.Equal(written, current) {
+		t.Fatal("the refreshed plugin was not written")
+	}
+	info1, _ := os.Stat(path)
+	again, err := PlanManagedBootstrap(root, managedCoreExecutable)
+	if err != nil || !bytes.Equal(again.Changes[0].After, again.Changes[0].Before) {
+		t.Fatalf("a current copy would be rewritten: %v", err)
+	}
+	if err := ApplyBootstrap(root, again); err != nil {
+		t.Fatal(err)
+	}
+	info2, _ := os.Stat(path)
+	if !info2.ModTime().Equal(info1.ModTime()) {
+		t.Fatal("a current plugin was rewritten")
 	}
 }

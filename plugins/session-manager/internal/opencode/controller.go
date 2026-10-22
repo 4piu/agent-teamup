@@ -108,9 +108,11 @@ type CreateOptions struct {
 	Model *ModelRef
 }
 
+// Attachment is the plugin's attach reply: exactly the bridge's identity, {member_id, native_subject, authority_epoch}.
 type Attachment struct {
-	MemberID      string `json:"member_id"`
-	NativeSubject string `json:"native_subject"`
+	MemberID       string `json:"member_id"`
+	NativeSubject  string `json:"native_subject"`
+	AuthorityEpoch int64  `json:"authority_epoch"`
 }
 
 type Controller struct {
@@ -448,7 +450,7 @@ func (controller *Controller) AttachManaged(ctx context.Context, sessionID strin
 	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/attach", controller.locationQuery(), body, &response); err != nil {
 		return Attachment{}, err
 	}
-	if response.Output.MemberID == "" || response.Output.NativeSubject != sessionID {
+	if response.Output.MemberID == "" || response.Output.NativeSubject != sessionID || response.Output.AuthorityEpoch < 1 {
 		return Attachment{}, errors.New("OpenCode Teamup attachment identity did not match the requested session")
 	}
 	return response.Output, nil

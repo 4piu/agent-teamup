@@ -101,7 +101,7 @@ func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managed
 }
 func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID string) (managedopencode.Attachment, error) {
 	controller.attached = append(controller.attached, sessionID)
-	return managedopencode.Attachment{MemberID: controller.memberID, NativeSubject: sessionID}, nil
+	return managedopencode.Attachment{MemberID: controller.memberID, NativeSubject: sessionID, AuthorityEpoch: 1}, nil
 }
 func (controller *fakeOpenCodeController) WaitIdle(_ context.Context, sessionID string) error {
 	controller.releaseEvents = append(controller.releaseEvents, "idle")

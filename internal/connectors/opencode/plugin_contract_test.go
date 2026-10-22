@@ -1,0 +1,114 @@
+package opencode
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/opencodebootstrap"
+)
+
+// The managed attach is the plugin on one side and this bridge on the other. This test takes the bridge's real
+// bridge.identity reply and runs the real generated plugin against it, so the two cannot drift apart unnoticed:
+// until this test existed the plugin accepted a two-field identity while the bridge replied with three, and every
+// managed OpenCode start failed at attach.
+func TestPluginAcceptsTheBridgesRealIdentityReply(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7, NativeSubject: testSessionID})
+	responses, _ := runManaged(t, room, []string{request("identity", "bridge.identity", `{}`)}, 0)
+	reply := string(responses["identity"].Payload)
+	if reply == "" {
+		t.Fatal("the bridge sent no identity reply")
+	}
+
+	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			fake := filepath.Join(root, "teamup")
+			fixture := `#!/usr/bin/env node
+let buffer = "";
+function output(frame) { process.stdout.write(JSON.stringify(frame) + "\n"); }
+process.stdin.on("data", (chunk) => {
+  buffer += chunk.toString("utf8");
+  for (;;) {
+    const newline = buffer.indexOf("\n");
+    if (newline < 0) return;
+    const frame = JSON.parse(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1);
+    if (frame.kind === "hello") output({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
+    else if (frame.kind === "goodbye") process.exit(0);
+    else if (frame.method === "bridge.identity") output({ version: 1, kind: "response", id: frame.id, payload: ` + identity + ` });
+    else if (frame.method === "bridge.ping") output({ version: 1, kind: "response", id: frame.id, payload: { ok: true, chat_enabled: true } });
+    else output({ version: 1, kind: "response", id: frame.id, payload: { recorded: true, changed: false } });
+  }
+});
+`
+			if err := os.WriteFile(fake, []byte(fixture), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := opencodebootstrap.PlanManagedBootstrap(root, fake)
+			if err != nil || len(plan.Changes) != 1 {
+				t.Fatalf("plan: %v", err)
+			}
+			plugin := filepath.Join(root, "teamup.mjs")
+			if err := os.WriteFile(plugin, plan.Changes[0].After, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			driver := filepath.Join(root, "driver.mjs")
+			source := `import { pathToFileURL } from "node:url";
+const sessionID = "` + testSessionID + `";
+const plugin = (await import(pathToFileURL(process.env.TEAMUP_TEST_PLUGIN).href)).default;
+let rpc;
+const ctx = {
+  location: { directory: process.env.TEAMUP_TEST_ROOT, project: { canonical: process.env.TEAMUP_TEST_ROOT } },
+  session: { get: async ({ sessionID: id }) => ({ id, location: { directory: process.env.TEAMUP_TEST_ROOT } }), hook: async () => ({ dispose: async () => {} }), prompt: async () => ({}) },
+  event: { subscribe: ({ signal }) => ({ async *[Symbol.asyncIterator]() { await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })); } }) },
+  rpc: { register: async (_, handlers) => { rpc = handlers; return { dispose: async () => {} }; } },
+  tool: { transform: async (callback) => { callback({ namespace: () => {}, add: () => {} }); return { dispose: async () => {} }; } },
+};
+const unload = await plugin.setup(ctx);
+const managed = { subject_namespace: "opencode", subject_value: sessionID, session_handle: "test-handle", owner: { control_mode: "managed", service_id: "manager", enablement_revision: 1, binding_id: "binding", acquisition_id: "acquisition", revision: 1 } };
+let out = {};
+try { out = { ok: await rpc.attach({ session_id: sessionID, managed_context: managed }) }; } catch (error) { out = { error: String(error && error.message || error) }; }
+await unload();
+process.stdout.write(JSON.stringify(out));
+`
+			if err := os.WriteFile(driver, []byte(source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, node, driver)
+			command.Env = append(os.Environ(), "TEAMUP_TEST_ROOT="+root, "TEAMUP_TEST_PLUGIN="+plugin, "TEAMUP_OPENCODE_MANAGED=1")
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("driver: %v\n%s", err, output)
+			}
+			var result struct {
+				OK *struct {
+					MemberID       string `json:"member_id"`
+					NativeSubject  string `json:"native_subject"`
+					AuthorityEpoch int64  `json:"authority_epoch"`
+				} `json:"ok"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(output, &result); err != nil {
+				t.Fatalf("output=%s", output)
+			}
+			if name == "real bridge reply" {
+				if result.OK == nil || result.OK.MemberID != "mem_00000000000000000000000004" || result.OK.NativeSubject != testSessionID || result.OK.AuthorityEpoch != 7 {
+					t.Fatalf("the plugin refused the bridge's real identity reply: %s", output)
+				}
+			} else if result.OK != nil || result.Error == "" {
+				t.Fatalf("a legacy two-field identity was accepted: %s", output)
+			}
+		})
+	}
+}

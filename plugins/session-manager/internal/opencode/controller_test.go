@@ -125,7 +125,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 			if body.Input["session_id"] != sessionID || managed["subject_value"] != sessionID || managed["session_handle"] != "private-service-handle" {
 				t.Fatalf("attach body = %#v", body)
 			}
-			_, _ = writer.Write([]byte(`{"output":{"member_id":"mem_open","native_subject":"` + sessionID + `"}}`))
+			_, _ = writer.Write([]byte(`{"output":{"member_id":"mem_open","authority_epoch":1,"native_subject":"` + sessionID + `"}}`))
 		case request.Method == http.MethodPost && request.URL.Path == "/api/experimental/session/"+sessionID+"/wait":
 			writer.WriteHeader(http.StatusNoContent)
 		case request.Method == http.MethodDelete && request.URL.Path == "/api/session/"+sessionID:

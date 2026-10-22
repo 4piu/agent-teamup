@@ -40,7 +40,7 @@ process.stdin.on("data", (chunk) => {
     fs.appendFileSync(process.env.TEAMUP_TEST_FRAMES, JSON.stringify(frame) + "\n");
     if (frame.kind === "hello") output({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
     else if (frame.kind === "goodbye") process.exit(0);
-    else if (frame.method === "bridge.identity") { reply(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" }); wake(); }
+    else if (frame.method === "bridge.identity") { reply(frame.id, { member_id: "mem_open", authority_epoch: 1, native_subject: "ses_0123456789abcdefghijklmnop" }); wake(); }
     else if (frame.method === "bridge.ping") reply(frame.id, { ok: true, chat_enabled: true });
     else if (frame.method === "chat.onboard") reply(frame.id, { attached: true, hint: "join hint", attachment: { member_id: "mem_open", authority_epoch: 1 } });
     else if (frame.method === "chat.instruction_updates") reply(frame.id, { changed: false });

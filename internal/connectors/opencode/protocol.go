@@ -653,6 +653,12 @@ type managedBridge struct {
 	nativeIdle   bool
 }
 
+// identityReply is the bridge.identity payload. The OpenCode plugin accepts exactly this shape (AT: managed attach);
+// the contract test in this package runs the real plugin against it.
+func identityReply(memberID string, authorityEpoch int64, nativeSubject string) map[string]any {
+	return map[string]any{"member_id": memberID, "authority_epoch": authorityEpoch, "native_subject": nativeSubject}
+}
+
 func (bridge *managedBridge) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
 	defer cancel()
@@ -671,11 +677,7 @@ func (bridge *managedBridge) dispatch(ctx context.Context, method string, payloa
 		if attachment.MemberID == "" || attachment.NativeSubject == "" {
 			return nil, errors.New("OpenCode Teamup attachment identity is unavailable")
 		}
-		return map[string]any{
-			"member_id":       attachment.MemberID,
-			"authority_epoch": attachment.AuthorityEpoch,
-			"native_subject":  attachment.NativeSubject,
-		}, nil
+		return identityReply(attachment.MemberID, attachment.AuthorityEpoch, attachment.NativeSubject), nil
 	case "chat.onboard":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
