@@ -460,7 +460,9 @@ type fakeEvidence struct {
 	binding, thread, member string
 	drains                  int
 	drainGraceful           *bool
+	drainResult             *codexproxy.DrainResult
 	drainErr                error
+	onDrain                 func()
 	drainWaitForContext     bool
 	waitErr                 error
 	waitForContext          bool
@@ -483,6 +485,9 @@ func (evidence *fakeEvidence) AwaitAttach(context.Context) (codexproxy.AttachEvi
 }
 func (evidence *fakeEvidence) Drain(ctx context.Context) (codexproxy.DrainResult, error) {
 	evidence.drains++
+	if evidence.onDrain != nil {
+		evidence.onDrain()
+	}
 	if evidence.drainWaitForContext {
 		<-ctx.Done()
 		return codexproxy.DrainResult{}, ctx.Err()
@@ -490,6 +495,9 @@ func (evidence *fakeEvidence) Drain(ctx context.Context) (codexproxy.DrainResult
 	graceful := true
 	if evidence.drainGraceful != nil {
 		graceful = *evidence.drainGraceful
+	}
+	if evidence.drainResult != nil {
+		return *evidence.drainResult, evidence.drainErr
 	}
 	return codexproxy.DrainResult{Graceful: graceful}, evidence.drainErr
 }
@@ -1224,12 +1232,11 @@ func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(
 	}
 }
 
-func TestReleasePreservesOwnedControllerWhenDrainIsUncertain(t *testing.T) {
+func TestRegularReleaseDoesNotTreatNoPeerAsGracefulDrain(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("drain-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
 	managed := successfulProjection(t, manager.Spawn(authorizedContext(), spawn))
-	forced := false
-	runtime.lifecycles[0].drainGraceful = &forced
+	runtime.lifecycles[0].drainResult = &codexproxy.DrainResult{Outcome: codexproxy.DrainOutcomeNoPeer}
 	release := MutationRequest{CommandID: "cmd_7123456789abcdefghjkmnpqrs", InputDigest: testDigest("drain-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}
 	outcome := manager.Mutate(authorizedContext(), release)
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.controllers[0].closed != 0 {

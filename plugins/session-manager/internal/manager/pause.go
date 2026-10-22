@@ -3,11 +3,13 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -487,7 +489,7 @@ func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding s
 		persistCtx, cancel := persistenceContext(ctx)
 		current, readErr := manager.store.Get(persistCtx, binding.ID)
 		if readErr == nil && current.PauseState == "pausing" {
-			_, _ = manager.store.MarkPauseError(persistCtx, binding.ID, current.Revision, "state_unknown", "the managed controller could not be safely released")
+			_, _ = manager.store.MarkPauseError(persistCtx, binding.ID, current.Revision, "state_unknown", fmt.Sprintf("the managed controller could not be safely released: %v", err))
 		}
 		cancel()
 		return
@@ -605,8 +607,11 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 			drainCtx, cancel := boundedContext(ctx, releaseStepTimeout)
 			drained, err := codexControl.plane.Lifecycle().Drain(drainCtx)
 			cancel()
-			if err != nil || !drained.Graceful {
-				return errors.New("Codex connector drain unconfirmed")
+			if err != nil {
+				return fmt.Errorf("active peer drain acknowledgement lost: %w", err)
+			}
+			if !drained.Graceful && drained.Outcome != codexproxy.DrainOutcomeNoPeer {
+				return errors.New("active peer drain was non-graceful")
 			}
 			manager.mu.Lock()
 			manager.pauseDrained[binding.ID] = true

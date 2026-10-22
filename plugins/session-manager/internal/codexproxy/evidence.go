@@ -40,12 +40,20 @@ type AttachEvidence struct {
 	NativeSubject string `json:"native_subject"`
 }
 
-// DrainResult proves that the proxy's connector child exited. Graceful is
-// false when bounded shutdown required a signal or the child exited with an
-// error, so callers can preserve outcome uncertainty.
+// DrainResult proves either that the active proxy child acknowledged its
+// exit, or that the delivery fence was installed while no active peer
+// existed. Graceful is true only when an active peer acknowledged graceful
+// exit; Outcome distinguishes no-peer and non-graceful cases.
 type DrainResult struct {
 	Graceful bool
+	Outcome  string
 }
+
+const (
+	DrainOutcomeGraceful    = "drained_graceful"
+	DrainOutcomeNoPeer      = "drained_no_peer"
+	DrainOutcomeNonGraceful = "active_peer_non_graceful"
+)
 
 // EvidenceListener owns one private, binding-scoped lifecycle endpoint. It
 // retains the historical name while attachment evidence and drain control now
@@ -66,6 +74,8 @@ type EvidenceListener struct {
 	done     chan struct{}
 	closeOne sync.Once
 	armMu    sync.Mutex
+	// beforeReady is a deterministic handshake seam used only by package tests.
+	beforeReady func()
 }
 
 // LifecycleListener is the preferred name for the persistent endpoint.
@@ -199,19 +209,31 @@ func (listener *EvidenceListener) AwaitAttach(ctx context.Context) (AttachEviden
 // remains until Close; any reconnect receives an immediate drain instruction
 // before it can launch a connector child.
 func (listener *EvidenceListener) Drain(ctx context.Context) (DrainResult, error) {
-	listener.mu.Lock()
-	if listener.closed {
+	for {
+		listener.mu.Lock()
+		if listener.closed {
+			listener.mu.Unlock()
+			return DrainResult{}, errors.New("lifecycle endpoint is closed")
+		}
+		listener.draining = true
+		peer := listener.active
+		if peer == nil {
+			listener.mu.Unlock()
+			return DrainResult{Outcome: DrainOutcomeNoPeer}, nil
+		}
+		if peer.ready {
+			listener.mu.Unlock()
+			return peer.drain(ctx)
+		}
 		listener.mu.Unlock()
-		return DrainResult{}, errors.New("lifecycle endpoint is closed")
+		select {
+		case <-ctx.Done():
+			return DrainResult{}, ctx.Err()
+		case <-listener.notify:
+		case <-listener.done:
+			return DrainResult{}, errors.New("lifecycle endpoint is closed")
+		}
 	}
-	listener.draining = true
-	peer := listener.active
-	ready := peer != nil && peer.ready
-	listener.mu.Unlock()
-	if !ready {
-		return DrainResult{}, errors.New("proxy lifecycle connection is unavailable")
-	}
-	return peer.drain(ctx)
 }
 
 func (listener *EvidenceListener) Close() error {
@@ -269,18 +291,32 @@ func (listener *EvidenceListener) register(connection *net.UnixConn) {
 		listener.active = peer
 	}
 	listener.mu.Unlock()
-	if err := peer.write(context.Background(), lifecycleMessage{Type: "ready", Version: lifecycleVersion, Drain: boolPointer(draining)}); err != nil {
+	if listener.beforeReady != nil {
+		listener.beforeReady()
+	}
+	// Linearize readiness with Drain. If the fence was installed while this
+	// registration was handshaking, it receives draining readiness and can
+	// never become the active delivery peer.
+	listener.mu.Lock()
+	draining = listener.draining
+	if draining && listener.active == peer {
+		listener.active = nil
+	}
+	err := peer.write(context.Background(), lifecycleMessage{Type: "ready", Version: lifecycleVersion, Drain: boolPointer(draining)})
+	if err != nil {
+		listener.mu.Unlock()
 		peer.finish(err)
 		return
 	}
 	_ = connection.SetDeadline(time.Time{})
-	go peer.readLoop()
 	if draining {
+		listener.mu.Unlock()
+		listener.signal()
 		return
 	}
-	listener.mu.Lock()
 	peer.ready = true
 	listener.mu.Unlock()
+	go peer.readLoop()
 	listener.signal()
 	if threadID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
@@ -413,8 +449,12 @@ func (peer *managerPeer) readLoop() {
 				peer.finish(errors.New("invalid drain acknowledgement"))
 				return
 			}
+			outcome := DrainOutcomeNonGraceful
+			if *message.Graceful {
+				outcome = DrainOutcomeGraceful
+			}
 			select {
-			case peer.drained <- DrainResult{Graceful: *message.Graceful}:
+			case peer.drained <- DrainResult{Graceful: *message.Graceful, Outcome: outcome}:
 			default:
 				peer.finish(errors.New("unexpected drain acknowledgement"))
 				return

@@ -1,12 +1,14 @@
 package codexproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -206,6 +208,139 @@ func TestLifecycleDrainWaitsForConnectorAndFencesReconnect(t *testing.T) {
 	options.ConnectorExecutable = "/nonexistent/connector-must-not-launch"
 	if err := Run(testContext(t), strings.NewReader(""), io.Discard, options); err != nil {
 		t.Fatalf("drain-fenced reconnect launched connector: %v", err)
+	}
+}
+
+func TestLifecycleDrainWithoutPeerInstallsFenceAndFencesReconnect(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenLifecycle(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	drained, err := listener.Drain(testContext(t))
+	if err != nil || drained.Graceful || drained.Outcome != DrainOutcomeNoPeer {
+		t.Fatalf("no-peer drain=%+v err=%v", drained, err)
+	}
+	client, alreadyDraining, err := connectLifecycle(testContext(t), listener.Path(), testBindingID)
+	if err != nil || !alreadyDraining || client != nil {
+		t.Fatalf("reconnect client=%v draining=%t err=%v", client, alreadyDraining, err)
+	}
+}
+
+func TestLifecycleDrainLinearizesHandshakingPeerWithFence(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenLifecycle(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	registrationEntered := make(chan struct{})
+	releaseRegistration := make(chan struct{})
+	listener.beforeReady = func() {
+		close(registrationEntered)
+		<-releaseRegistration
+	}
+	type handshakeResult struct {
+		ready lifecycleMessage
+		err   error
+	}
+	handshake := make(chan handshakeResult, 1)
+	go func() {
+		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: listener.Path(), Net: "unix"})
+		if err != nil {
+			handshake <- handshakeResult{err: err}
+			return
+		}
+		defer connection.Close()
+		reader := bufio.NewReader(connection)
+		if err = writeEvidenceLine(connection, lifecycleMessage{Type: "hello", Version: lifecycleVersion, BindingID: testBindingID}); err != nil {
+			handshake <- handshakeResult{err: err}
+			return
+		}
+		var ready lifecycleMessage
+		err = readEvidenceLine(reader, &ready)
+		handshake <- handshakeResult{ready: ready, err: err}
+	}()
+	<-registrationEntered
+
+	drainResult := make(chan struct {
+		result DrainResult
+		err    error
+	}, 1)
+	go func() {
+		result, err := listener.Drain(testContext(t))
+		drainResult <- struct {
+			result DrainResult
+			err    error
+		}{result, err}
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		listener.mu.Lock()
+		draining := listener.draining
+		listener.mu.Unlock()
+		if draining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("drain fence was not installed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(releaseRegistration)
+	registered := <-handshake
+	if registered.err != nil || registered.ready.Drain == nil || !*registered.ready.Drain {
+		t.Fatalf("stale readiness escaped fence: ready=%+v err=%v", registered.ready, registered.err)
+	}
+	drained := <-drainResult
+	if drained.err != nil || drained.result.Graceful || drained.result.Outcome != DrainOutcomeNoPeer {
+		t.Fatalf("handshake drain=%+v err=%v", drained.result, drained.err)
+	}
+	listener.mu.Lock()
+	active := listener.active
+	listener.mu.Unlock()
+	if active != nil {
+		t.Fatal("draining handshake became active")
+	}
+}
+
+func TestLifecycleDrainReportsActivePeerLostBeforeAcknowledgement(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenLifecycle(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: listener.Path(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(connection)
+	if err = writeEvidenceLine(connection, lifecycleMessage{Type: "hello", Version: lifecycleVersion, BindingID: testBindingID}); err != nil {
+		t.Fatal(err)
+	}
+	var ready lifecycleMessage
+	if err = readEvidenceLine(reader, &ready); err != nil || ready.Drain == nil || *ready.Drain {
+		t.Fatalf("ready=%+v err=%v", ready, err)
+	}
+	if err = listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	drainResult := make(chan error, 1)
+	go func() {
+		_, err := listener.Drain(testContext(t))
+		drainResult <- err
+	}()
+	var drain lifecycleMessage
+	if err = readEvidenceLine(reader, &drain); err != nil || drain.Type != "drain" {
+		t.Fatalf("drain=%+v err=%v", drain, err)
+	}
+	_ = connection.Close()
+	if err = <-drainResult; err == nil {
+		t.Fatal("lost active-peer acknowledgement was treated as drained")
 	}
 }
 

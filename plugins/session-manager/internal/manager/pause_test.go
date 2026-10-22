@@ -3,9 +3,11 @@ package manager
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -38,6 +40,88 @@ func (fake *fakePauseFence) DeliveryFence(_ context.Context, memberID string) (t
 		fake.fence = teamup.DeliveryFence{MemberID: memberID, State: "released"}
 	}
 	return fake.fence, nil
+}
+
+func TestPauseCompletesWhenDrainFindsNoActivePeer(t *testing.T) {
+	manager, state, controller, _, pausing := pausingCodexTask(t)
+	manager.mu.Lock()
+	control := manager.controls[pausing.BindingID]
+	manager.mu.Unlock()
+	control.plane.Lifecycle().(*fakeEvidence).drainResult = &codexproxy.DrainResult{Outcome: codexproxy.DrainOutcomeNoPeer}
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), pausing.BindingID)
+	if err != nil || paused.PauseState != "paused" || paused.ControllerState != "none" || controller.closed != 1 {
+		t.Fatalf("no-peer pause=%+v closed=%d err=%v", paused, controller.closed, err)
+	}
+}
+
+func TestPauseNamesActivePeerDrainFailures(t *testing.T) {
+	tests := []struct {
+		name, want string
+		result     codexproxy.DrainResult
+		err        error
+	}{
+		{name: "non-graceful", want: "active peer drain was non-graceful", result: codexproxy.DrainResult{Outcome: codexproxy.DrainOutcomeNonGraceful}},
+		{name: "acknowledgement-lost", want: "active peer drain acknowledgement lost", err: errors.New("fixture peer dropped")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manager, state, controller, _, pausing := pausingCodexTask(t)
+			manager.mu.Lock()
+			control := manager.controls[pausing.BindingID]
+			manager.mu.Unlock()
+			evidence := control.plane.Lifecycle().(*fakeEvidence)
+			evidence.drainResult, evidence.drainErr = &test.result, test.err
+			controller.mu.Lock()
+			controller.readStatus = "idle"
+			controller.mu.Unlock()
+
+			manager.reconcilePauses(authorizedContext())
+			failed, err := state.Get(authorizedContext(), pausing.BindingID)
+			if err != nil || failed.PauseState != "error" || failed.LastFailure == nil ||
+				!strings.Contains(failed.LastFailure.Summary, test.want) || controller.closed != 0 {
+				t.Fatalf("drain failure=%+v closed=%d err=%v", failed, controller.closed, err)
+			}
+		})
+	}
+}
+
+func TestPauseNoPeerStillRequiresPostFenceNativeIdle(t *testing.T) {
+	manager, state, controller, _, pausing := pausingCodexTask(t)
+	manager.mu.Lock()
+	control := manager.controls[pausing.BindingID]
+	manager.mu.Unlock()
+	evidence := control.plane.Lifecycle().(*fakeEvidence)
+	evidence.drainResult = &codexproxy.DrainResult{Outcome: codexproxy.DrainOutcomeNoPeer}
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	evidence.onDrain = func() {
+		controller.mu.Lock()
+		controller.readStatus = "active"
+		controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
+		controller.mu.Unlock()
+		evidence.onDrain = nil
+	}
+
+	manager.reconcilePauses(authorizedContext())
+	still, err := state.Get(authorizedContext(), pausing.BindingID)
+	if err != nil || still.PauseState != "pausing" || controller.closed != 0 {
+		t.Fatalf("post-fence work was closed: binding=%+v closed=%d err=%v", still, controller.closed, err)
+	}
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.readTurns = nil
+	controller.mu.Unlock()
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), pausing.BindingID)
+	if err != nil || paused.PauseState != "paused" || controller.closed != 1 {
+		t.Fatalf("later idle did not finish pause: binding=%+v closed=%d err=%v", paused, controller.closed, err)
+	}
 }
 
 func TestUnknownPreparedResumeReconcilesInBackgroundWithoutLateSuccess(t *testing.T) {
