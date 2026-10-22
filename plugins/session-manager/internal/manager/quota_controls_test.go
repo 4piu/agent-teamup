@@ -19,6 +19,52 @@ type quotaPrelaunchFailure struct {
 	phase string
 }
 
+type quotaBindFailure struct{ ClaudeRuntime }
+type quotaBindFailurePlane struct{ ClaudeControlPlane }
+
+func (runtime quotaBindFailure) OpenControl(bindingID, sessionID string) (ClaudeControlPlane, error) {
+	plane, err := runtime.ClaudeRuntime.OpenControl(bindingID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return quotaBindFailurePlane{plane}, nil
+}
+
+func (quotaBindFailurePlane) Bind(ClaudeController) error {
+	return errors.New("bind refused after claim")
+}
+
+func TestQuotaClearBindFailurePreservesClaimedConversationAndResumesExact(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	original := manager.claudeRuntime
+	manager.claudeRuntime = quotaBindFailure{original}
+	request := MutationRequest{CommandID: "cmd_quota_bind_refusal", InputDigest: testDigest("quota-bind-refusal"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	outcome := manager.Mutate(authorizedContext(), request)
+	manager.claudeRuntime = original
+	created := runtime.launches[1].sessionID
+	result, ok := outcome.Result.(store.ClearResult)
+	if outcome.Terminal != "succeeded" || !ok || !result.Cleared || result.RestartFailure == nil || result.NativeConversationID == nil || *result.NativeConversationID != created || result.ControllerState != "none" {
+		t.Fatalf("claimed native conversation lost: %+v", outcome)
+	}
+	binding, err := state.Get(authorizedContext(), spawned.BindingID)
+	journal, _, journalErr := state.Journal(authorizedContext(), request.CommandID)
+	if err != nil || journalErr != nil || binding.NativeLocator != created || binding.ControllerState != "none" || binding.ControlOwner == nil || binding.ControlOwner.AcquisitionID != store.AcquisitionID(journal) || binding.ControlOwner.ControlMode != "byoc" || binding.PendingOwnerRelease != nil || binding.PendingControlClaim != nil || runtime.planes[1].managed == nil || runtime.launches[1].closed != 1 || runtime.launches[1].submits != 0 {
+		t.Fatalf("post-claim stopped state=%+v journal=%+v error=%v/%v", binding, journal, err, journalErr)
+	}
+	sessions, err := state.ConversationSessions(authorizedContext(), binding.ID)
+	if err != nil || !reflect.DeepEqual(sessions, []string{*spawned.NativeConversationID}) {
+		t.Fatalf("authoritative native ID was retired: %v error=%v", sessions, err)
+	}
+	if replay := manager.Mutate(authorizedContext(), request); replay.Terminal != outcome.Terminal || !reflect.DeepEqual(replay.Result, outcome.Result) || runtime.launchedNew != 2 || runtime.launchedResume != 0 {
+		t.Fatalf("replay=%+v new=%d resume=%d", replay, runtime.launchedNew, runtime.launchedResume)
+	}
+	restarted := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_after_bind_refusal", InputDigest: testDigest("after-bind-refusal"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: binding.ID, ExpectedRevision: binding.Revision}}))
+	if restarted.NativeConversationID == nil || *restarted.NativeConversationID != created || restarted.MemberID == nil || *restarted.MemberID != *spawned.MemberID || runtime.launchedNew != 2 || runtime.launchedResume != 1 {
+		t.Fatalf("restart=%+v new=%d resume=%d", restarted, runtime.launchedNew, runtime.launchedResume)
+	}
+}
+
 func TestQuotaClearClaimRefusalDiscardsCreatedConversationAndRestartsFresh(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)
 	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))

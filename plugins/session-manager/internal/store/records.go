@@ -196,8 +196,9 @@ type Patch struct {
 }
 
 // ClearResult preserves the completed conversation boundary even when its
-// optional automatic restart definitely failed. The binding stays flattened
-// so core can authorize a later fresh acquire from the successful receipt.
+// optional automatic restart definitely failed. The flattened binding retains
+// a claimed conversation for exact resume, or a null identity so core can
+// authorize fresh creation from the successful receipt.
 type ClearResult struct {
 	PublicBinding
 	Cleared        bool                 `json:"cleared"`

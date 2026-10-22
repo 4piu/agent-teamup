@@ -8,6 +8,13 @@ type completion struct {
 	reportPending   bool
 }
 
+// restartConversationClaimed recognizes the current physical acquisition's
+// durable ownership receipt, including a subsequently confirmed handback.
+// An older conversation's retained owner does not authorize this native ID.
+func restartConversationClaimed(b Binding, j Journal) bool {
+	return b.ControlOwner != nil && b.ControlOwner.BindingID == b.ID && b.ControlOwner.AcquisitionID == AcquisitionID(j)
+}
+
 // completeTransition applies a terminal journal outcome to a binding. It is
 // the exact branch logic of Complete, kept free of storage, clocks and
 // context so it can be tested on its own; admission checks and persistence
@@ -43,7 +50,9 @@ func completeTransition(b Binding, j Journal, terminal string, patch Patch) (com
 		case "worker.clear":
 			b.TurnState = "idle"
 			if patch.ClearRestartFailure != nil {
-				b.NativeLocator = ""
+				if !restartConversationClaimed(b, j) {
+					b.NativeLocator = ""
+				}
 				b.ControllerState = "none"
 				b.AttachmentState = "unknown"
 				b.DesiredRunning = false

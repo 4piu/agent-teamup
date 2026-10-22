@@ -445,6 +445,12 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 		}
 	}
 	if err = plane.Bind(controller); err != nil {
+		if request.Operation == "worker.clear" {
+			if closeErr := acquisition.close(controller); closeErr != nil {
+				return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the unsuccessful Claude restart could not be confirmed stopped")
+			}
+			controllerRetained = true // The authoritative conversation remains pinned.
+		}
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the resumed conversation")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {

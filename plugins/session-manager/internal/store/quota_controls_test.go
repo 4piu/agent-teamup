@@ -54,6 +54,26 @@ func TestQuotaClearFailurePreservesTheClearedBoundaryAndFailureEvidence(t *testi
 	}
 }
 
+func TestQuotaClearRestartFailureRetainsOnlyCurrentClaimedConversation(t *testing.T) {
+	journal := Journal{CommandID: "cmd_clear", TargetRevision: 3, Operation: "worker.clear"}
+	for _, claimed := range []bool{false, true} {
+		before := transitionBinding()
+		before.NativeLocator, before.ControllerState = "created-native", "starting"
+		before.ControlOwner = &ControlOwner{BindingID: before.ID, AcquisitionID: "older-acquisition", ControlMode: "byoc"}
+		if claimed {
+			before.ControlOwner.AcquisitionID = AcquisitionID(journal)
+		}
+		got, err := completeTransition(before, journal, "succeeded", Patch{ClearRestartFailure: &ClearRestartFailure{Code: "context_mismatch", Detail: "could not bind"}})
+		want := ""
+		if claimed {
+			want = before.NativeLocator
+		}
+		if err != nil || got.binding.NativeLocator != want || got.binding.ControllerState != "none" || got.binding.DesiredRunning {
+			t.Fatalf("claimed=%v completion=%+v error=%v", claimed, got, err)
+		}
+	}
+}
+
 func TestQuotaClearRestartFailureRequiresDurableBoundaryAndReportsSuccess(t *testing.T) {
 	s := testStore(t, testProjectID)
 	ctx := context.Background()
