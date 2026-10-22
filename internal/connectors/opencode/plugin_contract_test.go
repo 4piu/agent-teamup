@@ -29,7 +29,7 @@ func TestPluginAcceptsTheBridgesRealIdentityReply(t *testing.T) {
 		t.Fatal("the bridge sent no identity reply")
 	}
 
-	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`, "bridge refuses identity": "ERROR", "timeout after the bridge joined": "TIMEOUT"} {
+	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`, "bridge refuses identity": "ERROR", "timeout after the bridge joined": "TIMEOUT", "epoch zero": `{"member_id":"mem_00000000000000000000000004","authority_epoch":0,"native_subject":"` + testSessionID + `"}`, "epoch as a string": `{"member_id":"mem_00000000000000000000000004","authority_epoch":"1","native_subject":"` + testSessionID + `"}`, "epoch negative": `{"member_id":"mem_00000000000000000000000004","authority_epoch":-3,"native_subject":"` + testSessionID + `"}`} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			fake := filepath.Join(root, "teamup")
@@ -123,7 +123,7 @@ process.stdout.write(JSON.stringify(out));
 						} `json:"error"`
 					} `json:"ok"`
 				}
-				want := map[string]string{"legacy two-field reply": "identity_mismatch", "bridge refuses identity": "connect_failed", "timeout after the bridge joined": "connect_failed"}[name]
+				want := map[string]string{"legacy two-field reply": "identity_mismatch", "bridge refuses identity": "connect_failed", "timeout after the bridge joined": "connect_failed", "epoch zero": "identity_mismatch", "epoch as a string": "identity_mismatch", "epoch negative": "identity_mismatch"}[name]
 				if json.Unmarshal(output, &typed) != nil || result.Error != "" || typed.OK.MemberID != "" || typed.OK.Error.Code != want {
 					t.Fatalf("want a typed %s reply, got %s", want, output)
 				}

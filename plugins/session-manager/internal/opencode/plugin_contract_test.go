@@ -19,11 +19,20 @@ const contractSessionID = "ses_0123456789abcdefghijklmnop"
 // sends it (member_id, native_subject, authority_epoch); the root module's contract test pins that reply against the real
 // bridge. A missing node fails the gate.
 func TestPluginAttachReplyDecodesIntoTheManagersAttachment(t *testing.T) {
+	for name, reply := range map[string]string{
+		"valid":             `{"member_id":"mem_00000000000000000000000004","authority_epoch":7,"native_subject":"` + contractSessionID + `"}`,
+		"epoch zero":        `{"member_id":"mem_00000000000000000000000004","authority_epoch":0,"native_subject":"` + contractSessionID + `"}`,
+		"epoch as a string": `{"member_id":"mem_00000000000000000000000004","authority_epoch":"1","native_subject":"` + contractSessionID + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) { runPluginAttachContract(t, name, reply) })
+	}
+}
+
+func runPluginAttachContract(t *testing.T, name, realReply string) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("node is required for the plugin contract test; the gate fails without it")
 	}
-	realReply := `{"member_id":"mem_00000000000000000000000004","authority_epoch":7,"native_subject":"` + contractSessionID + `"}`
 	root := t.TempDir()
 	fake := filepath.Join(root, "teamup")
 	fixture := `#!/usr/bin/env node
@@ -89,7 +98,21 @@ process.stdout.write(JSON.stringify(out));
 		Error string          `json:"error"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil || result.Error != "" || len(result.OK) == 0 {
-		t.Fatalf("the plugin refused the bridge's identity reply: %s", output)
+		t.Fatalf("the plugin threw instead of replying: %s", output)
+	}
+	if name != "valid" {
+		// A bridge epoch that is not a positive integer is a typed identity_mismatch reply, which the manager's
+		// AttachManaged turns into a definite failure (the strict shapes are pinned in controller_test.go).
+		var typed struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+			MemberID string `json:"member_id"`
+		}
+		if json.Unmarshal(result.OK, &typed) != nil || typed.Error.Code != "identity_mismatch" || typed.MemberID != "" {
+			t.Fatalf("a malformed epoch was not refused as identity_mismatch: %s", result.OK)
+		}
+		return
 	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(result.OK, &keys); err != nil || len(keys) != 2 {
