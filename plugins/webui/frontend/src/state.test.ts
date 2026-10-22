@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
@@ -401,6 +401,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().connection).toBe("reconnecting");
     transport.runTimer(2); await settle();
     expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().userRetryFailed).toBeUndefined();
     expect(controller.current().error).toContain("room down");
     transport.responses = [snapshot(5), page(4)];
     transport.runTimer(3); await settle();
@@ -428,6 +429,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().connection).toBe("disconnected");
     expect(controller.current().retrying).toBe(true);
     transport.sources.at(-1)!.emit("live.snapshot", live());
+    transport.runTimer(timers);
     await retry;
     expect(controller.current().connection).toBe("connected");
     expect(controller.current().retrying).toBe(false);
@@ -444,8 +446,35 @@ describe("RoomController synchronization", () => {
     expect(transport.requests.filter((path) => path === "/api/v1/snapshot")).toHaveLength(1);
     expect(transport.sources).toHaveLength(1);
     transport.sources[0].emit("live.snapshot", live());
+    transport.runTimer(0);
     await Promise.all([first, second]);
     expect(controller.current().connection).toBe("connected");
+  });
+
+  it("C-16 keeps an immediate user-retry failure pending for the visible-feedback minimum, then identifies the failed Retry", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [new TypeError("room down")];
+    const controller = new RoomController(transport);
+
+    const retry = controller.retryConnection();
+    await settle();
+
+    expect(userRetryFeedbackMinimumMilliseconds).toBe(1_000);
+    expect(transport.timers[0].delay).toBe(userRetryFeedbackMinimumMilliseconds);
+    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: true, connectionIssue: "unreachable"});
+    expect(controller.current().userRetryFailed).toBeUndefined();
+
+    transport.runTimer(0);
+    await retry;
+
+    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: false, connectionIssue: "unreachable", userRetryFailed: true});
+
+    transport.responses = [new TypeError("room still down")];
+    transport.runTimer(1);
+    await settle();
+
+    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: false, connectionIssue: "unreachable"});
+    expect(controller.current().userRetryFailed).toBeUndefined();
   });
 
   it("rejects a known non-snapshot first event and recovers through full resync", async () => {

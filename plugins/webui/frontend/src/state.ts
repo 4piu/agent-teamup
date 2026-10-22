@@ -21,6 +21,7 @@ const inboxPageSize = 100;
 const disconnectAfterAttempts = 3;
 const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
+export const userRetryFeedbackMinimumMilliseconds = 1_000;
 const lastTurnCommandOperations=new Set(["worker.message","worker.message-steer","worker.message-resend","worker.message-discard","worker.message-cancel","controller.stop-task","controller.pause","controller.acquire","controller.release"]);
 export function lastTurnCommandBinding(command:Pick<import("./types").ServiceCommand,"operation_id"|"arguments">):string|undefined {const id=command.arguments?.binding_id;return lastTurnCommandOperations.has(command.operation_id)&&typeof id==="string"?id:undefined;}
 
@@ -108,7 +109,7 @@ export class RoomController {
   private unreadChannelActive = true;
   private olderRead?: Promise<void>;
   private refreshRead?: Promise<void>;
-  private userRetry?: {generation: number; promise: Promise<void>; resolve: () => void};
+  private userRetry?: {generation: number; promise: Promise<void>; resolve: () => void; feedbackElapsed: boolean; timer: number; outcome?: {issue?: RoomView["connectionIssue"]}};
   private inboxStale = false;
   private channelRequest = 0;
   private pagingError?: string;
@@ -188,9 +189,13 @@ export class RoomController {
     if (this.userRetry) return this.userRetry.promise;
     let resolve!: () => void;
     const promise = new Promise<void>((done) => { resolve = done; });
-    const attempt = {generation: this.generation + 1, promise, resolve};
+    const attempt = {generation: this.generation + 1, promise, resolve, feedbackElapsed: false, timer: -1};
+    attempt.timer = this.transport.later(() => {
+      attempt.feedbackElapsed = true;
+      this.settleUserRetry(attempt);
+    }, userRetryFeedbackMinimumMilliseconds);
     this.userRetry = attempt;
-    this.patch({retrying: true, error: undefined, connectionIssue: undefined});
+    this.patch({retrying: true, error: undefined, connectionIssue: undefined, userRetryFailed: undefined});
     void this.resynchronize("reconnecting");
     return promise;
   }
@@ -203,7 +208,7 @@ export class RoomController {
   stop(): void {
     this.stopped = true;
     this.generation++;
-    this.finishUserRetry();
+    this.finishUserRetry(undefined, true);
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
@@ -517,7 +522,7 @@ export class RoomController {
     // failures, shown as a flashing "disconnected".
     const keepStream = connection === "refresh" && this.source !== undefined && this.state.connection === "connected";
     const generation = keepStream ? this.generation : ++this.generation;
-    if (this.userRetry && this.userRetry.generation !== generation) this.finishUserRetry();
+    if (this.userRetry && this.userRetry.generation !== generation) this.finishUserRetry(undefined, true);
     if (!keepStream) {
       this.source?.close();
       this.source = undefined;
@@ -525,6 +530,7 @@ export class RoomController {
     const refresh = ++this.refreshRequest;
     const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
+    if (connection !== "refresh") this.patch({userRetryFailed: undefined});
     if (connection !== "refresh" && !(connection === "reconnecting" && this.state.connection === "disconnected")) this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
@@ -741,7 +747,7 @@ export class RoomController {
         if (!validLiveSnapshot(live)) throw new Error();
         this.retry = 0;
         this.runtime.setEventStreamConnected(true);
-        this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined});
+        this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined});
         this.finishUserRetry(generation);
       } catch {
         this.failUserRetry(generation, "response");
@@ -816,18 +822,28 @@ export class RoomController {
     };
   }
 
-  private finishUserRetry(generation?: number): void {
+  private finishUserRetry(generation?: number, force = false): void {
     const attempt = this.userRetry;
     if (!attempt || (generation !== undefined && attempt.generation !== generation)) return;
+    attempt.outcome = {};
+    if (force) attempt.feedbackElapsed = true;
+    this.settleUserRetry(attempt);
+  }
+
+  private settleUserRetry(attempt: NonNullable<RoomController["userRetry"]>): void {
+    if (this.userRetry !== attempt || !attempt.feedbackElapsed || !attempt.outcome) return;
+    this.transport.cancelLater(attempt.timer);
     this.userRetry = undefined;
     attempt.resolve();
-    if (!this.stopped) this.patch({retrying: false});
+    if (!this.stopped) this.patch({retrying: false, connectionIssue: attempt.outcome.issue, userRetryFailed: attempt.outcome.issue !== undefined});
   }
 
   private failUserRetry(generation: number, issue: RoomView["connectionIssue"]): void {
-    if (this.userRetry?.generation !== generation) return;
-    this.patch({connection: "disconnected", retrying: false, connectionIssue: issue});
-    this.finishUserRetry(generation);
+    const attempt = this.userRetry;
+    if (attempt?.generation !== generation) return;
+    attempt.outcome = {issue};
+    this.patch({connection: "disconnected"});
+    this.settleUserRetry(attempt);
   }
 
   private recoverStream(generation: number, error?: string): void {

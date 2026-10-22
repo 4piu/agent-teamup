@@ -478,6 +478,8 @@ export interface RoomView {
   /** A user-requested reconnect is pending until its replacement stream proves live. */
   retrying?: boolean;
   connectionIssue?: "unreachable" | "response";
+  /** The last failed reconnect was explicitly requested by the user. */
+  userRetryFailed?: boolean;
   snapshot?: RoomSnapshot;
   live?: LiveSnapshot;
   selectedChannelID?: string;

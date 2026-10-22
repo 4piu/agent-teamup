@@ -38,12 +38,14 @@ test("C-2: Retry completes only when the replacement stream delivers its first v
 for (const failure of ["snapshot", "history", "pre-snapshot stream"] as const) {
   test(`C-3: ${failure} failure settles the explicit Retry and leaves it available`, async ({page}) => {
     const reconnect = await forceDisconnected(page);
+    await expect(page.getByText("Can't reach the room.", {exact: true})).toBeVisible();
     const pattern = failure === "snapshot" ? "**/api/v1/snapshot" : failure === "history" ? "**/api/v1/messages?*" : "**/api/v1/events?*";
     await page.route(pattern, route => route.abort("failed"), {times: 1});
     reconnect();
     await page.getByRole("button", {name: "Retry", exact: true}).click();
     await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeEnabled();
     await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+    await expect(page.getByText("Still can't reach the room.", {exact: true})).toBeVisible();
   });
 }
 

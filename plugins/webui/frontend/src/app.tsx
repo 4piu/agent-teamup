@@ -215,7 +215,7 @@ export function App({controller, browserAccess}: AppProps) {
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
   const lost = disconnectedNotice(room);
   const notices: StackNotice[] = lost ? [{key: "disconnected", tone: "warning", title: lost,
-    detail: room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : room.connectionIssue === "response" ? "The room returned an error." : "Can't reach the room.",
+    detail: room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : connectionFailureDetail(room),
     action: room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
@@ -943,6 +943,11 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
 
 // A lost connection never proves the room stopped. Say "stopped" only after
 // that event was observed on the live runtime; diagnostics stay in a tooltip.
+export function connectionFailureDetail(room: RoomView): string {
+  if (room.userRetryFailed) return room.connectionIssue === "response" ? "The room still returned an error." : "Still can't reach the room.";
+  return room.connectionIssue === "response" ? "The room returned an error." : "Can't reach the room.";
+}
+
 export function disconnectedNotice(room: RoomView): string | undefined {
   if (room.retrying) return "Reconnecting…";
   if (room.connection !== "disconnected") return undefined;

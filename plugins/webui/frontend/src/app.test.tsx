@@ -2,7 +2,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {memberFacts} from "./member-runtime";
 import {connectorBuildNote} from "./composition";
-import {App, disconnectedNotice, recipientPillIDs} from "./app";
+import {App, connectionFailureDetail, disconnectedNotice, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
@@ -170,5 +170,9 @@ describe("room shell", () => {
     expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toBe("Disconnected.");
     const stopping = {members: [], runtime: {state: "stopping", idle_grace_active: true}};
     expect(disconnectedNotice({...base, connection: "disconnected", live: stopping})).toMatch(/^The room stopped\./);
+    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable"})).toBe("Can't reach the room.");
+    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response"})).toBe("The room returned an error.");
+    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable", userRetryFailed: true})).toBe("Still can't reach the room.");
+    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response", userRetryFailed: true})).toBe("The room still returned an error.");
   });
 });
