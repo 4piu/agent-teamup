@@ -288,9 +288,21 @@ func TestT13StalledPumpIsVisible(t *testing.T) {
 	}
 }
 
+// hasFailureLine reports a wake-log record of a failed or uncertain handoff.
+// The contract fixes the categories, not the stage names: the Claude path logs
+// stage wake_failed or wake_uncertain; the Codex path logs a queue_result
+// whose outcome is failed or outcome_unknown. A success or a bare "received"
+// never counts.
 func hasFailureLine(lines []string) bool {
 	for _, line := range lines {
-		if strings.Contains(line, `"wake_failed"`) || strings.Contains(line, `"wake_uncertain"`) {
+		var record struct{ Stage, Outcome string }
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		switch {
+		case record.Stage == "wake_failed" || record.Stage == "wake_uncertain":
+			return true
+		case record.Outcome == "failed" || record.Outcome == "uncertain" || record.Outcome == "outcome_unknown":
 			return true
 		}
 	}
