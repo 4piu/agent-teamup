@@ -4,6 +4,7 @@ package at141
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,11 +226,24 @@ func TestT13StalledPumpIsVisible(t *testing.T) {
 		}
 	}
 	t.Cleanup(resume)
+	// A5: under a continuous stream of hints the deadline still runs from the
+	// earliest unreceived one; later hints never postpone it.
 	stalled := r.send(c.memberID, "AT-141 T-13 sent while the connector stopped reading", "urgent")
-	health := r.awaitWarning(c.memberID, 15*time.Second, "stalled")
-	if health == nil {
-		t.Fatalf("T-13: no stalled wake_health within 15 s of a wake the connector never received (now %v)", r.wakeHealth(c.memberID))
+	start := time.Now()
+	sent := []string{stalled}
+	var health map[string]any
+	for time.Since(start) < 15*time.Second {
+		if health = r.wakeHealth(c.memberID); health != nil && health["state"] == "stalled" {
+			break
+		}
+		health = nil
+		time.Sleep(2 * time.Second)
+		sent = append(sent, r.send(c.memberID, fmt.Sprintf("AT-141 T-13 continuous hint %d", len(sent)), "normal"))
 	}
+	if health == nil {
+		t.Fatalf("T-13: no stalled wake_health within 15 s of the first unreceived wake, under a hint every 2 s (now %v)", r.wakeHealth(c.memberID))
+	}
+	t.Logf("T-13: stalled after %s with %d hints sent", time.Since(start).Round(100*time.Millisecond), len(sent))
 	if reason, _ := health["reason"].(string); !strings.Contains(reason, "pump_stalled") {
 		t.Errorf("T-13: wake_health reason = %q, want pump_stalled", reason)
 	}
@@ -238,7 +252,9 @@ func TestT13StalledPumpIsVisible(t *testing.T) {
 	if !r.awaitCleared(c.memberID, 15*time.Second) {
 		t.Errorf("T-13: wake_health is still set after the connector recovered: %v", r.wakeHealth(c.memberID))
 	}
-	c.readAndAcknowledge(stalled)
+	for _, id := range sent {
+		c.readAndAcknowledge(id)
+	}
 }
 
 func hasFailureLine(lines []string) bool {
