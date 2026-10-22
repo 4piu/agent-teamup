@@ -110,6 +110,29 @@ func TestWriterRefusesSymlinkAndBoundsClassifications(t *testing.T) {
 	}
 }
 
+func TestWriterKeepsLogicalSessionIDButRejectsBearerHandle(t *testing.T) {
+	root := t.TempDir()
+	member := "mem_00000000000000000000000000"
+	writer, err := NewWriter(root, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical := "ses_00000000000000000000000000"
+	if err = writer.Append(Record{Component: "claude", Stage: "received", SessionID: logical}); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Append(Record{Component: "claude", Stage: "received", SessionID: "long-base64url-bearer-handle-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".teamup", "logs", "connectors", member+".wake.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, []byte(logical)) != 1 || bytes.Contains(data, []byte("bearer-handle-secret")) {
+		t.Fatalf("session identity/handle boundary violated: %s", data)
+	}
+}
+
 func TestWriterRefusesSymlinkedLogDirectory(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()

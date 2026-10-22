@@ -150,7 +150,7 @@ func (r *Repository) ReportWake(ctx context.Context, credential session.Credenti
 	}
 	if request.Stage == "received" {
 		if targetArmed.Valid {
-			_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=? AND armed_at_us<=?`, now, snapshot.ActingMemberID, snapshot.ID, targetArmed.Int64)
+			_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=? AND kind=? AND armed_at_us<=?`, now, snapshot.ActingMemberID, snapshot.ID, kind, targetArmed.Int64)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE wake_correlations SET received_at_us=COALESCE(received_at_us,?) WHERE member_id=? AND session_id=? AND wake_id=?`, now, snapshot.ActingMemberID, snapshot.ID, request.WakeID)
 		}

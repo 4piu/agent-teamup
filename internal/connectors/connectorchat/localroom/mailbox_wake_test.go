@@ -319,15 +319,16 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 	}))
 	policyJSON = strings.Replace(roomPolicyFixtureJSON, roomPolicyFixtureID, endpoint.ProjectID, 1)
 	close(policyReady)
+	t.Chdir(endpoint.ProjectRoot)
 	options := testOptions()
-	options.ProjectRoot, options.ExpectedRoomID = endpoint.ProjectRoot, endpoint.ProjectID
+	options.ProjectRoot, options.ExpectedRoomID = "", endpoint.ProjectID
 	room, err := NewWithSetup(context.Background(), connectorchat.Passive(context.Background()), options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = room.Close(context.Background()) })
 	wake := receiveMailboxWake(t, room)
-	if wake.Generation != 1 || wake.SessionID != logicalID || wake.Kind != "priority" || wake.Reason != "reset" ||
+	if wake.ProjectRoot != endpoint.ProjectRoot || wake.Generation != 1 || wake.SessionID != logicalID || wake.Kind != "priority" || wake.Reason != "reset" ||
 		wake.UnreadTotal != 2 || wake.UnreadPriority != 1 || wake.UnreadNotices != 1 || !wake.More ||
 		len(wake.Senders) != 1 || wake.Senders[0].Label != "Sender" || len(wake.PriorityIDs) != 1 || wake.PriorityIDs[0] != mailboxMessageID {
 		t.Fatalf("Unix event frame = %+v", wake)

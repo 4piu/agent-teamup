@@ -230,7 +230,7 @@ func (room *localRoom) reportNativeWake(ctx context.Context, wake connectorchat.
 
 func (room *localRoom) traceWake(pending *pendingCodexWake, stage, outcome string) {
 	wake := pending.wake
-	waketrace.Emit(waketrace.Record{ProjectRoot: room.projectRoot, Component: "codex", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
+	waketrace.Emit(waketrace.Record{ProjectRoot: wake.ProjectRoot, Component: "codex", Stage: stage, MemberID: wake.MemberID, SessionID: wake.SessionID,
 		NativeThread: room.subject, Generation: wake.Generation, Kind: wake.Kind, Reason: wake.Reason,
 		UnreadTotal: wake.UnreadTotal, UnreadPriority: wake.UnreadPriority, Outcome: outcome})
 }

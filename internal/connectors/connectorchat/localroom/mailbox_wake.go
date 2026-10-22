@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // NextMailboxWake waits for the next live wake hint, taking priority before
@@ -43,7 +45,7 @@ func (room *Room) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWak
 			pending, room.normalWake = room.normalWake, nil
 		}
 		if pending != nil {
-			pending.ProjectRoot = room.options.ProjectRoot
+			pending.ProjectRoot = room.projectRoot()
 			room.mu.Unlock()
 			return *pending, nil
 		}
@@ -60,6 +62,26 @@ func (room *Room) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWak
 		case <-ready:
 		}
 	}
+}
+
+// projectRoot resolves the same project binding used by this room even when
+// an adapter was started from a nested directory and left Options.ProjectRoot
+// empty. Wake traces must follow the actual project rather than the process's
+// current directory.
+func (room *Room) projectRoot() string {
+	start := room.options.ProjectRoot
+	if start == "" {
+		var err error
+		start, err = os.Getwd()
+		if err != nil {
+			return ""
+		}
+	}
+	discovered, err := project.Discover(room.ctx, start)
+	if err != nil {
+		return ""
+	}
+	return discovered.Root
 }
 
 func (room *Room) mailboxReadyLocked() chan struct{} {

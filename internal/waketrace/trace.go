@@ -119,7 +119,11 @@ func appendFileAt(root string, record Record) error {
 	}
 	defer unlockFile(lock)
 	record.NativeThread = ""
-	record.SessionID = ""
+	// The public logical session identity is useful for reconnect diagnosis.
+	// A bearer handle is not an identity-shaped value and is discarded here.
+	if identity.Validate(record.SessionID, "ses") != nil {
+		record.SessionID = ""
+	}
 	switch record.Component {
 	case "claude", "codex":
 	default:
