@@ -11,7 +11,7 @@ import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
-import {failureText, OwnWording} from "./failure";
+import {failureText, lostStreamText, OwnWording} from "./failure";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
@@ -854,7 +854,7 @@ export class RoomController {
     this.source = undefined;
     // A room that sent something invalid is reported at once; a dropped
     // stream is reported only if reconnecting keeps failing.
-    if (error) this.patch({connection: "disconnected", error, connectionIssue: "response"});
+    if (error) { console.warn("Teamup room stream:", error); this.patch({connection: "disconnected", error: lostStreamText, connectionIssue: "response"}); }
     else this.reportLost(undefined, "unreachable");
     this.scheduleReconnect(generation);
   }

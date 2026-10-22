@@ -19,6 +19,7 @@ export const goneText = "This no longer exists.";
 export const conflictText = "Someone changed this first. Refresh and try again.";
 export const serverText = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
 export const rejectedText = "The room didn't accept this. Check what you entered and try again.";
+export const lostStreamText = "Lost the live connection. Reconnecting…";
 export const tooLargeText = "This is larger than the room allows.";
 
 interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; retry_after_ms?: number}}

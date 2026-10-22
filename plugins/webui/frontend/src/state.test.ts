@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
-import {goneText, serverText} from "./failure";
+import {goneText, lostStreamText, serverText} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
@@ -487,7 +487,7 @@ describe("RoomController synchronization", () => {
     await controller.start();
     transport.sources[0].emit("live.member", snapshot(1).members[0]);
     expect(controller.current().connection).toBe("disconnected");
-    expect(controller.current().error).toContain("did not begin");
+    expect(controller.current().error).toBe(lostStreamText);
     expect(transport.timers).toHaveLength(1);
   });
 
