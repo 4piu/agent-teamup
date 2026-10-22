@@ -582,8 +582,9 @@ export class RoomController {
         this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
         this.openEvents(generation, snapshot.through_sequence);
       }
-      // The history just read carries every message's current ticks and reactions, and question cards come with it.
-      for (const kind of [...this.staleReads]) if (kind.startsWith("message:") || kind.startsWith("question:")) this.readSucceeded(kind);
+      // The history just read carries the current ticks, reactions and question card of every message it holds.
+      const shown = new Set(this.state.messages.map((message) => message.id));
+      for (const kind of [...this.staleReads]) if (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1))) this.readSucceeded(kind);
       void this.refreshInbox();
     } catch (error) {
       if (stale()) return;

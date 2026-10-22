@@ -130,7 +130,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   return <div className="member-actions">
     {self && actions.length === 1
       ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])} />
-      : <Menu className="member-menu" note={inspection.failed ? "Couldn't check this agent." : undefined} onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
+      : <Menu className="member-menu" note={open && inspection.failed ? <><span>Couldn't check this agent.</span> <Button variant="outline" size="sm" type="button" onClick={inspection.again}>Check again</Button></> : undefined} onOpenChange={setOpen} items={items} onSelect={(id) => { const action = actions.find((value) => value.label === id); if (action) choose(action); }}
         trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`} />} />}
     {pending && <p role="status">{pending.message}</p>}
     {runtime?.waitingForList?.bindingID && runtime.bindings.some((binding) => binding.member_id === member.id && binding.binding_id === runtime.waitingForList?.bindingID) &&
@@ -249,7 +249,6 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
         text: ["Codex is asked to interrupt the task it is running. Teamup reports success only when Codex confirms that exact task ended.", "If that cannot be confirmed, nothing is retried automatically."],
         run: () => submit("controller.stop-task", binding!)})});
   }
-  if (inspection?.failed && !gates?.pauseAdapter) actions.push({icon: "refresh", label: "Check again", run: inspection.again});
   actions.push({icon: "model", label: "Change model", unavailable: blocked ?? (!has("worker.configure") ? "The session manager does not offer model changes." : undefined),
     run: () => setDialog({kind: "model"})});
   return actions;

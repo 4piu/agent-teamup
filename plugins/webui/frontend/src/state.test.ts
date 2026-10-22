@@ -1052,6 +1052,24 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       spy.mockRestore();
     });
 
+    it("a full re-read clears the mark of a message it holds, and keeps the mark of one it does not",async()=>{
+      const spy=warn();
+      const {transport,controller,source}=await started();
+      transport.messageReads.set("msg_1",[new HTTPError(500)]);
+      transport.messageReads.set("msg_elsewhere",[new HTTPError(500)]);
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      await expect(controller.refreshQuestionMessage("msg_elsewhere")).rejects.toBeInstanceOf(HTTPError);
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});transport.runTimer(1);await settle();
+      expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
+      expect(controller.current().outOfDate).toBe(true);
+      transport.messageReads.set("msg_elsewhere",[new HTTPError(404)]);
+      await controller.refreshQuestionMessage("msg_elsewhere");
+      expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
     it("Refresh forgets what failed and reads the room once; what fails again is reported again",async()=>{
       const spy=warn();
       const {transport,controller}=await started();

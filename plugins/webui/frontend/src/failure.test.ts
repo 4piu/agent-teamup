@@ -32,6 +32,11 @@ describe("failure sentences (AT-144 D4)", () => {
     const lost = new TransportResponseLostError(new TypeError("Failed to fetch"));
     expect(failureKind(lost)).toBe("uncertain");
     expect(describeFailure(lost)).toBe("The request may have reached Teamup, but its response was lost.");
+    // What did arrive decides the sentence: a 5xx the room sent, or a reply that could not be read.
+    expect(describeFailure(new TransportResponseLostError(failure(503, {code: "internal"})))).toBe(serverText);
+    expect(describeFailure(new TransportResponseLostError(failure(503, {code: "server_stopping"})))).toBe("The room is restarting. Try again in a moment.");
+    expect(describeFailure(new TransportResponseLostError(new SyntaxError("Unexpected token")))).toBe(serverText);
+    expect(failureKind(new TransportResponseLostError(failure(500)))).toBe("server");
   });
 
   it("shows a reviewed 400 reason in plain words and any other as the generic sentence", () => {

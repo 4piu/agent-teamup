@@ -294,7 +294,7 @@ function ToolRow({entry, item, state, conversation}: {entry: Entry; item: Conver
 function EndDivider({row, onShowMessage, onRetryActions}: {row: Extract<Row, {kind: "end"}>; onShowMessage: (messageID: string, channelID?: string) => void; onRetryActions: (key: string) => void}) {
   return <li className="t-end" data-tone={row.tone} data-row-id={row.id}>
     <span className="t-end-summary"><span className="t-end-text">{row.text}</span>{row.actions && <RoomActionLinks actions={row.actions} onShowMessage={onShowMessage} />}</span>
-    {row.actionsFailed && row.actionsKey && <span className="turn-note" role="alert">Couldn't load what this turn did. <Button variant="ghost" size="sm" type="button" onClick={() => onRetryActions(row.actionsKey!)}>Retry</Button></span>}
+    {row.actionsFailed && row.actionsKey && <span className="turn-note" role="alert"><span>Couldn't load what this turn did.</span> <Button variant="ghost" size="sm" type="button" onClick={() => onRetryActions(row.actionsKey!)}>Retry</Button></span>}
     {row.events.length > 0 && <ul className="turn-events">{row.events.map((event, index) => <li key={index}>{event}</li>)}</ul>}
     {row.notes.map((note) => <span key={note} className="turn-note">{note}</span>)}
   </li>;

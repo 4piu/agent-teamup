@@ -79,8 +79,21 @@ function rateLimitedText(body: ErrorBody): string {
   return `Too many requests. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
 }
 
+/**
+ * A lost reply that carries what did arrive is described by that: a 5xx the room sent, or a body that could not be read, is
+ * a problem the room had. Only a connection cut before any answer stays "uncertain" (the exact-retry sentence).
+ */
+function arrived(error: unknown): unknown {
+  if (!(error instanceof TransportResponseLostError)) return error;
+  if (error.cause instanceof HTTPError) return error.cause;
+  if (error.cause instanceof SyntaxError) return error.cause;
+  return error;
+}
+
 /** The kind of a failure, from its status and code. */
-export function failureKind(error: unknown): FailureKind {
+export function failureKind(failed: unknown): FailureKind {
+  const error = arrived(failed);
+  if (error instanceof SyntaxError) return "server";
   if (error instanceof TransportResponseLostError || error instanceof OwnWording) return "uncertain";
   if (error instanceof HTTPError) {
     const {status} = error;
@@ -100,7 +113,8 @@ export function failureKind(error: unknown): FailureKind {
 }
 
 /** The sentence a screen shows for a failure, and nothing else of it. */
-export function describeFailure(error: unknown): string {
+export function describeFailure(failed: unknown): string {
+  const error = arrived(failed);
   switch (failureKind(error)) {
     case "uncertain": return (error as Error).message; // the lost-reply sentence, or text its owner wrote
     case "unreachable": return unreachableText;

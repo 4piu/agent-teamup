@@ -1,5 +1,5 @@
 import {Menu as BaseMenu} from "@base-ui/react/menu";
-import type {ReactElement} from "react";
+import type {ReactElement, ReactNode} from "react";
 import {Icon, type IconName} from "../icons";
 
 export interface MenuItem {
@@ -17,14 +17,14 @@ export interface MenuItem {
  * A menu opened by its trigger: roving focus, typeahead, Escape and an outside click close it and focus returns to the
  * trigger. It is not modal, so the page behind keeps scrolling and the menu follows its trigger.
  */
-/** `note` is one line of plain text above the items, for something the person should read before choosing. */
+/** `note` is plain text above the items (with its own button, if it needs one), for something the person should read before choosing. */
 export function Menu({trigger, items, onSelect, onOpenChange, className, note}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
-  onOpenChange?: (open: boolean) => void; className?: string; note?: string}) {
+  onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode}) {
   return <BaseMenu.Root onOpenChange={(open) => onOpenChange?.(open)}>
     <BaseMenu.Trigger render={trigger} />
     <BaseMenu.Portal keepMounted><BaseMenu.Positioner className="ui-positioner" sideOffset={4} collisionPadding={8}>
       <BaseMenu.Popup className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
-        {note && <p className="ui-menu-note" role="status">{note}</p>}
+        {note && <div className="ui-menu-note" role="status">{note}</div>}
         {items.map((item) => <BaseMenu.Item key={item.id} className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
           aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => onSelect(item.id)}>
           {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
