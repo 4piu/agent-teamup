@@ -44,8 +44,8 @@ describe("failure sentences (AT-144 D4)", () => {
     expect(bad("message content is empty or invalid")).toBe("Write a message first.");
     expect(bad("attachment file name must not contain '/' or control characters")).toBe("This file's name or type isn't accepted. Rename it and try again.");
     expect(bad("mention 1 (\"@ada\" at code point 0) names no existing member")).toBe("A person or channel you mentioned is no longer in the room. Remove the mention and send again.");
-    expect(bad("non-global channel name is required")).toBe("Channel names can be any text except blank or “global”.");
-    expect(bad("channel name is required")).toBe("Channel names can be any text except blank or “global”.");
+    expect(bad("non-global channel name is required")).toBe("Give the channel a name.");
+    expect(bad("channel name is required")).toBe("Give the channel a name.");
     expect(bad("instruction text is blank, invalid, or too large")).toBe("The channel instruction is empty or too long.");
     expect(bad("invalid room instruction revision or text")).toBe("The room instructions are empty or too long.");
     expect(bad("member display name is required")).toBe("Give this member a name.");

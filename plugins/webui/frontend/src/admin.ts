@@ -1,6 +1,14 @@
 import type {Channel, DismissBody, Member, RoomSnapshot} from "./types";
 import {OwnWording} from "./failure";
 
+/** What is wrong with a channel name before it is sent: the room accepts any text except a blank name and the reserved "global". */
+export function channelNameProblem(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (!trimmed) return "Give the channel a name.";
+  if (trimmed === "global") return "The name “global” is reserved. Choose another name.";
+  return undefined;
+}
+
 export interface RoomPermissions {
   roomAdministration: boolean;
   coordinatorAssignment: boolean;

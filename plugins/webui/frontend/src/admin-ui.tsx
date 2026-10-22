@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
-import {adminBodies, channelDraftChanges, dismissalRequest, roomPermissions} from "./admin";
+import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions} from "./admin";
 import {AvatarImage, randomSeed, useAvatarChoice} from "./avatar";
 import {IconButton} from "./icons";
 import {AttachmentList} from "./attachments";
@@ -42,7 +42,8 @@ function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCa
     </div>}
     <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} onCancel={onCancel}
       submit={async (name, description, instruction) => {
-        if (!name.trim()) { fail("Enter a channel name."); return false; }
+        const problem = channelNameProblem(name);
+        if (problem) { fail(problem); return false; }
         const created = await perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction), channelSaveFailure);
         if (created) onCreated();
         return created;
@@ -118,7 +119,7 @@ interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean
  * the channel in between.
  */
 function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
-  const {busy, error, perform, clearError} = useAdministration();
+  const {busy, error, perform, clearError, fail} = useAdministration();
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
@@ -161,6 +162,8 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     setSaved(false);
     let cohortRevision = cohortBase.current.revision;
     if (metadataChanged) {
+      const problem = channel.global ? undefined : channelNameProblem(name);
+      if (problem) { fail(problem); return; }
       const base = metadataBase.current.revision;
       if (!await perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: base}, channel.global ? channel.name : name, description)), channelSaveFailure)) return;
       const after = controller.current().snapshot?.channels.find((value) => value.id === channel.id);

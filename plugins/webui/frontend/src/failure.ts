@@ -39,7 +39,7 @@ const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
   [/^message content is empty or invalid/, "Write a message first."],
   [/^attachment file name |^attachment media type/, "This file's name or type isn't accepted. Rename it and try again."],
   [/^mention \d+ /, "A person or channel you mentioned is no longer in the room. Remove the mention and send again."],
-  [/^(non-global )?channel name is required/, "Channel names can be any text except blank or “global”."],
+  [/^(non-global )?channel name is required/, "Give the channel a name."],
   [/^instruction text is blank, invalid, or too large/, "The channel instruction is empty or too long."],
   [/^invalid (room )?instruction revision or text/, "The room instructions are empty or too long."],
   [/^member display name is required/, "Give this member a name."],
