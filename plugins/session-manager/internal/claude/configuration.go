@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -235,43 +234,7 @@ func (c *Controller) request(ctx context.Context, operation string, body map[str
 // shared stdin, so it is cleared on every path before the slot is released,
 // or a later deadline-free Submit write would fail at once.
 func (c *Controller) writeControl(ctx context.Context, operation string, frame map[string]any) error {
-	data, err := json.Marshal(frame)
-	if err != nil {
-		return &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the control frame could not be encoded", DefiniteNoEffect: true, Cause: err}
-	}
-	data = append(data, '\n')
-	slot := c.writerSlot()
-	select {
-	case slot <- struct{}{}:
-	case <-ctx.Done():
-		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: ctx.Err()}
-	}
-	defer func() { <-slot }()
-	// select picks at random when the slot and ctx.Done are both ready, so
-	// a request cancelled before it took the slot must still write nothing.
-	if err = ctx.Err(); err != nil {
-		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: err}
-	}
-	if deadline, bounded := ctx.Deadline(); bounded {
-		if file, ok := c.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
-			if err = file.SetWriteDeadline(deadline); err != nil {
-				return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native input deadline could not be set", DefiniteNoEffect: true, Cause: err}
-			}
-			defer func() { _ = file.SetWriteDeadline(time.Time{}) }()
-		}
-	}
-	count, err := c.stdin.Write(data)
-	if err == nil && count == len(data) {
-		return nil
-	}
-	if count == 0 && errors.Is(err, os.ErrDeadlineExceeded) {
-		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "native input did not accept the request in time", DefiniteNoEffect: true, Cause: err}
-	}
-	if count > 0 {
-		c.violate(&ControllerError{Kind: ErrorTransport, Operation: operation, Message: "a control frame was only partly written", Cause: err})
-		return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the control frame was only partly written", OutcomeUnknown: true, Cause: err}
-	}
-	return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "control write failed", OutcomeUnknown: true, Cause: err}
+	return c.writeBounded(ctx, operation, frame)
 }
 
 // appliedFrom decodes get_settings' applied.model and applied.effort. Both

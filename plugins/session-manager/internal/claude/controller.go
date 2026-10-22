@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	maximumLine   = 24 << 20
-	maximumStderr = 64 << 10
+	maximumLine                = 24 << 20
+	maximumStderr              = 64 << 10
+	directMessageDispatchBound = 10 * time.Second
 )
 
 var canonicalID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -204,6 +206,8 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 // queued receipt and its exact-session init event. Once the write begins, any loss
 // before that evidence is outcome-unknown and must not be retried automatically.
 func (c *Controller) Submit(ctx context.Context, messageID, text string) (Receipt, error) {
+	ctx, cancel := boundedWriteContext(ctx)
+	defer cancel()
 	if !canonicalID.MatchString(messageID) || len(text) == 0 {
 		return Receipt{}, &ControllerError{Kind: ErrorProtocol, Operation: "validate", Message: "submit requires an exact message UUID and non-empty text", DefiniteNoEffect: true}
 	}
@@ -234,8 +238,13 @@ func (c *Controller) Submit(ctx context.Context, messageID, text string) (Receip
 		"session_id":         c.currentSessionID(),
 		"uuid":               messageID,
 	}
-	if err := c.write(frame); err != nil {
-		return Receipt{}, &ControllerError{Kind: ErrorTransport, Operation: "submit", Message: "prompt write failed", OutcomeUnknown: true, Cause: err}
+	if err := c.writeBounded(ctx, "submit", frame); err != nil {
+		if native, ok := AsControllerError(err); ok && native.DefiniteNoEffect {
+			c.mu.Lock()
+			delete(c.deliveries, messageID)
+			c.mu.Unlock()
+		}
+		return Receipt{}, err
 	}
 	for {
 		c.mu.Lock()
@@ -328,6 +337,8 @@ func (c *Controller) WaitResult(ctx context.Context, messageID string) (Result, 
 // successful return means Claude acknowledged the interrupt request; callers
 // use WaitResult for the message's terminal outcome.
 func (c *Controller) Interrupt(ctx context.Context, messageID string) error {
+	ctx, cancel := boundedWriteContext(ctx)
+	defer cancel()
 	if !canonicalID.MatchString(messageID) {
 		return errors.New("invalid message UUID")
 	}
@@ -374,9 +385,11 @@ func (c *Controller) Interrupt(ctx context.Context, messageID string) error {
 	c.mu.Unlock()
 
 	frame := map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{"subtype": "interrupt"}}
-	if err = c.write(frame); err != nil {
-		c.removeControl(requestID)
-		return &ControllerError{Kind: ErrorTransport, Operation: "interrupt", Message: "control write failed", OutcomeUnknown: true, Cause: err}
+	if err = c.writeBounded(ctx, "interrupt", frame); err != nil {
+		if native, ok := AsControllerError(err); ok && native.DefiniteNoEffect {
+			c.removeControl(requestID)
+		}
+		return err
 	}
 	select {
 	case outcome := <-response:
@@ -391,7 +404,6 @@ func (c *Controller) Interrupt(ctx context.Context, messageID string) error {
 		}
 		return nil
 	case <-ctx.Done():
-		c.removeControl(requestID)
 		return &ControllerError{Kind: ErrorTimeout, Operation: "interrupt", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
 	}
 }
@@ -557,6 +569,64 @@ func (c *Controller) write(value any) error {
 		err = io.ErrShortWrite
 	}
 	return err
+}
+
+func boundedWriteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, directMessageDispatchBound)
+}
+
+// writeBounded serializes a native frame within the caller's deadline. A
+// zero-byte cancellation is safe to retry; any partial frame is unknown and
+// fails the controller because the stream is no longer framed.
+func (c *Controller) writeBounded(ctx context.Context, operation string, value any) error {
+	ctx, cancel := boundedWriteContext(ctx)
+	defer cancel()
+	data, err := json.Marshal(value)
+	if err != nil {
+		return &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the native frame could not be encoded", DefiniteNoEffect: true, Cause: err}
+	}
+	frame := append(data, '\n')
+	slot := c.writerSlot()
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: ctx.Err()}
+	}
+	defer func() { <-slot }()
+	if err = ctx.Err(); err != nil {
+		return &ControllerError{Kind: ErrorTimeout, Operation: operation, Message: "cancelled while waiting to write native input", DefiniteNoEffect: true, Cause: err}
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if writer, supported := c.stdin.(interface{ SetWriteDeadline(time.Time) error }); supported {
+			if err = writer.SetWriteDeadline(deadline); err != nil {
+				return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native input deadline could not be set", DefiniteNoEffect: true, Cause: err}
+			}
+			defer func() { _ = writer.SetWriteDeadline(time.Time{}) }()
+		}
+	}
+	count, err := c.stdin.Write(frame)
+	if err == nil && count == len(frame) {
+		return nil
+	}
+	if err == nil {
+		err = io.ErrShortWrite
+	}
+	if count == 0 {
+		kind := ErrorTransport
+		message := "native input accepted no bytes"
+		if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.Canceled) {
+			kind, message = ErrorTimeout, "native input did not accept the request in time"
+		} else {
+			c.violate(&ControllerError{Kind: ErrorTransport, Operation: operation, Message: "native input is unusable", Cause: err})
+		}
+		return &ControllerError{Kind: kind, Operation: operation, Message: message, DefiniteNoEffect: true, Cause: err}
+	}
+	failure := &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native frame was only partly written", OutcomeUnknown: true, Cause: err}
+	c.violate(failure)
+	return failure
 }
 
 func (c *Controller) readLoop(reader io.Reader) {
