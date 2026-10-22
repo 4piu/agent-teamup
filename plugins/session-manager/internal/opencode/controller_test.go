@@ -360,10 +360,14 @@ func TestAttachManagedTypedErrorIsDefiniteAndOpaqueFailureIsNot(t *testing.T) {
 		wantCode string
 		typed    bool
 	}{
-		"connect_failed":    {200, `{"output":{"error":{"code":"connect_failed"}}}`, "connect_failed", true},
-		"identity_mismatch": {200, `{"output":{"error":{"code":"identity_mismatch"}}}`, "identity_mismatch", true},
-		"unknown code":      {200, `{"output":{"error":{"code":"something_else"}}}`, "", false},
-		"opaque 500":        {500, `{"_tag":"RpcInternalError","type":"rpc.internal","message":"RPC call failed"}`, "", false},
+		"connect_failed":     {200, `{"output":{"error":{"code":"connect_failed"}}}`, "connect_failed", true},
+		"identity_mismatch":  {200, `{"output":{"error":{"code":"identity_mismatch"}}}`, "identity_mismatch", true},
+		"unknown code":       {200, `{"output":{"error":{"code":"something_else"}}}`, "", false},
+		"identity and error": {200, `{"output":{"member_id":"mem_open","native_subject":"ses_0123456789abcdefghijklmnop","error":{"code":"connect_failed"}}}`, "", false},
+		"empty output":       {200, `{"output":{}}`, "", false},
+		"extra key":          {200, `{"output":{"member_id":"mem_open","native_subject":"ses_0123456789abcdefghijklmnop","authority_epoch":1}}`, "", false},
+		"error without code": {200, `{"output":{"error":{}}}`, "", false},
+		"opaque 500":         {500, `{"_tag":"RpcInternalError","type":"rpc.internal","message":"RPC call failed"}`, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

@@ -461,6 +461,11 @@ func (controller *Controller) AttachManaged(ctx context.Context, sessionID strin
 		return Attachment{}, err
 	}
 	if response.Output.Error != nil {
+		// Only exactly {error:{code}} with a known code is a definite failure. A reply that also carries an identity, or an
+		// unknown code, is not a shape the plugin sends: it stays an unknown outcome.
+		if response.Output.MemberID != "" || response.Output.NativeSubject != "" {
+			return Attachment{}, errors.New("OpenCode Teamup attach returned both an identity and an error")
+		}
 		if response.Output.Error.Code == "connect_failed" || response.Output.Error.Code == "identity_mismatch" {
 			return Attachment{}, &AttachError{Code: response.Output.Error.Code}
 		}

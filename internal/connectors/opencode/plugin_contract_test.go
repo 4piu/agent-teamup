@@ -29,7 +29,7 @@ func TestPluginAcceptsTheBridgesRealIdentityReply(t *testing.T) {
 		t.Fatal("the bridge sent no identity reply")
 	}
 
-	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`, "bridge refuses identity": "ERROR"} {
+	for name, identity := range map[string]string{"real bridge reply": reply, "legacy two-field reply": `{"member_id":"mem_00000000000000000000000004","native_subject":"` + testSessionID + `"}`, "bridge refuses identity": "ERROR", "timeout after the bridge joined": "TIMEOUT"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			fake := filepath.Join(root, "teamup")
@@ -123,7 +123,7 @@ process.stdout.write(JSON.stringify(out));
 						} `json:"error"`
 					} `json:"ok"`
 				}
-				want := map[string]string{"legacy two-field reply": "identity_mismatch", "bridge refuses identity": "connect_failed"}[name]
+				want := map[string]string{"legacy two-field reply": "identity_mismatch", "bridge refuses identity": "connect_failed", "timeout after the bridge joined": "connect_failed"}[name]
 				if json.Unmarshal(output, &typed) != nil || result.Error != "" || typed.OK.MemberID != "" || typed.OK.Error.Code != want {
 					t.Fatalf("want a typed %s reply, got %s", want, output)
 				}
@@ -133,6 +133,11 @@ process.stdout.write(JSON.stringify(out));
 }
 
 func identityFrame(identity string) string {
+	if identity == "TIMEOUT" {
+		// The bridge is up and joined (it answered hello); its identity request then times out. That is deliberately a
+		// definite connect_failed: the failed start stays visible and the owner removes it.
+		return `{ version: 1, kind: "response", id: frame.id, error: { code: "request_timeout", message: "the bridge request timed out" } }`
+	}
 	if identity == "ERROR" {
 		return `{ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "bridge could not connect" } }`
 	}
