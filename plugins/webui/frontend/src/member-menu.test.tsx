@@ -176,3 +176,17 @@ it("each pause state offers its exact menu items, never Retry now, and Resumingâ
     expect(itemsIn(state, state === "paused" || state === "resuming" ? "none" : "held").map(([label]) => label), state).not.toContain("Retry now");
   }
 });
+
+// AT-144 D2 #5: a refused worker check said "still checking" with no way out.
+it("a refused worker check says so and offers Check again, only then", () => {
+  const withPause = {...runtimeWith([]), services: [{...runtimeWith([]).services[0], operations: ["worker.list", "worker.inspect", "controller.pause", "worker.configure"].map(operation)}]};
+  const again = vi.fn();
+  const pause = (failed: boolean) => managedActions(worker, withPause, {} as RoomController, () => {}, async () => {}, undefined, {failed, again});
+  const checking = pause(false);
+  expect(checking.find((action) => action.label === "Pause")?.unavailable).toMatch(/^Checking whether/);
+  expect(checking.some((action) => action.label === "Check again")).toBe(false);
+  const refused = pause(true);
+  expect(refused.find((action) => action.label === "Pause")?.unavailable).toBe("Couldn't check this agent.");
+  refused.find((action) => action.label === "Check again")?.run();
+  expect(again).toHaveBeenCalledTimes(1);
+});

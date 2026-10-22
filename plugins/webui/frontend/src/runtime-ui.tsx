@@ -79,6 +79,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
   // The room too, so a card's presence and activity follow live updates.
   const [room, setRoom] = useState(() => controller.current());
+  const [retryError, setRetryError] = useState<string>();
   const snapshot = room.snapshot;
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
@@ -100,8 +101,9 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   return <div className="diagnostics">
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     {runtime.uncertainCommand && <div className="notice warning"><strong>Uncertain command admission</strong><p>{runtime.uncertainCommand.message}</p><div className="message-actions">
-      <Button variant="outline" type="button" onClick={() => void controller.runtime.retryUncertainCommand().catch(() => undefined)}>Retry exact request</Button>
-      <Button variant="outline" type="button" onClick={() => controller.runtime.discardUncertainCommand()}>Discard retry token</Button></div></div>}
+      <Button variant="outline" type="button" onClick={() => { setRetryError(undefined); controller.runtime.retryUncertainCommand().catch((error) => setRetryError(failureText(error))); }}>Retry exact request</Button>
+      <Button variant="outline" type="button" onClick={() => { setRetryError(undefined); controller.runtime.discardUncertainCommand(); }}>Discard retry token</Button></div>
+      {retryError && <p className="validation-error" role="alert">{retryError}</p>}</div>}
     <div className="runtime-toolbar">
       <Button variant="ghost" type="button" disabled={runtime.loading} onClick={() => void controller.runtime.refresh()}>{runtime.loading ? "Refreshing…" : "Refresh runtime"}</Button>
       {manager && managerOperation(manager, "worker.list") && <Button variant="ghost" disabled={disabled} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</Button>}

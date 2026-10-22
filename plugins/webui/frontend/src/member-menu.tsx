@@ -88,7 +88,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   const checking = ownershipKnown ? undefined : "Checking whether this agent is managed; try again in a moment.";
   const pending = room.memberActions?.[member.id];
   const openConversation = useContext(ConversationOpener);
-  useInspection(member, runtime, controller);
+  const inspection = useInspection(member, runtime, controller);
   const perform = async (operation: () => Promise<unknown>) => {
     setError(undefined);
     try { await operation(); } catch (cause) { setError(actionError(cause)); }
@@ -102,7 +102,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
   if (order) actions.push(...orderActions(order));
   if (!self) actions.push({icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member)});
   if (member.kind === "agent" && snapshot?.caller.role === "operator") {
-    if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform, openConversation));
+    if (managed) actions.push(...managedActions(member, runtime, controller, setDialog, perform, openConversation, inspection));
     else actions.push(member.delivery_paused
       ? {icon: "play", label: "Resume room delivery", unavailable: checking ?? (pending ? "The previous delivery change is still being applied." : undefined),
         run: () => void perform(() => controller.setBYOCPause(member.id, false))}
@@ -167,8 +167,10 @@ export function useHeldRuntime(controller: RoomController, held: boolean): Runti
  * known for this revision (a read-only command), once per revision, so the
  * menu can tell whether Pause is supported.
  */
-function useInspection(member: Member, runtime: RuntimeView | undefined, controller: RoomController): void {
+function useInspection(member: Member, runtime: RuntimeView | undefined, controller: RoomController): Inspection {
   const requested = useRef(new Set<string>());
+  // Bindings whose inspection was refused. The check is not repeated by itself; "Check again" sends it once more, on a click.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   const known = binding && service ? workerGates(binding, runtime!.commands, service.service_id).pauseAdapter : undefined;
@@ -180,12 +182,23 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
     const now = controller.runtime.current();
     if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
     // Once per revision: a refused inspection is not resent automatically;
-    // Pause then explains it is still checking, and the Diagnostics card
-    // offers Inspect.
+    // the menu says it could not check, and Check again sends it once more.
     requested.current.add(key);
-    void controller.runtime.submitManager("worker.inspect", {binding_id: binding.binding_id}).catch(() => undefined);
+    inspect(key, binding.binding_id);
   }, [binding?.binding_id, binding?.revision, known, ready, controller]);
+  const key = binding ? `${binding.binding_id}:${binding.revision}` : undefined;
+  function inspect(inspected: string, bindingID: string): void {
+    setFailed((current) => { if (!current.has(inspected)) return current; const next = new Set(current); next.delete(inspected); return next; });
+    controller.runtime.submitManager("worker.inspect", {binding_id: bindingID}).catch((error) => {
+      failureText(error);
+      setFailed((current) => new Set(current).add(inspected));
+    });
+  }
+  return {failed: Boolean(key && !known && failed.has(key)), again: () => { if (binding && key) { requested.current.add(key); inspect(key, binding.binding_id); } }};
 }
+
+/** Whether the check of what Pause supports was refused, and how to send it once more. */
+interface Inspection { failed: boolean; again: () => void }
 
 /**
  * A managed worker's controls, with the same gates as its Diagnostics card.
@@ -193,7 +206,7 @@ function useInspection(member: Member, runtime: RuntimeView | undefined, control
  * inspection tells; the menu asks for one (a read-only command) when needed.
  */
 export function managedActions(member: Member, runtime: RuntimeView | undefined, controller: RoomController,
-  setDialog: (dialog: MenuDialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>, openConversation?: (member: Member) => void): MenuAction[] {
+  setDialog: (dialog: MenuDialog) => void, perform: (operation: () => Promise<unknown>) => Promise<void>, openConversation?: (member: Member) => void, inspection?: Inspection): MenuAction[] {
   const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
   const binding = runtime && service ? correlateBindings(runtime.bindings, [member.id]).byMember.get(member.id) : undefined;
   // "loading" is true during every 2 s refresh; "loaded" is the first answer.
@@ -225,7 +238,7 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
     const pausing = binding?.pause_state === "pausing" || binding?.pause_state === "fencing";
     actions.push({icon: "pause", label: pausing ? "Pausing…" : "Pause", unavailable: blocked ?? (pausing ? "It is already pausing; it stops taking new messages and is released after its current task."
       : !has("controller.pause") ? "The session manager does not offer Pause."
-      : !gates?.pauseAdapter ? "Checking whether this worker's app supports Pause; try again in a moment."
+      : !gates?.pauseAdapter ? inspection?.failed ? "Couldn't check this agent." : "Checking whether this worker's app supports Pause; try again in a moment."
       : !gates.canPause ? (gates.pauseAdapter === "codex-app-server" || gates.pauseAdapter === "claude-stream-json" ? "Pause is possible while the worker is ready." : "Pause works for Codex and Claude workers.") : undefined),
       run: () => setDialog({kind: "confirm", title: `Pause ${member.display_name}?`, confirmLabel: "Pause",
         text: ["New messages stay unread in its mailbox; its current task is not interrupted and finishes first.", "Resume it from this menu later."],
@@ -236,6 +249,7 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
         text: ["Codex is asked to interrupt the task it is running. Teamup reports success only when Codex confirms that exact task ended.", "If that cannot be confirmed, nothing is retried automatically."],
         run: () => submit("controller.stop-task", binding!)})});
   }
+  if (inspection?.failed && !gates?.pauseAdapter) actions.push({icon: "refresh", label: "Check again", run: inspection.again});
   actions.push({icon: "model", label: "Change model", unavailable: blocked ?? (!has("worker.configure") ? "The session manager does not offer model changes." : undefined),
     run: () => setDialog({kind: "model"})});
   return actions;
