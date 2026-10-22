@@ -223,7 +223,7 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 	if _, err := room.MailboxSummary(connectorchat.Passive(context.Background())); err == nil {
 		t.Fatal("background authorization loss was ignored")
 	}
-	waitCodex(t, func() bool { return room.SessionGeneration() == 2 }, "passive reattach did not commit")
+	waitCodex(t, func() bool { return room.SessionGeneration() == 2 && room.isConnected() }, "passive reattach did not reopen its event stream")
 	if !room.isConnected() || room.Attachment().MemberID != codexFixtureMember || room.Attachment().AuthorityEpoch != 1 {
 		t.Fatalf("reattachment = %+v", room.Attachment())
 	}

@@ -19,16 +19,20 @@ import (
 // records whether each discovery was a Probe (passive) or an Ensure (use); an
 // Ensure starts a stopped core, a Probe only finds a running one.
 type fakeCore struct {
-	t          *testing.T
-	mu         sync.Mutex
-	running    bool
-	refuseWith string // a 409 code every bootstrap returns, once set
-	sessions   int
-	probes     int
-	ensures    int
-	intents    map[string][]string // "METHOD path" -> intents seen
-	deletes    int
-	block      chan struct{} // when set, the next passive connect waits on it
+	t             *testing.T
+	mu            sync.Mutex
+	running       bool
+	refuseWith    string // a 409 code every bootstrap returns, once set
+	sessions      int
+	probes        int
+	ensures       int
+	intents       map[string][]string // "METHOD path" -> intents seen
+	deletes       int
+	block         chan struct{} // when set, the next passive connect waits on it
+	eventRefusals int
+	eventRefused  chan struct{}
+	eventGate     chan struct{}
+	eventStreams  int
 }
 
 const dormantMember = "mem_00000000000000000000000004"
@@ -106,7 +110,35 @@ func (core *fakeCore) client() *http.Client {
 		case "GET /v1/snapshot":
 			return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"through_sequence":0,"members":[],"channels":[],"cohorts":[],"instructions":[]}`), nil
 		case "GET /v1/events":
-			return responseWith(http.StatusOK, "event: live.snapshot\ndata: {}\n\n"), nil
+			core.mu.Lock()
+			core.eventStreams++
+			if core.eventRefusals > 0 {
+				core.eventRefusals--
+				refused := core.eventRefused
+				core.mu.Unlock()
+				if refused != nil {
+					select {
+					case refused <- struct{}{}:
+					default:
+					}
+				}
+				return responseWith(http.StatusTooManyRequests, `{"error":{"code":"live_subscriber_limit"}}`), nil
+			}
+			gate := core.eventGate
+			core.mu.Unlock()
+			if gate != nil {
+				<-gate
+			}
+			reader, writer := io.Pipe()
+			go func() {
+				_, _ = io.WriteString(writer, "event: live.snapshot\ndata: {}\n\n")
+				<-request.Context().Done()
+				_ = writer.CloseWithError(request.Context().Err())
+			}()
+			response := responseWith(http.StatusOK, "")
+			response.Header.Set("Content-Type", "text/event-stream")
+			response.Body = reader
+			return response, nil
 		case "DELETE /v1/session":
 			return responseWith(http.StatusNoContent, ""), nil
 		default:
@@ -142,6 +174,73 @@ func waitDormant(t *testing.T, what string, condition func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// A healthy request path is insufficient for native delivery: status becomes
+// connected only after the current generation's event stream is open. A
+// refused stream stays visibly disconnected while the pump retries.
+func TestConnectedWaitsForEventPumpAndRecoversAfterRefusal(t *testing.T) {
+	core := newFakeCore(t)
+	core.eventRefusals = 1
+	core.eventRefused = make(chan struct{}, 1)
+	core.eventGate = make(chan struct{})
+	room := newDormantRoom(t, core)
+	select {
+	case <-core.eventRefused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("event stream was not attempted")
+	}
+	if room.Connected() {
+		t.Fatal("room reports connected while its event stream is refused")
+	}
+	close(core.eventGate)
+	waitDormant(t, "event stream retry", room.Connected)
+}
+
+func TestEventConnectivityBelongsToExactSessionGeneration(t *testing.T) {
+	room := testRoom(&http.Client{})
+	room.eventsConnected = false
+	room.eventsGeneration = 0
+	if room.Connected() {
+		t.Fatal("transport-only room reports connected")
+	}
+	room.setEventsConnected(1, true)
+	if !room.Connected() {
+		t.Fatal("current event stream did not make room connected")
+	}
+	room.mu.Lock()
+	room.session.generation = 2
+	room.eventsConnected = false
+	room.eventsGeneration = 0
+	room.mu.Unlock()
+	room.setEventsConnected(1, true)
+	if room.Connected() {
+		t.Fatal("predecessor event stream made replacement report connected")
+	}
+	room.setEventsConnected(2, true)
+	if !room.Connected() {
+		t.Fatal("replacement event stream did not make room connected")
+	}
+	room.setEventsConnected(1, false)
+	if !room.Connected() {
+		t.Fatal("predecessor event teardown disconnected replacement")
+	}
+}
+
+func TestSessionReplacementMovesTheSingleEventPump(t *testing.T) {
+	core := newFakeCore(t)
+	room := newDormantRoom(t, core)
+	waitDormant(t, "initial event stream", room.Connected)
+	initial := room.SessionGeneration()
+	if err := room.establish(context.Background(), initial, false); err != nil {
+		t.Fatal(err)
+	}
+	waitDormant(t, "replacement event stream", func() bool {
+		core.mu.Lock()
+		streams := core.eventStreams
+		core.mu.Unlock()
+		return room.SessionGeneration() == initial+1 && room.Connected() && streams >= 2
+	})
 }
 
 // After the server stops, background work (heartbeat, events, status, scans)
@@ -356,7 +455,7 @@ func TestUseWhileDormantStartsTheServer(t *testing.T) {
 	if _, err := room.Snapshot(context.Background()); err != nil {
 		t.Fatalf("a use while dormant failed: %v", err)
 	}
-	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart+1 || !room.Connected() {
-		t.Fatalf("use while dormant: ensures=%d (start %d) connected=%v", ensures, ensuresAtStart, room.Connected())
+	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart+1 || !room.sessionConnected() {
+		t.Fatalf("use while dormant: ensures=%d (start %d) session-connected=%v", ensures, ensuresAtStart, room.sessionConnected())
 	}
 }

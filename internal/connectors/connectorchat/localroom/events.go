@@ -30,7 +30,7 @@ func (room *Room) events(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			room.setConnected(false)
+			room.setEventsConnected(current.generation, false)
 			// ctx is passive: a failed probe hands the room to the dormant
 			// loop rather than reattaching here.
 			probeCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
@@ -46,10 +46,15 @@ func (room *Room) events(ctx context.Context) {
 }
 
 func (room *Room) watchEvents(ctx context.Context, current session) error {
+	watchCtx, finish, currentGeneration := room.beginEventWatch(ctx, current.generation)
+	if !currentGeneration {
+		return errors.New("Teamup event stream belongs to a replaced session")
+	}
+	defer finish()
 	room.mu.RLock()
 	cursor := room.eventCursor
 	room.mu.RUnlock()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	request, err := http.NewRequestWithContext(watchCtx, http.MethodGet,
 		"http://teamup.local/v1/events?after_sequence="+strconv.FormatInt(cursor, 10), nil)
 	if err != nil {
 		return err
@@ -76,6 +81,7 @@ func (room *Room) watchEvents(ctx context.Context, current session) error {
 		return errors.New("Teamup event stream returned an unexpected content type")
 	}
 	room.setConnected(true)
+	room.setEventsConnected(current.generation, true)
 	return readServerEvents(response.Body, func(event serverEvent) error {
 		return room.observeEvent(ctx, current, event)
 	})

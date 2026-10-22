@@ -36,7 +36,7 @@ func sharedLifetimeFixture(t *testing.T, wire *roomtest.Wire, attached bool) roo
 	return roomtest.Adapter{
 		Call: call, Establish: func(ctx context.Context) error { return room.establish(ctx, room.currentSession().generation, false) },
 		Initialize: func(ctx context.Context) (bool, error) { err := room.initialize(ctx); return err == nil, err },
-		Close:      room.Close, Fenced: room.Fenced, Cause: room.TerminalCause, Connected: room.Connected,
+		Close:      room.Close, Fenced: room.Fenced, Cause: room.TerminalCause, Connected: room.sessionConnected,
 		Handle: func() string { return room.currentSession().handle },
 		Closed: func(err error) bool { return errors.Is(err, errClosed) }, Retryable: reconnectable,
 		SetupDone: ctx.Done(), BootstrapDone: wire.BootstrapDone, HoldLock: func() func() { room.mu.Lock(); return room.mu.Unlock },

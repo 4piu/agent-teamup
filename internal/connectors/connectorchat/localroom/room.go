@@ -32,10 +32,19 @@ type Room struct {
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
-	statusMu                sync.Mutex
-	nextRetry               time.Time
-	retryDelay              time.Duration
-	connected               bool
+	statusMu   sync.Mutex
+	nextRetry  time.Time
+	retryDelay time.Duration
+	connected  bool
+	// eventsConnected is true only after the current session generation has
+	// opened its live event stream. Ordinary requests can prove the server is
+	// reachable, but they cannot prove mailbox wake-ups have a consumer.
+	eventsConnected  bool
+	eventsGeneration uint64
+	// eventsCancel owns the one active event request. A replacement session
+	// cancels its predecessor so the single pump can open the new generation.
+	eventsCancel            context.CancelFunc
+	eventsWatch             uint64
 	eventCursor             int64
 	cursorSet               bool
 	pendingInstructions     []connectorchat.Instruction
@@ -211,7 +220,7 @@ func (room *Room) dormant(ctx context.Context) {
 			return
 		case <-room.dormantWake:
 		}
-		for !room.Connected() {
+		for !room.sessionConnected() {
 			if room.closedErr() != nil {
 				return
 			}
@@ -223,7 +232,7 @@ func (room *Room) dormant(ctx context.Context) {
 				_ = room.finishFence()
 				return
 			}
-			if room.Connected() {
+			if room.sessionConnected() {
 				break
 			}
 			select {
@@ -400,7 +409,14 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}
 	room.normalWake, room.priorityWake = nil, nil
+	if room.eventsCancel != nil {
+		room.eventsCancel()
+		room.eventsCancel = nil
+		room.eventsWatch++
+	}
 	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
+	room.eventsConnected = false
+	room.eventsGeneration = 0
 	room.pendingBuildNotice = room.options.ManagedContext == nil && response.Member.ConnectorBuildState == "different"
 	room.connected = true
 	if room.pendingRoomInstructions != nil {
@@ -606,7 +622,20 @@ func (room *Room) EnsureConnected(ctx context.Context) error {
 	return room.do(ctx, http.MethodGet, "/v1/project", nil, nil, &project)
 }
 
+// Connected reports whether the current session can both serve requests and
+// receive live events. In particular, a successful status or snapshot request
+// cannot hide a refused mailbox-wake stream.
 func (room *Room) Connected() bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.connected && room.eventsConnected && room.eventsGeneration == room.session.generation
+}
+
+// sessionConnected is the transport-level state used by the dormant
+// reattachment loop. A newly bootstrapped session is transport-connected
+// before its event pump opens; treating that interval as dormant would create
+// replacement sessions instead of letting the pump retry its stream.
+func (room *Room) sessionConnected() bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
 	return room.connected
@@ -634,6 +663,47 @@ func (room *Room) setConnected(value bool) {
 		room.connected = value
 	}
 	room.mu.Unlock()
+}
+
+// setEventsConnected changes event-stream truth only for the session that
+// made the observation. A predecessor stream can finish after a replacement
+// has opened and must not overwrite the replacement's state.
+func (room *Room) setEventsConnected(generation uint64, value bool) {
+	room.mu.Lock()
+	if !room.closed && room.session.generation == generation {
+		room.eventsConnected = value
+		if value {
+			room.eventsGeneration = generation
+		} else {
+			room.eventsGeneration = 0
+		}
+	}
+	room.mu.Unlock()
+}
+
+// beginEventWatch binds one event request to the exact current generation.
+// Its cleanup cannot clear a newer watch.
+func (room *Room) beginEventWatch(parent context.Context, generation uint64) (context.Context, func(), bool) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed || room.session.generation != generation {
+		return nil, nil, false
+	}
+	if room.eventsCancel != nil {
+		room.eventsCancel()
+	}
+	watchCtx, cancel := context.WithCancel(parent)
+	room.eventsWatch++
+	token := room.eventsWatch
+	room.eventsCancel = cancel
+	return watchCtx, func() {
+		cancel()
+		room.mu.Lock()
+		if room.eventsWatch == token {
+			room.eventsCancel = nil
+		}
+		room.mu.Unlock()
+	}, true
 }
 
 func (room *Room) recordInstructionChangesLocked(current []connectorchat.Instruction) {
