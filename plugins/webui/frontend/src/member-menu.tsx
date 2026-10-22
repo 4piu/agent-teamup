@@ -13,6 +13,7 @@ import {failureText} from "./failure";
 type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
   | {kind: "confirm"; title: string; text: string[]; confirmLabel: string; run: () => Promise<unknown>}
+  | {kind: "conversation-control"; operation: "worker.clear" | "worker.compact"; binding: WorkerBindingSummary}
   | {kind: "details"} | {kind: "remove"} | {kind: "model"};
 
 interface MenuAction {
@@ -119,7 +120,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
       actions.push({icon: "role", label: coordinator ? "Make a worker" : "Make a coordinator",
         run: () => setDialog({kind: "confirm", title: coordinator ? `Make ${member.display_name} a worker?` : `Make ${member.display_name} a coordinator?`,
           confirmLabel: coordinator ? "Make worker" : "Make coordinator",
-          text: [coordinator ? "It can no longer manage channels and members." : "It can then manage channels and members, as a room administrator can, but not plugins or workers."],
+          text: [profileChangeExplanation(coordinator)],
           run: () => controller.updateMemberProfile(member.id, adminBodies.profile(member, coordinator ? "worker" : "coordinator"))})});
     }
     if (!self) actions.push({icon: "remove", label: "Remove from room", run: () => setDialog({kind: "remove"})});
@@ -141,6 +142,7 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={() => setDialog(undefined)}
       confirmLabel={dialog.action?.label} onConfirm={dialog.action ? () => { setDialog(undefined); dialog.action!.run(); } : undefined}><p>{dialog.text}</p></Dialog>}
     {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={() => setDialog(undefined)} />}
+    {dialog?.kind === "conversation-control" && runtime && <ConversationControlDialog member={member} operation={dialog.operation} binding={dialog.binding} runtime={runtime} controller={controller} returnTo={opener} onClose={() => setDialog(undefined)} />}
     {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={() => setDialog(undefined)} actions="none">
       <MemberDetailsForm member={member} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
     {dialog?.kind === "remove" && <Dialog open returnTo={opener} title={`Remove ${member.display_name} from the room?`} onClose={() => setDialog(undefined)} actions="none">
@@ -148,6 +150,10 @@ export function MemberMenu({member, room, controller, onMessage, channelName, pr
     {dialog?.kind === "model" && runtime && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={() => setDialog(undefined)} actions="none">
       <ChangeModelForm member={member} runtime={runtime} controller={controller} onDone={() => setDialog(undefined)} /></Dialog>}
   </div>;
+}
+
+export function profileChangeExplanation(currentlyCoordinator: boolean): string {
+  return currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";
 }
 
 /** The runtime view while `held`, refreshed as it changes; undefined otherwise. */
@@ -251,7 +257,58 @@ export function managedActions(member: Member, runtime: RuntimeView | undefined,
   }
   actions.push({icon: "model", label: "Change model", unavailable: blocked ?? (!has("worker.configure") ? "The session manager does not offer model changes." : undefined),
     run: () => setDialog({kind: "model"})});
+  const commandActive = binding && runtime?.commands.some(command => command.service_id === service?.service_id && command.arguments.binding_id === binding.binding_id &&
+    command.destructive && !["succeeded", "failed", "cancelled", "outcome_unknown", "forced"].includes(command.state));
+  for (const [operation, label, icon] of [["worker.clear", "Clear conversation", "refresh"], ["worker.compact", "Compact", "conversation"]] as const) {
+    actions.push({icon, label, unavailable: blocked ?? (!has(operation) ? `The session manager does not offer ${label}.` :
+      binding?.binding_state !== "managed" ? "This worker is not managed by Teamup." :
+      commandActive ? "Another worker command is still being applied." :
+      binding.turn_state !== "idle" || !["ready", "none"].includes(binding.controller_state) ? `${member.display_name} is in the middle of a turn. Try again when it's idle.` : undefined),
+      run: () => setDialog({kind: "conversation-control", operation, binding: binding!})});
+  }
   return actions;
+}
+
+export function ConversationControlResult({member, operation, command}: {member: Member; operation: "worker.clear" | "worker.compact"; command: ServiceCommand}) {
+  if (!["succeeded", "failed", "cancelled", "outcome_unknown", "forced"].includes(command.state)) return <p role="status">{operation === "worker.clear" ? "Starting a new conversation…" : "Compacting the conversation…"}</p>;
+  if (command.state === "succeeded") return <p role="status">{operation === "worker.clear" ? "Conversation cleared. The old conversation is kept in history." : "Conversation compacted."}</p>;
+  let message = "The conversation change could not be completed. Check Settings › Diagnostics for details.";
+  if (command.state === "outcome_unknown" || command.state === "forced") message = "The conversation change result is unknown. Check Settings › Diagnostics before trying again.";
+  else if (command.terminal_code === "worker_busy") message = `${member.display_name} is in the middle of a turn. Try again when it's idle.`;
+  else if (command.terminal_code === "unsupported_configuration" && operation === "worker.compact") {
+    const summary = command.terminal_summary ?? "";
+    message = /^(Claude|Codex|Copilot|OpenCode) can't compact a conversation\. Use Clear instead\.$/.test(summary) ? summary : "This app can't compact a conversation. Use Clear instead.";
+  } else if (command.terminal_code === "revision_conflict") message = "Someone changed this worker first. Close this dialog and choose again from its menu.";
+  else if (command.state === "cancelled") message = "The conversation change was cancelled before it started.";
+  return <p role="alert">{message}</p>;
+}
+
+export function ConversationControlDialog({member, operation, binding, runtime, controller, returnTo, onClose}: {member: Member; operation: "worker.clear" | "worker.compact"; binding: WorkerBindingSummary; runtime: RuntimeView; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ActionError>();
+  const [submitted, setSubmitted] = useState<ServiceCommand>();
+  const command = submitted && (runtime.commands.find(command => command.command_id === submitted.command_id) ?? submitted);
+  const clear = operation === "worker.clear";
+  const uncertain = runtime.uncertainCommand?.operationID === operation;
+  const submit = async (retry = false) => {
+    setBusy(true); setError(undefined);
+    try {
+      setSubmitted(await (retry ? controller.runtime.retryUncertainCommand() : controller.runtime.submitWorkerAction(operation, {binding_id: binding.binding_id, expected_revision: binding.revision})));
+    } catch (cause) { setError(actionError(cause)); }
+    finally { setBusy(false); }
+  };
+  return <Dialog open actions="footer" returnTo={returnTo} title={clear ? `Clear ${member.display_name}'s conversation?` : `Compact ${member.display_name}'s conversation?`} onClose={onClose}
+    confirmLabel={!command && !uncertain ? clear ? "Clear conversation" : "Compact" : undefined} confirmBusy={busy} onConfirm={() => void submit()}>
+    {command ? <ConversationControlResult member={member} operation={operation} command={command} /> : <>
+      {clear ? <><p>Start a new conversation for this worker. Its name, settings and room history are kept.</p><p>The old conversation stays readable in its history and is never resumed again. If the worker is running, it restarts on the new conversation and gets its normal onboarding turn.</p></>
+        : <p>Ask the worker's app to compact its current conversation once. Apps that cannot compact will refuse; use Clear instead. Nothing is retried automatically.</p>}
+      <p>The worker must be idle, with no other command active.</p>
+      {busy && <p role="status">Sending the conversation change…</p>}
+      {uncertain ? <><p role="alert">The reply was lost. Retry the same change to check its outcome.</p><Button variant="outline" disabled={busy} onClick={() => void submit(true)}>Retry the same change</Button></>
+        : error && <Alert tone="error" title={error.line} detail={error.detail !== error.line ? error.detail : undefined} />}
+    </>}
+    {command && runtime.error && <p role="alert">{runtime.error}</p>}
+  </Dialog>;
 }
 
 export type ModelListState = {state: "none"; result?: Record<string, unknown>} | {state: "pending"; result?: Record<string, unknown>}

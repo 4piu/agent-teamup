@@ -28,6 +28,7 @@ type fakeOpenCodeController struct {
 	closeOnce         sync.Once
 	memberID          string
 	created           int
+	createdSession    string
 	loaded            []string
 	moved             []string
 	attached          []string
@@ -66,11 +67,15 @@ func (controller *fakeOpenCodeController) CreateSession(_ context.Context, optio
 		return managedopencode.Session{}, controller.createErr
 	}
 	controller.model = options.Model
-	return controller.session(openCodeFixtureSession), nil
+	id := controller.createdSession
+	if id == "" {
+		id = openCodeFixtureSession
+	}
+	return controller.session(id), nil
 }
 func (controller *fakeOpenCodeController) GetSession(_ context.Context, sessionID string) (managedopencode.Session, error) {
 	controller.loaded = append(controller.loaded, sessionID)
-	if sessionID != openCodeFixtureSession {
+	if sessionID != openCodeFixtureSession && sessionID != controller.createdSession {
 		return managedopencode.Session{}, managedopencode.ErrSessionNotFound
 	}
 	return controller.session(sessionID), nil

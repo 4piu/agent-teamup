@@ -1,0 +1,168 @@
+package manager
+
+import (
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"testing"
+)
+
+func TestQuotaClearClaudeKeepsMemberStartsNewAndReplays(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	request := MutationRequest{CommandID: "cmd_quota_clear", InputDigest: testDigest("quota-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	outcome := manager.Mutate(authorizedContext(), request)
+	if outcome.Terminal != "succeeded" {
+		binding, _ := state.Get(authorizedContext(), spawned.BindingID)
+		journal, _, _ := state.Journal(authorizedContext(), request.CommandID)
+		t.Fatalf("out=%+v binding=%+v journal=%+v runtime=%+v", outcome, binding, journal, runtime)
+	}
+	cleared := successfulProjection(t, outcome)
+	if cleared.MemberID == nil || *cleared.MemberID != *spawned.MemberID || cleared.NativeConversationID == nil || *cleared.NativeConversationID == *spawned.NativeConversationID || runtime.launchedNew != 2 || runtime.launchedResume != 0 || runtime.launches[0].closed != 1 || runtime.launches[1].submits != 1 {
+		t.Fatalf("clear=%+v runtime=%+v", cleared, runtime)
+	}
+	if replay := manager.Mutate(authorizedContext(), request); replay.Terminal != "succeeded" || runtime.launchedNew != 2 {
+		t.Fatalf("replay=%+v new=%d", replay, runtime.launchedNew)
+	}
+	sessions, err := state.ConversationSessions(authorizedContext(), spawned.BindingID)
+	if err != nil || len(sessions) != 1 || sessions[0] != *spawned.NativeConversationID {
+		t.Fatalf("history sessions=%v error=%v", sessions, err)
+	}
+}
+
+func TestQuotaClearStoppedDefersNewClaudeConversation(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	stopped := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_stop", InputDigest: testDigest("quota-stop"), Operation: "controller.release", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}))
+	cleared := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_clear", InputDigest: testDigest("quota-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: stopped.Revision}}))
+	if cleared.NativeConversationID != nil || runtime.launchedNew != 1 || cleared.ControllerState != "none" {
+		t.Fatalf("clear=%+v", cleared)
+	}
+	compact := manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_stopped_compact", InputDigest: testDigest("stopped-compact"), Operation: "worker.compact", Input: operations.MutationInput{BindingID: cleared.BindingID, ExpectedRevision: cleared.Revision}})
+	if compact.Code != "unsupported_configuration" || runtime.launchedNew != 1 || runtime.launchedResume != 0 {
+		t.Fatalf("stopped compact=%+v", compact)
+	}
+	unchanged, err := state.Get(authorizedContext(), cleared.BindingID)
+	if err != nil || unchanged.Revision != cleared.Revision || unchanged.LastFailure != nil {
+		t.Fatalf("stopped compact changed binding: %+v %v", unchanged, err)
+	}
+	acquired := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_start", InputDigest: testDigest("quota-start"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: cleared.Revision}}))
+	if acquired.NativeConversationID == nil || *acquired.NativeConversationID == *spawned.NativeConversationID || runtime.launchedNew != 2 || runtime.launchedResume != 0 {
+		t.Fatalf("acquire=%+v", acquired)
+	}
+}
+
+func TestQuotaClearCreatesFreshConversationAllOtherAdapters(t *testing.T) {
+	t.Run("Codex", func(t *testing.T) {
+		manager, _, runtime := nativeManagerFixture(t)
+		spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+		waitForCodexObserver(t, runtime.controllers[0])
+		runtime.controllers = append(runtime.controllers, &fakeNativeController{threadID: nativeThread2})
+		cleared := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_clear", InputDigest: testDigest("quota-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}))
+		if cleared.NativeConversationID == nil || *cleared.NativeConversationID == *spawned.NativeConversationID || cleared.MemberID == nil || *cleared.MemberID != *spawned.MemberID || runtime.controllers[1].startCalls != 1 || runtime.controllers[1].resumeCalls != 0 || runtime.controllers[1].onboardingCalls != 1 {
+			t.Fatalf("clear=%+v next=%+v", cleared, runtime.controllers[1])
+		}
+	})
+	t.Run("Copilot", func(t *testing.T) {
+		manager, _, runtime := copilotManagerFixture(t)
+		spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+		cleared := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_clear", InputDigest: testDigest("quota-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}))
+		if cleared.NativeConversationID == nil || *cleared.NativeConversationID == *spawned.NativeConversationID || cleared.MemberID == nil || *cleared.MemberID != *spawned.MemberID || runtime.controllers[1].newCalls != 1 || len(runtime.controllers[1].loads) != 0 || runtime.controllers[1].prompts != 1 {
+			t.Fatalf("clear=%+v next=%+v", cleared, runtime.controllers[1])
+		}
+	})
+	t.Run("OpenCode", func(t *testing.T) {
+		manager, _, runtime := openCodeManagerFixture(t)
+		spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"}}))
+		launch := runtime.onLaunch
+		runtime.onLaunch = func(value any) {
+			launch(value)
+			value.(*fakeOpenCodeController).createdSession = "ses_freshquotaconversation"
+		}
+		cleared := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_clear", InputDigest: testDigest("quota-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}))
+		if cleared.NativeConversationID == nil || *cleared.NativeConversationID == *spawned.NativeConversationID || cleared.MemberID == nil || *cleared.MemberID != *spawned.MemberID || runtime.controllers[1].created != 1 || len(runtime.controllers[1].attached) != 1 {
+			t.Fatalf("clear=%+v next=%+v", cleared, runtime.controllers[1])
+		}
+	})
+}
+
+func TestQuotaCompactClaudeSendsNativeCommandExactlyOnce(t *testing.T) {
+	manager, _, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	request := MutationRequest{CommandID: "cmd_quota_compact", InputDigest: testDigest("quota-compact"), Operation: "worker.compact", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	for i := 0; i < 2; i++ {
+		out := manager.Mutate(authorizedContext(), request)
+		if out.Terminal != "succeeded" {
+			t.Fatalf("compact=%+v", out)
+		}
+	}
+	if runtime.launches[0].text != "/compact" || runtime.launches[0].submits != 2 {
+		t.Fatalf("controller=%+v", runtime.launches[0])
+	}
+}
+
+func TestQuotaCompactLostNativeResultNeverRetries(t *testing.T) {
+	manager, _, runtime := claudeManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	runtime.launches[0].resultErr = &claude.ControllerError{Kind: claude.ErrorTransport, Operation: "wait-result", Message: "lost native result", OutcomeUnknown: true}
+	request := MutationRequest{CommandID: "cmd_quota_compact", InputDigest: testDigest("quota-compact"), Operation: "worker.compact", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}
+	for i := 0; i < 2; i++ {
+		out := manager.Mutate(authorizedContext(), request)
+		if out.Terminal != "outcome_unknown" {
+			t.Fatalf("compact=%+v", out)
+		}
+	}
+	if runtime.launches[0].submits != 2 {
+		t.Fatalf("native operation repeated: %d", runtime.launches[0].submits)
+	}
+}
+
+func TestQuotaRestartKeepsInterruptedNativeControlsUncertain(t *testing.T) {
+	manager, _, _ := claudeManagerFixture(t)
+	for _, journal := range []store.Journal{{Operation: "worker.clear", Phase: "reserved"}, {Operation: "worker.compact", Phase: "compact_requested"}} {
+		evidence, _ := manager.restartDisposition(authorizedContext(), journal, store.Binding{})
+		if evidence != store.EvidenceUnknown {
+			t.Fatalf("%s inferred no native effect after restart: %s", journal.Operation, evidence)
+		}
+	}
+}
+
+func TestQuotaBusyAndUnsupportedAdapters(t *testing.T) {
+	for _, op := range []string{"worker.clear", "worker.compact"} {
+		t.Run(op, func(t *testing.T) {
+			manager, state, runtime := claudeManagerFixture(t)
+			spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+			runtime.launches[0].active = true
+			out := manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_busy", InputDigest: testDigest("quota-busy"), Operation: op, Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}})
+			if out.Code != "worker_busy" || runtime.launches[0].submits != 1 || runtime.launches[0].closed != 0 {
+				t.Fatalf("out=%+v", out)
+			}
+			binding, _ := state.Get(authorizedContext(), spawned.BindingID)
+			if binding.NativeLocator != *spawned.NativeConversationID {
+				t.Fatal("busy clear replaced identity")
+			}
+		})
+	}
+	manager, _, _ := copilotManagerFixture(t)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("quota-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+	out := manager.Mutate(authorizedContext(), MutationRequest{CommandID: "cmd_quota_compact", InputDigest: testDigest("quota-compact"), Operation: "worker.compact", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}})
+	if out.Code != "unsupported_configuration" || out.Summary != "Copilot can't compact a conversation. Use Clear instead." {
+		t.Fatalf("out=%+v", out)
+	}
+}
+
+func TestQuotaControlCoordinatorAuthorization(t *testing.T) {
+	for _, op := range []string{"worker.spawn", "worker.enroll", "worker.remove", "worker.clear", "worker.compact"} {
+		if !coordinatorOperation(op) {
+			t.Fatalf("coordinator denied %s", op)
+		}
+		recorder := &mutationRecorder{}
+		handler := Handler{Queries: queryStore{binding: store.Binding{}}, Mutator: recorder}
+		cmd := command(op, true, `{}`)
+		cmd.RequesterRole = "agent"
+		out := handler.Handle(authorizedContext(), cmd)
+		if out.Code != "forbidden" || len(recorder.mutate) != 0 || len(recorder.spawn) != 0 || len(recorder.removes) != 0 {
+			t.Fatalf("%s refusal=%+v", op, out)
+		}
+	}
+}

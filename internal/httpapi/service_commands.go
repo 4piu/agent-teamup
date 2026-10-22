@@ -76,7 +76,7 @@ func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocume
 	if value.TerminalAt != nil {
 		document.TerminalAt = formatTime(*value.TerminalAt)
 	}
-	if value.State == plugins.ServiceCommandDispatched && (value.OperationID == "worker.spawn" || value.OperationID == "worker.enroll" || value.OperationID == "controller.acquire") {
+	if value.State == plugins.ServiceCommandDispatched && (value.OperationID == "worker.spawn" || value.OperationID == "worker.enroll" || value.OperationID == "controller.acquire" || value.OperationID == "worker.clear") {
 		document.EffectAuthority = &chat.EffectAuthority{CommandID: value.ID, Epoch: value.EffectEpoch}
 	}
 	return document

@@ -152,6 +152,9 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	if journal.Operation == "controller.release" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager restarted without verified native controller termination")
 	}
+	if journal.Operation == "worker.clear" {
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager restarted during Clear; the saved conversation boundary is kept and nothing is repeated")
+	}
 	if binding.PendingControlClaim != nil || (binding.ControlOwner != nil && binding.ControlOwner.ControlMode == "managed") {
 		patch := restartFailurePatch("state_unknown", "the prior native writer's termination has not been verified")
 		if journal.Operation == "worker.configure" && journal.Phase != "reserved" {

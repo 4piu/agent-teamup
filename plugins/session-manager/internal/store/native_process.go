@@ -48,7 +48,7 @@ func (s *Store) recordNativeProcess(ctx context.Context, bindingID, commandID st
 		return err
 	}
 	if !found || journal.BindingID != binding.ID ||
-		(journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" && journal.Operation != "controller.acquire") {
+		(journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" && journal.Operation != "controller.acquire" && journal.Operation != "worker.clear") {
 		return ErrCommandConflict
 	}
 	if binding.ActiveCommandID != commandID || journal.Terminal != "" {

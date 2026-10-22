@@ -15,7 +15,7 @@ func TestRoomInstructionsMigrationDoesNotBackfillAndPreservesCurrent(t *testing.
 		t.Fatal(err)
 	}
 	current := openMigrationTestStore(t, testProjectA, path)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 31)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 32)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM room_instructions", 0)
 	mustExec(t, current.DB(), `INSERT INTO room_instructions VALUES(1, '', 7, 'operator', NULL, 12)`)
 	if err := current.Close(); err != nil {
@@ -46,4 +46,19 @@ func TestRoomInstructionsStorageBoundsAndSingleCurrentRow(t *testing.T) {
 		t.Fatal("UTF-8 byte bound not enforced")
 	}
 	assertSingleInt(t, store.DB(), "SELECT length(CAST(instruction_text AS BLOB)) FROM room_instructions", 65536)
+}
+
+func TestCoordinatorRoomInstructionsMigrationPreservesPolicy(t *testing.T) {
+	path := privateDBPath(t)
+	old, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 31)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, old.DB(), `INSERT INTO room_instructions VALUES(1, 'existing policy', 8, 'operator', NULL, 42)`)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current := openMigrationTestStore(t, testProjectA, path)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM room_instructions WHERE instruction_text='existing policy' AND revision=8 AND author_role='operator' AND author_member_id IS NULL AND updated_at_us=42", 1)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }

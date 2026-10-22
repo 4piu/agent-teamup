@@ -71,11 +71,8 @@ func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 func TestRoomInstructionsCASValidationAuthorityAndAtomicity(t *testing.T) {
 	room := newRoomFixture(t)
 	worker := mustAttachAgent(t, room, "policy-worker")
-	if _, err := room.repo.SetAgentProfile(room.ctx, room.actor, worker.Member.ID, worker.Member.Revision, ProfileCoordinator); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := room.repo.UpdateRoomInstructions(room.ctx, ActorFromSession(worker.Issued.Session), 1, "agent edit"); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("coordinator edit=%v", err)
+		t.Fatalf("worker edit=%v", err)
 	}
 	for _, value := range []struct {
 		rev  int64
@@ -130,6 +127,32 @@ func TestRoomInstructionsCASValidationAuthorityAndAtomicity(t *testing.T) {
 	}
 	if _, err := room.repo.UpdateRoomInstructions(room.ctx, room.actor, current.Revision, "closed operator"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("closed session edit=%v", err)
+	}
+}
+
+func TestCoordinatorRoomInstructions(t *testing.T) {
+	room := newRoomFixture(t)
+	coordinator := mustAttachAgent(t, room, "policy-coordinator")
+	if _, err := room.repo.SetAgentProfile(room.ctx, room.actor, coordinator.Member.ID, coordinator.Member.Revision, ProfileCoordinator); err != nil {
+		t.Fatal(err)
+	}
+	actor := ActorFromSession(coordinator.Issued.Session)
+	policy, err := room.repo.UpdateRoomInstructions(room.ctx, actor, 1, "Coordinator policy")
+	if err != nil || policy.Revision != 2 || policy.AuthorRole != "agent" || policy.AuthorMemberID != coordinator.Member.ID {
+		t.Fatalf("coordinator edit = %+v, %v", policy, err)
+	}
+	if _, err := room.repo.UpdateRoomInstructions(room.ctx, actor, 1, "stale"); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale coordinator edit = %v", err)
+	}
+	member, err := room.repo.GetMember(room.ctx, coordinator.Member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.SetAgentProfile(room.ctx, room.actor, member.ID, member.Revision, ProfileWorker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.UpdateRoomInstructions(room.ctx, actor, 2, "demoted"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("demoted coordinator edit = %v", err)
 	}
 }
 

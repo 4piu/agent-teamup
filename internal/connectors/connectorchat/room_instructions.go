@@ -34,10 +34,13 @@ func (value RoomInstructions) Validate() error {
 		}
 		return nil
 	}
-	if value.AuthorRole == nil || (*value.AuthorRole != "system" && *value.AuthorRole != "operator") || value.UpdatedAt == nil || value.UpdatedAt.Before(time.Unix(0, 0)) {
+	if value.AuthorRole == nil || (*value.AuthorRole != "system" && *value.AuthorRole != "operator" && *value.AuthorRole != "agent") || value.UpdatedAt == nil || value.UpdatedAt.Before(time.Unix(0, 0)) {
 		return errors.New("invalid Teamup room policy attribution")
 	}
 	_, offset := value.UpdatedAt.Zone()
+	if *value.AuthorRole == "agent" && value.AuthorMemberID == nil {
+		return errors.New("invalid Teamup room policy agent author")
+	}
 	if offset != 0 || value.AuthorMemberID != nil && (identity.Validate(*value.AuthorMemberID, "mem") != nil || *value.AuthorRole == "system") {
 		return errors.New("invalid Teamup room policy author or timestamp")
 	}

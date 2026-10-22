@@ -145,7 +145,7 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 		kind := ""
 		legacy := !validEffectAuthority(request.EffectAuthority) && registered && !validEffectAuthority(existing.Authority)
 		if !legacy {
-			operations := []string{"worker.spawn", "worker.enroll", "controller.acquire"}
+			operations := []string{"worker.spawn", "worker.enroll", "controller.acquire", "worker.clear"}
 			if request.Mode == BindingRegisterNew {
 				operations = []string{"worker." + request.Origin}
 			}

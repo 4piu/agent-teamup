@@ -419,6 +419,10 @@ type sessionSetInstructionInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.SetInstructionInput
 }
+type sessionSetRoomInstructionsInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest Teamup session_id context line"`
+	connectorchat.SetRoomInstructionsInput
+}
 type sessionSetChannelAgentsInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.SetChannelAgentsInput
@@ -434,6 +438,18 @@ type sessionWorkerConversationInput struct {
 type sessionWorkerMessageInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.WorkerMessageInput
+}
+type sessionWorkerAddInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
+	connectorchat.WorkerAddInput
+}
+type sessionWorkerRemoveInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
+	connectorchat.WorkerRemoveInput
+}
+type sessionWorkerControlInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
+	connectorchat.WorkerControlInput
 }
 
 // addSessionRoomAdminTool routes one room-administration tool to the
@@ -632,6 +648,9 @@ func (router *Router) NewServer() *mcp.Server {
 	addSessionRoomAdminTool(server, router, connectorchat.ToolSetInstruction, func(input sessionSetInstructionInput) (string, any) {
 		return input.SessionID, input.SetInstructionInput
 	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolSetRoomInstructions, func(input sessionSetRoomInstructionsInput) (string, any) {
+		return input.SessionID, input.SetRoomInstructionsInput
+	})
 	addSessionRoomAdminTool(server, router, connectorchat.ToolSetChannelAgents, func(input sessionSetChannelAgentsInput) (string, any) {
 		return input.SessionID, input.SetChannelAgentsInput
 	})
@@ -644,6 +663,10 @@ func (router *Router) NewServer() *mcp.Server {
 	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerMessage, func(input sessionWorkerMessageInput) (string, any) {
 		return input.SessionID, input.WorkerMessageInput
 	})
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerAdd, func(input sessionWorkerAddInput) (string, any) { return input.SessionID, input.WorkerAddInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerRemove, func(input sessionWorkerRemoveInput) (string, any) { return input.SessionID, input.WorkerRemoveInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerClear, func(input sessionWorkerControlInput) (string, any) { return input.SessionID, input.WorkerControlInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerCompact, func(input sessionWorkerControlInput) (string, any) { return input.SessionID, input.WorkerControlInput })
 	return server
 }
 

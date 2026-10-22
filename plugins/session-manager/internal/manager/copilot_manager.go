@@ -275,6 +275,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 		})
 	}
 	acquisition.bindingID = binding.ID
+	fresh := binding.NativeLocator == ""
 	profile, err := decodeCopilotProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil || binding.AdapterID != acp.AdapterID || binding.SubjectNamespace != acp.SubjectNamespace {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -282,7 +283,11 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 		})
 	}
 	profile.Workspace = manager.config.Workspace
-	profile.Model, profile.ReasoningEffort = "", ""
+	if fresh {
+		profile = clearedProfile(profile, binding)
+	} else {
+		profile.Model, profile.ReasoningEffort = "", ""
+	}
 	profile, err = prepareRuntime(ctx, manager.copilotRuntime, profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -313,6 +318,20 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 			return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 		})
 	}
+	if fresh {
+		createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
+		session, createErr := controller.NewSession(createCtx, profile.Workspace, []acp.MCPServer{bridge.MCPServer()})
+		cancelCreate()
+		if createErr != nil {
+			return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotNativeError(ctx, request.CommandID, createErr) })
+		}
+		binding.NativeLocator = session.ID
+		if err := manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
+			return cleanup.finish(ctx, func() service.Outcome {
+				return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+			})
+		}
+	}
 	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
 		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
@@ -326,7 +345,10 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 		})
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []acp.MCPServer{bridge.MCPServer()})
+	session := acp.Session{ID: binding.NativeLocator}
+	if !fresh {
+		session, err = controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []acp.MCPServer{bridge.MCPServer()})
+	}
 	cancelResume()
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotNativeError(ctx, request.CommandID, err) })

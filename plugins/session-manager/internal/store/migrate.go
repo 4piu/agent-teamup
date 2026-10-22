@@ -10,7 +10,15 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 19
+const managerSchemaVersion = 20
+
+// Older stores require the owner's manual migration, as for every manager
+// schema. Keeping cleared identities separately survives turn-log retention.
+const upgradeV20 = `CREATE TABLE cleared_conversations (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ binding_id TEXT NOT NULL REFERENCES bindings(id),
+ native_locator TEXT NOT NULL,
+ UNIQUE(binding_id,native_locator));`
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -517,7 +525,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v19, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: v18, 19: v19}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV20); err != nil {
+		return nil, err
+	}
+	v20, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: v18, 19: v19, 20: v20}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -696,6 +711,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {18, 19, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV19)
+		return err
+	}}, {19, 20, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV20)
 		return err
 	}}}
 }

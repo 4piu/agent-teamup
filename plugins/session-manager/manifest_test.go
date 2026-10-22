@@ -34,7 +34,7 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 	if document.ManifestVersion != 2 || document.PluginID != "teamup.session-manager" {
 		t.Fatalf("manifest identity = %#v", document)
 	}
-	want := []string{"controller.acquire", "controller.pause", "controller.release", "controller.stop-task", "worker.cancel", "worker.close-unresolved", "worker.configure", "worker.configure-options", "worker.conversation", "worker.conversation-item", "worker.enroll", "worker.enroll-candidates", "worker.inspect", "worker.list", "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer", "worker.processes", "worker.remove", "worker.spawn", "worker.spawn-options", "worker.turns"}
+	want := []string{"controller.acquire", "controller.pause", "controller.release", "controller.stop-task", "worker.cancel", "worker.clear", "worker.close-unresolved", "worker.compact", "worker.configure", "worker.configure-options", "worker.conversation", "worker.conversation-item", "worker.enroll", "worker.enroll-candidates", "worker.inspect", "worker.list", "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer", "worker.processes", "worker.remove", "worker.spawn", "worker.spawn-options", "worker.turns"}
 	got := make([]string, 0, len(document.Operations))
 	for _, operation := range document.Operations {
 		got = append(got, operation.ID)
@@ -52,7 +52,7 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		// The conversation reads also admit the coordinator the core resolves;
 		// everything else is the operator's alone.
 		wantCallers := []string{"operator"}
-		if operation.ID == "worker.turns" || operation.ID == "worker.conversation" || operation.ID == "worker.conversation-item" || strings.HasPrefix(operation.ID, "worker.message") || operation.ID == "worker.processes" {
+		if operation.ID == "worker.turns" || operation.ID == "worker.conversation" || operation.ID == "worker.conversation-item" || strings.HasPrefix(operation.ID, "worker.message") || operation.ID == "worker.processes" || operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.remove" || operation.ID == "worker.clear" || operation.ID == "worker.compact" {
 			wantCallers = []string{"operator", "coordinator"}
 		}
 		if operation.Version != wantVersion || len(operation.AllowedCallers) != len(wantCallers) {
@@ -64,7 +64,7 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 			}
 		}
 		wantDestructive := operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.configure" || operation.ID == "controller.acquire" || operation.ID == "controller.release" || operation.ID == "controller.pause" || operation.ID == "controller.stop-task" || operation.ID == "worker.remove" ||
-			operation.ID == "worker.cancel" || operation.ID == "worker.close-unresolved" || strings.HasPrefix(operation.ID, "worker.message")
+			operation.ID == "worker.cancel" || operation.ID == "worker.close-unresolved" || operation.ID == "worker.clear" || operation.ID == "worker.compact" || strings.HasPrefix(operation.ID, "worker.message")
 		if operation.Destructive != wantDestructive {
 			t.Fatalf("operation destructive flag = %#v", operation)
 		}

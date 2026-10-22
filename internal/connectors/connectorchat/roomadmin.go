@@ -20,11 +20,12 @@ import (
 // encoding, receipt and refusal, so the tools behave alike on each harness.
 
 const (
-	ToolCreateChannel    = "create_channel"
-	ToolUpdateChannel    = "update_channel"
-	ToolSetInstruction   = "set_instruction"
-	ToolSetChannelAgents = "set_channel_agents"
-	ToolArchiveChannel   = "archive_channel"
+	ToolCreateChannel       = "create_channel"
+	ToolUpdateChannel       = "update_channel"
+	ToolSetInstruction      = "set_instruction"
+	ToolSetRoomInstructions = "set_room_instructions"
+	ToolSetChannelAgents    = "set_channel_agents"
+	ToolArchiveChannel      = "archive_channel"
 )
 
 // ChannelAdminTools lists the channel mutations in registration order.
@@ -32,14 +33,15 @@ var ChannelAdminTools = []string{ToolCreateChannel, ToolUpdateChannel, ToolSetIn
 
 // RoomAdminTools lists every coordinator-only tool in registration order.
 // The historical name is kept because adapters already share this surface.
-var RoomAdminTools = append(append([]string{}, ChannelAdminTools...), WorkerTools...)
+var RoomAdminTools = append(append(append([]string{}, ChannelAdminTools...), ToolSetRoomInstructions), WorkerTools...)
 
 var roomAdminDescriptions = map[string]string{
-	ToolCreateChannel:    "Create a Teamup channel (coordinators only). Reuse the exact idempotency_key and fields after an uncertain response. Set its instruction afterwards with set_instruction at expected_revision 0, and its agents with set_channel_agents.",
-	ToolUpdateChannel:    "Rename a channel or change its description (coordinators only). expected_revision is the channel revision from room_snapshot; a stale one is refused, and room_snapshot shows the current values.",
-	ToolSetInstruction:   "Replace a channel's instruction; empty text clears it (coordinators only). expected_revision is the instruction revision from read_instructions or room_snapshot, 0 when the channel has none; a stale one is refused.",
-	ToolSetChannelAgents: "Set exactly which agents are in a channel (coordinators only). member_ids replaces the whole list; an empty list removes all. expected_revision is the channel revision from room_snapshot; a stale one is refused.",
-	ToolArchiveChannel:   "Archive a channel: it becomes read-only and its history is kept (coordinators only). Deleting a channel is left to the room owner. expected_revision is the channel revision from room_snapshot.",
+	ToolSetRoomInstructions: "Replace the whole room policy; empty text clears it (coordinators only). expected_revision is the room policy revision from read_instructions with room:true or room_snapshot. Returns the whole revised policy; a stale revision is refused.",
+	ToolCreateChannel:       "Create a Teamup channel (coordinators only). Reuse the exact idempotency_key and fields after an uncertain response. Set its instruction afterwards with set_instruction at expected_revision 0, and its agents with set_channel_agents.",
+	ToolUpdateChannel:       "Rename a channel or change its description (coordinators only). expected_revision is the channel revision from room_snapshot; a stale one is refused, and room_snapshot shows the current values.",
+	ToolSetInstruction:      "Replace a channel's instruction; empty text clears it (coordinators only). expected_revision is the instruction revision from read_instructions or room_snapshot, 0 when the channel has none; a stale one is refused.",
+	ToolSetChannelAgents:    "Set exactly which agents are in a channel (coordinators only). member_ids replaces the whole list; an empty list removes all. expected_revision is the channel revision from room_snapshot; a stale one is refused.",
+	ToolArchiveChannel:      "Archive a channel: it becomes read-only and its history is kept (coordinators only). Deleting a channel is left to the room owner. expected_revision is the channel revision from room_snapshot.",
 }
 
 // RoomAdminToolDescription returns the model-facing description of one
@@ -68,6 +70,11 @@ type SetInstructionInput struct {
 	ChannelID        string  `json:"channel_id" jsonschema:"full channel ID"`
 	ExpectedRevision int64   `json:"expected_revision" jsonschema:"instruction revision from read_instructions or room_snapshot; 0 when the channel has none"`
 	Text             *string `json:"text" jsonschema:"the whole new instruction; empty clears it"`
+}
+
+type SetRoomInstructionsInput struct {
+	ExpectedRevision *int64  `json:"expected_revision" jsonschema:"room policy revision from read_instructions with room true or room_snapshot; 0 when uninitialized"`
+	Text             *string `json:"text" jsonschema:"the whole new room policy; empty clears it"`
 }
 
 type SetChannelAgentsInput struct {
@@ -106,6 +113,19 @@ func (call RoomAdminCall) Headers() map[string]string {
 // request. Every check runs here, before any request is made.
 func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 	switch tool {
+	case ToolSetRoomInstructions:
+		var input SetRoomInstructionsInput
+		if err := decodeRoomAdmin(raw, &input); err != nil {
+			return RoomAdminCall{}, err
+		}
+		if input.ExpectedRevision == nil || *input.ExpectedRevision < 0 || input.Text == nil {
+			return RoomAdminCall{}, errors.New("expected_revision and text are required; revision must be non-negative")
+		}
+		body, err := json.Marshal(input)
+		if err != nil {
+			return RoomAdminCall{}, err
+		}
+		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: "/v1/room/instructions", Body: body}, nil
 	case ToolCreateChannel:
 		var input CreateChannelInput
 		if err := decodeRoomAdmin(raw, &input); err != nil {
@@ -194,7 +214,7 @@ func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 			return RoomAdminCall{}, err
 		}
 		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: channelPath(input.ChannelID, "/cohort"), Body: body, ChannelID: input.ChannelID}, nil
-	case ToolWorkerConversation, ToolWorkerMessage:
+	case ToolWorkerConversation, ToolWorkerMessage, ToolWorkerAdd, ToolWorkerRemove, ToolWorkerClear, ToolWorkerCompact:
 		return encodeWorker(tool, raw)
 	case ToolArchiveChannel:
 		var input ArchiveChannelInput
@@ -257,6 +277,17 @@ func RoomAdminReceipt(call RoomAdminCall, answer RoomAdminResponse) (map[string]
 	if response == nil {
 		return nil, errors.New("Teamup returned an empty response")
 	}
+	if call.Tool == ToolSetRoomInstructions {
+		body, err := json.Marshal(response)
+		if err != nil {
+			return nil, err
+		}
+		var policy RoomInstructions
+		if err := json.Unmarshal(body, &policy); err != nil {
+			return nil, err
+		}
+		return response, nil
+	}
 	channel := response
 	if call.Tool == ToolSetChannelAgents {
 		nested, ok := response["channel"].(map[string]any)
@@ -310,7 +341,7 @@ func RoomAdminRefusal(call RoomAdminCall, err error) error {
 		return err
 	}
 	next := "room_snapshot"
-	if call.Tool == ToolSetInstruction {
+	if call.Tool == ToolSetInstruction || call.Tool == ToolSetRoomInstructions {
 		next = "read_instructions"
 	}
 	return fmt.Errorf("%w; read the current values with %s, then decide whether to retry", err, next)
@@ -369,6 +400,9 @@ func RoomAdminUncertain(call RoomAdminCall, err error) error {
 }
 
 func roomAdminNextRead(call RoomAdminCall) string {
+	if call.Tool == ToolSetRoomInstructions {
+		return "Read the current room policy with read_instructions and room:true before deciding whether to retry"
+	}
 	if call.Tool == ToolSetInstruction {
 		return "Read the current instruction with read_instructions before deciding whether to retry"
 	}
@@ -385,10 +419,15 @@ func AddRoomAdminTools(server *mcp.Server, handler RoomAdminHandler) {
 	addRoomAdminTool[CreateChannelInput](server, ToolCreateChannel, handler)
 	addRoomAdminTool[UpdateChannelInput](server, ToolUpdateChannel, handler)
 	addRoomAdminTool[SetInstructionInput](server, ToolSetInstruction, handler)
+	addRoomAdminTool[SetRoomInstructionsInput](server, ToolSetRoomInstructions, handler)
 	addRoomAdminTool[SetChannelAgentsInput](server, ToolSetChannelAgents, handler)
 	addRoomAdminTool[ArchiveChannelInput](server, ToolArchiveChannel, handler)
 	addRoomAdminTool[WorkerConversationInput](server, ToolWorkerConversation, handler)
 	addRoomAdminTool[WorkerMessageInput](server, ToolWorkerMessage, handler)
+	addRoomAdminTool[WorkerAddInput](server, ToolWorkerAdd, handler)
+	addRoomAdminTool[WorkerRemoveInput](server, ToolWorkerRemove, handler)
+	addRoomAdminTool[WorkerControlInput](server, ToolWorkerClear, handler)
+	addRoomAdminTool[WorkerControlInput](server, ToolWorkerCompact, handler)
 }
 
 func addRoomAdminTool[Input any](server *mcp.Server, name string, handler RoomAdminHandler) {

@@ -27,14 +27,22 @@ import (
 const (
 	ToolWorkerConversation = "worker_conversation"
 	ToolWorkerMessage      = "worker_message"
+	ToolWorkerAdd          = "worker_add"
+	ToolWorkerRemove       = "worker_remove"
+	ToolWorkerClear        = "worker_clear"
+	ToolWorkerCompact      = "worker_compact"
 
 	workerServicePlugin = "teamup.session-manager"
 )
 
 // WorkerTools lists the managed-worker tools in registration order.
-var WorkerTools = []string{ToolWorkerConversation, ToolWorkerMessage}
+var WorkerTools = []string{ToolWorkerConversation, ToolWorkerMessage, ToolWorkerAdd, ToolWorkerRemove, ToolWorkerClear, ToolWorkerCompact}
 
 var workerDescriptions = map[string]string{
+	ToolWorkerAdd:          "Add a managed worker (coordinators only). Takes the worker.spawn inputs, or worker.enroll inputs when native_conversation_id is supplied. Reuse the exact idempotency_key and inputs after a lost response.",
+	ToolWorkerRemove:       "Remove a managed worker (coordinators only). Takes worker.remove inputs including conversation keep, archive or delete and its confirmation. Reuse the exact idempotency_key and inputs after a lost response.",
+	ToolWorkerClear:        "Clear an idle worker's conversation (coordinators only), preserving its member, name, settings and history. A running worker starts again with a new conversation and normal onboarding. Takes binding_id, expected_revision and idempotency_key; reuse that key after a lost response.",
+	ToolWorkerCompact:      "Compact an idle worker's conversation once using its app's native compaction (coordinators only). Apps without native compaction refuse; use Clear instead. Takes binding_id, expected_revision and idempotency_key; reuse that key after a lost response.",
 	ToolWorkerConversation: "For coordinators: read a managed worker's conversation or processes. view \"conversation\" (the default) reads native history joined to Teamup's turn log; \"turns\" reads the turn log alone; \"item\" reads one item; \"processes\" reads a separate bounded process snapshot. Conversation pages hold at most 50 turns; process pages at most 200 rows. Continue either with next_cursor. Non-coordinators are refused.",
 	ToolWorkerMessage:      "For coordinators: send a managed worker a direct message (not a room message). It waits behind a running turn and never interrupts one. action \"send\" (the default) takes binding_id, text and idempotency_key; \"cancel\" takes a pending turn_id; \"resend\" takes an uncertain turn_id plus a new idempotency_key; \"discard\" takes an uncertain turn_id. Non-coordinators are refused.",
 }
@@ -88,13 +96,20 @@ var turnIDShape = regexp.MustCompile(`^trn_[0-9a-hjkmnp-tv-z]{26}$`)
 
 // WorkerTool reports whether name is a worker tool.
 func WorkerTool(name string) bool {
-	return name == ToolWorkerConversation || name == ToolWorkerMessage
+	for _, tool := range WorkerTools {
+		if name == tool {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeWorker(tool string, raw []byte) (RoomAdminCall, error) {
 	var call WorkerCall
 	var err error
 	switch tool {
+	case ToolWorkerAdd, ToolWorkerRemove, ToolWorkerClear, ToolWorkerCompact:
+		call, err = encodeWorkerControl(tool, raw)
 	case ToolWorkerConversation:
 		var input WorkerConversationInput
 		if err = decodeRoomAdmin(raw, &input); err == nil {

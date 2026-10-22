@@ -14,7 +14,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
-	if request.Operation != "controller.acquire" && request.Operation != "controller.release" && request.Operation != "worker.configure" {
+	if request.Operation != "controller.acquire" && request.Operation != "controller.release" && request.Operation != "worker.configure" && request.Operation != "worker.clear" && request.Operation != "worker.compact" {
 		return Binding{}, Journal{}, false, errors.New("unsupported mutation")
 	}
 	if request.Origin != JournalOriginCoreCommand && request.Origin != JournalOriginManagerRecovery {
@@ -73,7 +73,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 		}
 	}
 	resuming := request.Operation == "controller.acquire" && b.PauseState == "paused"
-	if b.PauseState != "none" && !resuming {
+	if b.PauseState != "none" && !resuming && !(request.Operation == "worker.clear" && b.PauseState == "paused") {
 		return Binding{}, Journal{}, false, ErrUnsafeState
 	}
 	if request.Operation == "controller.release" && b.ControllerState == "none" && b.TurnState == "idle" {
@@ -109,7 +109,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	controller := "starting"
 	if request.Operation == "controller.release" {
 		controller = "stopping"
-	} else if request.Operation == "worker.configure" {
+	} else if request.Operation == "worker.configure" || request.Operation == "worker.clear" || request.Operation == "worker.compact" {
 		controller = b.ControllerState
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -134,7 +134,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if n != 1 {
 		return Binding{}, Journal{}, false, ErrRevision
 	}
-	if request.Operation == "controller.acquire" {
+	if request.Operation == "controller.acquire" && b.NativeLocator != "" {
 		// Acquire and automatic recovery re-claim the binding's own
 		// conversation; a disposition or another owner refuses it.
 		if err := claimOwnershipTx(ctx, tx, b, b.NativeLocator); err != nil {
@@ -155,7 +155,12 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 }
 
 func safeFor(operation string, b Binding) error {
-	if b.PauseState != "none" && !(operation == "controller.acquire" && b.PauseState == "paused") {
+	if operation == "worker.clear" || operation == "worker.compact" {
+		if b.ActiveCommandID != "" || b.BindingState != "managed" || b.MemberID == "" || b.TurnState != "idle" || (b.ControllerState != "ready" && b.ControllerState != "none") {
+			return ErrUnsafeState
+		}
+	}
+	if b.PauseState != "none" && !(operation == "controller.acquire" && b.PauseState == "paused") && !(operation == "worker.clear" && b.PauseState == "paused") {
 		return ErrUnsafeState
 	}
 	if b.ConversationState == "unknown" || b.ControllerState == "unknown" || b.TurnState == "unknown" {
@@ -165,7 +170,7 @@ func safeFor(operation string, b Binding) error {
 		if b.ControllerState == "ready" {
 			return ErrAlreadyAcquired
 		}
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ControllerState != "none" || b.TurnState != "idle" || (b.ConversationState != "available" && b.ConversationState != "unavailable") {
+		if b.MemberID == "" || b.BindingState != "managed" || b.ControllerState != "none" || b.TurnState != "idle" || (b.ConversationState != "available" && b.ConversationState != "unavailable") {
 			return ErrUnsafeState
 		}
 	}
@@ -209,7 +214,7 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	if !found {
 		return ErrNotFound
 	}
-	if j.Operation != "worker.spawn" || j.Terminal != "" {
+	if (j.Operation != "worker.spawn" && j.Operation != "worker.clear" && j.Operation != "controller.acquire") || j.Terminal != "" {
 		return ErrPhase
 	}
 	b, e := getBindingTx(ctx, tx, j.BindingID)
@@ -233,6 +238,15 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	}
 	if j.Phase != "thread_start_requested" {
 		return ErrPhase
+	}
+	if j.Operation != "worker.spawn" {
+		var used bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cleared_conversations WHERE binding_id=? AND native_locator=?)`, b.ID, locator).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return ErrIdentity
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=?,revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND native_locator IS NULL`, locator, now, b.ID, commandID)
@@ -331,7 +345,7 @@ func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase,
 	if !found {
 		return ErrNotFound
 	}
-	if j.Operation != "worker.spawn" && j.Operation != "worker.enroll" && j.Operation != "controller.acquire" {
+	if j.Operation != "worker.spawn" && j.Operation != "worker.enroll" && j.Operation != "controller.acquire" && j.Operation != "worker.clear" {
 		return ErrPhase
 	}
 	if j.Terminal != "" {

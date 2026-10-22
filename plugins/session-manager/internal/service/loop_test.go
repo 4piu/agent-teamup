@@ -43,6 +43,8 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	want := map[string]int{
 		"worker.spawn-options":     1,
 		"worker.spawn":             3,
+		"worker.clear":             1,
+		"worker.compact":           1,
 		"worker.enroll":            4,
 		"worker.enroll-candidates": 1,
 		"worker.list":              1,
@@ -74,7 +76,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	for _, operation := range got {
 		version, exists := want[operation.ID]
 		wantCallers := []string{"operator"}
-		if strings.HasPrefix(operation.ID, "worker.turns") || strings.HasPrefix(operation.ID, "worker.conversation") || strings.HasPrefix(operation.ID, "worker.message") || operation.ID == "worker.processes" {
+		if strings.HasPrefix(operation.ID, "worker.turns") || strings.HasPrefix(operation.ID, "worker.conversation") || strings.HasPrefix(operation.ID, "worker.message") || operation.ID == "worker.processes" || operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.remove" || operation.ID == "worker.clear" || operation.ID == "worker.compact" {
 			wantCallers = []string{"operator", "coordinator"}
 		}
 		if !exists || operation.Version != version || strings.Join(operation.AllowedCallers, ",") != strings.Join(wantCallers, ",") {
@@ -91,7 +93,7 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 24 {
+	if !ready || len(operations) != 26 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

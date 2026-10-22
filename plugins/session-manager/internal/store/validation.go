@@ -202,6 +202,10 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 		if b.NativeLocator == "" || b.MemberID == "" || b.ControllerState != "none" || b.TurnState != "idle" || b.AttachmentState != "unknown" {
 			return ErrUnsafeState
 		}
+	case "worker.clear", "worker.compact":
+		if b.BindingState != "managed" || b.MemberID == "" || b.TurnState != "idle" || (b.ControllerState != "ready" && b.ControllerState != "none") {
+			return ErrUnsafeState
+		}
 	case "worker.configure":
 		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || (b.TurnState != "idle" && b.TurnState != "working") || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ObservedAt == nil {
 			return ErrUnsafeState
@@ -215,6 +219,10 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 func validateSuccessPatch(operation string, p Patch) error {
 	matches := func(value *string, wanted string) bool { return value == nil || *value == wanted }
 	switch operation {
+	case "worker.clear", "worker.compact":
+		if p.ClearNativeLocator || p.NativeLocator != nil || p.BindingState != nil || p.RequestedSettings != nil {
+			return ErrUnsafeState
+		}
 	case "worker.spawn", "controller.acquire":
 		if !matches(p.BindingState, "managed") || !matches(p.ConversationState, "available") || !matches(p.ControllerState, "ready") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "online") || !matches(p.AvailabilityCode, "ready") {
 			return ErrUnsafeState

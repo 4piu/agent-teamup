@@ -59,7 +59,7 @@ VALUES(1, ?, 1, 'system', ?)`, DefaultRoomInstructions, now.UnixMicro())
 	return nil
 }
 
-// UpdateRoomInstructions replaces the full policy under operator-only CAS.
+// UpdateRoomInstructions replaces the full policy under operator/coordinator CAS.
 // A missing record is explicit revision zero, not a request to seed defaults.
 func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, expectedRevision int64, text string) (RoomInstructions, error) {
 	if expectedRevision < 0 || expectedRevision == math.MaxInt64 || !utf8.ValidString(text) || len(text) > MaxRoomInstructionBytes || (text != "" && strings.TrimSpace(text) == "") {
@@ -69,7 +69,7 @@ func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, ex
 	defer r.mu.Unlock()
 	var result RoomInstructions
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
+		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
 		current, err := readRoomInstructions(ctx, tx, r.store.ProjectID())
@@ -82,10 +82,10 @@ func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, ex
 		now := r.now().UnixMicro()
 		if expectedRevision == 0 {
 			_, err = tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_text, revision, author_role, author_member_id, updated_at_us)
-VALUES(1, ?, 1, 'operator', ?, ?)`, text, nullableText(actor.MemberID), now)
+VALUES(1, ?, 1, ?, ?, ?)`, text, string(actor.Role), nullableText(actor.MemberID), now)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE room_instructions SET instruction_text = ?, revision = revision + 1,
-author_role = 'operator', author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1 AND revision = ?`, text, nullableText(actor.MemberID), now, expectedRevision)
+author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1 AND revision = ?`, text, string(actor.Role), nullableText(actor.MemberID), now, expectedRevision)
 		}
 		if err != nil {
 			return fmt.Errorf("update room instructions: %w", err)

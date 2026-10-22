@@ -617,6 +617,9 @@ func (manager *NativeManager) spawn(ctx context.Context, request SpawnRequest) (
 
 func (manager *NativeManager) mutate(ctx context.Context, request MutationRequest) service.Outcome {
 	defer manager.singleCommand(request.CommandID)()
+	if request.Operation == "worker.clear" || request.Operation == "worker.compact" {
+		return manager.quotaControl(ctx, request)
+	}
 	if request.Operation == "controller.acquire" && manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
@@ -895,6 +898,13 @@ func (manager *NativeManager) replayBinding(binding store.Binding, journal store
 	}
 	switch journal.Terminal {
 	case "succeeded":
+		if journal.Operation == "worker.compact" {
+			var result any
+			if err := json.Unmarshal(journal.Result, &result); err != nil {
+				return failure("internal_error", "the recorded compaction result is invalid")
+			}
+			return service.Outcome{Terminal: "succeeded", Result: result}
+		}
 		var projection store.PublicBinding
 		if len(journal.Result) == 0 || json.Unmarshal(journal.Result, &projection) != nil || projection.BindingID == "" {
 			return failure("internal_error", "the recorded operation result is invalid")

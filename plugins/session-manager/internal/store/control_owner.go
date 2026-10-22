@@ -65,7 +65,7 @@ func (s *Store) PrepareControlClaim(ctx context.Context, claim ControlClaim) (Bi
 		return Binding{}, err
 	}
 	if !found || journal.BindingID != binding.ID || AcquisitionID(journal) != claim.AcquisitionID ||
-		(journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" && journal.Operation != "controller.acquire") ||
+		(journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" && journal.Operation != "controller.acquire" && journal.Operation != "worker.clear") ||
 		binding.SubjectNamespace != claim.SubjectNamespace || binding.NativeLocator != claim.SubjectValue {
 		return Binding{}, ErrCommandConflict
 	}

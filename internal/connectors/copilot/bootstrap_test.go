@@ -263,7 +263,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		"  if (!Array.isArray(options.tools) || options.tools.length !== 23 || Object.keys(options.hooks ?? {}).length !== 3) {",
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
-		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave','create_channel','update_channel','set_instruction','set_channel_agents','archive_channel','worker_conversation','worker_message','react_add','react_remove','reactions']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
+		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave','create_channel','update_channel','set_instruction','set_channel_agents','archive_channel','worker_conversation','worker_message','worker_add','worker_remove','worker_clear','worker_compact','set_room_instructions','react_add','react_remove','reactions']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
 		"  const history = options.tools.find(tool => tool.name === 'teamup_history');",
 		"  if (history.parameters.properties.query?.type !== 'string' || !history.description.includes('8192 UTF-8 bytes')) throw new Error('history search contract missing');",
 		"  const instructions = options.tools.find(tool => tool.name === 'teamup_read_instructions').parameters;",

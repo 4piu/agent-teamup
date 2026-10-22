@@ -245,15 +245,20 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		"inbox": "after_sequence,channel_id,limit", "message": "id", "acknowledge": "ids", "room_snapshot": "cursor",
 		"read_instructions": "after_channel_id,channel_id,revision,room", "status": "",
 		"history": "after_sequence,at_or_before_sequence,channel_id,limit,priority,query,recipient_member_id,reply_to_message_id,sender_member_id",
-		"send":    "attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_to_message_id,text", "join": "idempotency_key,session_id",
+		"send":    "acknowledge_ids,attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_to_message_id,text", "join": "idempotency_key,session_id",
 		"leave":                   "idempotency_key",
 		"create_channel":          "description,idempotency_key,name",
 		"update_channel":          "channel_id,description,expected_revision,name",
 		"set_instruction":         "channel_id,expected_revision,text",
+		"set_room_instructions":   "expected_revision,text",
 		"set_channel_agents":      "channel_id,expected_revision,member_ids",
 		"archive_channel":         "channel_id,expected_revision",
 		"worker_conversation":     "binding_id,cursor,item_id,limit,turn_key,view",
 		"worker_message":          "action,binding_id,idempotency_key,text,turn_id",
+		"worker_add":              "description,display_name,harness_id,idempotency_key,model,native_conversation_id,profile_id,reasoning_effort",
+		"worker_remove":           "binding_id,confirm,confirm_upgrade,conversation,expected_revision,idempotency_key",
+		"worker_clear":            "binding_id,expected_revision,idempotency_key",
+		"worker_compact":          "binding_id,expected_revision,idempotency_key",
 		"react_add":               "emoji,idempotency_key,message_id",
 		"react_remove":            "emoji,idempotency_key,message_id",
 		"reactions":               "cursor,emoji,message_id",
@@ -268,8 +273,8 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 			t.Errorf("%s accepts unknown properties", tool)
 		}
 	}
-	if len(result.Schemas) != 23 {
-		t.Errorf("tools = %d, want 23", len(result.Schemas))
+	if len(result.Schemas) != 28 {
+		t.Errorf("tools = %d, want 28", len(result.Schemas))
 	}
 	if property("set_instruction", "properties", "expected_revision", "minimum") != float64(0) || property("archive_channel", "properties", "expected_revision", "minimum") != float64(1) || property("set_channel_agents", "properties", "member_ids", "minItems") != nil {
 		t.Fatal("room administration must allow absent instructions and empty cohorts, with positive channel revisions")

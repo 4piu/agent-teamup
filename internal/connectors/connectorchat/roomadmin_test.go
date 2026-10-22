@@ -15,6 +15,7 @@ func TestEncodeRoomAdminBuildsOneCoreRequestPerTool(t *testing.T) {
 		{ToolCreateChannel, `{"idempotency_key":"k1","name":" webui ","description":"Web UI work"}`, "POST", "/v1/channels", `{"name":"webui","description":"Web UI work"}`, "k1"},
 		{ToolUpdateChannel, `{"channel_id":"chn_a","expected_revision":3,"description":""}`, "PATCH", "/v1/channels/chn_a", `{"expected_revision":3,"description":""}`, ""},
 		{ToolSetInstruction, `{"channel_id":"chn_a","expected_revision":0,"text":"Be brief."}`, "PUT", "/v1/channels/chn_a/instructions", `{"expected_revision":0,"text":"Be brief."}`, ""},
+		{ToolSetRoomInstructions, `{"expected_revision":0,"text":"Room policy."}`, "PUT", "/v1/room/instructions", `{"expected_revision":0,"text":"Room policy."}`, ""},
 		{ToolSetChannelAgents, `{"channel_id":"chn_a","expected_revision":2,"member_ids":[]}`, "PUT", "/v1/channels/chn_a/cohort", `{"expected_revision":2,"member_ids":[]}`, ""},
 		{ToolArchiveChannel, `{"channel_id":"chn_a","expected_revision":2}`, "POST", "/v1/channels/chn_a:archive", `{"expected_revision":2}`, ""},
 	}
@@ -36,6 +37,9 @@ func TestEncodeRoomAdminRefusesBeforeAnyRequest(t *testing.T) {
 		{ToolUpdateChannel, `{"channel_id":"chn_a","expected_revision":1,"name":"  "}`},
 		{ToolSetInstruction, `{"channel_id":"chn_a","expected_revision":0}`},
 		{ToolSetInstruction, `{"channel_id":"chn_a","expected_revision":-1,"text":""}`},
+		{ToolSetRoomInstructions, `{"text":"missing revision"}`},
+		{ToolSetRoomInstructions, `{"expected_revision":0}`},
+		{ToolSetRoomInstructions, `{"expected_revision":-1,"text":""}`},
 		{ToolSetChannelAgents, `{"channel_id":"chn_a","expected_revision":1}`},
 		{ToolSetChannelAgents, `{"channel_id":"chn_a","expected_revision":1,"member_ids":["m","m"]}`},
 		{ToolArchiveChannel, `{"channel_id":"../x","expected_revision":1}`},
@@ -45,6 +49,29 @@ func TestEncodeRoomAdminRefusesBeforeAnyRequest(t *testing.T) {
 		if _, err := ExecuteRoomAdmin(context.Background(), room, c.tool, []byte(c.raw)); err == nil || room.calls != 0 {
 			t.Fatalf("%s %s: err=%v calls=%d", c.tool, c.raw, err, room.calls)
 		}
+	}
+}
+
+func TestRoomAdminRoomPolicyReturnsWholePolicy(t *testing.T) {
+	policy := sharedPolicy(2, strings.Repeat("whole policy ", 1000))
+	role := "agent"
+	policy.AuthorRole = &role
+	body, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatal(err)
+	}
+	room := &fakeAdminRoom{status: 200, response: response}
+	receipt, err := ExecuteRoomAdmin(context.Background(), room, ToolSetRoomInstructions, []byte(`{"expected_revision":1,"text":"new policy"}`))
+	if err != nil || receipt["text"] != policy.Text || len(receipt) != 6 || room.calls != 1 {
+		t.Fatalf("room policy receipt = %+v, %v", receipt, err)
+	}
+	_, err = ExecuteRoomAdmin(context.Background(), &fakeAdminRoom{err: codedError{"revision_conflict"}}, ToolSetRoomInstructions, []byte(`{"expected_revision":1,"text":"new policy"}`))
+	if err == nil || !strings.Contains(err.Error(), "read_instructions") {
+		t.Fatalf("room policy stale revision = %v", err)
 	}
 }
 

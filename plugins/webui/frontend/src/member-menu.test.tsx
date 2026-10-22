@@ -1,9 +1,14 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it, vi} from "vitest";
-import {ChangeModelForm, ChangeModelResult, managedActions, MemberMenu, orderActions, ModelListResult, modelListState, shouldAutoRequestModelList} from "./member-menu";
+import {ChangeModelForm, ChangeModelResult, ConversationControlDialog, ConversationControlResult, managedActions, MemberMenu, orderActions, ModelListResult, modelListState, shouldAutoRequestModelList, profileChangeExplanation} from "./member-menu";
 import {managerPluginID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {Member, RoomView, ServiceCommand, ServiceOperation, WorkerBindingSummary} from "./types";
+
+it("coordinator role confirmations name worker and room-instruction authority", () => {
+  expect(profileChangeExplanation(false)).toBe("It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.");
+  expect(profileChangeExplanation(true)).toBe("It can no longer manage channels, members, room instructions or workers.");
+});
 
 // Codex's review of bf7ecbd9: a handed-back managed worker reads "byoc"
 // before the manager's worker list is known, and must not be offered an
@@ -148,6 +153,59 @@ it("Change model stays offered whatever the worker's app", () => {
   expect(actions.find((action) => action.label === "Change model")?.unavailable).toBeUndefined();
 });
 
+const conversationRuntime = (patch: Partial<WorkerBindingSummary> = {}): RuntimeView => {
+  const runtime = runtimeWith([]);
+  return {...runtime, bindings: [{...binding, binding_state: "managed", controller_state: "ready", ...patch}],
+    services: [{...runtime.services[0], operations: [...runtime.services[0].operations, ...["worker.clear", "worker.compact"].map(id => ({...operation(id), destructive: true}))]}]};
+};
+
+it.each(["Clear conversation", "Compact"])("%s confirms before sending the captured worker revision", (label) => {
+  const submitWorkerAction = vi.fn().mockResolvedValue(options(9, "accepted"));
+  const show = vi.fn();
+  const actions = managedActions(worker, conversationRuntime(), {runtime: {submitWorkerAction}} as unknown as RoomController, show, async () => {});
+  const action = actions.find(action => action.label === label)!;
+  expect(action.unavailable).toBeUndefined();
+  action.run();
+  expect(submitWorkerAction).not.toHaveBeenCalled();
+  const dialog = show.mock.calls[0][0];
+  expect(dialog).toMatchObject({kind: "conversation-control", operation: label === "Compact" ? "worker.compact" : "worker.clear", binding: {binding_id: binding.binding_id, revision: binding.revision}});
+});
+
+it("clear and compact confirmations describe their effects without sending a command", () => {
+  const submitWorkerAction = vi.fn();
+  const render = (operation: "worker.clear" | "worker.compact") => renderToStaticMarkup(<ConversationControlDialog member={worker} operation={operation} binding={binding}
+    runtime={conversationRuntime()} controller={{runtime: {submitWorkerAction}} as unknown as RoomController} returnTo={{current: null}} onClose={() => {}} />);
+  const clear = render("worker.clear");
+  expect(clear).toContain("Its name, settings and room history are kept.");
+  expect(clear).toContain("The old conversation stays readable in its history and is never resumed again.");
+  expect(clear).toContain("it restarts on the new conversation and gets its normal onboarding turn.");
+  expect(render("worker.compact")).toContain("Nothing is retried automatically.");
+  expect(submitWorkerAction).not.toHaveBeenCalled();
+});
+
+it.each(["working", "unknown"])("conversation controls refuse a %s turn", (turn_state) => {
+  const actions = managedActions(worker, conversationRuntime({turn_state}), {} as RoomController, () => {}, async () => {});
+  for (const label of ["Clear conversation", "Compact"]) expect(actions.find(action => action.label === label)?.unavailable).toBe("Claude worker is in the middle of a turn. Try again when it's idle.");
+});
+
+it("conversation controls wait for an active command on that worker", () => {
+  const runtime = conversationRuntime();
+  runtime.commands = [{...options(9, "dispatched"), operation_id: "worker.compact", destructive: true}];
+  const actions = managedActions(worker, runtime, {} as RoomController, () => {}, async () => {});
+  expect(actions.find(action => action.label === "Clear conversation")?.unavailable).toBe("Another worker command is still being applied.");
+});
+
+it("conversation results stay visible through native work and explain busy or unsupported refusals", () => {
+  const result = (state: ServiceCommand["state"], terminal_code?: string, terminal_summary?: string) => renderToStaticMarkup(
+    <ConversationControlResult member={worker} operation="worker.compact" command={{...options(9, state), terminal_code, terminal_summary}} />);
+  expect(result("dispatched")).toContain("Compacting the conversation…");
+  expect(result("succeeded")).toContain("Conversation compacted.");
+  expect(result("failed", "worker_busy")).toContain("Claude worker is in the middle of a turn. Try again when it&#x27;s idle.");
+  expect(result("failed", "unsupported_configuration", "Copilot can't compact a conversation. Use Clear instead.")).toContain("Copilot can&#x27;t compact a conversation. Use Clear instead.");
+  expect(result("failed", "native_error", "internal_config_stack")).not.toContain("internal_config_stack");
+  expect(result("outcome_unknown")).toContain("result is unknown");
+});
+
 it("a list row's menu starts with Move up and Move down, and names why one is unavailable", () => {
   const run = vi.fn();
   const actions = orderActions({up: run, down: run, upUnavailable: "It is already first."});
@@ -165,13 +223,14 @@ const itemsIn = (pause: WorkerBindingSummary["pause_state"], controller?: Worker
   managedActions(worker, pauseRuntime(pause, controller), {} as RoomController, () => {}, async () => {}, () => {}).map((action) => [action.label, Boolean(action.unavailable)] as const);
 
 it("each pause state offers its exact menu items, never Retry now, and Resuming… is unavailable", () => {
-  const fenced = [["Conversation", false], ["Pausing…", true], ["Stop current task", true], ["Change model", false]] as const;
-  const stopped = [["Conversation", false], ["Resume", false], ["Change model", false]] as const;
+  const unavailableControls = [["Clear conversation", true], ["Compact", true]] as const;
+  const fenced = [["Conversation", false], ["Pausing…", true], ["Stop current task", true], ["Change model", false], ...unavailableControls] as const;
+  const stopped = [["Conversation", false], ["Resume", false], ["Change model", false], ...unavailableControls] as const;
   expect(itemsIn("fencing")).toEqual(fenced);
   expect(itemsIn("pausing")).toEqual(fenced);
   expect(itemsIn("paused", "none")).toEqual(stopped);
-  expect(itemsIn("resuming", "none")).toEqual([["Conversation", false], ["Resuming…", true], ["Change model", false]]);
-  expect(itemsIn("error")).toEqual([["Conversation", false], ["Pause", true], ["Stop current task", true], ["Change model", false]]);
+  expect(itemsIn("resuming", "none")).toEqual([["Conversation", false], ["Resuming…", true], ["Change model", false], ...unavailableControls]);
+  expect(itemsIn("error")).toEqual([["Conversation", false], ["Pause", true], ["Stop current task", true], ["Change model", false], ...unavailableControls]);
   for (const state of ["fencing", "pausing", "paused", "resuming", "error"] as const) {
     expect(itemsIn(state, state === "paused" || state === "resuming" ? "none" : "held").map(([label]) => label), state).not.toContain("Retry now");
   }

@@ -255,6 +255,18 @@ func (c *Controller) Start(ctx context.Context, options StartOptions) (Controlle
 	return observation, nil
 }
 
+// Compact invokes the app-server's native compaction once. A server that does
+// not support this method returns its native refusal; no substitute turn or
+// retry is sent.
+func (c *Controller) Compact(ctx context.Context, threadID string) (any, error) {
+	if !canonicalID.MatchString(threadID) {
+		return nil, errors.New("compact requires exact thread ID")
+	}
+	var result any
+	err := c.call(ctx, "thread/compact/start", map[string]any{"threadId": threadID}, &result, true)
+	return result, err
+}
+
 func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (ControllerObservation, error) {
 	if !canonicalID.MatchString(options.ThreadID) {
 		return ControllerObservation{}, errors.New("resume requires exact thread ID")

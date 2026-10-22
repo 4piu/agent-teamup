@@ -138,7 +138,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
 		SelectorProvenance: body.SelectorProvenance, Attachments: staged, QuestionBatch: batch,
-		Mentions: mentions,
+		Mentions: mentions, AcknowledgeIDs: body.AcknowledgeIDs,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -148,7 +148,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
+	writeJSON(writer, status, sendMessageDocument(result))
 }
 
 // partFileName is the filename parameter exactly as sent (RFC 2231 decoded),

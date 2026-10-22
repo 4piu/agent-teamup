@@ -293,6 +293,7 @@ type SendMessageRequest struct {
 	ContentText        string
 	Priority           string
 	ReplyToMessageID   string
+	AcknowledgeIDs     []string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
 	// Attachments are the received files, in order. Their metadata is part
@@ -357,10 +358,12 @@ type Message struct {
 }
 
 // SendMessageResult is the admitted message. Its ReadState holds one unread
-// entry per recipient at admission; a replay returns the current state.
+// entry per recipient at admission; an ordinary replay returns current state.
+// A send-plus-ack replay returns its complete original admission receipt.
 type SendMessageResult struct {
-	Message  Message
-	Replayed bool
+	Message         Message
+	Replayed        bool
+	Acknowledgments []AckItem
 }
 
 type MessageFilter struct {

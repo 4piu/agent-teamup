@@ -199,10 +199,13 @@ type Mention struct {
 // misses those costs; refusing after commit misreports an admitted message.
 // Cost: two encodings inside admission, and wire-envelope drift tests. Cleanup
 // diagnostics and later reads/replays stay whole under the oversized rule.
-func SendReceiptBytes(message Message, key string) (int64, error) {
+func SendReceiptBytes(message Message, key string, acknowledgments ...any) (int64, error) {
 	receipt := map[string]any{
 		"message": message, "idempotency_replayed": false, "idempotency_key": key,
 		"push": false, "access": "pull_only", "presence_scope": "latest_verified_call",
+	}
+	if len(acknowledgments) > 0 {
+		receipt["acknowledgments"] = acknowledgments[0]
 	}
 	var line bytes.Buffer
 	encoder := json.NewEncoder(&line)

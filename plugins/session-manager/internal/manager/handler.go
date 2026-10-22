@@ -28,13 +28,14 @@ type EnrollRequest struct {
 }
 
 type MutationRequest struct {
-	CommandID   string
-	InputDigest string
-	Operation   string
-	Input       operations.MutationInput
-	origin      string
-	source      string
-	service     *teamup.ServiceContext
+	CommandID     string
+	InputDigest   string
+	Operation     string
+	Input         operations.MutationInput
+	origin        string
+	source        string
+	service       *teamup.ServiceContext
+	continueClear bool
 }
 
 type ConfigureOptionsRequest struct {
@@ -150,7 +151,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	// The core issues effect authority for exactly the commands that create a
 	// room effect. Without it such a command could not register, confirm or
 	// claim, so it is refused before anything is reserved.
-	creates := command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" || command.OperationID == "controller.acquire"
+	creates := command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" || command.OperationID == "controller.acquire" || command.OperationID == "worker.clear"
 	if authority := command.EffectAuthority; authority != nil {
 		// The command's journal records the core effect epoch it was
 		// dispatched with.
@@ -273,7 +274,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		return handler.conversation(ctx, command)
 	case "worker.message", "worker.message-cancel", "worker.message-discard", "worker.message-resend", "worker.message-steer":
 		return handler.message(ctx, command)
-	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task":
+	case "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.clear", "worker.compact":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
 			return invalidArguments()
@@ -287,7 +288,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
 	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task", "worker.remove",
-		"worker.cancel", "worker.close-unresolved":
+		"worker.cancel", "worker.close-unresolved", "worker.clear", "worker.compact":
 		return true, true
 	case "worker.list", "worker.processes", "worker.inspect", "worker.configure-options", "worker.spawn-options", "worker.enroll-candidates",
 		"worker.turns", "worker.conversation", "worker.conversation-item":
@@ -313,7 +314,7 @@ func messageOperation(id string) bool {
 
 // coordinatorOperation: the operations a coordinator the core resolved may call.
 func coordinatorOperation(id string) bool {
-	return conversationOperation(id) || messageOperation(id) || id == "worker.processes"
+	return conversationOperation(id) || messageOperation(id) || id == "worker.processes" || id == "worker.spawn" || id == "worker.enroll" || id == "worker.remove" || id == "worker.clear" || id == "worker.compact"
 }
 
 // conversation serves the three read operations. A history that cannot be read

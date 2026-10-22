@@ -148,6 +148,15 @@ func (client *fakeControlOwnerClient) ClaimControlOwner(_ context.Context, reque
 	}
 	key := ownerSubject(request.SubjectNamespace, request.SubjectValue)
 	current := client.owners[key]
+	registration := client.registrations[request.BindingID]
+	if current.Owner == nil && registration.Linked && registration.MemberID != nil {
+		for _, prior := range client.owners {
+			if prior.MemberID == *registration.MemberID && prior.Owner != nil && prior.Owner.BindingID == request.BindingID && prior.Owner.ControlMode == "byoc" {
+				current = prior
+				break
+			}
+		}
+	}
 	var revision int64
 	if current.Owner != nil {
 		revision = current.Owner.Revision
@@ -165,10 +174,12 @@ func (client *fakeControlOwnerClient) ClaimControlOwner(_ context.Context, reque
 	if request.SubjectValue == nativeThread2 || request.SubjectValue == copilotFixtureSessionTwo || request.SubjectValue == cursorFixtureSessionTwo {
 		member = nativeMember2
 	}
+	if registration.Linked && registration.MemberID != nil {
+		member = *registration.MemberID
+	}
 	owner := teamup.ControlOwner{ControlMode: "managed", ServiceID: "svc_00000000000000000000000000", EnablementRevision: 1, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
 	epoch := int64(1)
 	current = teamup.ControlOwnerResult{MemberID: member, MemberEpoch: &epoch, Owner: &owner}
-	registration := client.registrations[request.BindingID]
 	registration.Linked = true
 	registration.MemberID = &member
 	registration.MemberEpoch = &epoch

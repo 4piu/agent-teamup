@@ -41,6 +41,9 @@ type Service struct {
 	PreviewBytes int
 	// ItemBudget bounds one whole item; zero means the default.
 	ItemBudget int64
+	// Old Codex native history needs thread/resume to load. Clear forbids
+	// resuming it, so the archived scope shows its saved turn log instead.
+	clearedCodex bool
 }
 
 // DefaultItemBudget is the largest single item a reply carries.
@@ -258,7 +261,7 @@ type HistoryState struct {
 // (20, 10, 5, 2, 1) for an oversized page, about 55 ms each.
 // A single turn that still does not fit has its previews shortened (16 KiB down to 1 KiB), and then keeps only its
 // newest items that fit, with the count of earlier items left out in omitted_items.
-func (s Service) Conversation(ctx context.Context, bindingID string, limit int, cursor string) (ConversationPage, error) {
+func (s Service) conversationSingle(ctx context.Context, bindingID string, limit int, cursor string) (ConversationPage, error) {
 	if limit == 0 {
 		limit = history.DefaultPageTurns
 	}
@@ -505,6 +508,9 @@ func (s Service) conversationPage(ctx context.Context, bindingID string, limit i
 // readNative reads a page of the harness's own history. What cannot be read is
 // reported, never returned as an empty page.
 func (s Service) readNative(ctx context.Context, target history.Target, cursor string, limit int) history.Page {
+	if s.clearedCodex {
+		return history.Page{Unavailable: &clearedCodexHistory}
+	}
 	reader := s.Readers[target.AdapterID]
 	switch {
 	case reader == nil:
@@ -826,6 +832,13 @@ func mergeOrder(native, logOnly []Entry) []Entry {
 
 // Item reads one item of one native turn whole.
 func (s Service) Item(ctx context.Context, bindingID, turnKey, itemID string) (history.Item, error) {
+	return s.itemFromSessions(ctx, bindingID, turnKey, itemID)
+}
+
+func (s Service) itemSingle(ctx context.Context, bindingID, turnKey, itemID string) (history.Item, error) {
+	if s.clearedCodex {
+		return history.Item{}, history.UnavailableError{Unavailable: clearedCodexHistory}
+	}
 	binding, err := s.Store.Get(ctx, bindingID)
 	if err != nil {
 		return history.Item{}, err

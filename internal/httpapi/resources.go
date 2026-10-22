@@ -476,12 +476,13 @@ func (value *messagePriority) UnmarshalJSON(data []byte) error {
 }
 
 type messageCreateRequest struct {
-	ChannelID          string          `json:"channel_id"`
-	RecipientMemberIDs []string        `json:"recipient_member_ids"`
-	SelectorProvenance json.RawMessage `json:"selector_provenance,omitempty"`
-	Priority           messagePriority `json:"priority"`
-	Content            contentRequest  `json:"content"`
-	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
+	AcknowledgeIDs     connectorchat.AcknowledgmentIDs `json:"acknowledge_ids,omitempty"`
+	ChannelID          string                          `json:"channel_id"`
+	RecipientMemberIDs []string                        `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage                 `json:"selector_provenance,omitempty"`
+	Priority           messagePriority                 `json:"priority"`
+	Content            contentRequest                  `json:"content"`
+	ReplyToMessageID   string                          `json:"reply_to_message_id,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Mentions is decoded strictly by chat.ParseMentions.
@@ -542,6 +543,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
 		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch, Mentions: mentions,
+		AcknowledgeIDs: body.AcknowledgeIDs,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -551,7 +553,15 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed})
+	writeJSON(writer, status, sendMessageDocument(result))
+}
+
+func sendMessageDocument(result chat.SendMessageResult) map[string]any {
+	document := map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed}
+	if result.Acknowledgments != nil {
+		document["acknowledgments"] = result.Acknowledgments
+	}
+	return document
 }
 
 func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *http.Request) {

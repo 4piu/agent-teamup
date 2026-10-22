@@ -264,6 +264,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	fresh := binding.NativeLocator == ""
 	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
@@ -272,7 +273,11 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode worker profile is invalid")
 	}
 	profile.Workspace = manager.config.Workspace
-	profile.Model, profile.ReasoningEffort = "", ""
+	if fresh {
+		profile = clearedProfile(profile, binding)
+	} else {
+		profile.Model, profile.ReasoningEffort = "", ""
+	}
 	profile, err = prepareRuntime(ctx, manager.openCodeRuntime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
@@ -306,6 +311,22 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	}()
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if fresh {
+		model, modelErr := openCodeModel(profile)
+		if modelErr != nil {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", modelErr.Error())
+		}
+		createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
+		session, createErr := controller.CreateSession(createCtx, managedopencode.CreateOptions{Title: "Teamup managed worker", Model: model})
+		cancelCreate()
+		if createErr != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", createErr.Error())
+		}
+		binding.NativeLocator = session.ID
+		if err = manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
 	}
 	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
 		return manager.finishOwnershipError(ctx, request.CommandID, err)

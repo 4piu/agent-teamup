@@ -4,7 +4,7 @@ import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, Worker
 import {failureText, OwnWording} from "./failure";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-steer", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.enroll-candidates", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "worker.clear", "worker.compact", "worker.turns", "worker.conversation", "worker.conversation-item", "worker.processes", "worker.message", "worker.message-cancel", "worker.message-steer", "worker.message-resend", "worker.message-discard", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -63,7 +63,8 @@ export function managerOutdated(plugins: PluginStatus[], service: ServiceView | 
 
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
   const version = id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1;
-  return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));
+  return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator") &&
+    (!["worker.clear", "worker.compact"].includes(id) || operation.destructive));
 }
 
 export function managerArguments(id: ManagerOperationID, fields: Record<string, string | number | boolean | undefined>): Record<string, unknown> {
@@ -107,6 +108,8 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
       if (!result.model && !result.reasoning_effort) throw new Error("Model or reasoning effort is required.");
       return result;
     }
+    case "worker.clear":
+    case "worker.compact":
     case "controller.acquire":
     case "controller.release":
     case "controller.pause":
@@ -120,6 +123,8 @@ export function managerConfirmation(operation: ServiceOperation, service: Servic
     "worker.spawn": "create a new pinned native conversation and managed room worker",
     "worker.enroll": "adopt the exact existing native conversation into managed control",
     "worker.configure": "change provider configuration while keeping the same worker identity and conversation",
+    "worker.clear": "start a new conversation, keep the same worker and room history, and preserve the old conversation for reading only",
+    "worker.compact": "ask the worker's app to compact its current conversation once, without retrying",
     "controller.acquire": "acquire native writer control for the exact pinned conversation",
     "controller.release": "stop Teamup control while idle and release the native conversation for external use",
     "controller.pause": "block new deliveries now, then release the managed controller after its current task finishes; the current task is not interrupted",
@@ -584,7 +589,7 @@ export class RuntimeController {
   private refreshAfterTerminal(command: ServiceCommand, flush = true): void {
     const service = managerService(this.state.plugins, this.state.services);
     if (command.service_id !== service?.service_id || !terminalStates.has(command.state) ||
-      !["worker.spawn", "worker.enroll", "worker.remove", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(command.operation_id)) return;
+      !["worker.spawn", "worker.enroll", "worker.remove", "worker.configure", "worker.clear", "worker.compact", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(command.operation_id)) return;
     const key = `${command.command_id}:${command.revision}`;
     if (this.terminalWorkerChanges.has(key)) return;
     this.terminalWorkerChanges.add(key);

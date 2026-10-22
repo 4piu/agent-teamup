@@ -20,6 +20,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	fresh := binding.NativeLocator == ""
 	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
@@ -30,7 +31,11 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	profile.Workspace = manager.config.Workspace
 	// Exact resume inherits the native conversation's current defaults. The
 	// initial profile and requested settings remain intent, not restore policy.
-	profile.Model, profile.ReasoningEffort = "", ""
+	if fresh {
+		profile = clearedProfile(profile, binding)
+	} else {
+		profile.Model, profile.ReasoningEffort = "", ""
+	}
 	profile, err = prepareRuntime(ctx, manager.runtime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
@@ -87,20 +92,47 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 	}
-	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	if !fresh {
+		if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
 	}
-	if err = plane.SetManagedContext(acquisition.context); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	if !fresh {
+		if err = plane.SetManagedContext(acquisition.context); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native resume boundary could not be recorded")
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
-	observation, err := controller.Resume(resumeCtx, resumeOptions(profile, binding.NativeLocator, proxyConfig))
+	var observation codex.ControllerObservation
+	if fresh {
+		observation, err = controller.Start(resumeCtx, startOptions(profile, proxyConfig))
+	} else {
+		observation, err = controller.Resume(resumeCtx, resumeOptions(profile, binding.NativeLocator, proxyConfig))
+	}
 	cancelResume()
 	if err != nil {
 		return manager.finishNativeError(ctx, request.CommandID, err)
+	}
+	if fresh {
+		binding.NativeLocator = observation.Thread.ID
+		if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "reserved"); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
+		if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
+		if err = plane.SetManagedContext(acquisition.context); err != nil {
+			return manager.finishOwnershipError(ctx, request.CommandID, err)
+		}
 	}
 	if observation.Thread.ID != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Codex resumed a different native conversation")

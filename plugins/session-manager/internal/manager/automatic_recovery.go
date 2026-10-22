@@ -85,6 +85,17 @@ func (manager *NativeManager) currentStoreServiceContext() *store.ServiceContext
 }
 
 func (manager *NativeManager) reserveMutation(ctx context.Context, request MutationRequest) (store.Binding, store.Journal, bool, error) {
+	if request.continueClear {
+		binding, err := manager.store.Get(ctx, request.Input.BindingID)
+		if err != nil {
+			return binding, store.Journal{}, false, err
+		}
+		journal, found, err := manager.store.Journal(ctx, request.CommandID)
+		if err != nil || !found || journal.Operation != "worker.clear" || journal.Terminal != "" || journal.Phase != "reserved" || binding.ActiveCommandID != request.CommandID {
+			return binding, journal, false, store.ErrPhase
+		}
+		return binding, journal, false, nil
+	}
 	origin := request.origin
 	if origin == "" {
 		origin = store.JournalOriginCoreCommand

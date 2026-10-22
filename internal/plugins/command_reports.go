@@ -74,7 +74,7 @@ func (repository *ProjectRepository) ReportServiceCommandEvidence(ctx context.Co
 	if !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
-	effectful := command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" || command.OperationID == "controller.acquire"
+	effectful := command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" || command.OperationID == "controller.acquire" || command.OperationID == "worker.clear"
 	if effectful && request.EffectAuthority == nil {
 		return out, ErrServiceCommandInvalid
 	}

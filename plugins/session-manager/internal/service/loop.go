@@ -15,8 +15,10 @@ import (
 
 var publishedOperations = []teamup.PublishedOperation{
 	{ID: "worker.spawn-options", Version: 1, AllowedCallers: []string{"operator"}},
-	{ID: "worker.spawn", Version: 3, AllowedCallers: []string{"operator"}},
-	{ID: "worker.enroll", Version: 4, AllowedCallers: []string{"operator"}},
+	{ID: "worker.spawn", Version: 3, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.enroll", Version: 4, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.clear", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
+	{ID: "worker.compact", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
 	{ID: "worker.enroll-candidates", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "worker.list", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "worker.processes", Version: 1, AllowedCallers: []string{"operator", "coordinator"}},
@@ -26,7 +28,7 @@ var publishedOperations = []teamup.PublishedOperation{
 	{ID: "controller.acquire", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.release", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "worker.cancel", Version: 1, AllowedCallers: []string{"operator"}},
-	{ID: "worker.remove", Version: 2, AllowedCallers: []string{"operator"}},
+	{ID: "worker.remove", Version: 2, AllowedCallers: []string{"operator", "coordinator"}},
 	{ID: "worker.close-unresolved", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.pause", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.stop-task", Version: 1, AllowedCallers: []string{"operator"}},

@@ -60,7 +60,8 @@ type canonicalMessageRequest struct {
 	// Absent for a send without a question batch, likewise.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Absent for a send without mentions, likewise.
-	Mentions json.RawMessage `json:"mentions,omitempty"`
+	Mentions       json.RawMessage `json:"mentions,omitempty"`
+	AcknowledgeIDs []string        `json:"acknowledge_ids,omitempty"`
 }
 
 type canonicalAttachment struct {
@@ -68,6 +69,14 @@ type canonicalAttachment struct {
 	MediaType string `json:"media_type"`
 	SizeBytes int64  `json:"size_bytes"`
 	SHA256    string `json:"sha256"`
+}
+
+// Store the complete repository projection, bypassing Message.MarshalJSON's
+// smaller historical log shape, so retries retain the original receipt.
+type storedSendMessage Message
+type sendAcknowledgmentReceipt struct {
+	Message         storedSendMessage
+	Acknowledgments []AckItem
 }
 
 type messageAdmission struct {
@@ -115,7 +124,7 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 		if _, deleting := r.deletingChannels[request.ChannelID]; deleting {
 			return ErrChannelBusy
 		}
-		replayed, found, err := r.findMessageReplay(ctx, tx, sender.ID, request.IdempotencyKey, prepared.digest)
+		replayed, found, err := r.findMessageReplay(ctx, tx, sender.ID, request.IdempotencyKey, prepared.digest, request.AcknowledgeIDs != nil)
 		if err != nil {
 			return err
 		}
@@ -305,6 +314,17 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 	if err != nil {
 		return SendMessageResult{}, err
 	}
+	if admission.bridge == nil && len(request.AcknowledgeIDs) > 0 {
+		result.Acknowledgments = make([]AckItem, 0, len(request.AcknowledgeIDs))
+		for _, id := range request.AcknowledgeIDs {
+			item, err := r.acknowledgeItemTx(ctx, tx, admission.actor, admission.sender.ID, id, now.UnixMicro())
+			if err != nil {
+				return SendMessageResult{}, err
+			}
+			result.Acknowledgments = append(result.Acknowledgments, item)
+		}
+		r.queueBatchLocked(admission.sender.ID)
+	}
 	// A batch's receipt is measured with its largest fixed terminal metadata,
 	// so it still fits once the batch closes; answers are budgeted at submit.
 	// Mentions are measured with their current names, as loaded.
@@ -313,12 +333,26 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		terminal := messagewire.TerminalQuestionBatchForMeasure(*measured.QuestionBatch, messageID)
 		measured.QuestionBatch = &terminal
 	}
-	encoded, err := messagewire.SendReceiptBytes(measured, request.IdempotencyKey)
+	var encoded int64
+	if result.Acknowledgments != nil {
+		encoded, err = messagewire.SendReceiptBytes(measured, request.IdempotencyKey, result.Acknowledgments)
+	} else {
+		encoded, err = messagewire.SendReceiptBytes(measured, request.IdempotencyKey)
+	}
 	if err != nil {
 		return SendMessageResult{}, err
 	}
 	if encoded > r.settings.MaxToolResultBytes {
 		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.MaxToolResultBytes, Size: encoded}
+	}
+	if result.Acknowledgments != nil {
+		body, err := json.Marshal(sendAcknowledgmentReceipt{storedSendMessage(result.Message), result.Acknowledgments})
+		if err != nil {
+			return SendMessageResult{}, fmt.Errorf("encode send acknowledgment receipt: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO message_send_receipts(message_id, result_json) VALUES(?, ?)`, messageID, string(body)); err != nil {
+			return SendMessageResult{}, fmt.Errorf("record send acknowledgment receipt: %w", err)
+		}
 	}
 	// A size refusal rolls back the entire admission and charges no rate use.
 	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
@@ -345,6 +379,13 @@ event_sequence, service_id, represented_member_id) VALUES(?, ?, ?)`,
 }
 
 func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, error) {
+	if request.AcknowledgeIDs != nil {
+		ids, err := validateAcknowledgmentIDs(request.AcknowledgeIDs)
+		if err != nil {
+			return preparedMessageRequest{}, err
+		}
+		request.AcknowledgeIDs = ids
+	}
 	if err := identity.Validate(request.ChannelID, "chn"); err != nil {
 		return preparedMessageRequest{}, errors.New("invalid channel ID")
 	}
@@ -430,7 +471,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
 		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
-		QuestionBatch: questionBatch, Mentions: mentions,
+		QuestionBatch: questionBatch, Mentions: mentions, AcknowledgeIDs: request.AcknowledgeIDs,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -611,6 +652,7 @@ func (r *Repository) findMessageReplay(
 	tx *sql.Tx,
 	senderID, key string,
 	digest [sha256.Size]byte,
+	withAcknowledgments bool,
 ) (SendMessageResult, bool, error) {
 	var storedDigest []byte
 	var messageID string
@@ -626,6 +668,21 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'message.create' AND id
 	}
 	if !bytes.Equal(storedDigest, digest[:]) {
 		return SendMessageResult{}, false, ErrIdempotencyConflict
+	}
+	if withAcknowledgments {
+		var body string
+		if err := tx.QueryRowContext(ctx, `SELECT result_json FROM message_send_receipts WHERE message_id = ?`, messageID).Scan(&body); err != nil {
+			return SendMessageResult{}, false, fmt.Errorf("read send acknowledgment receipt: %w", err)
+		}
+		var receipt sendAcknowledgmentReceipt
+		if err := json.Unmarshal([]byte(body), &receipt); err != nil {
+			return SendMessageResult{}, false, fmt.Errorf("decode send acknowledgment receipt: %w", err)
+		}
+		message := Message(receipt.Message)
+		if bytes.Equal(message.SelectorProvenance, []byte("null")) {
+			message.SelectorProvenance = nil
+		}
+		return SendMessageResult{Message: message, Acknowledgments: receipt.Acknowledgments}, true, nil
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, senderID, messageID)
 	return result, true, err

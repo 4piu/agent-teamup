@@ -64,7 +64,7 @@
       "version": 3,
       "description": "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.",
       "destructive": true,
-      "allowed_callers": ["operator"],
+      "allowed_callers": ["operator", "coordinator"],
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -167,7 +167,7 @@
       "version": 4,
       "description": "Adopt and attach one exact existing native conversation by its native ID.",
       "destructive": true,
-      "allowed_callers": ["operator"],
+      "allowed_callers": ["operator", "coordinator"],
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1827,7 +1827,7 @@
       "version": 2,
       "description": "Remove a managed worker: stop its controller and owned process without draining, retire the binding so it never runs again, and hand the conversation back as BYOC. conversation chooses keep (the default), archive or delete; archive and delete need the exact confirmation and finish only with the harness's own proof, and an unsupported choice keeps the conversation and is reported by name. With confirm_upgrade, an earlier removal's kept conversation is archived or deleted as a new revision of that removal; the operator must acknowledge that a released conversation may be in use outside Teamup and that delete is irreversible. The result is the admitted control; cleanup proof follows on worker.inspect.",
       "destructive": true,
-      "allowed_callers": ["operator"],
+      "allowed_callers": ["operator", "coordinator"],
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -2353,6 +2353,70 @@
           },
           "recovery": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["state", "code", "summary", "at"], "properties": {"state": {"enum": ["failed", "uncertain"]}, "code": {"type": "string", "minLength": 1, "maxLength": 64}, "summary": {"type": "string", "minLength": 1, "maxLength": 1024}, "at": {"type": "string", "format": "date-time"}}}]}
         }
+      }
+    },
+    {
+      "id": "worker.clear",
+      "version": 1,
+      "description": "Clear the idle worker conversation and create a fresh native conversation at its next start, preserving its member, settings and history.",
+      "destructive": true,
+      "allowed_callers": [
+        "operator",
+        "coordinator"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "binding_id",
+          "expected_revision"
+        ],
+        "properties": {
+          "binding_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "id": "worker.compact",
+      "version": 1,
+      "description": "Compact the idle worker conversation using its app native compaction once.",
+      "destructive": true,
+      "allowed_callers": [
+        "operator",
+        "coordinator"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "binding_id",
+          "expected_revision"
+        ],
+        "properties": {
+          "binding_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "result_schema": {
+        "type": "object"
       }
     }
   ],

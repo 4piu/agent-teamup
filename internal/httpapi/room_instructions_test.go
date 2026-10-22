@@ -56,8 +56,15 @@ func TestRoomInstructionsHTTPReadAndEditAuthority(t *testing.T) {
 	if r := f.api.request(http.MethodGet, path, "", f.agentHandle, nil); r.Code != http.StatusOK {
 		t.Fatalf("coordinator read=%d %s", r.Code, r.Body)
 	}
-	if r := f.api.request(http.MethodPut, path, `{"expected_revision":1,"text":"coordinator"}`, f.agentHandle, nil); r.Code != http.StatusForbidden {
+	if r := f.api.request(http.MethodPut, path, `{"expected_revision":1,"text":"coordinator"}`, f.agentHandle, nil); r.Code != http.StatusOK {
 		t.Fatalf("coordinator write=%d %s", r.Code, r.Body)
+	} else {
+		assertContractSchema(t, "/components/schemas/RoomInstructions", r.Body.Bytes())
+		var policy roomInstructionsDocument
+		decodeResponse(t, r, &policy)
+		if policy.AuthorRole == nil || *policy.AuthorRole != "agent" || policy.AuthorMemberID == nil || *policy.AuthorMemberID != member.ID {
+			t.Fatalf("coordinator attribution = %+v", policy)
+		}
 	}
 	if _, err := f.api.repo.CloseSession(context.Background(), credentialFromHandle(t, f.agentHandle)); err != nil {
 		t.Fatal(err)

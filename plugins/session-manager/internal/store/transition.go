@@ -40,9 +40,19 @@ func completeTransition(b Binding, j Journal, terminal string, patch Patch) (com
 			b.ControllerState = "none"
 			b.TurnState = "idle"
 			b.AttachmentState = "unknown"
+		case "worker.clear":
+			b.TurnState = "idle"
+			if b.NativeLocator != "" {
+				b.ControllerState = "ready"
+				b.AttachmentState = "online"
+				b.AvailabilityCode = "ready"
+			} else {
+				b.ControllerState = "none"
+				b.AttachmentState = "unknown"
+			}
 		}
 	}
-	if terminal == "succeeded" && j.HasServiceContext && !patch.RecoveredControllerAbsent && (j.Operation == "worker.spawn" || j.Operation == "worker.enroll" || (j.Operation == "controller.acquire" && !pausedAcquire)) {
+	if terminal == "succeeded" && j.HasServiceContext && !patch.RecoveredControllerAbsent && (j.Operation == "worker.spawn" || j.Operation == "worker.enroll" || (j.Operation == "worker.clear" && b.ControllerState == "ready") || (j.Operation == "controller.acquire" && !pausedAcquire)) {
 		b.DesiredRunning = true
 		b.DesiredSourceAcquisitionID = AcquisitionID(j)
 		b.RecoveryAttemptConsumed = false

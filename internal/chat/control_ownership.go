@@ -128,14 +128,12 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		kind := ""
 		legacy := !validEffectAuthority(request.EffectAuthority) && !validEffectAuthority(binding.Authority)
 		if !legacy {
-			kind, err = r.authorizeEffectTx(ctx, tx, actor, request.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire")
+			kind, err = r.authorizeEffectTx(ctx, tx, actor, request.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire", "worker.clear")
 			if err != nil {
 				return err
 			}
 		}
-		if binding.Subject != nil && *binding.Subject != request.Subject {
-			return ErrBindingConflict
-		}
+		rotate := false
 		var member Member
 		if binding.MemberID != "" {
 			member, err = getMemberTx(ctx, tx, binding.MemberID, "")
@@ -143,12 +141,21 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 				return err
 			}
 			if member.ConnectorNamespace != request.Subject.Namespace || member.ConnectorSubjectValue != request.Subject.Value {
-				return ErrBindingConflict
+				rotate, err = r.mayReplaceWorkerConversationTx(ctx, tx, actor, request, binding)
+				if err != nil {
+					return err
+				}
+				if !rotate {
+					return ErrBindingConflict
+				}
 			}
 			if err := requireCurrentIncarnationTx(ctx, tx, binding.MemberID, binding.MemberEpoch); err != nil {
 				return err
 			}
 		} else {
+			if binding.Subject != nil && *binding.Subject != request.Subject {
+				return ErrBindingConflict
+			}
 			member, err = findLiveAgentBySubjectTx(ctx, tx, request.Subject)
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return err
@@ -191,6 +198,16 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		}
 		if member.CurrentSessionID != "" {
 			return ErrMemberAlreadyOnline
+		}
+		if rotate {
+			if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET connector_namespace=?,connector_subject_value=? WHERE member_id=? AND retired_at_us IS NULL`, request.Subject.Namespace, request.Subject.Value, member.ID); err != nil {
+				return err
+			}
+			if binding.Subject != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE worker_bindings SET subject_namespace=?,subject_value=? WHERE binding_id=?`, request.Subject.Namespace, request.Subject.Value, request.BindingID); err != nil {
+					return err
+				}
+			}
 		}
 		if binding.MemberID == "" {
 			member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
@@ -320,7 +337,7 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	// Continuation is tied to the exact persisted authority. A dispatched
 	// command or active recovery may attach; a proved successful command may
 	// continue only this already-owned acquisition.
-	if _, err := r.authorizeEffectTx(ctx, tx, *owner, current.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire"); err != nil {
+	if _, err := r.authorizeEffectTx(ctx, tx, *owner, current.EffectAuthority, "worker.spawn", "worker.enroll", "controller.acquire", "worker.clear"); err != nil {
 		if strings.HasPrefix(current.EffectAuthority.CommandID, "cmd_manager_recovery_") {
 			var valid bool
 			qerr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_recovery_authorities WHERE service_id=? AND command_id=? AND binding_id=? AND member_id=? AND epoch=? AND state='succeeded')`, owner.ServiceID, current.EffectAuthority.CommandID, owner.BindingID, memberID, current.EffectAuthority.Epoch).Scan(&valid)
@@ -336,7 +353,7 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 		var epoch int64
 		var cutoff sql.NullString
 		qerr := tx.QueryRowContext(ctx, `SELECT service_id,operation_id,state,effect_epoch,effect_cutoff_reason FROM plugin_service_commands WHERE command_id=?`, current.EffectAuthority.CommandID).Scan(&service, &operation, &state, &epoch, &cutoff)
-		if qerr != nil || service != owner.ServiceID || state != "succeeded" || cutoff.Valid || epoch != current.EffectAuthority.Epoch || (operation != "worker.spawn" && operation != "worker.enroll" && operation != "controller.acquire") {
+		if qerr != nil || service != owner.ServiceID || state != "succeeded" || cutoff.Valid || epoch != current.EffectAuthority.Epoch || (operation != "worker.spawn" && operation != "worker.enroll" && operation != "controller.acquire" && operation != "worker.clear") {
 			return ErrSessionFence
 		}
 	}

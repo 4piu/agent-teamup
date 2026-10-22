@@ -37,7 +37,7 @@ class RuntimeTransport implements RoomTransport {
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
 const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, restart_needed: false, managed_adapters: []});
-const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id)), version: id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1})), ...overrides});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "worker.clear", "worker.compact", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id)), version: id === "worker.enroll" ? 4 : id === "worker.spawn" ? 3 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
@@ -111,6 +111,13 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerArguments("controller.release", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
     expect(managerArguments("controller.pause", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
     expect(managerArguments("controller.stop-task", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+    for (const id of ["worker.clear", "worker.compact"] as const) {
+      expect(managerOperation(service(), id)).toMatchObject({version: 1, destructive: true});
+      expect(managerOperation(service({operations: [{...operation(id, true), version: 2}]}), id)).toBeUndefined();
+      expect(managerOperation(service({operations: [operation(id, false)]}), id)).toBeUndefined();
+      expect(managerArguments(id, {binding_id: "bnd_x", expected_revision: "4", model: "ignored"})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+      expect(() => managerArguments(id, {binding_id: "bnd_x", expected_revision: 0})).toThrow("positive binding revision");
+    }
   });
 
   it("shows Claude for spawning but excludes it from exact enrollment", () => {
@@ -222,6 +229,21 @@ describe("managed Pause controls", () => {
 });
 
 describe("runtime command observation", () => {
+  it.each(["worker.clear", "worker.compact"] as const)("%s preserves the exact request on a lost reply", async (operationID) => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    const worker = binding("bnd_1", "mem_a");
+    transport.postResults = [{command: command("cmd_1", "succeeded", {bindings: [worker], next_cursor: null})}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    transport.postResults = [new TransportResponseLostError(), {command: {...command("cmd_2", "accepted"), operation_id: operationID, destructive: true}}];
+    await expect(controller.submitWorkerAction(operationID, {binding_id: worker.binding_id, expected_revision: worker.revision})).rejects.toBeInstanceOf(TransportResponseLostError);
+    await controller.retryUncertainCommand();
+    const posts = transport.calls.filter(call => call.init?.method === "POST").slice(-2);
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({operation_id: operationID, operation_version: 1, arguments: {binding_id: worker.binding_id, expected_revision: worker.revision}});
+    expect(posts[1].init?.body).toBe(posts[0].init?.body);
+    expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
+    controller.close();
+  });
+
   it("accepts worker.list while dropping effective settings with undeclared fields", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     const worker = {...binding("bnd_1", "mem_a"), effective_settings: {

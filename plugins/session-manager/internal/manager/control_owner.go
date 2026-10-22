@@ -172,6 +172,10 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 		var revision int64
 		if current.Owner != nil {
 			revision = current.Owner.Revision
+		} else if prior := binding.ControlOwner; prior != nil && prior.ControlMode == "byoc" {
+			// Clear preserves this member's ownership sequence while changing
+			// its native subject. The new subject has no inspector row yet.
+			revision = prior.Revision
 		}
 		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.SubjectNamespace, binding.NativeLocator),
 			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision, EffectEpoch: authority.Epoch}

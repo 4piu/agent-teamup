@@ -105,11 +105,11 @@ type InboxSummary struct {
 }
 
 type AckItem struct {
-	ID             string
-	State          string
-	SeenAt         *time.Time
-	AcknowledgedAt *time.Time
-	ClosedReason   string
+	ID             string     `json:"id"`
+	State          string     `json:"state"`
+	SeenAt         *time.Time `json:"seen_at,omitempty"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
+	ClosedReason   string     `json:"closed_reason,omitempty"`
 }
 
 func insertMailboxEntriesTx(ctx context.Context, tx *sql.Tx, messageID, channelID string, sequence int64, priority string, recipients []string) error {
@@ -359,11 +359,7 @@ WHERE display_name = ? AND member_id <> ?)`, displayName, memberID).Scan(&shared
 	return displayName + " (" + memberID[len(memberID)-8:] + ")", nil
 }
 
-// AcknowledgeInbox marks the caller's unread items acknowledged. Per-item
-// outcomes never fail the call; a closed item is an explicit refusal.
-// Acknowledgment is a drain finalizer: it settles state for content already
-// read.
-func (r *Repository) AcknowledgeInbox(ctx context.Context, actor Actor, memberID string, ids []string) ([]AckItem, error) {
+func validateAcknowledgmentIDs(ids []string) ([]string, error) {
 	if len(ids) == 0 || len(ids) > maxHistoryLimit {
 		return nil, fmt.Errorf("%w: acknowledge between 1 and %d IDs", ErrInvalidRequest, maxHistoryLimit)
 	}
@@ -378,10 +374,21 @@ func (r *Repository) AcknowledgeInbox(ctx context.Context, actor Actor, memberID
 			distinct = append(distinct, id)
 		}
 	}
+	return distinct, nil
+}
+
+// AcknowledgeInbox marks the caller's unread items acknowledged. Per-item
+// outcomes never fail the call; a closed item is an explicit refusal.
+// Acknowledgment is a drain finalizer: it settles state for content already read.
+func (r *Repository) AcknowledgeInbox(ctx context.Context, actor Actor, memberID string, ids []string) ([]AckItem, error) {
+	distinct, err := validateAcknowledgmentIDs(ids)
+	if err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var items []AckItem
-	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
+	err = r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		items = items[:0]
 		member, err := r.authorizeMessageSender(ctx, tx, actor)
 		if err != nil {

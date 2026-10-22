@@ -54,6 +54,26 @@ func TestEncodeSendAppliesStableDefaults(t *testing.T) {
 	}
 }
 
+func TestEncodeSendIncludesAcknowledgments(t *testing.T) {
+	input := SendRequest{IdempotencyKey: "send-ack", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "handled", AcknowledgeIDs: []string{"msg_00000000000000000000000001", "ntc_00000000000000000000000002"}}
+	body, _, err := EncodeSend(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		AcknowledgeIDs []string `json:"acknowledge_ids"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil || len(request.AcknowledgeIDs) != 2 || request.AcknowledgeIDs[0] != input.AcknowledgeIDs[0] || request.AcknowledgeIDs[1] != input.AcknowledgeIDs[1] {
+		t.Fatalf("ack wire = %s, %v", body, err)
+	}
+	if err := validateOneCallInput("send", []byte(`{"idempotency_key":"send-ack","channel_id":"c","recipient_member_ids":["m"],"text":"handled","acknowledge_ids":["msg_00000000000000000000000001"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateOneCallInput("send", []byte(`{"idempotency_key":"send-ack","channel_id":"c","recipient_member_ids":["m"],"text":"handled","acknowledge_ids":null}`)); err == nil {
+		t.Fatal("null acknowledgment IDs accepted")
+	}
+}
+
 func TestToolSendRejectsReplacedSelectors(t *testing.T) {
 	for _, field := range []string{`"importance":"high"`, `"delivery":{"method_id":"queue"}`, `"allow_offline_agent":true`, `"correlation_id":"old"`} {
 		if err := validateOneCallInput("send", []byte(`{"idempotency_key":"stable","channel_id":"c","recipient_member_ids":["m"],"text":"hello",`+field+`}`)); err == nil {

@@ -12,6 +12,18 @@ func roomAdminSchema(tool string) map[string]any {
 	properties := map[string]any{"channel_id": text, "expected_revision": map[string]any{"type": "integer", "minimum": 1}}
 	required := []string{"channel_id", "expected_revision"}
 	switch tool {
+	case connectorchat.ToolWorkerClear, connectorchat.ToolWorkerCompact:
+		properties = map[string]any{"binding_id": text, "expected_revision": map[string]any{"type": "integer", "minimum": 1}, "idempotency_key": text}
+		required = []string{"binding_id", "expected_revision", "idempotency_key"}
+	case connectorchat.ToolWorkerRemove:
+		properties = map[string]any{"binding_id": text, "expected_revision": map[string]any{"type": "integer", "minimum": 1}, "conversation": map[string]any{"type": "string", "enum": []string{"keep", "archive", "delete"}}, "confirm": text, "confirm_upgrade": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"control_id", "revision", "ownership_revision", "acknowledge_external_use"}, "properties": map[string]any{"control_id": text, "revision": map[string]any{"type": "integer", "minimum": 1}, "ownership_revision": map[string]any{"type": "integer", "minimum": 1}, "acknowledge_external_use": map[string]any{"type": "boolean"}}}, "idempotency_key": text}
+		required = []string{"binding_id", "expected_revision", "conversation", "idempotency_key"}
+	case connectorchat.ToolWorkerAdd:
+		properties = map[string]any{"harness_id": text, "model": text, "reasoning_effort": text, "profile_id": text, "native_conversation_id": text, "display_name": text, "description": text, "idempotency_key": text}
+		required = []string{"harness_id", "idempotency_key"}
+	case connectorchat.ToolSetRoomInstructions:
+		properties = map[string]any{"expected_revision": map[string]any{"type": "integer", "minimum": 0}, "text": text}
+		required = []string{"expected_revision", "text"}
 	case connectorchat.ToolCreateChannel:
 		properties = map[string]any{"idempotency_key": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"}, "name": text, "description": text}
 		required = []string{"idempotency_key", "name"}

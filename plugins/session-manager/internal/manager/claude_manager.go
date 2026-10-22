@@ -328,6 +328,7 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	fresh := binding.NativeLocator == ""
 	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
 		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
@@ -336,10 +337,20 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude worker profile is invalid")
 	}
 	profile.Workspace = manager.config.Workspace
-	profile.Model, profile.ReasoningEffort = "", ""
+	if fresh {
+		profile = clearedProfile(profile, binding)
+	} else {
+		profile.Model, profile.ReasoningEffort = "", ""
+	}
 	profile, err = prepareRuntime(ctx, manager.claudeRuntime, profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Claude and Teamup executables are unavailable")
+	}
+	if fresh {
+		binding.NativeLocator = uuid.New().String()
+		if err := manager.recordFreshIdentity(ctx, request.CommandID, binding.SubjectNamespace, binding.NativeLocator); err != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", err.Error())
+		}
 	}
 	plane, err := manager.claudeRuntime.OpenControl(binding.ID, binding.NativeLocator)
 	if err != nil {
@@ -371,7 +382,12 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	}
 	launchAttempted = true
 	slot.started()
-	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, acquisition.authority, profile, binding.NativeLocator, mcpConfig)
+	var controller ClaudeController
+	if fresh {
+		controller, err = manager.claudeRuntime.LaunchNew(launchCtx, acquisition.authority, profile, binding.NativeLocator, mcpConfig)
+	} else {
+		controller, err = manager.claudeRuntime.LaunchResume(launchCtx, acquisition.authority, profile, binding.NativeLocator, mcpConfig)
+	}
 	acquisition.launchError = err
 	cancelLaunch()
 	if controller != nil {

@@ -90,6 +90,9 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
 	}
+	if input.AcknowledgeIDs != nil {
+		request["acknowledge_ids"] = input.AcknowledgeIDs
+	}
 	if input.QuestionBatch != nil {
 		// The core validates the batch; only its presence is checked here.
 		if len(input.QuestionBatch.Questions) == 0 {

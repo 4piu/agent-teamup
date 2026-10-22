@@ -84,6 +84,24 @@ func TestRoomPolicyTypedWireAndContextDecode(t *testing.T) {
 	}
 }
 
+func TestRoomPolicyCoordinatorAttribution(t *testing.T) {
+	policy := sharedPolicy(2, "Coordinator policy")
+	role := "agent"
+	policy.AuthorRole = &role
+	body, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded RoomInstructions
+	if err := json.Unmarshal(body, &decoded); err != nil || !decoded.Equal(policy) {
+		t.Fatalf("coordinator policy = %+v, %v", decoded, err)
+	}
+	policy.AuthorMemberID = nil
+	if err := policy.Validate(); err == nil {
+		t.Fatal("agent policy without member accepted")
+	}
+}
+
 func TestRoomPolicyWholeReadRealEncoderBudgets(t *testing.T) {
 	for name, sizer := range map[string]func(string) (int, error){"frame": renderTestFrameSize, "one-call": func(text string) (int, error) {
 		var out bytes.Buffer
