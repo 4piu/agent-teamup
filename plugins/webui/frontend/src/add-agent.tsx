@@ -11,6 +11,7 @@ import type {ServiceCommand} from "./types";
 import "./dialog-results.css";
 import {Button, Dialog, Input, Select} from "./ui";
 import {failureText} from "./failure";
+import {ModelPicker} from "./model-picker-ui";
 
 const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
 export const appName = (id: string) => appNames[id] ?? id;
@@ -224,9 +225,8 @@ export function AddAgentForm({controller, runtime, names, onClose, admission, se
         {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={Boolean(appProblem(entry))}
           title={appProblem(entry)}>{appName(entry.harness_id)}</option>)}
       </Select></label>
-      {mode === "start" && app?.model_selection === "catalog" && <label>Model<Select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}>
-        <option value="" disabled={!app.default_model}>{app.default_model ? `Default (${app.default_model})` : "Choose a model"}</option>
-        {app.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</Select></label>}
+      {mode === "start" && app?.model_selection === "catalog" && <ModelPicker label="Model" models={app.models} value={fields.model ?? ""}
+        onChange={(model) => setFields((current) => ({...current, model, reasoning_effort: ""}))} defaultLabel={app.default_model ? `Default (${app.default_model})` : undefined} />}
       {mode === "start" && app?.model_selection === "explicit" && <label>Model<Input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
         required={!app.default_model} placeholder={app.default_model ?? "Model ID"} /></label>}
       {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<Select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>

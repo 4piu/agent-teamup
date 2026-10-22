@@ -9,6 +9,7 @@ import type {RoomController} from "./state";
 import "./dialog-results.css";
 import type {Member, RoomView, ServiceCommand, WorkerBindingSummary} from "./types";
 import {failureText} from "./failure";
+import {ModelPicker} from "./model-picker-ui";
 
 type MenuDialog =
   | {kind: "explain"; title: string; text: string; action?: {label: string; run: () => void}}
@@ -470,9 +471,7 @@ export function ChangeModelForm({member, runtime, controller, onDone}: {member: 
     <p>Applies to its next turns; the conversation and its history stay the same.</p>
     {runtime.waitingForList?.bindingID === binding.binding_id && <p role="status">Checking the latest worker details before applying your change…</p>}
     {loading ? <p role="status">Loading the model list…</p> : choices
-      ? <div className="model-list-choice"><label>Model<Select value={model} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
-          {!models.some((entry) => entry.model === model) && <option value={model}>{model || "Choose a model"}</option>}
-          {models.map((entry) => <option key={entry.model} value={entry.model}>{entry.display_name ?? entry.model}</option>)}</Select></label>
+      ? <div className="model-list-choice"><ModelPicker label="Model" models={models} value={model} onChange={(chosen) => { setModel(chosen); setEffort(""); }} />
         <IconButton icon="refresh" label="Refresh model list" disabled={reading || list.state === "pending" || !idle} onClick={refresh} /></div>
       : <label>Model<Input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model ID" /></label>}
     {efforts.length > 0 && <label>Effort<Select value={effort} onChange={(event) => setEffort(event.target.value)}>
