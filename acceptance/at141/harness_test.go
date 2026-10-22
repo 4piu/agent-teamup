@@ -25,12 +25,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/testenv"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var builtBinary string
 
+// t11ChildEnv marks T-11's second writer process (wake_log_test.go).
+const t11ChildEnv = "AT141_T11_CHILD"
+
 func TestMain(m *testing.M) {
+	// The tests start teamup and connector subprocesses: never pass this
+	// session's own harness variables into a scratch room.
+	testenv.ScrubHostHarness()
+	if os.Getenv(t11ChildEnv) != "" {
+		os.Exit(m.Run()) // the T-11 second writer process: no build needed
+	}
 	directory, err := os.MkdirTemp("/tmp", "tu-at141-bin-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
