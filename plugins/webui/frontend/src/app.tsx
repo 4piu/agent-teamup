@@ -215,9 +215,10 @@ export function App({controller, browserAccess}: AppProps) {
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
   const lost = disconnectedNotice(room);
-  const notices: StackNotice[] = lost ? [{key: "disconnected", tone: "warning", title: lost,
+  const connectionNotice: StackNotice[] = lost ? [{key: "disconnected", tone: "warning", title: lost,
     detail: room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : connectionFailureDetail(room),
     action: room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
+  const notices: StackNotice[] = [...connectionNotice, ...backgroundNotices(room, controller)];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;
@@ -947,6 +948,21 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
 export function connectionFailureDetail(room: RoomView): string {
   if (room.userRetryFailed) return room.connectionIssue === "response" ? "The room still returned an error." : "Still can't reach the room.";
   return room.connectionIssue === "response" ? "The room returned an error." : "Can't reach the room.";
+}
+
+/**
+ * The two notices for a background read or write that failed (AT-144 D1), below the connection notice. They are only hidden while
+ * the connection is not live, never forgotten: "Disconnected" already explains the failure, and a resync may clear them.
+ */
+export function backgroundNotices(room: RoomView, controller: Pick<RoomController, "refreshOutOfDate" | "retryReadMarks">): StackNotice[] {
+  if (room.connection !== "connected" || room.retrying) return [];
+  const notices: StackNotice[] = [];
+  if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: "Some information may be out of date.",
+    action: {label: "Refresh", onClick: () => void controller.refreshOutOfDate()}});
+  if (room.readMarks) notices.push({key: "read-marks", tone: "warning", title: "Couldn't save your read marks.",
+    detail: room.readMarks.retrying ? "Trying again…" : room.readMarks.reason || undefined,
+    action: room.readMarks.retrying ? undefined : {label: "Try again", onClick: () => void controller.retryReadMarks()}});
+  return notices;
 }
 
 export function disconnectedNotice(room: RoomView): string | undefined {

@@ -954,6 +954,133 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
   const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).readers.map(item=>item.member_id);
   const posts=(transport:FakeTransport,suffix:string)=>transport.calls.filter(c=>c.init?.method==="POST"&&c.path.endsWith(suffix));
 
+  describe("background failures are said, not swallowed (AT-144 D1, D2)",()=>{
+    const reactionsUpdate=(sequence:number,id:string)=>({...readUpdate(sequence,id),event_type:"message.reactions.updated"});
+    const questionPage=(total:number)=>({items:[],next_after_sequence:0,has_more:false,total});
+    const started=async(...rest:unknown[])=>{
+      const transport=new FakeTransport();
+      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unread"]]),tracked("msg_2",2,[["mem_human","unread"]])),...rest];
+      const controller=new RoomController(transport);await controller.start();
+      transport.sources[0].emit("live.snapshot",live());
+      return {transport,controller,source:transport.sources[0]};
+    };
+    const warn=()=>vi.spyOn(console,"warn").mockImplementation(()=>undefined);
+
+    it("#1 says the read marks did not save, and Try again sends the same ones until they do",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      transport.acknowledgeResponses=[new HTTPError(500),new HTTPError(500)];
+      await controller.acknowledgePresented(["msg_1","msg_2"]);
+      expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+      await controller.retryReadMarks();
+      expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+      await controller.retryReadMarks();
+      expect(posts(transport,"/inbox:acknowledge").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids)).toEqual([["msg_1","msg_2"],["msg_1","msg_2"],["msg_1","msg_2"]]);
+      expect(controller.current().readMarks).toBeUndefined();
+      spy.mockRestore();
+    });
+
+    it("#1 the retry runs once at a time and shows that it is running",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      transport.acknowledgeResponses=[new HTTPError(500)];
+      await controller.acknowledgePresented(["msg_1"]);
+      const held=deferred<AcknowledgeResponse>();
+      transport.fetchJSON=(async(path:string,init?:RequestInit)=>path.endsWith("/inbox:acknowledge")?held.promise:FakeTransport.prototype.fetchJSON.call(transport,path,init)) as typeof transport.fetchJSON;
+      const first=controller.retryReadMarks();
+      expect(controller.current().readMarks?.retrying).toBe(true);
+      await controller.retryReadMarks();
+      held.resolve({items:[{id:"msg_1",state:"acknowledged",acknowledged_at:at}]} as AcknowledgeResponse);await first;
+      expect(controller.current().readMarks).toBeUndefined();
+      spy.mockRestore();
+    });
+
+    it("#2 says the inbox and the question count may be old, each cleared only by its own later read",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      expect(controller.current().outOfDate).toBeFalsy();
+      transport.inboxResponses=[new HTTPError(503)];
+      await controller.refreshInbox();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[new TypeError("Failed to fetch")];
+      await controller.refreshQuestionCount();
+      await controller.refreshInbox();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[questionPage(0)];
+      await controller.refreshQuestionCount();
+      expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
+    it("#3 says a message's ticks may be old when its read fails; a later read of it clears; a deleted message says nothing",async()=>{
+      const spy=warn();
+      const {transport,controller,source}=await started();
+      transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","acknowledged"]])]);
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      source.emit("durable.event",readUpdate(4,"msg_1"));transport.runTimer(1);await settle();
+      expect(controller.current().outOfDate).toBe(false);
+      transport.messageReads.set("msg_2",[new HTTPError(404)]);
+      source.emit("durable.event",reactionsUpdate(5,"msg_2"));await settle();
+      expect(controller.current().outOfDate).toBe(false);
+      transport.messageReads.set("msg_2",[new HTTPError(500)]);
+      source.emit("durable.event",reactionsUpdate(6,"msg_2"));await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      spy.mockRestore();
+    });
+
+    it("#4 says the saved sidebar order may be old, until a later read of it succeeds",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      transport.responses=[new HTTPError(500)];
+      await controller.sidebarOrder.load();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[{revision:1,channels:[],members:[]}];
+      await controller.sidebarOrder.load();
+      expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
+    it("#7 says a question card may be old when its re-read fails; a gone message says nothing",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      transport.messageReads.set("msg_q",[new HTTPError(500),new HTTPError(404)]);
+      await expect(controller.refreshQuestionMessage("msg_q")).rejects.toBeInstanceOf(HTTPError);
+      expect(controller.current().outOfDate).toBe(true);
+      expect(await controller.refreshQuestionMessage("msg_q")).toBeUndefined();
+      expect(controller.current().outOfDate).toBe(false);
+      spy.mockRestore();
+    });
+
+    it("Refresh forgets what failed and reads the room once; what fails again is reported again",async()=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      transport.inboxResponses=[new HTTPError(503)];
+      await controller.refreshInbox();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))]; // the order the three reads start in
+      await controller.refreshOutOfDate();await settle();
+      expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
+      expect(controller.current().outOfDate).toBe(false);
+      transport.inboxResponses=[new HTTPError(503)];
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))]; // the order the three reads start in
+      await controller.refreshOutOfDate();await settle();
+      expect(controller.current().outOfDate).toBe(true);
+      spy.mockRestore();
+    });
+
+    it("a failure that happens while the connection is down is kept, not erased",async()=>{
+      const spy=warn();
+      const {transport,controller,source}=await started();
+      transport.inboxResponses=[new HTTPError(503)];
+      await controller.refreshInbox();
+      source.onerror?.();
+      expect(controller.current().connection).not.toBe("connected");
+      expect(controller.current().outOfDate).toBe(true);
+      spy.mockRestore();
+    });
+  });
+
   it("updates the displayed readers after re-fetching the message an acknowledgment event names, coalescing a burst",async()=>{
     const transport=new FakeTransport();
     transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unread"],["mem_peer","unread"]]))];

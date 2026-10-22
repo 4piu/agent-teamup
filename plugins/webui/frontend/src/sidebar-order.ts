@@ -74,7 +74,7 @@ export class SidebarOrderStore {
   private message?: string;
   private problem?: SidebarNotice;
   private readonly listeners = new Set<() => void>();
-  constructor(private readonly transport: RoomTransport) {}
+  constructor(private readonly transport: RoomTransport, private readonly onRead?: (ok: boolean) => void) {}
 
   /** The order to display, with an unconfirmed move applied. */
   current(): SidebarOrder { return this.pending ?? this.saved; }
@@ -92,8 +92,12 @@ export class SidebarOrderStore {
   /** Reads the saved order; keeps what is shown when it cannot be read. */
   async load(): Promise<void> {
     if (this.saving) return;
-    try { this.adopt(await this.transport.fetchJSON<SidebarOrder>("/sidebar-order")); this.notify(); }
-    catch { /* the default order still shows; the next load tries again */ }
+    try { this.adopt(await this.transport.fetchJSON<SidebarOrder>("/sidebar-order")); this.notify(); this.onRead?.(true); }
+    catch (error) {
+      // The order on screen may be old; the room says so until a later read succeeds.
+      console.warn("Teamup sidebar order read failed", error);
+      this.onRead?.(false);
+    }
   }
 
   /**

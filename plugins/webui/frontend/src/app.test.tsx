@@ -1,8 +1,8 @@
 import {renderToStaticMarkup} from "react-dom/server";
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {memberFacts} from "./member-runtime";
 import {connectorBuildNote} from "./composition";
-import {App, connectionFailureDetail, disconnectedNotice, recipientPillIDs} from "./app";
+import {App, backgroundNotices, connectionFailureDetail, disconnectedNotice, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {Message, RoomView} from "./types";
@@ -158,6 +158,26 @@ describe("room shell", () => {
     expect(renderToStaticMarkup(<TestApp controller={controller} />)).not.toContain("connector-skew");
     const note = (member: typeof members[number]) => memberFacts(member as never, undefined, String).some((fact) => fact.label === "Connector" && fact.value === connectorBuildNote);
     expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
+  });
+
+  it("shows the out-of-date and not-saved notices only while connected, and never forgets them (AT-144 D1)", () => {
+    const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
+    const controller = {refreshOutOfDate: vi.fn(async () => undefined), retryReadMarks: vi.fn(async () => undefined)};
+    expect(backgroundNotices(base, controller)).toEqual([]);
+    const failed: RoomView = {...base, outOfDate: true, readMarks: {reason: "The room had a problem with this.", retrying: false}};
+    const shown = backgroundNotices(failed, controller);
+    expect(shown.map((notice) => [notice.key, notice.title, notice.detail, notice.action?.label])).toEqual([
+      ["out-of-date", "Some information may be out of date.", undefined, "Refresh"],
+      ["read-marks", "Couldn't save your read marks.", "The room had a problem with this.", "Try again"]]);
+    shown[0].action!.onClick(); shown[1].action!.onClick();
+    expect(controller.refreshOutOfDate).toHaveBeenCalledTimes(1);
+    expect(controller.retryReadMarks).toHaveBeenCalledTimes(1);
+    // While the connection notice explains the trouble, they are hidden; the state that backs them is untouched.
+    for (const connection of ["connecting", "reconnecting", "disconnected"] as const) expect(backgroundNotices({...failed, connection}, controller)).toEqual([]);
+    expect(backgroundNotices({...failed, retrying: true}, controller)).toEqual([]);
+    expect(backgroundNotices({...failed, connection: "connected"}, controller)).toHaveLength(2);
+    const retrying = backgroundNotices({...base, readMarks: {reason: "x", retrying: true}}, controller);
+    expect(retrying[0]).toMatchObject({detail: "Trying again…", action: undefined});
   });
 
   it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {

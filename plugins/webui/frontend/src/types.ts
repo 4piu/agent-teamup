@@ -499,4 +499,8 @@ export interface RoomView {
   questionCount?: number;
   /** Bumped whenever a question batch copy changes, so views re-read their lists. */
   questionRevision?: number;
+  /** A background read failed and older data is still shown (AT-144 D1). Cleared by the next read of the same thing, or by Refresh. */
+  outOfDate?: boolean;
+  /** Marking messages as read failed (AT-144 D1): the sentence for why, shown with Try again; "retrying" while that request runs. */
+  readMarks?: {reason: string; retrying: boolean};
 }
