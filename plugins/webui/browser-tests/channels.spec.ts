@@ -154,7 +154,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
     await create.getByRole("textbox", {name: "Name"}).fill(entered);
     await create.getByRole("button", {name: "Create", exact: true}).click();
     await expect(create.getByRole("alert")).toHaveCount(1);
-    await expect(create.getByRole("alert")).toHaveText("Enter a channel name.");
+    await expect(create.getByRole("alert")).toHaveText("Give the channel a name.");
     await expect(create.getByRole("textbox", {name: "Name"})).toBeFocused();
     expect(await create.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
     await create.getByRole("button", {name: "Cancel", exact: true}).focus();
