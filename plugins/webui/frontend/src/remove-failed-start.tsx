@@ -8,12 +8,12 @@ import {Button} from "./ui";
 /** Where removing a failed start stands, read from the manager's remove command. */
 export type RemovalStep = {kind: "none" | "waiting" | "removed"} | {kind: "failed"; text: string};
 
-export function removalStep(command: Pick<ServiceCommand, "state" | "terminal_summary"> | undefined): RemovalStep {
+export function removalStep(command: Pick<ServiceCommand, "state"> | undefined): RemovalStep {
   if (!command) return {kind: "none"};
   if (command.state === "succeeded") return {kind: "removed"};
   if (command.state === "failed" || command.state === "cancelled" || command.state === "forced") {
-    const why = command.terminal_summary?.trim();
-    return {kind: "failed", text: `Couldn't clear the failed worker${why ? `: ${why}` : "."}`};
+    // The manager's own wording never reaches the screen; the owner can only try again.
+    return {kind: "failed", text: "Couldn't clear the failed worker. Try again."};
   }
   if (command.state === "outcome_unknown") return {kind: "failed", text: "Couldn't confirm the failed worker was cleared. Try again."};
   return {kind: "waiting"};

@@ -9,9 +9,10 @@ describe("removing a failed start (OpenCode A3)", () => {
     expect(removalStep(undefined)).toEqual({kind: "none"});
     for (const state of ["pending", "running", "admitted"] as const) expect(removalStep({state, terminal_summary: undefined} as never)).toEqual({kind: "waiting"});
     expect(removalStep({state: "succeeded"} as never)).toEqual({kind: "removed"});
-    expect(removalStep({state: "failed", terminal_summary: "The worker could not be stopped."} as never)).toEqual({kind: "failed", text: "Couldn't clear the failed worker: The worker could not be stopped."});
-    expect(removalStep({state: "failed"} as never)).toEqual({kind: "failed", text: "Couldn't clear the failed worker."});
-    expect(removalStep({state: "cancelled"} as never).kind).toBe("failed");
+    // A fixed sentence by outcome: whatever the manager wrote about it is never shown.
+    expect(removalStep({state: "failed", terminal_summary: "The worker could not be stopped.", terminal_code: "internal_error"} as never)).toEqual({kind: "failed", text: "Couldn't clear the failed worker. Try again."});
+    expect(removalStep({state: "failed"} as never)).toEqual({kind: "failed", text: "Couldn't clear the failed worker. Try again."});
+    for (const state of ["cancelled", "forced"] as const) expect(removalStep({state, terminal_summary: "binding is retired"} as never)).toEqual({kind: "failed", text: "Couldn't clear the failed worker. Try again."});
     expect(removalStep({state: "outcome_unknown"} as never)).toEqual({kind: "failed", text: "Couldn't confirm the failed worker was cleared. Try again."});
   });
 
