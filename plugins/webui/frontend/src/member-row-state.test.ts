@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {baseName, isManaged, lastTurnText, memberBadge, rowFact} from "./member-row-state";
+import {baseName, failedStart, isManaged, lastTurnText, memberBadge, rowFact} from "./member-row-state";
 import type {LastTurn} from "./conversation";
 import type {Member, WorkerBindingSummary} from "./types";
 
@@ -122,5 +122,36 @@ describe("a process name is never a path", () => {
     expect(baseName("C:\\Tools\\npm.cmd")).toBe("npm.cmd");
     expect(baseName("python")).toBe("python");
     expect(baseName("/")).toBe("/");
+  });
+});
+
+// OpenCode A2: a definite failed start is one failed entry, never an offline agent that runs on its own.
+describe("a failed start (OpenCode A2)", () => {
+  const failed = binding({binding_state: "failed", controller_state: "none", conversation_state: "unavailable", origin_command_id: "cmd_start"});
+  const commands = [{command_id: "cmd_other", terminal_summary: "elsewhere"}, {command_id: "cmd_start", terminal_summary: "OpenCode started but didn't connect to Teamup."}];
+
+  it("reads Not started, even for an offline agent that the room holds as self-run", () => {
+    expect(labelOf(agent({presence: "offline", control_mode: "byoc"}), failed)).toBe("Not started/danger");
+    expect(labelOf(agent({presence: "online"}), failed)).toBe("Not started/danger");
+    expect(labelOf(agent({presence: "offline", control_mode: "byoc"}))).toBe("Offline/outline");
+  });
+
+  it("says why from the start command's own sentence, and never invents one", () => {
+    expect(failedStart(failed, commands)).toBe("Couldn't start: OpenCode started but didn't connect to Teamup.");
+    expect(failedStart(failed, [])).toBe("Couldn't start.");
+    expect(failedStart(failed, [{command_id: "cmd_start", terminal_summary: "  "}])).toBe("Couldn't start.");
+  });
+
+  it("applies only to a failed binding that still has its member", () => {
+    expect(failedStart(binding(), commands)).toBeUndefined();
+    expect(failedStart({...failed, member_id: null}, commands)).toBeUndefined();
+    expect(failedStart(undefined, commands)).toBeUndefined();
+    expect(labelOf(agent(), {...failed, member_id: null})).not.toContain("Not started");
+  });
+
+  it("is the row's one fact line, ahead of every other", () => {
+    const fact = rowFact(agent({presence: "offline"}), failed, undefined, memberBadge(agent({presence: "offline"}), failed), failedStart(failed, commands));
+    expect(fact).toEqual({kind: "failed", warn: true, text: "Couldn't start: OpenCode started but didn't connect to Teamup."});
+    expect(rowFact(human(), failed, undefined, memberBadge(human()), "x")).toBeUndefined();
   });
 });

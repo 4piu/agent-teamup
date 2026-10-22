@@ -1,7 +1,7 @@
 import {duration} from "./process-ui";
 import {endedWords, roomActionText, type LastTurn} from "./conversation";
 import type {BadgeTone} from "./ui";
-import type {Member, WorkerBindingSummary} from "./types";
+import type {Member, ServiceCommand, WorkerBindingSummary} from "./types";
 
 export interface RowBadge { label: string; tone: BadgeTone; /** The state is still changing: the chip carries a spinner. */ busy?: boolean }
 
@@ -12,6 +12,16 @@ export function isManaged(member: Pick<Member, "control_mode">, binding?: Pick<W
   return member.control_mode === "managed" || binding?.binding_state === "managed";
 }
 
+/**
+ * "Couldn't start: {why}" for an agent whose start the manager definitely failed: its binding is in the failed state, and the room
+ * still holds the member the start created. The reason is the sentence the manager gave for the start command, never raw text.
+ */
+export function failedStart(binding: Pick<WorkerBindingSummary, "binding_state" | "member_id" | "origin_command_id"> | undefined, commands: Pick<ServiceCommand, "command_id" | "terminal_summary">[]): string | undefined {
+  if (!binding || binding.binding_state !== "failed" || !binding.member_id) return undefined;
+  const why = commands.find((command) => command.command_id === binding.origin_command_id)?.terminal_summary?.trim();
+  return why ? `Couldn't start: ${why}` : "Couldn't start.";
+}
+
 /** The one status chip of a member's row, by the first row of the contract's table that matches. */
 export function memberBadge(member: Member, binding?: WorkerBindingSummary): RowBadge {
   const online = member.presence === "online";
@@ -20,6 +30,8 @@ export function memberBadge(member: Member, binding?: WorkerBindingSummary): Row
     const declared = member.human_status?.state;
     return declared && declared in humanBadges ? humanBadges[declared as keyof typeof humanBadges] : {label: "Online", tone: "success"};
   }
+  // A start that failed is one failed entry, not an offline agent that runs on its own.
+  if (member.kind === "agent" && binding?.binding_state === "failed" && binding.member_id) return {label: "Not started", tone: "danger"};
   const managed = isManaged(member, binding);
   // A worker being paused or resumed says so with a spinner; one that needs attention after a pause or resume still reads Paused.
   if (managed && (binding?.pause_state === "fencing" || binding?.pause_state === "pausing")) return {label: "Pausing", tone: "neutral", busy: true};
@@ -71,8 +83,9 @@ export function lastTurnText(last: LastTurn | undefined): {text: string; warn: b
  * connection; the current task (only while Working); processes still running; the last turn. The status word is never
  * repeated here, and an agent with nothing to say has no line.
  */
-export function rowFact(member: Member, binding: WorkerBindingSummary | undefined, last: LastTurn | undefined, badge: RowBadge): RowFact | undefined {
+export function rowFact(member: Member, binding: WorkerBindingSummary | undefined, last: LastTurn | undefined, badge: RowBadge, startFailure?: string): RowFact | undefined {
   if (member.kind === "human") return undefined;
+  if (startFailure) return {kind: "failed", warn: true, text: startFailure};
   const running = processes(binding);
   if (running?.rootGone) {
     const oldest = running.summary.oldest_non_helper;

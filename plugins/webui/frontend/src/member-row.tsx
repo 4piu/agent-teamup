@@ -2,7 +2,7 @@ import {useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import {conversationAccess} from "./conversation";
 import {MemberAvatar} from "./member-card";
 import {MemberMenu} from "./member-menu";
-import {memberBadge, rowFact} from "./member-row-state";
+import {failedStart, memberBadge, rowFact} from "./member-row-state";
 import type {RoomController} from "./state";
 import {DragHandle, type Reorder} from "./sidebar-order-ui";
 import type {Member, RoomView} from "./types";
@@ -27,7 +27,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const touch = useHoverNone();
   const badge = memberBadge(member, binding);
   const last = binding && access?.canTurns ? controller.lastTurns.get(binding.binding_id) : undefined;
-  const fact = rowFact(member, binding, last, badge);
+  const fact = rowFact(member, binding, last, badge, failedStart(binding, controller.runtime.current().commands));
   return <li className="person orderable" {...reorder.rowProps(member.id)}>
     {!touch && <DragHandle label={member.display_name} busy={busy} {...reorder.handleProps(member.id)} />}
     <MemberAvatar member={member} controller={controller} />

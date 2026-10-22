@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {ModelPicker} from "./model-picker-ui";
+import {ModelPicker, ModelPickerView} from "./model-picker-ui";
 
 const models = [{model: "opencode/gemini-4-argon"}, {model: "opencode-go/gemini-4-argon"}, {model: "opencode/flint-40b-free"}];
 const html = (value: string, defaultLabel?: string, list = models) => renderToStaticMarkup(<ModelPicker label="Model" models={list} value={value} onChange={() => undefined} defaultLabel={defaultLabel} />);
@@ -29,5 +29,17 @@ describe("the model picker (OpenCode screen, D4)", () => {
     const markup = html("opencode/retired-model");
     expect(markup).toContain('aria-label="opencode/retired-model"');
     expect(markup.match(/aria-selected="true"/g)).toHaveLength(1);
+  });
+
+  it("says nothing matches, with Clear, only when something was typed", () => {
+    const view = (list: typeof models, query: string) => renderToStaticMarkup(<ModelPickerView label="Model" models={list} value="" query={query} onQuery={() => undefined} onChange={() => undefined} />);
+    const typed = view(models, "kimi");
+    expect(typed).toContain("No model matches “kimi”.");
+    expect(typed).toContain(">Clear<");
+    expect(view(models, "gemini")).not.toContain("No model matches");
+    // An empty catalog is not a search that failed.
+    expect(view([], "")).not.toContain("No model matches");
+    expect(view([], "")).not.toContain(">Clear<");
+    expect(view([], "   ")).not.toContain("No model matches");
   });
 });

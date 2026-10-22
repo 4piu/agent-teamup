@@ -3,15 +3,17 @@ import {groupModels, providerOf, rowName} from "./model-picker";
 
 const models = [
   {model: "opencode-go/gemini-4-argon"}, {model: "opencode/minimax-m3.1-flash-free"}, {model: "opencode/gemini-4-argon"},
-  {model: "opencode-go/minimax-m3.1-flash-free"}, {model: "opencode/Muse-wonder-1.0"}, {model: "plain-model"}, {model: "opencode/flint-40b-free", display_name: "Flint 40B"}
+  {model: "opencode-go/minimax-m3.1-flash-free"}, {model: "opencode/Muse-wonder-1.0"}, {model: "plain-model"}, {model: "opencode/flint-40b-free", display_name: "Flint 40B"},
+  {model: "opencode/zx-9", display_name: "Quartz"}, {model: "zai/glm-5"}
 ];
 const names = (query: string) => groupModels(models, query).map((group) => [group.provider, group.rows.map((row) => row.name)]);
 
 describe("the model picker's list (OpenCode screen, D4)", () => {
   it("groups by provider A to Z with Other last, and orders names A to Z inside each group", () => {
     expect(names("")).toEqual([
-      ["opencode", ["Flint 40B", "gemini-4-argon", "minimax-m3.1-flash-free", "Muse-wonder-1.0"]],
+      ["opencode", ["Flint 40B", "gemini-4-argon", "minimax-m3.1-flash-free", "Muse-wonder-1.0", "Quartz"]],
       ["opencode-go", ["gemini-4-argon", "minimax-m3.1-flash-free"]],
+      ["zai", ["glm-5"]],
       ["Other", ["plain-model"]]
     ]);
   });
@@ -28,6 +30,8 @@ describe("the model picker's list (OpenCode screen, D4)", () => {
     expect(names("go/min")).toEqual([["opencode-go", ["minimax-m3.1-flash-free"]]]);
     expect(names("opencode flint")).toEqual([["opencode", ["Flint 40B"]]]);
     expect(names("flint 40b")).toEqual([["opencode", ["Flint 40B"]]]);
+    // A name that is only a display name, not in the ID, is found by that name (Change model shows it on the row).
+    expect(names("quartz")).toEqual([["opencode", ["Quartz"]]]);
   });
 
   it("takes the provider from before the first slash only", () => {

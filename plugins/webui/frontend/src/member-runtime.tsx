@@ -4,7 +4,7 @@ import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {conversationAccess, type LastTurn} from "./conversation";
 import {ConversationOpener} from "./conversation-ui";
 import {limitHue} from "./member-card-state";
-import {baseName, isManaged, lastTurnText, memberBadge} from "./member-row-state";
+import {baseName, failedStart, isManaged, lastTurnText, memberBadge} from "./member-row-state";
 import {duration} from "./process-ui";
 import type {RoomController} from "./state";
 import {fullTime, formatTime} from "./time-format";
@@ -33,7 +33,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
   return <>
     {part !== "rest" && <MemberCardHeader member={member} binding={binding} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>
-      <MemberCardBody member={member} binding={binding} effective={binding?.effective_settings} last={lastTurn} />
+      <MemberCardBody member={member} binding={binding} effective={binding?.effective_settings} last={lastTurn} startFailure={failedStart(binding, controller.runtime.current().commands)} />
       <MemberCardFooter member={member} controller={controller} onDone={onClose} />
     </>}
   </>;
@@ -51,6 +51,8 @@ function useLastTurn(controller: RoomController, binding: WorkerBindingSummary |
 export function MemberCardHeader({member, binding, titleID, onClose}: {member: Member; binding?: WorkerBindingSummary; titleID?: string; onClose?: () => void}) {
   const badge = memberBadge(member, binding);
   const app = appName(member);
+  // A start that failed is neither managed nor self-run: only the app it was for is named.
+  const chipText = [binding?.binding_state === "failed" && binding.member_id ? undefined : isManaged(member, binding) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ");
   return <div className="member-card-head">
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
@@ -58,7 +60,7 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
         <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>
-        {member.kind !== "human" && <Badge tone="outline">{[isManaged(member, binding) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ")}</Badge>}
+        {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
     </div>
     {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
@@ -68,12 +70,13 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the leftover-process alert, the one note about earlier sessions, and the facts. */
-export function MemberCardBody({member, effective, binding, last, formatTime: render}: {member: Member; effective?: WorkerBindingSummary["effective_settings"]; binding?: WorkerBindingSummary;
+export function MemberCardBody({member, effective, binding, last, startFailure, formatTime: render}: {member: Member; startFailure?: string; effective?: WorkerBindingSummary["effective_settings"]; binding?: WorkerBindingSummary;
   last?: LastTurn; formatTime?: (value: string) => ReactNode}) {
   const facts = memberFacts(member, effective, render ?? ((value) => <Time value={value} />), last);
   const leftover = leftoverAlert(binding);
   const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
   return <>
+    {startFailure && <Alert tone="warning" title={startFailure} detail="Remove it from its Actions menu, then add it again." className="member-card-alert" />}
     {leftover && <Alert tone="warning" title={leftover} className="member-card-alert" />}
     {note && <p className="member-card-note">{note}</p>}
     <dl className="member-facts">{facts.map((fact) =>
