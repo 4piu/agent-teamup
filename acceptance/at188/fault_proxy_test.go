@@ -184,6 +184,7 @@ func (p *faultProxy) modify(response *http.Response) error {
 func (r *room) faultProxy() *faultProxy {
 	t := r.t
 	t.Helper()
+	r.retainEvidence = true
 	_, endpoint := r.status()
 	path := filepath.Join(r.root, "relay.sock")
 	listener, e := net.Listen("unix", path)

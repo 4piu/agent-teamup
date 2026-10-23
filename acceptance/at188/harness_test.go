@@ -50,6 +50,7 @@ type room struct {
 	root, path      string
 	env             []string
 	connectorPrefix []string // Owned namespace launcher, used only by real-server fault tests.
+	retainEvidence  bool     // Fault cases preserve their private files after process cleanup, even on success.
 }
 
 func newRoom(t *testing.T) *room {
@@ -76,7 +77,7 @@ func newRoom(t *testing.T) *room {
 		"TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
 		_, _ = r.run("server", "down", "--force")
-		if !t.Failed() {
+		if !t.Failed() && !r.retainEvidence {
 			_ = os.RemoveAll(root)
 		} else {
 			t.Logf("retained scratch evidence: %s", root)

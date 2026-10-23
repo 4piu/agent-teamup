@@ -96,6 +96,13 @@ or product flag. `TestFaultProxyTopologyPreflight` is the bounded fixture check
 for the next execution grant; it has not run. Unsupported namespace/relay
 capability is a fixture blocker, never a skip or acceptance pass.
 
+Fault cases retain their entire private scratch evidence directory on both
+success and failure. Connector stderr, proxy-child stderr and `wire.ndjson`
+therefore survive after all registered connector/proxy/namespace/server cleanup
+has run. Retaining files does not retain processes. Ordinary passing non-fault
+rooms keep their existing disposable cleanup; full gate logs remain outside
+the scratch room. No green topology rerun is needed solely to exercise retention.
+
 Same-field writers, complete-old-or-new killed writes and partial manual start
 refusal now have cases. No stronger manual-editor concurrency promise is added.
 Dormant waits are observed through Linux file-open events, with loose tolerance
