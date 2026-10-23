@@ -61,6 +61,10 @@ type Status struct {
 // one.
 var ErrNotRunning = errors.New("teamup server is not running")
 
+// inspectLiveProcess is a package-local test seam. Production always uses the
+// single-sample local runtime inspector.
+var inspectLiveProcess = localruntime.InspectLiveProcess
+
 // PassiveServerState classifies a read-only server inspection for callers
 // that must distinguish proven absence from an inspection failure. It is not
 // a lifecycle state and is not exposed on the wire.
@@ -102,7 +106,7 @@ func InspectPassive(ctx context.Context, start string) (Status, PassiveServerSta
 	if err != nil {
 		return Status{}, PassiveServerUnknown, err
 	}
-	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
+	status, _, err := inspectDescriptorPassive(ctx, resolved)
 	if err != nil {
 		return Status{}, PassiveServerUnknown, err
 	}
@@ -803,6 +807,14 @@ func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status,
 }
 
 func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, *localruntime.Descriptor, error) {
+	return inspectDescriptor(ctx, resolved, cleanStale, false)
+}
+
+func inspectDescriptorPassive(ctx context.Context, resolved resolvedProject) (Status, *localruntime.Descriptor, error) {
+	return inspectDescriptor(ctx, resolved, false, true)
+}
+
+func inspectDescriptor(ctx context.Context, resolved resolvedProject, cleanStale, preserveProcessUncertainty bool) (Status, *localruntime.Descriptor, error) {
 	base := statusUnlocked(resolved)
 	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
@@ -815,7 +827,11 @@ func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, clea
 	if descriptor.ProjectID != resolved.project.Binding.ProjectID || descriptor.SocketPath != resolved.paths.SocketPath {
 		return Status{}, nil, errors.New("runtime descriptor does not match selected project paths")
 	}
-	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+	processState, processErr := inspectLiveProcess(descriptor)
+	if processState != localruntime.LiveProcessSame {
+		if preserveProcessUncertainty && processState == localruntime.LiveProcessUnknown {
+			return Status{}, nil, processErr
+		}
 		base.State = "stale"
 		if cleanStale {
 			if err := reconcileStaleSocket(ctx, resolved.paths.SocketPath); err != nil {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,6 +115,28 @@ func TestStaleDescriptorPIDStartMismatch(t *testing.T) {
 	descriptor.ProcessStartTicks++
 	if err := ValidateLiveProcess(descriptor); err == nil || !strings.Contains(err.Error(), "stale descriptor") {
 		t.Fatalf("mismatch error = %v", err)
+	}
+}
+
+func TestInspectLiveProcessPreservesProcessStatEvidence(t *testing.T) {
+	descriptor := testDescriptor(t, 0x57)
+	for _, injected := range []error{syscall.EACCES, syscall.EIO} {
+		calls := 0
+		state, err := inspectLiveProcessWith(descriptor, func(int) (uint64, error) {
+			calls++
+			return 0, injected
+		})
+		if state != LiveProcessUnknown || !errors.Is(err, injected) || calls != 1 {
+			t.Fatalf("injected %v => state=%v err=%v calls=%d; want unknown preserving one observation", injected, state, err, calls)
+		}
+	}
+	state, err := inspectLiveProcessWith(descriptor, func(int) (uint64, error) { return 0, os.ErrNotExist })
+	if state != LiveProcessAbsent || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ENOENT => state=%v err=%v; want absent preserving error", state, err)
+	}
+	state, err = inspectLiveProcessWith(descriptor, func(int) (uint64, error) { return descriptor.ProcessStartTicks + 1, nil })
+	if state != LiveProcessAbsent || err == nil {
+		t.Fatalf("tick mismatch => state=%v err=%v; want absent with legacy error", state, err)
 	}
 }
 

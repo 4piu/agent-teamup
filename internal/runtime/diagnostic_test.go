@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -76,6 +78,60 @@ func TestInspectPassiveDistinguishesMissingAndConfirmedDead(t *testing.T) {
 	}
 	if _, state, err := InspectPassive(context.Background(), root); state != PassiveServerAbsent || err != nil {
 		t.Fatalf("confirmed-dead descriptor = %q, %v; want absent", state, err)
+	}
+	resolved, err := resolveLifecycle(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _, err := inspectDescriptorLocked(context.Background(), resolved, true)
+	if err != nil || status.State != "not_running" {
+		t.Fatalf("legacy stale cleanup = %#v, %v; want not_running", status, err)
+	}
+	if _, err := os.Stat(paths.DescriptorPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy stale cleanup left descriptor: %v", err)
+	}
+}
+
+func TestInspectPassivePreservesProcessStatInspectionFailure(t *testing.T) {
+	root := t.TempDir()
+	selected, err := Init(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.DescriptorPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	original := inspectLiveProcess
+	t.Cleanup(func() { inspectLiveProcess = original })
+	for _, injected := range []error{syscall.EACCES, syscall.EIO} {
+		calls := 0
+		inspectLiveProcess = func(localruntime.Descriptor) (localruntime.LiveProcessState, error) {
+			calls++
+			return localruntime.LiveProcessUnknown, fmt.Errorf("local runtime: stale descriptor: %w", injected)
+		}
+		_, state, err := InspectPassive(context.Background(), root)
+		if state != PassiveServerUnknown || !errors.Is(err, injected) || calls != 1 {
+			t.Fatalf("injected %v => state=%q err=%v calls=%d; want unknown preserving one observation", injected, state, err, calls)
+		}
+		if _, statErr := os.Stat(paths.DescriptorPath); statErr != nil {
+			t.Fatalf("InspectPassive changed descriptor after %v: %v", injected, statErr)
+		}
+		calls = 0
+		if _, err := Probe(context.Background(), root); !errors.Is(err, ErrNotRunning) || calls != 1 {
+			t.Fatalf("legacy Probe with %v = %v calls=%d; want ErrNotRunning from one observation", injected, err, calls)
+		}
 	}
 }
 

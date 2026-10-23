@@ -55,6 +55,16 @@ type HealthIdentity struct {
 	InstanceNonce   string `json:"instance_nonce"`
 }
 
+// LiveProcessState describes whether a descriptor still names the same
+// process. Unknown means process identity could not be inspected.
+type LiveProcessState uint8
+
+const (
+	LiveProcessUnknown LiveProcessState = iota
+	LiveProcessSame
+	LiveProcessAbsent
+)
+
 // NewInstanceNonce returns a 128-bit lowercase hexadecimal nonce.
 func NewInstanceNonce() (string, error) {
 	return newInstanceNonceFrom(rand.Reader)
@@ -135,17 +145,32 @@ func validNonce(nonce string) bool {
 
 // ValidateLiveProcess rejects stale descriptors and PID reuse.
 func ValidateLiveProcess(descriptor Descriptor) error {
+	_, err := InspectLiveProcess(descriptor)
+	return err
+}
+
+// InspectLiveProcess samples process start ticks once and preserves whether
+// that observation proves absence or leaves process identity unknown.
+func InspectLiveProcess(descriptor Descriptor) (LiveProcessState, error) {
+	return inspectLiveProcessWith(descriptor, ProcessStartTicks)
+}
+
+func inspectLiveProcessWith(descriptor Descriptor, readStartTicks func(int) (uint64, error)) (LiveProcessState, error) {
 	if err := descriptor.Validate(); err != nil {
-		return err
+		return LiveProcessUnknown, err
 	}
-	ticks, err := ProcessStartTicks(descriptor.PID)
+	ticks, err := readStartTicks(descriptor.PID)
 	if err != nil {
-		return fmt.Errorf("local runtime: stale descriptor: %w", err)
+		wrapped := fmt.Errorf("local runtime: stale descriptor: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return LiveProcessAbsent, wrapped
+		}
+		return LiveProcessUnknown, wrapped
 	}
 	if ticks != descriptor.ProcessStartTicks {
-		return fmt.Errorf("local runtime: stale descriptor: PID start ticks are %d, descriptor has %d", ticks, descriptor.ProcessStartTicks)
+		return LiveProcessAbsent, fmt.Errorf("local runtime: stale descriptor: PID start ticks are %d, descriptor has %d", ticks, descriptor.ProcessStartTicks)
 	}
-	return nil
+	return LiveProcessSame, nil
 }
 
 // ValidateHealthIdentity ensures a response belongs to the advertised runtime.
