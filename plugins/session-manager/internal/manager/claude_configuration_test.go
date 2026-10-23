@@ -169,6 +169,35 @@ func TestClaudeConfigureSwitchesFromNoStoredModel(t *testing.T) {
 	}
 }
 
+func TestAT187ClaudeConfigureThenClearAndFreshStartKeepsDefaultEffort(t *testing.T) {
+	ctx := authorizedContext()
+	manager, state, spawned, native := configurableClaudeFixture(t)
+	fake := manager.claudeRuntime.(*fakeClaudeRuntime)
+	runtime := &at187ArgumentRuntime{ClaudeRuntime: fake}
+	manager.claudeRuntime = runtime
+	model := "claude-sonnet-5-5"
+	native.setApplied = &claude.AppliedSettings{SessionID: native.SessionID(), Model: &model, ObservedAt: time.Now().UTC()}
+	configured := successfulProjection(t, manager.Configure(ctx, switchClaude(manager, spawned, "sonnet")))
+	at187NoEffort(t, configured, model)
+	if len(runtime.profiles) != 0 || fake.launchedNew != 1 || fake.launchedResume != 0 {
+		t.Fatal("configure launched a process")
+	}
+	released := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_config_release", InputDigest: testDigest("at187-config-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: configured.Revision}}))
+	cleared := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_config_clear", InputDigest: testDigest("at187-config-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision}}))
+	if cleared.NativeConversationID != nil || len(runtime.profiles) != 0 {
+		t.Fatalf("stopped clear launched: %+v", cleared)
+	}
+	acquired := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_config_start", InputDigest: testDigest("at187-config-start"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: cleared.Revision}}))
+	at187NoEffort(t, acquired, model)
+	if acquired.MemberID == nil || *acquired.MemberID != *spawned.MemberID || acquired.NativeConversationID == nil || *acquired.NativeConversationID == *spawned.NativeConversationID || fake.launchedNew != 2 || fake.launchedResume != 0 || len(runtime.profiles) != 1 || runtime.profiles[0].Model != model || runtime.profiles[0].ReasoningEffort != "" {
+		t.Fatalf("fresh start=%+v profiles=%+v", acquired, runtime.profiles)
+	}
+	stored, err := state.Get(ctx, spawned.BindingID)
+	if err != nil || stored.RequestedSettings.ReasoningEffort != nil || stored.EffectiveSettings.ReasoningEffort != nil {
+		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+}
+
 // Effort is not set by this slice: an effort, alone or with a model, is
 // refused before any reservation or native call.
 func TestClaudeConfigureRefusesEffortBeforeAnyEffect(t *testing.T) {

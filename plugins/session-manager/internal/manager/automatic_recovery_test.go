@@ -94,6 +94,56 @@ func TestAutomaticRecoveryUsesExactAcquireAndInternalOrigin(t *testing.T) {
 	}
 }
 
+func TestAT187ClaudeAutomaticRecoveryWithSavedModelAndDefaultEffort(t *testing.T) {
+	ctx := authorizedContext()
+	manager, state, fake := claudeManagerFixture(t)
+	current := teamup.ServiceContext{ServiceID: "svc_00000000000000000000000000", EnablementRevision: 1, IntentionalStopCount: 2}
+	manager.SetServiceContextClient(&fakeServiceContextClient{value: current})
+	if err := manager.InitializeServiceContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	profile := manager.config.Profiles["claude"]
+	profile.ReasoningEffort = ""
+	manager.config.Profiles["claude"] = profile
+	manager.claudeRuntime = &at187ArgumentRuntime{ClaudeRuntime: fake}
+	spawned := successfulProjection(t, manager.spawnClaude(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("at187-recovery-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}, profile))
+	// Recovery eligibility requires an existing locator. Preserve that rule:
+	// the saved profile is model-only, but exact-conversation resume uses no
+	// model or effort override, just as it did before this repair.
+	fake.launches[0].processClosed()
+	runtime := &at187ArgumentRuntime{ClaudeRuntime: fake}
+	restarted, err := NewMultiHarnessManager(state, manager.config, &fakeRuntime{}, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.processObserver = manager.processObserver
+	restarted.SetControlOwnerClient(manager.owners)
+	restarted.SetServiceContextClient(&fakeServiceContextClient{value: current})
+	if err := restarted.ReconcileRestart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.InitializeServiceContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := state.Get(ctx, spawned.BindingID)
+	if err != nil || !binding.DesiredRunning || binding.NativeLocator == "" || binding.ControllerState != "none" {
+		t.Fatalf("recovery input=%+v err=%v", binding, err)
+	}
+	restarted.recoverBinding(ctx, binding, current)
+	recovered, err := state.Get(ctx, spawned.BindingID)
+	if err != nil || recovered.ControllerState != "ready" || recovered.MemberID != *spawned.MemberID || recovered.NativeLocator != *spawned.NativeConversationID || fake.launchedNew != 1 || fake.launchedResume != 1 || len(runtime.profiles) != 1 || runtime.profiles[0].Model != "" || runtime.profiles[0].ReasoningEffort != "" {
+		t.Fatalf("recovered=%+v profiles=%+v err=%v", recovered, runtime.profiles, err)
+	}
+	if recovered.RequestedSettings.Model == nil || *recovered.RequestedSettings.Model != "haiku" || recovered.RequestedSettings.ReasoningEffort != nil || recovered.EffectiveSettings.ReasoningEffort != nil {
+		t.Fatalf("settings changed=%+v", recovered)
+	}
+	commandID, _ := recoveryIdentity(binding.ID, binding.DesiredSourceAcquisitionID)
+	journal, found, err := state.Journal(ctx, commandID)
+	if err != nil || !found || journal.Origin != store.JournalOriginManagerRecovery || journal.Terminal != "succeeded" {
+		t.Fatalf("journal=%+v found=%v err=%v", journal, found, err)
+	}
+}
+
 func TestAutomaticRecoveryContextFailureDoesNotReserveOrInvokeNative(t *testing.T) {
 	ctx := authorizedContext()
 	first, state, runtime := nativeManagerFixture(t)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog"
 )
 
 // LocalClaudeRuntime owns only local executable resolution and construction of
@@ -331,9 +332,23 @@ var _ ClaudeRuntime = (*LocalClaudeRuntime)(nil)
 var _ ClaudeControlPlane = (*localClaudeControl)(nil)
 var _ claudedriver.Controller = (*deferredClaudeController)(nil)
 
+// Only deterministic saved-settings checks produce this error. Launch proof
+// remains separate: classification also requires proof that exec never started.
+type claudeSettingsRefusal struct{ summary string }
+
+func (e *claudeSettingsRefusal) Error() string { return e.summary }
+
 func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpConfig string) ([]string, error) {
-	if profile.Adapter != config.ClaudeAdapterID || (profile.Model == "") != (profile.ReasoningEffort == "") {
+	if profile.Adapter != config.ClaudeAdapterID {
 		return nil, errors.New("complete Claude profile is required")
+	}
+	if profile.Model == "" && profile.ReasoningEffort != "" {
+		return nil, &claudeSettingsRefusal{summary: "This worker's saved Claude settings can't be used: an effort level needs a model. Change its model, then try again."}
+	}
+	// Match the existing configuration text bound; the native app continues to
+	// decide which named effort levels it supports.
+	if len(profile.ReasoningEffort) > config.MaximumTextBytes || profile.ReasoningEffort != strings.TrimSpace(profile.ReasoningEffort) || strings.IndexByte(profile.ReasoningEffort, 0) >= 0 {
+		return nil, &claudeSettingsRefusal{summary: "This worker's saved Claude settings can't be used: that effort level isn't valid. Change it, then try again."}
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Claude managed v1 requires the disclosed full-access profile")
@@ -354,7 +369,10 @@ func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpC
 		"--no-chrome",
 	}
 	if profile.Model != "" {
-		arguments = append(arguments, "--model", profile.Model, "--effort", profile.ReasoningEffort)
+		arguments = append(arguments, "--model", profile.Model)
+	}
+	if profile.ReasoningEffort != "" {
+		arguments = append(arguments, "--effort", profile.ReasoningEffort)
 	}
 	systemPrompt := askUserInstruction
 	if profile.BaseInstructions != "" {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -12,10 +13,165 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
+
+// Exercise production argument validation at each manager launch boundary,
+// then use the model-free controller for ownership and onboarding.
+type at187ArgumentRuntime struct {
+	ClaudeRuntime
+	profiles       []config.Profile
+	args           [][]string
+	forced         error
+	unknown        bool
+	started        bool
+	effortOverride *string
+}
+
+func (r *at187ArgumentRuntime) launch(ctx context.Context, authority RegisteredBinding, profile config.Profile, sessionID string, resume bool, mcp string) (ClaudeController, error) {
+	if r.effortOverride != nil {
+		profile.ReasoningEffort = *r.effortOverride
+	}
+	args, err := claudeArguments(profile, sessionID, resume, mcp)
+	r.profiles = append(r.profiles, profile)
+	r.args = append(r.args, args)
+	if err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	if r.forced != nil && !r.started {
+		if r.unknown {
+			return nil, r.forced
+		}
+		return nil, nativeprocess.WrapLaunchError(r.forced, false, nativeprocess.Identity{})
+	}
+	var controller ClaudeController
+	if resume {
+		controller, err = r.ClaudeRuntime.LaunchResume(ctx, authority, profile, sessionID, mcp)
+	} else {
+		controller, err = r.ClaudeRuntime.LaunchNew(ctx, authority, profile, sessionID, mcp)
+	}
+	if r.forced != nil && err == nil {
+		return controller, nativeprocess.WrapLaunchError(r.forced, true, nativeprocess.Identity{})
+	}
+	return controller, err
+}
+func (r *at187ArgumentRuntime) LaunchNew(ctx context.Context, a RegisteredBinding, p config.Profile, id, mcp string) (ClaudeController, error) {
+	return r.launch(ctx, a, p, id, false, mcp)
+}
+func (r *at187ArgumentRuntime) LaunchResume(ctx context.Context, a RegisteredBinding, p config.Profile, id, mcp string) (ClaudeController, error) {
+	return r.launch(ctx, a, p, id, true, mcp)
+}
+
+func at187NoEffort(t *testing.T, binding store.PublicBinding, model string) {
+	t.Helper()
+	if binding.RequestedSettings.ReasoningEffort != nil || binding.EffectiveSettings.ReasoningEffort != nil || binding.RequestedSettings.Model == nil || *binding.RequestedSettings.Model != model || binding.EffectiveSettings.Model == nil || *binding.EffectiveSettings.Model != model {
+		t.Fatalf("invented/lost settings: %+v", binding)
+	}
+}
+
+func TestAT187ClaudeFreshClearAndResume(t *testing.T) {
+	ctx := authorizedContext()
+	manager, state, fake := claudeManagerFixture(t)
+	profile := manager.config.Profiles["claude"]
+	profile.ReasoningEffort = ""
+	manager.config.Profiles["claude"] = profile
+	runtime := &at187ArgumentRuntime{ClaudeRuntime: fake}
+	manager.claudeRuntime = runtime
+	// A1 governs saved profiles at the launch boundary. Public creation's
+	// separate preset-selection restrictions remain outside this repair.
+	spawned := successfulProjection(t, manager.spawnClaude(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("at187-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}, profile))
+	at187NoEffort(t, spawned, "haiku")
+	cleared := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_clear", InputDigest: testDigest("at187-clear"), Operation: "worker.clear", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision}}))
+	at187NoEffort(t, cleared, "haiku")
+	if cleared.MemberID == nil || *cleared.MemberID != *spawned.MemberID || cleared.NativeConversationID == nil || *cleared.NativeConversationID == *spawned.NativeConversationID || fake.launchedNew != 2 {
+		t.Fatalf("clear=%+v runtime=%+v", cleared, fake)
+	}
+	for _, args := range runtime.args {
+		if slices.Contains(args, "--effort") || !slices.Contains(args, "--model") {
+			t.Fatalf("arguments=%v", args)
+		}
+	}
+	released := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_release", InputDigest: testDigest("at187-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: cleared.BindingID, ExpectedRevision: cleared.Revision}}))
+	resumed := successfulProjection(t, manager.Mutate(ctx, MutationRequest{CommandID: "cmd_at187_resume", InputDigest: testDigest("at187-resume"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: cleared.BindingID, ExpectedRevision: released.Revision}}))
+	last := runtime.args[len(runtime.args)-1]
+	if fake.launchedResume != 1 || slices.Contains(last, "--model") || slices.Contains(last, "--effort") || !slices.Contains(last, "--resume") || *resumed.NativeConversationID != *cleared.NativeConversationID {
+		t.Fatalf("existing resume changed: %+v args=%v", resumed, last)
+	}
+	stored, err := state.Get(ctx, spawned.BindingID)
+	if err != nil || stored.RequestedSettings.ReasoningEffort != nil {
+		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+}
+
+func TestAT187ClaudeSettingsRefusalAndLaunchClassifications(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, effort, terminal, code, summary string
+		unknown, started, typedCause                 bool
+	}{
+		{name: "effort only", effort: "low", terminal: "failed", code: "unsupported_configuration", summary: "This worker's saved Claude settings can't be used: an effort level needs a model. Change its model, then try again."},
+		{name: "invalid effort", model: "haiku", effort: " low", terminal: "failed", code: "unsupported_configuration", summary: "This worker's saved Claude settings can't be used: that effort level isn't valid. Change it, then try again."},
+		{name: "other never started", model: "haiku", terminal: "failed", code: "provider_unavailable", summary: "Claude stream could not be started"},
+		{name: "launched and cleaned", model: "haiku", started: true, terminal: "failed", code: "provider_unavailable", summary: "Claude stream could not be started"},
+		{name: "unknown", model: "haiku", unknown: true, terminal: "outcome_unknown", code: "state_unknown"},
+		{name: "typed cause after launch", model: "haiku", started: true, typedCause: true, terminal: "failed", code: "provider_unavailable", summary: "Claude stream could not be started"},
+		{name: "typed cause without launch proof", model: "haiku", unknown: true, typedCause: true, terminal: "outcome_unknown", code: "state_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := authorizedContext()
+			manager, state, fake := claudeManagerFixture(t)
+			profile := manager.config.Profiles["claude"]
+			profile.Model, profile.ReasoningEffort = tc.model, tc.effort
+			// Invalid text cannot enter through configuration decoding or the
+			// store. Inject it only at the local runtime validation boundary.
+			if tc.name == "invalid effort" {
+				profile.ReasoningEffort = "low"
+			}
+			manager.config.Profiles["claude"] = profile
+			runtime := &at187ArgumentRuntime{ClaudeRuntime: fake, unknown: tc.unknown, started: tc.started}
+			if tc.name == "invalid effort" {
+				runtime.effortOverride = &tc.effort
+			}
+			if tc.effort == "" {
+				runtime.forced = errors.New("native launch failed")
+			}
+			if tc.typedCause {
+				_, runtime.forced = claudeArguments(config.Profile{Adapter: config.ClaudeAdapterID, ReasoningEffort: "low"}, "", false, "")
+			}
+			manager.claudeRuntime = runtime
+			outcome := manager.spawnClaude(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("at187-refusal"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}, profile)
+			if outcome.Terminal != tc.terminal || outcome.Code != tc.code || tc.summary != "" && outcome.Summary != tc.summary {
+				t.Fatalf("outcome=%+v", outcome)
+			}
+			binding, err := state.GetByOrigin(ctx, testCommand)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempts, err := state.ListWorkerLaunchAttempts(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.unknown {
+				if len(attempts) != 1 {
+					t.Fatalf("unknown attempt incorrectly closed: %+v", attempts)
+				}
+				return
+			}
+			if len(attempts) != 0 || binding.ActiveCommandID != "" || binding.ControllerState != "none" || binding.PendingControlClaim != nil || binding.PendingOwnerRelease != nil || len(fake.planes) != 1 || fake.planes[0].closed != 1 {
+				t.Fatalf("proof/cleanup leaked: binding=%+v attempts=%+v planes=%+v", binding, attempts, fake.planes)
+			}
+			if tc.started {
+				if len(fake.launches) != 1 || fake.launches[0].closed != 1 {
+					t.Fatalf("started controller not cleaned: %+v", fake)
+				}
+			} else if len(fake.launches) != 0 || binding.NativeLocator != "" {
+				t.Fatalf("refusal launched or recorded native identity: %+v %+v", binding, fake)
+			}
+		})
+	}
+}
 
 type fakeManagedClaudeController struct {
 	fakeProcess

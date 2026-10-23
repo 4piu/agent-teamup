@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 func TestClaudeArgumentsPinManagedStreamControls(t *testing.T) {
@@ -85,7 +86,6 @@ func TestClaudeArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	for name, mutate := range map[string]func(*config.Profile){
 		"adapter":  func(value *config.Profile) { value.Adapter = config.CodexAdapterID },
 		"model":    func(value *config.Profile) { value.Model = "" },
-		"effort":   func(value *config.Profile) { value.ReasoningEffort = "" },
 		"sandbox":  func(value *config.Profile) { value.Sandbox = "read-only" },
 		"approval": func(value *config.Profile) { value.ApprovalPolicy = "on-request" },
 	} {
@@ -100,6 +100,53 @@ func TestClaudeArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	for _, mcpConfig := range []string{"", "{"} {
 		if _, err := claudeArguments(valid, "11111111-1111-4111-8111-111111111111", false, mcpConfig); err == nil {
 			t.Fatalf("invalid MCP config %q accepted", mcpConfig)
+		}
+	}
+}
+
+func TestAT187ClaudeArgumentSettings(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		for _, tc := range []struct{ name, model, effort, refusal string }{
+			{"default", "", "", ""},
+			{"model default effort", "sonnet", "", ""},
+			{"named effort", "sonnet", "low", ""},
+			{"native named effort", "sonnet", "future-native-effort", ""},
+			{"effort only", "", "low", "This worker's saved Claude settings can't be used: an effort level needs a model. Change its model, then try again."},
+			{"untrimmed effort", "sonnet", " low", "This worker's saved Claude settings can't be used: that effort level isn't valid. Change it, then try again."},
+			{"nul effort", "sonnet", "lo\x00w", "This worker's saved Claude settings can't be used: that effort level isn't valid. Change it, then try again."},
+			{"oversized effort", "sonnet", strings.Repeat("e", config.MaximumTextBytes+1), "This worker's saved Claude settings can't be used: that effort level isn't valid. Change it, then try again."},
+		} {
+			t.Run(tc.name+map[bool]string{false: "/new", true: "/resume"}[resume], func(t *testing.T) {
+				profile := config.Profile{Adapter: config.ClaudeAdapterID, Model: tc.model, ReasoningEffort: tc.effort, Sandbox: "danger-full-access", ApprovalPolicy: "never"}
+				args, err := claudeArguments(profile, "11111111-1111-4111-8111-111111111111", resume, `{}`)
+				if tc.refusal != "" {
+					if err == nil || err.Error() != tc.refusal {
+						t.Fatalf("refusal=%v want %s", err, tc.refusal)
+					}
+					runtime := NewLocalClaudeRuntime([]string{})
+					profile.ClaudeBinary = "/must-not-execute"
+					controller, launchErr := runtime.launchManaged(t.Context(), profile, "11111111-1111-4111-8111-111111111111", resume, `{}`, "")
+					if controller != nil || !nativeprocess.NeverStarted(launchErr) || launchErr.Error() != tc.refusal {
+						t.Fatalf("prelaunch proof lost: %v %v", controller, launchErr)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for flag, value := range map[string]string{"--model": tc.model, "--effort": tc.effort} {
+					index := slices.Index(args, flag)
+					if value == "" {
+						if index >= 0 {
+							t.Fatalf("invented %s: %v", flag, args)
+						}
+						continue
+					}
+					if index < 0 || index+1 >= len(args) || args[index+1] != value {
+						t.Fatalf("missing %s %q: %v", flag, value, args)
+					}
+				}
+			})
 		}
 	}
 }

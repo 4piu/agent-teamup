@@ -469,6 +469,10 @@ func (a *nativeAcquisition) finishLaunchFailure(ctx context.Context, summary str
 	a.exit.mu.Lock()
 	gone := a.exit.verified
 	a.exit.mu.Unlock()
+	var settings *claudeSettingsRefusal
+	if nativeprocess.NeverStarted(a.launchError) && errors.As(a.launchError, &settings) {
+		return a.manager.finishFailure(ctx, a.commandID, "failed", "unsupported_configuration", settings.Error())
+	}
 	if nativeprocess.NeverStarted(a.launchError) || gone {
 		return a.manager.finishFailure(ctx, a.commandID, "failed", "provider_unavailable", summary)
 	}
