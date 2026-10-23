@@ -30,6 +30,9 @@ var binary string
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
+	if os.Getenv("AT185_PROXY_CHILD") == "1" {
+		os.Exit(m.Run())
+	}
 	binary = os.Getenv("AT185_BINARY")
 	if !filepath.IsAbs(binary) {
 		fmt.Fprintln(os.Stderr, "AT185_BINARY must name the absolute exact build under test")
@@ -43,12 +46,15 @@ func TestMain(m *testing.M) {
 }
 
 type room struct {
-	t          *testing.T
-	root, path string
-	env        []string
+	t               *testing.T
+	root, path      string
+	env             []string
+	connectorPrefix []string
+	retainEvidence  bool
 }
 
 func newRoom(t *testing.T) *room {
+	t.Helper()
 	return newRoomWithSettings(t, nil)
 }
 
@@ -78,7 +84,7 @@ func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 		"TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
 		_, _ = r.run("server", "down", "--force")
-		if !t.Failed() {
+		if !t.Failed() && !r.retainEvidence {
 			_ = os.RemoveAll(root)
 		} else {
 			t.Logf("retained scratch evidence: %s", root)
@@ -152,6 +158,15 @@ func (r *room) command(args ...string) *exec.Cmd {
 	cmd.Dir = r.path
 	cmd.Env = r.env
 	return cmd
+}
+
+func (r *room) connectorCommand(args ...string) *exec.Cmd {
+	if len(r.connectorPrefix) == 0 {
+		return exec.Command(r.executable(), args...)
+	}
+	command := append(append([]string{}, r.connectorPrefix...), r.executable())
+	command = append(command, args...)
+	return exec.Command(command[0], command[1:]...)
 }
 
 // Bootstrap uses the supplied build; installed project commands must use
@@ -299,6 +314,9 @@ func (r *room) api(method, path string, body any, handle string) map[string]any 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		r.t.Fatalf("%s %s: %d %s", method, path, response.StatusCode, out)
 	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return map[string]any{}
+	}
 	var result map[string]any
 	decode(r.t, string(out), &result)
 	return result
@@ -362,7 +380,7 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 		}
 	}()
 	roomID, _ := r.status()
-	cmd := exec.Command(r.executable(), "connector", "claude", "mcp")
+	cmd := r.connectorCommand("connector", "claude", "mcp")
 	cmd.Dir = r.path
 	cmd.Env = append(append([]string{}, r.env...), "CLAUDE_CODE_SESSION_ID="+id, "CLAUDE_PROJECT_DIR="+r.path,
 		"TEAMUP_EXPECTED_ROOM_ID="+roomID, "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=at185-token")

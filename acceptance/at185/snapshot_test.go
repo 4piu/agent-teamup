@@ -3,93 +3,18 @@
 package at185
 
 import (
-	"bytes"
-	"context"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httputil"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// Hold a real, fully received inbox response before the connector receives it.
-// The proxy changes only timing. It does not seed a page or replace server data.
-// This establishes the read snapshot before a later arrival, without claiming
-// a scheduling barrier after the connector's final delivery-fence read.
+// Hold the successful real response through the namespace relay. This changes
+// timing only; it is not a barrier after the final delivery-fence read.
 func (r *room) holdFirstInboxResponse() (<-chan string, func(), *atomic.Int32) {
-	r.t.Helper()
-	_, socket := r.status()
-	upstream := filepath.Join(r.root, "snapshot-upstream.sock")
-	if err := os.Rename(socket, upstream); err != nil {
-		r.t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		_ = os.Rename(upstream, socket)
-		r.t.Fatal(err)
-	}
-	if err := os.Chmod(socket, 0600); err != nil {
-		_ = listener.Close()
-		_ = os.Rename(upstream, socket)
-		r.t.Fatal(err)
-	}
-	target, _ := url.Parse("http://teamup.local")
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", upstream)
-	}}
-	proxy.Transport = transport
-	arrived := make(chan string, 1)
-	released := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(released) }) }
-	reads := &atomic.Int32{}
-	proxy.ModifyResponse = func(response *http.Response) error {
-		if response.Request.Method != "GET" || !strings.HasSuffix(response.Request.URL.Path, "/inbox") {
-			return nil
-		}
-		if reads.Add(1) != 1 {
-			return nil
-		}
-		data, err := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		if err != nil {
-			return err
-		}
-		response.Body = io.NopCloser(bytes.NewReader(data))
-		if response.StatusCode != http.StatusOK {
-			arrived <- fmt.Sprintf("unexpected inbox status %d: %s", response.StatusCode, data)
-		} else {
-			arrived <- string(data)
-		}
-		select {
-		case <-released:
-			return nil
-		case <-response.Request.Context().Done():
-			return response.Request.Context().Err()
-		}
-	}
-	server := &http.Server{Handler: proxy}
-	done := make(chan struct{})
-	go func() { _ = server.Serve(listener); close(done) }()
-	r.t.Cleanup(func() {
-		release()
-		_ = server.Close()
-		<-done
-		transport.CloseIdleConnections()
-		if err := os.Rename(upstream, socket); err != nil {
-			r.t.Errorf("restore snapshot proxy socket before shutdown: %v", err)
-		}
-	})
-	return arrived, release, reads
+	p := r.faultProxy()
+	gate := p.hold("*/inbox", false)
+	return gate.served, gate.open, &p.reads
 }
 
 func TestArrivalAfterReadSnapshotRemainsDiscoverable(t *testing.T) {

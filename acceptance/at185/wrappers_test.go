@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed native_hosts/*.mjs
+//go:embed native_hosts/*.mjs native_hosts/*.py
 var nativeHostSources embed.FS
 
 type hostFrame struct {

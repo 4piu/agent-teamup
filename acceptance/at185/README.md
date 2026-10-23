@@ -105,11 +105,11 @@ and not proof of a real OpenCode/Copilot application's native execution.
 Codex BYOC separately exercises the real MCP connector and controlled native
 queue executable, including busy-normal deferral and idle delivery.
 
-A Unix reverse proxy forwards the real server protocol and rejects the first
-recipient inbox read with 503. The failed content wake must remain a short
+A namespace relay forwards the real server protocol and rejects the first
+recipient inbox response with 503. The failed content wake must remain a short
 hint, leave mail unseen/unacknowledged and cause no extra read/wake within two
-seconds; a later batch can read successfully. Its socket restoration precedes
-scratch-server cleanup. The retirement case detaches the current session,
+seconds; a later batch can read successfully. Owned namespace/relay processes
+close before scratch-server cleanup. The retirement case detaches the current session,
 checks no new native delivery and durable unread mail, then explicitly reads
 and acknowledges through a fresh same-subject connector. It does not assert
 unconditional replay on reconnect. The original tranche covers restart/Pause
@@ -174,3 +174,53 @@ four build environment variables shown above and a fifteen-minute timeout.
 Do not run both historical tranche invocations and repeat their cases. New
 artifact paths and the actual tester/product heads must be recorded in every
 log. No acceptance/server/native-host runtime was performed during alignment.
+
+## Observation and fault follow-up
+
+The scoped current-main fail-before subsequently ran using the pinned compiled
+alignment binary at `a7dc4c0100ce63c070f9a61f4b22bc7044c551b5`. After positively
+observed current idle, a real 109-byte summary wake lacked the first unread ID
+and full body: the required feature failure. No rerun occurred; the heavy slot
+was explicitly released. This does not execute the following newer cases.
+
+The real-server fault topology is adapted from the existing tester-owned AT-188
+namespace relay. It preserves ordinary runtime identity and peer UID checks,
+captures an entire successful real response, then holds its original bytes
+before the connector receives them. It supports both inbox and delivery-fence
+responses. A pathname rename is not used for the server's abstract endpoint.
+Linux, `bwrap`, `nsenter` and available user/network namespaces are runtime
+prerequisites; availability of commands alone is not a topology pass.
+
+New cases, authored but unexecuted:
+
+- Hold the successful final fence response after the inbox read, pause the
+  recipient or retire its current session, release the original response and
+  assert no stale native handover. Mail stays unread and explicitly usable.
+  Private traces distinguish response served/held/released/cancelled. A safe
+  cancellation does not independently prove which final currency guard ran;
+  exact-head source review and bounded mutants supply that distinction.
+- Read the scratch durable store using SQLite read-only mode and one read
+  transaction. Confirm actual table/column presence before recording mailbox,
+  notices, correlations, health and replay rows. Compare recipient seen/ack/
+  coverage between the held inbox response and held final-fence response;
+  retain complete observations before/after native delivery and explicit ack.
+  These are bounded observation intervals. Outer delivery lifecycle changes
+  are not attributed to preparation; SQL does not observe memory-only policy
+  presentation, coalescing, lease timers or connector instruction state.
+- Run the actual session-manager managed Claude compatibility driver against
+  the existing tester-owned model-free stream-JSON host protocol. Even with
+  public idle activity, this compatibility route has no fresh idle-start
+  receipt and stays summary-only, with unchanged recipient seen/ack state.
+  The controlled native host performs no inbox read and makes no provider call.
+
+The embedded Claude Python fixture is adapted from `acceptance/at187/native.py`;
+its fixed version advertises that controlled fixture's protocol only. No other
+tester path was edited. Its native message ledger is private scratch evidence.
+
+Shared managed hold and established tmux still need supported fixture setup
+facts (public launch/configuration and native action/activity interface).
+Their absence remains an explicit acceptance blocker, not an assumed pass or
+silently accepted exclusion. Notice/file variants, mention-expanded excerpts,
+empty/incomplete-response faults and the broader concurrent ack/instruction
+matrix also remain pending. A further runtime grant is required for every new
+case; the earlier scoped baseline grant is exhausted and released.

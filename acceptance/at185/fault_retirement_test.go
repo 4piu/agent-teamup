@@ -3,69 +3,16 @@
 package at185
 
 import (
-	"context"
-	"fmt"
-	"net"
-	"net/http"
-	"net/http/httputil"
-	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-// interceptInbox preserves the real server/store and native connector. A Unix
-// proxy injects one 503 only at the recipient inbox-read boundary, then forwards
-// every request. Restore the original socket before room shutdown cleanup.
+// The real server still supplies the page; the fault relay replaces the first
+// successful response with one 503 and forwards all later requests unchanged.
 func (r *room) interceptInbox() *atomic.Int32 {
-	r.t.Helper()
-	_, socket := r.status()
-	upstream := filepath.Join(r.root, "upstream.sock")
-	if err := os.Rename(socket, upstream); err != nil {
-		r.t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		_ = os.Rename(upstream, socket)
-		r.t.Fatal(err)
-	}
-	if err := os.Chmod(socket, 0600); err != nil {
-		_ = listener.Close()
-		_ = os.Rename(upstream, socket)
-		r.t.Fatal(err)
-	}
-	target, _ := url.Parse("http://teamup.local")
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", upstream)
-	}}
-	proxy.Transport = transport
-	reads := &atomic.Int32{}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/inbox") {
-			if reads.Add(1) == 1 {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				fmt.Fprintln(w, `{"error":{"code":"temporarily_unavailable","message":"controlled AT185 read refusal"}}`)
-				return
-			}
-		}
-		proxy.ServeHTTP(w, req)
-	})}
-	done := make(chan struct{})
-	go func() { _ = server.Serve(listener); close(done) }()
-	r.t.Cleanup(func() {
-		_ = server.Close()
-		<-done
-		transport.CloseIdleConnections()
-		// UnixListener.Close removes only the proxy's own socket path.
-		if err := os.Rename(upstream, socket); err != nil {
-			r.t.Errorf("restore scratch server socket before shutdown: %v", err)
-		}
-	})
-	return reads
+	p := r.faultProxy()
+	p.rejectFirst = true
+	return &p.reads
 }
 
 func TestFailedContentReadFallsBackWithoutConsumingMailOrStartingLoop(t *testing.T) {
