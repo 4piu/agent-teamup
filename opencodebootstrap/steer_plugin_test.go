@@ -35,7 +35,7 @@ process.stdin.on("data", (chunk) => {
     else if (frame.method === "chat.instruction_updates") reply(frame.id, { changed: false });
     else if (frame.method === "chat.join") {
       reply(frame.id, { outcome: "joined_ready", member_id: "mem_open", authority_epoch: 1, enrollment_revision: 1, replayed: false, access: "push", presence_scope: "extension_instance" });
-      for (const wake of JSON.parse(process.env.TEAMUP_TEST_WAKES)) output({ version: 1, kind: "event", method: "mailbox.wake", payload: wake });
+      setTimeout(() => { for (const wake of JSON.parse(process.env.TEAMUP_TEST_WAKES)) output({ version: 1, kind: "event", method: "mailbox.wake", payload: wake }); }, 25);
     }
     else if (frame.method === "chat.status") reply(frame.id, "Teamup status <rendered> & \"verbatim\"");
     else if (frame.method === "chat.inbox") reply(frame.id, "Teamup inbox: 1 unread [msg_one]");
@@ -52,6 +52,8 @@ const sessionID = "ses_0123456789abcdefghijklmnop";
 const plugin = (await import(pathToFileURL(process.env.TEAMUP_TEST_PLUGIN).href)).default;
 const tools = new Map();
 const nativeCalls = [];
+const nativeEvents = [];
+let releaseEvent;
 const ctx = {
   location: { directory: process.env.TEAMUP_TEST_ROOT, project: { canonical: process.env.TEAMUP_TEST_ROOT } },
   session: {
@@ -63,12 +65,14 @@ const ctx = {
       return { id: "msg_native", sessionID: input.sessionID, type: "user", delivery: input.delivery };
     },
   },
-  event: { subscribe: ({ signal }) => ({ async *[Symbol.asyncIterator]() { await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })); } }) },
+  event: { subscribe: ({ signal }) => ({ async *[Symbol.asyncIterator]() { for (;;) { if (nativeEvents.length) { yield nativeEvents.shift(); continue; } await new Promise((resolve) => { releaseEvent = resolve; signal.addEventListener("abort", resolve, { once: true }); }); if (signal.aborted) return; } } }) },
   tool: { transform: async (callback) => { callback({ namespace: () => {}, add: (definition) => tools.set(definition.name, definition) }); return { dispose: async () => {} }; } },
 };
 const unload = await plugin.setup(ctx);
+const emit = (event) => { nativeEvents.push(event); if (releaseEvent) { const release = releaseEvent; releaseEvent = undefined; release(); } };
 const call = async (name, args = {}) => (await tools.get(name).execute(args, { sessionID, signal: new AbortController().signal })).content;
 const joined = JSON.parse(await call("join", { idempotency_key: "join-1" }));
+if (process.env.TEAMUP_TEST_IDLE === "yes") emit({ type: "session.execution.succeeded", data: { sessionID } });
 const want = Number(process.env.TEAMUP_TEST_EXPECTED_CALLS);
 const deadline = Date.now() + 3000;
 while (nativeCalls.length < want && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -167,8 +171,8 @@ func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes str
 // nothing back to Teamup and keeps no native message identity.
 func TestGeneratedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
 	const normal, priority = "Teamup: 1 unread message from Alice. Read your inbox.", "Teamup: 1 unread priority message from Bob. Read your inbox."
-	wakes, _ := json.Marshal([]map[string]string{{"prompt": normal, "kind": "normal"}, {"prompt": priority, "kind": "priority"}})
-	result := runWakeFixture(t, string(wakes), 2)
+	wakes, _ := json.Marshal([]map[string]string{{"prompt": normal, "content": "private normal body [msg_normal]", "kind": "normal"}, {"prompt": priority, "content": "private priority body [msg_priority]", "kind": "priority"}})
+	result := runWakeFixture(t, string(wakes), 2, "TEAMUP_TEST_IDLE=yes")
 	if result.Joined != "joined_ready" || len(result.NativeCalls) != 2 || result.Hellos != 1 {
 		t.Fatalf("wake fixture = %+v", result)
 	}

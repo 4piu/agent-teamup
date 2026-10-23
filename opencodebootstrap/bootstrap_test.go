@@ -37,7 +37,7 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		[]byte(`const teamupExecutable = "/opt/teamup/bin/teamup";`),
 		[]byte(`ctx.tool.transform`), []byte(`ctx.session.hook("prompt"`), []byte(`ctx.event.subscribe`),
 		[]byte(`context.sessionID`), []byte(`["connector", "opencode", "bridge"]`),
-		[]byte(`"mailbox.wake"`), []byte(`ctx.session.prompt({ sessionID, text, delivery, resume: true })`),
+		[]byte(`"mailbox.wake"`), []byte(`ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true })`),
 		[]byte(`return async () =>`),
 	} {
 		if !bytes.Contains(installed, expected) {

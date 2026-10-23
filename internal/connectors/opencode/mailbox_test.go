@@ -54,3 +54,12 @@ func TestMailboxWakeRetiredDuringPreparationNeverSubmits(t *testing.T) {
 		t.Fatalf("retired session submitted after preparation: %+v", submitted)
 	}
 }
+
+func TestMailboxWakeEventRetainsPreparedContentForRouteSelection(t *testing.T) {
+	room := &retiringWakeRoom{current: true, fence: "released"}
+	var submitted []mailboxWakeEvent
+	runMailboxWakes(context.Background(), room, func(wake mailboxWakeEvent) { submitted = append(submitted, wake) })
+	if len(submitted) != 1 || submitted[0].Prompt != "short" || submitted[0].Content != "private old-session mail" || submitted[0].Kind != "normal" {
+		t.Fatalf("prepared wake event = %+v", submitted)
+	}
+}

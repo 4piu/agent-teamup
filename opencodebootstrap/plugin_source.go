@@ -404,8 +404,10 @@ export default {
       const task = previous.then(async () => {
         // A drain fences submissions synchronously, including queued ones.
         if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
-        const text = nativeIdleSessions.has(sessionID) && content ? content : prompt;
-        await ctx.session.prompt({ sessionID, text, delivery, resume: true });
+        // OpenCode exposes only queue/steer wake routes. Neither is the
+        // contract's explicit idle-start route, even when public activity was
+        // last observed idle, so private inbox content never enters native.
+        await ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true });
       }).catch((error) => {
         if (!closing) console.warn("Teamup: OpenCode wake-up submission failed: " + boundedError(error?.message ?? error));
       });
