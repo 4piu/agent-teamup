@@ -34,7 +34,8 @@ func TestManagedClaudeCompatibilityWakeStaysSummaryWithoutInboxSideEffects(t *te
 	if err := os.Symlink(manager, filepath.Join(bin, "teamup")); err != nil {
 		t.Fatal(err)
 	}
-	r.env = append(r.env, "PATH="+bin+":"+os.Getenv("PATH"))
+	// Keep the manager's random private control socket paths within100 bytes.
+	r.env = append(r.env, "PATH="+bin+":"+os.Getenv("PATH"), "TMPDIR="+r.managedSocketTemp())
 	r.must("server", "down")
 	r.must("server", "up", "-d")
 	bundle := filepath.Join(r.root, "bundle")

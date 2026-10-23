@@ -12,9 +12,11 @@ import tty
 core, project, subject, root = sys.argv[1:]
 root = pathlib.Path(root)
 stderr = open(root / "tmux-connector.stderr", "w")
-proxy = subprocess.Popen([core, "connector", "claude", "mcp"], cwd=project,
+installed = json.loads(pathlib.Path(project, ".mcp.json").read_text())["mcpServers"]["teamup"]
+native_env = dict(os.environ, **installed.get("env", {}))
+proxy = subprocess.Popen([installed["command"]] + installed["args"], cwd=project,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=stderr, text=True, env=os.environ.copy())
+                         stderr=stderr, text=True, env=native_env)
 sequence = 0
 
 
@@ -67,6 +69,8 @@ try:
         chunk = os.read(0, 4096)
         if not chunk:
             raise EOFError("real tmux terminal closed")
+        with os.fdopen(os.open(root / "tmux-raw.bin", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab") as trace:
+            trace.write(chunk)
         data += chunk
         begin = data.find(b"\x1b[200~")
         end = data.find(b"\x1b[201~", begin + 6)

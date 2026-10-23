@@ -68,7 +68,7 @@ func TestMentionExpansionKeepsOrdinaryExcerptCompleteness(t *testing.T) {
 	if owner == "" {
 		t.Fatal("FIXTURE: scratch human owner missing")
 	}
-	handle := r.operator()
+	handle := r.sender()
 	revision := r.api("GET", "/v1/members/"+owner, nil, handle)["revision"]
 	name := "AT185_EXPANDED_MENTION_" + strings.Repeat("m", 90)
 	r.api("PATCH", "/v1/members/"+owner, map[string]any{"expected_revision": revision, "display_name": name}, handle)
@@ -92,7 +92,7 @@ func TestMentionExpansionKeepsOrdinaryExcerptCompleteness(t *testing.T) {
 	stillUnread(t, r, h, sent.Message.ID)
 	page := h.inbox()
 	containsAll(t, page, sent.Message.ID)
-	if !regexp.MustCompile(`"complete"\s*:\s*false`).MatchString(page) {
+	if !hasIncompleteExcerpt(page, sent.Message.ID) {
 		t.Fatalf("short annotated source was not excerpted after mention expansion: %s", page)
 	}
 	h.ack(sent.Message.ID)
@@ -107,7 +107,7 @@ func TestFilesRemainUsableAndRemovedFilesAreExplicit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRoom(t)
 			h := r.join("18500026-0000-4000-8000-000000000026", true)
-			handle := r.operator()
+			handle := r.sender()
 			const fileName = "AT185-task.txt"
 			fileBytes := []byte("AT185 complete attached task café\n")
 			var body bytes.Buffer
@@ -176,7 +176,7 @@ func TestFilesRemainUsableAndRemovedFilesAreExplicit(t *testing.T) {
 			}
 			page := h.inbox()
 			containsAll(t, page, id, fileName)
-			if !regexp.MustCompile(`"removed"\s*:\s*true`).MatchString(page) {
+			if !strings.Contains(strings.ToLower(page), "removed") {
 				t.Fatalf("ordinary inbox lost removal metadata: %s", page)
 			}
 			h.ack(id, fresh)

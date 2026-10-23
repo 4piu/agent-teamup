@@ -146,7 +146,8 @@ func TestManagedCodexIdleStartAndBusySteerKeepTheirDistinctPayloads(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	r.env = append(r.env, "CODEX_HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	// Private native sockets have a 100-byte path bound.
+	r.env = append(r.env, "CODEX_HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "TMPDIR="+r.managedSocketTemp())
 	scenario := `{"version":1,"methods":{"turn/start":["complete","complete","durable_working","complete"],"turn/steer":["complete"]}}`
 	writeFixture(t, filepath.Join(home, "scenario.json"), []byte(scenario), 0600)
 	// The server launches the manager; restart this fresh scratch server so it

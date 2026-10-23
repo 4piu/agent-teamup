@@ -323,12 +323,61 @@ func (r *room) api(method, path string, body any, handle string) map[string]any 
 }
 
 func (r *room) operator() string {
-	result := r.api("POST", "/v1/sessions/operator", map[string]any{"attach_human": false}, "")
+	return r.operatorSession(false)
+}
+
+// Chat admission needs an acting human, unlike operator-only control reads.
+func (r *room) sender() string {
+	return r.operatorSession(true)
+}
+
+func (r *room) operatorSession(attachHuman bool) string {
+	result := r.api("POST", "/v1/sessions/operator", map[string]any{"attach_human": attachHuman}, "")
 	handle, _ := result["session_handle"].(string)
 	if handle == "" {
 		r.t.Fatal("operator bootstrap returned no handle")
 	}
 	return handle
+}
+
+// A short, owned tool-temporary alias keeps native Unix paths below100 bytes.
+// All actual control files stay in the card's scratch root; only this symlink
+// lives in /tmp and is removed after the manager/native children are stopped.
+func (r *room) managedSocketTemp() string {
+	r.t.Helper()
+	real := filepath.Join(r.root, "native-control-tmp")
+	if err := os.Mkdir(real, 0700); err != nil {
+		r.t.Fatal(err)
+	}
+	file, err := os.CreateTemp("/tmp", "t185-")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	alias := file.Name()
+	if err := file.Close(); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Remove(alias); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Symlink(real, alias); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() {
+		target, err := os.Readlink(alias)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil || target != real {
+			r.t.Errorf("owned managed temp alias changed: %s", alias)
+			return
+		}
+		if err := os.Remove(alias); err != nil {
+			r.t.Error(err)
+		}
+	})
+	r.t.Logf("owned managed control alias: %s -> %s", alias, real)
+	return alias
 }
 
 type host struct {

@@ -4,7 +4,6 @@ package at185
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -176,7 +175,7 @@ func TestLargeWakeBudgetPreservesOrdinaryInboxExcerptLimit(t *testing.T) {
 	stillUnread(t, r, h, id)
 	page := h.inbox()
 	containsAll(t, page, id, start)
-	if strings.Contains(page, end) || !regexp.MustCompile(`"complete"\s*:\s*false`).MatchString(page) {
+	if strings.Contains(page, end) || !hasIncompleteExcerpt(page, id) {
 		t.Fatalf("ordinary inbox excerpt limit/completeness changed: %s", page)
 	}
 	h.ack(id)

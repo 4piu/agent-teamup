@@ -30,6 +30,9 @@ if (route === 'opencode') {
   unload = await plugin.setup(ctx);
 } else if (route === 'copilot') {
   await import(pathToFileURL(root + '/.github/extensions/teamup/extension.mjs').href);
+  // The installed SDK hook waits for the actual bridge.ready event. Import
+  // completion alone is not readiness for the bound root pre-tool hook.
+  await globalThis.at185Copilot.options.hooks.onSessionStart({ sessionId: sessionID });
 } else {
   throw new Error('unknown controlled native host route');
 }

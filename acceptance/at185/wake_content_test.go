@@ -5,7 +5,6 @@ package at185
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -144,7 +143,7 @@ func TestUnreadContinuationFallsBackWithoutConsumingLaterEntries(t *testing.T) {
 	stillUnread(t, r, h, ids[0], ids[50], ids[100])
 	h.quiet()
 	page := h.inbox()
-	if !regexp.MustCompile(`"has_more"\s*:\s*true`).MatchString(page) {
+	if _, ok := continuationCursor(page); !ok {
 		t.Fatalf("fixture did not establish a continuation: %s", page)
 	}
 	containsAll(t, page, ids[0])

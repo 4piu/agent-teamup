@@ -39,17 +39,29 @@ func TestFailedContentReadFallsBackWithoutConsumingMailOrStartingLoop(t *testing
 
 func TestRetiredNativeSessionReceivesNoNewWakeAndMailRemainsDiscoverable(t *testing.T) {
 	r := newRoom(t)
+	p := r.faultProxy()
 	const subject = "18500010-0000-4000-8000-000000000010"
 	h := r.join(subject, true)
+	// Prevent automatic bootstrap from replacing the retired logical session
+	// during this old-generation observation. A later fresh connector is allowed.
+	p.mu.Lock()
+	p.blockAgentBootstrap = true
+	p.mu.Unlock()
 	handle := r.operator()
 	path := "/v1/members/" + h.member
 	member := r.api("GET", path, nil, handle)
 	r.api("POST", path+":detach-current-session", map[string]any{"expected_revision": member["revision"]}, handle)
 	id := r.send(h.member, "AT185 after native session retirement", "urgent")
 	h.quiet()
+	if p.blockedBootstraps.Load() == 0 {
+		t.Fatal("FIXTURE: old-generation observation did not isolate an attempted automatic reattach")
+	}
 	stillUnread(t, r, h, id)
 	_ = h.session.Close()
 	_ = h.listener.Close()
+	p.mu.Lock()
+	p.blockAgentBootstrap = false
+	p.mu.Unlock()
 	// A fresh controlled native process may reattach the same enrolled subject;
 	// discoverability is asserted via an explicit inbox read, without promising
 	// that best-effort native delivery must replay the covered old wake.

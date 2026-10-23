@@ -35,7 +35,7 @@ func (r *room) observeDurable(name string) durableObservation {
 	}
 	const script = `import json, pathlib, sqlite3, sys
 path=pathlib.Path(sys.argv[1]).resolve()
-db=sqlite3.connect(path.as_uri()+"?mode=ro", timeout=1)
+db=sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=1)
 db.row_factory=sqlite3.Row
 db.execute("PRAGMA query_only=ON")
 db.execute("BEGIN")

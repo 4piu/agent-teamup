@@ -37,14 +37,30 @@ type responseGate struct {
 func (g *responseGate) open() { g.once.Do(func() { close(g.release) }) }
 
 type faultProxy struct {
-	mu             sync.Mutex
-	gate           *responseGate
-	reads          atomic.Int32
-	rejectFirst    bool
-	transformInbox func([]byte) ([]byte, error)
-	dropAckReply   bool
-	agentHandle    string // private in-memory credential; never included in traces
-	trace          *os.File
+	mu                  sync.Mutex
+	gate                *responseGate
+	reads               atomic.Int32
+	rejectFirst         bool
+	transformInbox      func([]byte) ([]byte, error)
+	dropAckReply        bool
+	blockAgentBootstrap bool
+	blockedBootstraps   atomic.Int32
+	agentHandle         string // private in-memory credential; never included in traces
+	trace               *os.File
+}
+
+func (p *faultProxy) rejectBlockedBootstrap(w http.ResponseWriter, req *http.Request) bool {
+	p.mu.Lock()
+	blocked := p.blockAgentBootstrap
+	p.mu.Unlock()
+	if !blocked || req.Method != "POST" || req.URL.Path != "/v1/sessions/agent" {
+		return false
+	}
+	p.blockedBootstraps.Add(1)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = io.WriteString(w, `{"error":{"code":"temporarily_unavailable","message":"controlled retired-session reattach barrier"}}`)
+	return true
 }
 
 func (p *faultProxy) record(kind, path string, size int) {
@@ -210,7 +226,11 @@ func (r *room) faultProxy() *faultProxy {
 	proxy.Transport = transport
 	proxy.ModifyResponse = p.modify
 	proxy.FlushInterval = -1
-	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !p.rejectBlockedBootstrap(w, req) {
+			proxy.ServeHTTP(w, req)
+		}
+	}), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() {
 		p.mu.Lock()

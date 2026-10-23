@@ -274,6 +274,45 @@ unmanaged stdio client exercises the managed route. A real manager/ACP controlle
 host fixture or supported bootstrap/context procedure is needed before that
 case can be committed as executable proof. No Pi/other harness is introduced.
 
-The delivery-closed notice case does not claim coverage of a wake-health notice
-recipient route; supported agent-recipient eligibility/setup for that kind must
-be established separately. No unsupported state is seeded to create it.
+Source facts in the coordinator's review-boundary packet establish that
+wake-health notices go only to active humans, not to the affected agent. They
+have no unsolicited agent-wake content route. Delivery-closed notices remain
+the real agent notice case; no human notice is seeded onto an agent mailbox.
+
+## Recovery after the first exact-candidate acceptance batch
+
+The c71/9b5 batch's OpenCode queue-content violation is retained unchanged.
+The following tester setup defects were corrected without changing outcomes:
+
+- Raw mention/multipart senders attach the real scratch human to their operator
+  session; control-only operator sessions remain unchanged.
+- SQLite read-only URI connections explicitly set `uri=True`, retaining
+  `mode=ro`, query-only mode and a read transaction.
+- Incomplete/excerpt and continuation conditions inspect actual ordinary tool
+  TEXT, including the requested message ID and positive continuation cursor;
+  they no longer search that text for JSON field syntax. Removed-file text
+  still requires an explicit removal indication.
+- The old-session isolation case blocks replacement bootstrap through the fault
+  proxy while retaining the same no-old-native-effect assertion. It observes
+  an actual blocked reconnect, then permits a fresh connector for discovery.
+- Both managed fixtures use a short owned temporary alias for private control
+  paths, which otherwise exceeded their named 100-byte bound before native
+  initialization. Actual control files remain under the card's scratch logs;
+  the private `/tmp` alias is self-cleaning after children stop.
+- Copilot waits through the installed root SessionStart hook for actual bridge
+  readiness before attempting its bound-root pre-tool hook.
+- The real tmux peer launches the installed MCP command with its installed env,
+  preserving the installer-provided compatibility opt-in; raw terminal bytes
+  are retained before framing is parsed. Paste/Enter and installed-hook
+  receipt assertions remain unchanged.
+
+Focused fixture-unit checks exercise text-condition negatives, replacement
+bootstrap isolation, socket path size and owned temporary-alias cleanup. They
+start no server/native host/model. Their success is not acceptance.
+
+The genuine shared managed Copilot recipe in the coordinator's source-fact
+packet requires a real selected Copilot binary, copied user auth, explicit
+model/effort, ACP capabilities/catalog, genuine ownership context and onboarding
+tool attachment. It is not provider-free. Under the current model-free scope,
+shared managed hold remains one explicit executable-setup blocker; synthetic
+service authority or invented ACP authentication is not substituted.
