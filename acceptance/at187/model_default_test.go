@@ -288,6 +288,22 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	must(project, core, "server", "down", "--force")
 	must(project, core, "server", "up", "-d")
 	deadline := time.Now().Add(35 * time.Second)
+	managerReady := false
+	for time.Now().Before(deadline) {
+		status := decode(must(project, core, "plugin", "status", "teamup.session-manager", "--json"))
+		plugin, _ := status["plugin"].(map[string]any)
+		if plugin["service_availability"] == "ready" {
+			if id, ok := plugin["service_id"].(string); ok && id != "" {
+				service = id
+			}
+			managerReady = true
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !managerReady {
+		t.Fatal("real manager did not become available after scratch restart")
+	}
 	var recovered map[string]any
 	for time.Now().Before(deadline) {
 		recovered = invoke("worker.inspect", map[string]any{"binding_id": binding})
