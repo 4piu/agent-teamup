@@ -118,10 +118,20 @@ func newRoom(t *testing.T) *room {
 func (r *room) command(args ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	r.t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, r.executable(), args...)
 	cmd.Dir = r.path
 	cmd.Env = r.env
 	return cmd
+}
+
+// Bootstrap uses the supplied build; installed project commands must use
+// that exact build's project-local copy, as in the existing AT-141 helper.
+func (r *room) executable() string {
+	installed := filepath.Join(r.path, ".teamup", "bin", "teamup-core")
+	if info, err := os.Lstat(installed); err == nil && info.Mode().IsRegular() {
+		return installed
+	}
+	return binary
 }
 
 func (r *room) run(args ...string) (string, error) {
@@ -321,7 +331,7 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 		}
 	}()
 	roomID, _ := r.status()
-	cmd := exec.Command(binary, "connector", "claude", "mcp")
+	cmd := exec.Command(r.executable(), "connector", "claude", "mcp")
 	cmd.Dir = r.path
 	cmd.Env = append(append([]string{}, r.env...), "CLAUDE_CODE_SESSION_ID="+id, "CLAUDE_PROJECT_DIR="+r.path,
 		"TEAMUP_EXPECTED_ROOM_ID="+roomID, "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=at185-token")
@@ -347,8 +357,36 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 	if consumeInstructions {
 		h.call("status", map[string]any{"session_id": id})
 	}
-	h.event("stop")
-	return h
+	stopped := h.event("stop")
+	var observation struct{ Observed, Root bool }
+	decode(r.t, stopped, &observation)
+	if !observation.Observed || !observation.Root {
+		r.t.Fatalf("native Stop hook did not establish root idle: %s", stopped)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var page struct {
+			Members []struct {
+				ID, Presence string
+				Activity     *struct {
+					Status     string
+					Historical bool
+					ObservedAt *string `json:"observed_at"`
+				}
+			}
+		}
+		decode(r.t, r.must("chat", "members", "--json"), &page)
+		for _, member := range page.Members {
+			if member.ID == h.member && member.Presence == "online" && member.Activity != nil && member.Activity.Status == "idle" && !member.Activity.Historical && member.Activity.ObservedAt != nil {
+				r.t.Logf("controlled native host idle established: Stop observed/root=true; member=%s status=idle historical=false observed_at=%s", h.member, *member.Activity.ObservedAt)
+				return h
+			}
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("controlled native host idle not demonstrated: %+v", page)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (h *host) call(name string, args map[string]any) string {
