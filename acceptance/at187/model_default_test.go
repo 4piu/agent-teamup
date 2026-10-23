@@ -131,6 +131,10 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := map[string]any{"format_version": 1, "managed_claude_launch_gap_ms": 0, "profiles": map[string]any{"claude": map[string]any{"adapter": "claude-stream-json", "supported_version": "2.1.278", "claude_binary": native, "teamup_binary": core, "sandbox": "danger-full-access", "approval_policy": "never"}}}
+	profiles := config["profiles"].(map[string]any)
+	for name, pair := range map[string][2]string{"modelonly": {"sonnet", ""}, "effortonly": {"", "low"}, "paired": {"sonnet", "low"}} {
+		profiles[name] = map[string]any{"adapter": "claude-stream-json", "supported_version": "2.1.278", "claude_binary": native, "teamup_binary": core, "sandbox": "danger-full-access", "approval_policy": "never", "model": pair[0], "reasoning_effort": pair[1]}
+	}
 	data, _ = json.Marshal(config)
 	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), data, 0600); err != nil {
 		t.Fatal(err)
@@ -267,6 +271,8 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	}
 	expectRefusal("worker.configure", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"], "reasoning_effort": "low"}, "unsupported_configuration", 2)
 	expectRefusal("worker.configure", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"], "model": "not-in-native-catalog"}, "unsupported_configuration", 2)
+	expectRefusal("worker.spawn", map[string]any{"harness_id": "claude", "profile_id": "modelonly"}, "unsupported_configuration", 2)
+	expectRefusal("worker.spawn", map[string]any{"harness_id": "claude", "profile_id": "effortonly"}, "unsupported_configuration", 2)
 	expectRefusal("controller.release", map[string]any{"binding_id": binding, "expected_revision": spawned["revision"]}, "revision_conflict", 2)
 	releasedAgain := invoke("controller.release", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"]})
 	resumed := invoke("controller.acquire", map[string]any{"binding_id": binding, "expected_revision": releasedAgain["revision"]})
@@ -316,5 +322,10 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectRefusal("controller.acquire", map[string]any{"binding_id": binding, "expected_revision": lastRelease["revision"]}, "provider_unavailable", 5)
+	paired := invoke("worker.spawn", map[string]any{"harness_id": "claude", "profile_id": "paired"})
+	pairSettings, _ := paired["requested_settings"].(map[string]any)
+	if paired["controller_state"] != "ready" || pairSettings["model"] != "sonnet" || pairSettings["reasoning_effort"] != "low" || countLaunches() != 6 {
+		t.Fatalf("explicit supported pair changed: %#v", paired)
+	}
 	t.Log("PASS: history/member/default persist across Clear, exact-conversation stop/resume and real server restart; reachable settings/stale-revision refusals do not launch; actual launched early exit stays provider failure")
 }
