@@ -296,7 +296,7 @@ type host struct {
 	listener   *net.UnixListener
 }
 
-func (r *room) join(id string, consumeInstructions bool) *host {
+func (r *room) startClaude(id string) *host {
 	r.t.Helper()
 	socket := filepath.Join(r.root, "native.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
@@ -333,7 +333,7 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 			_ = conn.Close()
 		}
 	}()
-	roomID, _ := r.status()
+	roomID := r.projectID()
 	cmd := exec.Command(r.executable(), "connector", "claude", "mcp")
 	cmd.Dir = r.path
 	cmd.Env = append(append([]string{}, r.env...), "CLAUDE_CODE_SESSION_ID="+id, "CLAUDE_PROJECT_DIR="+r.path,
@@ -352,6 +352,11 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { _ = h.session.Close() })
+	return h
+}
+
+func (r *room) join(id string, consumeInstructions bool) *host {
+	h := r.startClaude(id)
 	joined := h.call("join", map[string]any{"session_id": id, "idempotency_key": "at188-join"})
 	if !strings.Contains(joined, "joined_ready") {
 		r.t.Fatalf("join did not become ready: %s", joined)

@@ -45,6 +45,21 @@ func writeFixture(t *testing.T, p string, b []byte, mode os.FileMode) {
 	}
 }
 func (r *room) configPath() string { return filepath.Join(r.path, ".teamup/config.json") }
+func (r *room) projectID() string {
+	r.t.Helper()
+	b, e := os.ReadFile(filepath.Join(r.path, ".teamup/project.json"))
+	if e != nil {
+		r.t.Fatal(e)
+	}
+	var p struct {
+		ID string `json:"project_id"`
+	}
+	decode(r.t, string(b), &p)
+	if p.ID == "" {
+		r.t.Fatal("FIXTURE: missing scratch project ID")
+	}
+	return p.ID
+}
 func (r *room) config() map[string]any {
 	r.t.Helper()
 	b, e := os.ReadFile(r.configPath())
@@ -154,7 +169,7 @@ func (r *room) inspect() inspection {
 
 type caller func(string, map[string]any) string
 
-func (r *room) codex() caller {
+func (r *room) startCodex(join bool) caller {
 	t := r.t
 	const id = "18800001-0000-4000-8000-000000000001"
 	home := filepath.Join(r.root, "codex")
@@ -162,7 +177,7 @@ func (r *room) codex() caller {
 	writeFixture(t, roll, []byte(fmt.Sprintf("{\"type\":\"session_meta\",\"payload\":{\"id\":%q,\"source\":\"exec\"}}\n", id)), 0600)
 	fake := filepath.Join(r.root, "native-codex")
 	writeFixture(t, fake, []byte("#!/bin/sh\nprintf 'Queued message controlled-%s for thread %s.\\n' \"$$\" \"$3\"\n"), 0700)
-	roomID, _ := r.status()
+	roomID := r.projectID()
 	cmd := exec.Command(r.executable(), "connector", "codex", "mcp", "--codex-bin", fake, "--expected-room-id", roomID)
 	cmd.Dir = r.path
 	cmd.Env = append(append([]string{}, r.env...), "CODEX_HOME="+home)
@@ -200,8 +215,10 @@ func (r *room) codex() caller {
 		return text
 	}
 	call("attach", map[string]any{"native_subject": id, "source": "startup"})
-	containsAll(t, call("join", map[string]any{"idempotency_key": "at188-codex"}), "joined_ready")
-	call("status", map[string]any{})
+	if join {
+		containsAll(t, call("join", map[string]any{"idempotency_key": "at188-codex"}), "joined_ready")
+		call("status", map[string]any{})
+	}
 	return call
 }
 func (r *room) connector(route string) caller {
@@ -218,7 +235,7 @@ func (r *room) connector(route string) caller {
 			return h.call(name, copy)
 		}
 	case "codex":
-		return r.codex()
+		return r.startCodex(true)
 	default:
 		id := "ses_1880123456789abcdefghijkl"
 		if route == "copilot" {
@@ -296,6 +313,15 @@ func TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits(t *testing.T) {
 	if initial.Server != "running" || initial.Effective == nil || initial.RestartNeeded == nil || *initial.RestartNeeded {
 		t.Fatalf("initial state: %+v", initial)
 	}
+	var route inspection
+	encoded, _ := json.Marshal(r.api("GET", "/v1/project/settings", nil, r.operator()))
+	decode(t, string(encoded), &route)
+	if !reflect.DeepEqual(route.Effective, initial.Effective) || !reflect.DeepEqual(route.Saved, initial.Saved) {
+		t.Fatal("CLI and authenticated settings route disagree")
+	}
+	if len(initial.Saved.Lifecycle) != 3 {
+		t.Fatalf("expected exactly three lifecycle fields: %v", initial.Saved.Lifecycle)
+	}
 	original := r.config()
 	for _, key := range roomFields {
 		t.Run(key, func(t *testing.T) {
@@ -316,6 +342,128 @@ func TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits(t *testing.T) {
 	applied := r.inspect()
 	if applied.Effective.Revision != *pending.Saved.Revision || applied.RestartNeeded == nil || *applied.RestartNeeded {
 		t.Fatalf("restart did not apply complete snapshot: %+v", applied)
+	}
+}
+
+func TestBootstrapCarriesExactEffectiveSnapshot(t *testing.T) {
+	r := newRoom(t)
+	h := r.join("18800005-0000-4000-8000-000000000005", true)
+	body := map[string]any{"adapter_id": "teamup.claude", "adapter_version": "1", "subject_namespace": "claude", "subject_value": h.id, "display_name": "Claude " + h.id[:8], "description": "Claude BYOC conversation"}
+	bootstrap := func() effective {
+		wire := r.api("POST", "/v1/sessions/agent", body, "")
+		value, ok := wire["settings"]
+		if !ok {
+			t.Fatalf("bootstrap has no settings snapshot: %v", wire)
+		}
+		b, _ := json.Marshal(value)
+		var s effective
+		decode(t, string(b), &s)
+		checkValues(t, s.Values, s.Revision)
+		return s
+	}
+	initial := r.inspect()
+	first := bootstrap()
+	if !reflect.DeepEqual(first, *initial.Effective) {
+		t.Fatal("bootstrap settings differ from effective inspection")
+	}
+	r.set(map[string]any{"excerpt_bytes": 128, "max_tool_result_bytes": 32768})
+	if got := bootstrap(); !reflect.DeepEqual(got, first) {
+		t.Fatal("new connector bootstrap applied saved changes before restart")
+	}
+	r.restart()
+	newer := bootstrap()
+	if newer.Values["excerpt_bytes"] != 128 || newer.Values["max_tool_result_bytes"] != 32768 || newer.Revision == first.Revision {
+		t.Fatal("new bootstrap did not atomically replace settings after restart")
+	}
+}
+
+func TestPassiveInspectionDoesNotStartOrKeepServerAlive(t *testing.T) {
+	r := newRoom(t)
+	r.set(map[string]any{"idle_timeout_ms": 10000})
+	r.restart()
+	before, e := os.ReadFile(r.configPath())
+	if e != nil {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(16 * time.Second)
+	stopped := false
+	for time.Now().Before(deadline) {
+		out, e := r.run("settings", "--json")
+		if e == nil {
+			var s inspection
+			decode(t, out, &s)
+			if s.Server == "not_running" {
+				stopped = true
+				break
+			}
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	if !stopped {
+		t.Fatal("passive settings inspection kept server alive past its effective idle timeout")
+	}
+	for i := 0; i < 3; i++ {
+		s := r.inspect()
+		if s.Server != "not_running" || s.Effective != nil || s.RestartNeeded != nil {
+			t.Fatalf("passive offline read started/fabricated a running server: %+v", s)
+		}
+	}
+	after, e := os.ReadFile(r.configPath())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if string(before) != string(after) {
+		t.Fatal("inspection wrote the saved settings file")
+	}
+}
+
+func TestConnectorsCanStartBeforeServerWithoutInventingSettings(t *testing.T) {
+	for _, route := range []string{"claude", "codex", "opencode", "copilot"} {
+		t.Run(route, func(t *testing.T) {
+			r := newRoom(t)
+			r.must("server", "on-demand", "off")
+			r.must("server", "down")
+			var call caller
+			switch route {
+			case "claude":
+				h := r.startClaude("18800006-0000-4000-8000-000000000006")
+				// Schema validation must still work before there is any effective snapshot.
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				result, e := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"session_id": h.id, "limit": 0}})
+				cancel()
+				b, _ := json.Marshal(result)
+				if !strings.Contains(fmt.Sprint(e)+string(b), "limit") {
+					t.Fatalf("invalid arguments were not visibly validated before attach: %v %s", e, b)
+				}
+				call = func(name string, args map[string]any) string {
+					copy := map[string]any{"session_id": h.id}
+					for k, v := range args {
+						copy[k] = v
+					}
+					return h.call(name, copy)
+				}
+			case "codex":
+				call = r.startCodex(false)
+			default:
+				id := "ses_1880123456789abcdefghijkl"
+				if route == "copilot" {
+					id = "18800007-0000-4000-8000-000000000007"
+				}
+				h := r.startWrapper(route, id)
+				call = h.request
+			}
+			if s := r.inspect(); s.Server != "not_running" || s.Effective != nil {
+				t.Fatalf("connector startup invented effective settings or started room: %+v", s)
+			}
+			r.set(map[string]any{"max_tool_result_bytes": 8192, "excerpt_bytes": 64})
+			r.must("server", "up", "-d")
+			containsAll(t, call("join", map[string]any{"idempotency_key": "at188-first-server"}), "joined_ready")
+			call("inbox", map[string]any{"limit": 100})
+			s := r.inspect()
+			if s.Effective.Values["max_tool_result_bytes"] != 8192 || s.Effective.Values["excerpt_bytes"] != 64 {
+				t.Fatal("first attach missed server's effective values")
+			}
+		})
 	}
 }
 
@@ -432,7 +580,7 @@ func TestInvalidMissingAndUnreadableSavedFiles(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			t.Cleanup(func() { writeFixture(t, r.configPath(), original, 0600) })
+			t.Cleanup(func() { _ = os.Chmod(r.configPath(), 0600); writeFixture(t, r.configPath(), original, 0600) })
 			switch kind {
 			case "invalid":
 				writeFixture(t, r.configPath(), []byte(`{"format_version":1,"max_message_bytes":0}`), 0600)
@@ -467,6 +615,7 @@ func TestInvalidMissingAndUnreadableSavedFiles(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("invalid/unreadable config unexpectedly started server")
 			}
+			_ = os.Chmod(r.configPath(), 0600)
 			writeFixture(t, r.configPath(), original, 0600)
 			r.must("server", "up", "-d")
 			call("inbox", map[string]any{})
