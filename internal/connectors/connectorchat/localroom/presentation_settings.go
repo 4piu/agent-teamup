@@ -40,7 +40,7 @@ func (room *Room) CommitReadySettings(ctx context.Context) (settings.Settings, e
 		}
 		return settings.Settings{}, errClosed
 	}
-	if room.session.client == nil || room.session.handle == "" {
+	if !room.connected || room.session.client == nil || room.session.handle == "" {
 		return settings.Settings{}, errors.New("Teamup agent session is disconnected")
 	}
 	if err := room.session.settings.Validate(); err != nil {

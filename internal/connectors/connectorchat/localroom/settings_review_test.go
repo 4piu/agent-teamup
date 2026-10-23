@@ -14,6 +14,9 @@ func TestLeaveRecordsActualServingSnapshot(t *testing.T) {
 	room := testRoom(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return responseWith(http.StatusOK, `{"result":"dismissed","dismissal_id":"dsm_probe","member":{"id":"mem_00000000000000000000000004","membership":"dismissed","authority_epoch":2},"cleanup":{"state":"none"}}`), nil
 	})})
+	if !room.Connected() {
+		t.Fatal("fixture did not begin with a committed connected session")
+	}
 	room.attachment.MemberID = "mem_00000000000000000000000004"
 	ctx, resolve := connectorchat.BindOperationSettings(context.Background(), room)
 	changed := settings.Defaults()
@@ -72,9 +75,13 @@ func TestCommitReadySettingsRejectsClosedDisconnectedAndInvalidSessions(t *testi
 		}
 	})
 	t.Run("disconnected", func(t *testing.T) {
-		room := testRoom(nil)
+		room := testRoom(&http.Client{})
+		if !room.Connected() {
+			t.Fatal("fixture did not begin connected")
+		}
+		room.setConnected(false)
 		if _, err := room.CommitReadySettings(context.Background()); err == nil {
-			t.Fatal("disconnected session was reported ready")
+			t.Fatal("retained old session was reported ready while reconnect is pending")
 		}
 	})
 	t.Run("invalid", func(t *testing.T) {
