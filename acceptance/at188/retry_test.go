@@ -253,6 +253,11 @@ func TestWakeRetryMinimumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T)
 	}
 	g.r.restart()
 	g.ready()
+	g.r.awaitActivity(g.member, "idle")
+	// The old in-process retry episode does not survive a connector restart.
+	// After recovery onboarding, explicitly create the intended fresh failed
+	// turn through the public service command, not an assumed replayed wake.
+	g.invoke("worker.message", map[string]any{"binding_id": g.binding, "text": "AT188 minimum after restart", "idempotency_key": "at188-minimum-after-restart-1"})
 	newer := g.waitFailure(old.Observed)
 	g.assertRecoveryOnboardingThenFailedWake()
 	if newer.Delay != 20*time.Second {
@@ -277,8 +282,13 @@ func TestWakeRetryMaximumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T)
 	}
 	g.r.restart()
 	g.ready()
+	g.r.awaitActivity(g.member, "idle")
+	g.invoke("worker.message", map[string]any{"binding_id": g.binding, "text": "AT188 first maximum failure after restart", "idempotency_key": "at188-maximum-after-restart-1"})
 	reset := g.waitFailure(second.Observed)
 	g.assertRecoveryOnboardingThenFailedWake()
+	if reset.Delay != time.Minute {
+		t.Fatalf("new generation did not reset its failure ordinal: %s", reset.Delay)
+	}
 	g.invoke("worker.message", map[string]any{"binding_id": g.binding, "text": "AT188 failure after restart", "idempotency_key": "at188-manual-failure-3"})
 	newer := g.waitFailure(reset.Observed)
 	if newer.Delay != 2*time.Minute {
