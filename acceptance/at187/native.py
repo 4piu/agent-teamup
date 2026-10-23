@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 args = sys.argv[1:]
-ledger = os.environ["AT187_LEDGER"]
+ledger = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native.ndjson")
 
 
 def record(kind, **fields):
