@@ -287,6 +287,9 @@ func TestExistingConnectorKeepsEffectiveBudgetUntilRestart(t *testing.T) {
 				t.Fatalf("SAVED_SETTING_APPLIED_EARLY: same running %s connector shrank from %d to %d bytes before server restart; effective budget must remain 65536", route, len(before), len(after))
 			}
 			r.restart()
+			if route == "claude" {
+				r.claudeHost.awaitRestartReadiness()
+			}
 			afterRestart := call("inbox", map[string]any{"limit": 100, "after_sequence": 0})
 			if len(afterRestart) > 8192 {
 				t.Fatalf("new generation did not apply budget: %d", len(afterRestart))
@@ -494,6 +497,7 @@ func TestDurableAdmissionAndLimitsAcrossRestart(t *testing.T) {
 	if out, e := r.run("chat", "send", "--channel", r.channel(), "--to", member, "--text", body, "--priority", "low", "--json"); e == nil || strings.TrimSpace(out) == "" {
 		t.Fatalf("new admission did not visibly reject large body: %v %s", e, out)
 	}
+	r.claudeHost.awaitRestartReadiness()
 	page := call("inbox", map[string]any{"limit": 100, "after_sequence": 0})
 	containsAll(t, page, first, second, "AT188_ADMITTED_BEFORE_RESTART_")
 	if len(page) > 8192 {
@@ -564,6 +568,7 @@ func TestReadDuringRestartHasSafeGenerationOutcome(t *testing.T) {
 	case <-time.After(25 * time.Second):
 		t.Fatal("in-flight read never resolved after scratch restart")
 	}
+	h.awaitRestartReadiness()
 	after := h.inbox()
 	if len(after) > 8192 {
 		t.Fatalf("recovered connector returned stale generation budget: %d", len(after))
@@ -618,6 +623,7 @@ func TestInvalidMissingAndUnreadableSavedFiles(t *testing.T) {
 			_ = os.Chmod(r.configPath(), 0600)
 			writeFixture(t, r.configPath(), original, 0600)
 			r.must("server", "up", "-d")
+			r.claudeHost.awaitRestartReadiness()
 			call("inbox", map[string]any{})
 		})
 	}

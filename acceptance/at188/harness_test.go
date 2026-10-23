@@ -51,6 +51,7 @@ type room struct {
 	env             []string
 	connectorPrefix []string // Owned namespace launcher, used only by real-server fault tests.
 	retainEvidence  bool     // Fault cases preserve their private files after process cleanup, even on success.
+	claudeHost      *host    // Same native-host session, retained only for explicit restart readiness checks.
 }
 
 func newRoom(t *testing.T) *room {
@@ -310,6 +311,7 @@ func (r *room) startClaude(id string) *host {
 	}
 	r.t.Cleanup(func() { _ = listener.Close() })
 	h := &host{t: r.t, r: r, id: id, wakes: make(chan string, 64), errs: make(chan error, 64), listener: listener}
+	r.claudeHost = h
 	go func() {
 		for {
 			conn, err := listener.AcceptUnix()

@@ -3,6 +3,7 @@
 package at188
 
 import (
+	"context"
 	wirebinary "encoding/binary"
 	"fmt"
 	"os"
@@ -13,7 +14,53 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// A repaired server can start before the same connector's already-armed use
+// backoff expires. Establish actual read readiness, not an elapsed sleep or a
+// replacement host. Existing bounds: max use delay 5s, passive wait 2s, ordinary
+// bootstrap/read deadline 20s. The enclosing original case watchdog still wins.
+func (h *host) awaitRestartReadiness() {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 27*time.Second)
+	defer cancel()
+	const pending = "Teamup reattachment is waiting for its bounded retry delay"
+	const unauthenticated = "Teamup API returned HTTP 401 (unauthenticated): session is not authenticated; reattach failed: "
+	for attempt := 1; ; attempt++ {
+		callCtx, callCancel := context.WithTimeout(ctx, 20*time.Second)
+		result, err := h.session.CallTool(callCtx, &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"session_id": h.id, "limit": 1}})
+		callCancel()
+		if err != nil || result == nil {
+			h.t.Fatalf("FIXTURE: same-process restart readiness failed: %v, %+v", err, result)
+		}
+		if !result.IsError {
+			h.t.Logf("same-process restart readiness established by successful inbox: session=%s attempt=%d", h.id, attempt)
+			return
+		}
+		var parts []string
+		for _, part := range result.Content {
+			if part, ok := part.(*mcp.TextContent); ok {
+				parts = append(parts, part.Text)
+			}
+		}
+		text := strings.TrimSpace(strings.Join(parts, "\n"))
+		h.t.Logf("same-process restart readiness visible pending: session=%s attempt=%d text=%q", h.id, attempt, text)
+		if text != pending && text != unauthenticated+pending {
+			h.t.Fatalf("FIXTURE: unexpected restart readiness refusal (not retried): %s", text)
+		}
+		// Only the evidenced pending refusal authorizes another read. Never
+		// repeat a mutation, swallow an arbitrary error, or count pending as ready.
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			h.t.Fatalf("same-process restart readiness did not complete within existing retry/probe/read bounds: %v", ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
 
 func TestDormantMalformedSettingUsesVisibleCompiledDefaultAndRecovers(t *testing.T) {
 	r := newRoom(t)
@@ -81,6 +128,7 @@ func TestDormantMalformedSettingUsesVisibleCompiledDefaultAndRecovers(t *testing
 	}
 	writeFixture(t, r.configPath(), original, 0600)
 	r.must("server", "up", "-d")
+	h.awaitRestartReadiness()
 	text, failed := rawClaude(h, "inbox", map[string]any{})
 	if failed {
 		t.Fatalf("same dormant connector did not recover after repair/start: %s", text)
@@ -208,6 +256,9 @@ func TestExcerptBehaviorStaysEffectiveUntilRestart(t *testing.T) {
 			r.set(map[string]any{"excerpt_bytes": 64})
 			containsAll(t, call("history", args), "_MIDDLE_VISIBLE_AT_256_")
 			r.restart()
+			if route == "claude" {
+				r.claudeHost.awaitRestartReadiness()
+			}
 			page := call("history", args)
 			containsAll(t, page, "AT188_EXCERPT_BEGIN_")
 			if strings.Contains(page, "_MIDDLE_VISIBLE_AT_256_") {
