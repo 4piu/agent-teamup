@@ -22,6 +22,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
+const invalidDormantSettingsWarning = "The saved settings file can't be read; waiting for the server at the default interval."
+
 type Room struct {
 	mu          sync.RWMutex
 	attachment  connectorchat.Attachment
@@ -263,9 +265,13 @@ func DormantProbeInterval() time.Duration {
 }
 
 func dormantProbeInterval(root string) time.Duration {
-	if interval, err := runtimecore.DormantProbeInterval(root); err == nil && interval > 0 {
+	if interval, invalid, err := runtimecore.DormantProbeIntervalStatus(root); err == nil && interval > 0 {
+		if invalid {
+			fmt.Fprintln(os.Stderr, invalidDormantSettingsWarning)
+		}
 		return interval
 	}
+	fmt.Fprintln(os.Stderr, invalidDormantSettingsWarning)
 	return defaultDormantProbeInterval
 }
 
@@ -462,17 +468,29 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
-	var response connectorchat.BootstrapResponse
+	var rawResponse json.RawMessage
 	requestCtx, cancelRequest := context.WithTimeout(parent, room.options.RequestTimeout)
 	serviceHandle := ""
 	if room.options.ManagedContext != nil {
 		serviceHandle = room.options.ManagedContext.SessionHandle
 	}
-	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, serviceHandle, nil, &response)
+	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, serviceHandle, nil, &rawResponse)
 	cancelRequest()
 	if err != nil {
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
+	}
+	var response connectorchat.BootstrapResponse
+	if err := json.Unmarshal(rawResponse, &response); err != nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(rawResponse, &fields) == nil {
+			if raw, ok := fields["settings"]; ok && json.Unmarshal(raw, &settings.Snapshot{}) != nil {
+				_ = room.closeSession(client, response.SessionHandle)
+				return nil, connectorchat.BootstrapResponse{}, errors.New("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
+			}
+		}
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("%w: %v", errResponseInvalid, err)
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		_ = room.closeSession(client, response.SessionHandle)

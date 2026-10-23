@@ -96,6 +96,29 @@ func DormantProbeInterval(start string) (time.Duration, error) {
 	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, nil
 }
 
+// DormantProbeIntervalStatus also reports whether the saved interval could be
+// decoded. Dormant connectors use that bit only to make the compiled-default
+// fallback visible; no last-valid value is retained.
+func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
+	resolved, err := resolveLifecycle(context.Background(), start)
+	if err != nil {
+		return 0, false, err
+	}
+	data, missing, readErr := readSafeConfigBytes(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	if missing {
+		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, false, nil
+	}
+	if readErr != nil {
+		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, true, nil
+	}
+	values, decodeErr := decodeLifecycleProjection(data)
+	value, ok := values["dormant_probe_interval_ms"].(int64)
+	if decodeErr != nil || !ok {
+		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, true, nil
+	}
+	return time.Duration(value) * time.Millisecond, false, nil
+}
+
 type resolvedProject struct {
 	project project.Project
 	paths   localruntime.Paths

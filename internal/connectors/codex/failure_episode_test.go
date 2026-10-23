@@ -109,7 +109,8 @@ func newEpisodeHarness(t *testing.T) *episodeHarness {
 	room := testSharedCodexRoom(t, wire, driver)
 	harness := &episodeHarness{t: t, room: room, driver: driver, clock: clock, wire: wire, minute: time.Minute, bounds: [2]time.Duration{time.Minute, 15 * time.Minute}}
 	room.clock = clock.now
-	room.retryBounds = func() (time.Duration, time.Duration, error) { return harness.bounds[0], harness.bounds[1], nil }
+	sessionBounds := harness.bounds
+	room.retryBounds = func() (time.Duration, time.Duration, error) { return sessionBounds[0], sessionBounds[1], nil }
 	return harness
 }
 
@@ -492,8 +493,9 @@ func TestRestartStartsANewEpisodeAtTheFirstDelay(t *testing.T) {
 	}
 }
 
-// C-13: the retry settings are read when each delay is computed.
-func TestRetrySettingsAreReadWhenEachDelayIsComputed(t *testing.T) {
+// C-13: every retry delay uses the immutable settings snapshot attached to
+// this connector session, even after the saved project settings change.
+func TestRetrySettingsStayFixedForTheConnectorSession(t *testing.T) {
 	harness := newEpisodeHarness(t)
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	harness.tick(time.Second, false)
@@ -504,8 +506,8 @@ func TestRetrySettingsAreReadWhenEachDelayIsComputed(t *testing.T) {
 	harness.tick(0, false)
 	harness.driver.set("failed", "turn-2", "serverOverloaded")
 	harness.tick(0, false)
-	if want := harness.clock.now().Add(10 * time.Second); !harness.room.episode.nextAt.Equal(want) || !first.Before(want) && first.Equal(want) {
-		t.Fatalf("second delay not from the changed settings: next %v want %v", harness.room.episode.nextAt, want)
+	if want := harness.clock.now().Add(2 * time.Minute); !harness.room.episode.nextAt.Equal(want) || first.Equal(want) {
+		t.Fatalf("saved edit changed the active session: next %v want %v", harness.room.episode.nextAt, want)
 	}
 	if backoffDelay(9, 5*time.Second, 20*time.Second) != 20*time.Second || backoffDelay(1, time.Minute, 15*time.Minute) != time.Minute {
 		t.Fatal("backoff arithmetic")

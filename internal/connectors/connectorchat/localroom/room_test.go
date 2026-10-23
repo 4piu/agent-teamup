@@ -44,6 +44,36 @@ func TestOptionsRequireCompleteBoundedProfile(t *testing.T) {
 	}
 }
 
+func TestInvalidDormantSettingUsesCompiledDefaultAndWarns(t *testing.T) {
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"dormant_probe_interval_ms":"bad"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	os.Stderr = write
+	interval := dormantProbeInterval(selected.Root)
+	os.Stderr = oldStderr
+	if err := write.Close(); err != nil {
+		t.Fatal(err)
+	}
+	warning, err := io.ReadAll(read)
+	_ = read.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interval != defaultDormantProbeInterval || strings.TrimSpace(string(warning)) != invalidDormantSettingsWarning {
+		t.Fatalf("interval=%s warning=%q", interval, warning)
+	}
+}
+
 func TestPinnedLocalRoomRejectsDifferentDiscoveredRoomBeforeEnsure(t *testing.T) {
 	ctx := context.Background()
 	parent := filepath.Join(t.TempDir(), "parent")

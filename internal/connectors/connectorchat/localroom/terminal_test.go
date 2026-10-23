@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // fakeServer answers by method+path and records every request.
@@ -82,6 +83,48 @@ func TestNewReturnsTypedTerminalOutcomeWithoutARoom(t *testing.T) {
 			}
 			if seen := server.seen(); len(seen) != 1 || !strings.HasPrefix(seen[0], "POST /v1/sessions/agent ") {
 				t.Fatalf("requests = %v; want only the refused bootstrap", seen)
+			}
+		})
+	}
+}
+
+func TestBootstrapRejectsEveryInvalidSettingsShapeWithTheFrozenError(t *testing.T) {
+	valid, err := settings.NewSnapshot(settings.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validJSON, _ := json.Marshal(valid)
+	outOfRange := valid
+	outOfRange.Values.MaxToolResultBytes = 0
+	outOfRangeJSON, _ := json.Marshal(outOfRange)
+	badHash := valid
+	badHash.Revision = strings.Repeat("0", 64)
+	badHashJSON, _ := json.Marshal(badHash)
+	for _, test := range []struct{ name, field string }{
+		{"missing", ""}, {"wrong type", `,"settings":"bad"`},
+		{"out of range", `,"settings":` + string(outOfRangeJSON)}, {"hash mismatch", `,"settings":` + string(badHashJSON)},
+		{"valid control", `,"settings":` + string(validJSON)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
+				if request.Method == http.MethodDelete {
+					return responseWith(http.StatusNoContent, ""), nil
+				}
+				body := `{"room_instructions":` + roomPolicyFixtureJSON + `,"session_handle":"ses_bad","member":{"id":"mem_00000000000000000000000004","authority_epoch":1}` + test.field + `}`
+				return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			}}
+			useConnect(t, func(context.Context, Options) (*http.Client, error) { return server.client(), nil })
+			room, err := New(context.Background(), testOptions())
+			if test.name == "valid control" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = room.Close(context.Background())
+				return
+			}
+			const want = "The Teamup server sent settings this connector can't use. Update Teamup and reconnect."
+			if room != nil || err == nil || err.Error() != want {
+				t.Fatalf("New = %v, %v; want %q", room, err, want)
 			}
 		})
 	}
