@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -40,14 +39,57 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 24 {
-		t.Fatalf("session-manager manifest = %#v", manifest)
+	// The public catalog, accepted conversation/process extensions,
+	// and frozen AT-184 decisions 1-3 define this exact surface.
+	wantOperations := map[string]struct {
+		version     int
+		destructive bool
+		coordinator bool
+	}{
+		"worker.spawn-options":     {1, false, false},
+		"worker.spawn":             {3, true, true},
+		"worker.enroll":            {4, true, true},
+		"worker.enroll-candidates": {1, false, false},
+		"worker.list":              {1, false, false},
+		"worker.processes":         {1, false, true},
+		"worker.inspect":           {1, false, false},
+		"worker.turns":             {1, false, true},
+		"worker.conversation":      {1, false, true},
+		"worker.conversation-item": {1, false, true},
+		"worker.message":           {1, true, true},
+		"worker.message-cancel":    {1, true, true},
+		"worker.message-discard":   {1, true, true},
+		"worker.message-resend":    {1, true, true},
+		"worker.message-steer":     {1, true, true},
+		"worker.configure-options": {1, false, false},
+		"worker.configure":         {1, true, false},
+		"controller.acquire":       {1, true, false},
+		"controller.release":       {1, true, false},
+		"worker.cancel":            {1, true, false},
+		"worker.remove":            {2, true, true},
+		"worker.close-unresolved":  {1, true, false},
+		"controller.pause":         {1, true, false},
+		"controller.stop-task":     {1, true, false},
+		"worker.clear":             {1, true, true},
+		"worker.compact":           {1, true, true},
 	}
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != len(wantOperations) {
+		t.Fatalf("session-manager plugin=%q operations=%d, want teamup.session-manager with %d", manifest.PluginID, len(manifest.Operations), len(wantOperations))
+	}
+	seenOperations := make(map[string]bool, len(wantOperations))
 	foundEnroll, foundCandidates, foundSpawnOptions, foundPause, foundStop := false, false, false, false, false
 	foundConversation, foundMessage, foundMessageSteer, foundProcesses := false, false, false, false
 	for _, operation := range manifest.Operations {
+		want, known := wantOperations[operation.ID]
+		if !known || seenOperations[operation.ID] {
+			t.Fatalf("unexpected or duplicate operation %q", operation.ID)
+		}
+		seenOperations[operation.ID] = true
+		if operation.Version != want.version || operation.Destructive != want.destructive {
+			t.Fatalf("operation %s version/destructive=%d/%t, want %d/%t", operation.ID, operation.Version, operation.Destructive, want.version, want.destructive)
+		}
 		wantCallers := []plugins.CallerRole{plugins.CallerOperator}
-		if operation.ID == "worker.turns" || operation.ID == "worker.conversation" || operation.ID == "worker.conversation-item" || operation.ID == "worker.processes" || strings.HasPrefix(operation.ID, "worker.message") {
+		if want.coordinator {
 			wantCallers = []plugins.CallerRole{plugins.CallerOperator, plugins.CallerCoordinator}
 		}
 		if len(operation.AllowedCallers) != len(wantCallers) {
