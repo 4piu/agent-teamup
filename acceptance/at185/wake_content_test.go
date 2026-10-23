@@ -182,7 +182,7 @@ func TestPendingInstructionsPreserveShortHint(t *testing.T) {
 			r.api("PUT", path, map[string]any{"expected_revision": revision, "text": instruction}, handle)
 			const body = "AT185_WITH_PENDING_INSTRUCTIONS"
 			id := r.send(h.member, body, "urgent")
-			hintOnly(t, h.wake(), body)
+			hintOnly(t, h.wake(), body, instruction)
 			stillUnread(t, r, h, id)
 			text := h.call("status", map[string]any{"session_id": h.id})
 			containsAll(t, text, instruction)

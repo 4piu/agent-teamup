@@ -49,6 +49,12 @@ type room struct {
 }
 
 func newRoom(t *testing.T) *room {
+	return newRoomWithSettings(t, nil)
+}
+
+// Settings are written before the scratch server starts. The unchanged
+// newRoom path deliberately adds no new setting to the fail-before fixture.
+func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 	t.Helper()
 	root, err := os.MkdirTemp(evidenceRoot, "r-")
 	if err != nil {
@@ -92,6 +98,9 @@ func newRoom(t *testing.T) *room {
 	}
 	config["normal_delay_ms"] = 0
 	config["low_delay_ms"] = -1
+	for name, value := range settings {
+		config[name] = value
+	}
 	data, err = json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +123,26 @@ func newRoom(t *testing.T) *room {
 	r.must("server", "up", "-d")
 	t.Logf("scratch room: %s; binary: %s", root, binary)
 	return r
+}
+
+// Editing the stored file does not restart the serving generation.
+func (r *room) storeSetting(name string, value any) {
+	r.t.Helper()
+	path := filepath.Join(r.path, ".teamup", "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var config map[string]any
+	decode(r.t, string(data), &config)
+	config[name] = value
+	data, err = json.Marshal(config)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *room) command(args ...string) *exec.Cmd {

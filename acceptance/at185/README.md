@@ -8,8 +8,10 @@ schemas and existing acceptance helpers supply setup syntax only.
 
 Do not run without the current heavy-slot grant. Run from this worktree. Build
 the exact baseline or reviewed candidate separately and pass its absolute path
-in `AT185_BINARY`; no new setting is written, so baseline setup can reach the
-feature assertion. Tester sources remain on this branch for both builds.
+in `AT185_BINARY`. The original complete-idle fail-before case writes no new
+setting, so baseline setup can reach the feature assertion. Additional setting
+cases use the owner-approved configuration. Tester sources stay identical for
+the baseline and candidate builds.
 
 ```sh
 go build -o /home/foo/teamup-logs/at185/teamup-baseline ./cmd/teamup-core
@@ -18,12 +20,13 @@ AT185_BINARY=/home/foo/teamup-logs/at185/teamup-baseline /home/foo/teamup-logs/a
 AT185_BINARY=/absolute/path/to/exact-reviewed-candidate /home/foo/teamup-logs/at185/at185.test -test.v -test.timeout 12m
 ```
 
-The baseline build must come from the named base `86578f1b35ae959ca2a30f1b781289d503a1ced3`
+The baseline build must come from the named base `2605b4a4d8cedba3d22de2b5faa672e28fed0534`
 (this tester-only branch has unchanged product code). Every saved gate log must
 begin with the actual command, product build commit and tester commit; save
 complete stdout/stderr. The pre-change first assertion should fail because the
 successfully delivered short wake lacks the message IDs/full bodies, not
-because bootstrap rejects a new config setting. This is anticipated until run.
+because bootstrap rejects a new config setting. The old-base reproduction is
+retained as historical evidence; current-base fail-before is not yet executed.
 
 Covered: complete idle content and real reply/explicit ack without inbox; partial
 handling and repeated ack; no automatic seen/ack, no extra wake in a bounded
@@ -41,8 +44,8 @@ coverage internals are not inspected: visible mail state, later mail and absence
 of an extra loop are the external checks. Exact coverage/presentation and
 outstanding behavior still need final acceptance evidence beyond that window.
 
-Remaining final acceptance: Codex/OpenCode/Copilot/managed route matrix and
-queue-only paths; tmux route; exact 8192/equality/one-byte-over formatting;
+Remaining final acceptance: execute the authored route matrix and setting cases;
+shared managed hold and established tmux route if changed;
 notices, attachment-only messages, unavailable files; empty/failed content read
 via fault injection; concurrent arrival/ack/instruction changes; native session
 switch/reconnect/offline recovery; managed Pause lifecycle; exploratory and any
@@ -112,10 +115,62 @@ and acknowledges through a fresh same-subject connector. It does not assert
 unconditional replay on reconnect. The original tranche covers restart/Pause
 and pending room/channel instructions.
 
-Still excluded: real native apps and provider calls; managed Claude/OpenCode/
-Copilot routes; tmux; exact boundary/equality/one-byte-over and all file/notice
+Still excluded: real native apps and provider calls; shared managed hold;
+tmux; all file/notice
 variants; empty or incomplete HTTP response injection; concurrent late-policy,
 arrival/ack and full native-session-switch race matrix; managed Pause lifecycle;
 longer-run loop/coverage checks and exploratory/UI acceptance. No model billing
 or quota savings are inferred. All runtime setup remains unverified until the
 independent execution slot is explicitly granted.
+
+## Fresh tester alignment on current main
+
+The original three tester commits were rebased unchanged onto
+`2605b4a4d8cedba3d22de2b5faa672e28fed0534`, with identical stable patch IDs
+and no conflicts. New tester changes preserve every existing oracle, including
+the 8192 default checks and exactly one background request after the injected
+503. Pending-instruction fallback now also asserts that the instruction itself
+is absent from the wake and still appears on the next ordinary tool.
+
+Additional authored cases:
+
+- Configured zero/off and one-byte budgets keep summary retrieval and durable
+  unread mail; a configuration edit does not affect existing or reconnecting
+  connectors before restart, in either enable/disable direction.
+- Whole final native text is counted as UTF-8 bytes. A large-budget complete
+  payload calibrates a fresh-room exact-fit case; equality must be demonstrated
+  by its actual final byte length, then a one-byte-smaller setting falls back.
+  If equivalent fixtures produce different lengths, stop on the fixture
+  failure and preserve the output; do not assume the boundary or weaken it.
+- An ordinary 20-entry complete workload is shown to fit the wake budget while
+  exceeding a smaller tool-result budget. Reducing only the latter causes
+  summary fallback. Entries are paced at 1.1 seconds to respect the established
+  operator rate. Both complete-set and fallback/no-consumption oracles remain.
+- A large wake budget leaves the ordinary 64-byte excerpt setting unchanged;
+  the incomplete body requires retrieval and never appears as a full wake.
+- A transparent fault proxy holds a fully received real inbox response while
+  later mail arrives. The wake contains the one read's snapshot; later mail
+  remains unseen/unacknowledged and participates in a later discovery batch.
+  This is not a barrier after the final connector delivery-fence read.
+
+No case asserts a `wake_budget` wire field. Settings are server-generation
+behavior, not a mandate for transport syntax. Instructions are never injected;
+pending applicable instructions require fallback, and the late check is best
+effort, not an atomic policy fence. Already-handled items may repeat in stale
+wakes; explicit acknowledgements are per-ID and idempotent.
+
+Current prerequisites still needing separate evidence: supported read-only
+durable ledger observations; deterministic public final-fence/session barriers;
+shared managed hold surface; established compatibility/tmux surface if changed;
+notice/file setup and mention-expansion excerpt fixture. No product seam or
+schema is guessed to fill these gaps. The existing model-free managed Codex
+case is retained, as are all four shipping BYOC integrations.
+
+Use one compiled binary for the baseline and later exact-candidate batch. After
+the separate current heavy-slot grant, first select only the original
+`TestIdleCompleteContentActAndAckWithoutInbox` with a three-minute timeout.
+After independent source approval, run the entire authored batch once with all
+four build environment variables shown above and a fifteen-minute timeout.
+Do not run both historical tranche invocations and repeat their cases. New
+artifact paths and the actual tester/product heads must be recorded in every
+log. No acceptance/server/native-host runtime was performed during alignment.
