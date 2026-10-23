@@ -193,9 +193,11 @@ prerequisites; availability of commands alone is not a topology pass.
 
 New cases, authored but unexecuted:
 
-- Hold the successful final fence response after the inbox read, pause the
-  recipient or retire its current session, release the original response and
-  assert no stale native handover. Mail stays unread and explicitly usable.
+- Hold the successful final fence response after the inbox read, retire its
+  current session, release the original response and assert no stale native
+  handover. Mail stays unread and explicitly usable. The separate late-Pause
+  case is preserved unchanged at branch `test-at191-preserved` for AT-191;
+  it is excluded from AT-185 under accepted amendment A9.
   Private traces distinguish response served/held/released/cancelled. A safe
   cancellation does not independently prove which final currency guard ran;
   exact-head source review and bounded mutants supply that distinction.
