@@ -102,6 +102,10 @@ try:
             elif subtype == "get_settings":
                 payload = dict(applied=dict(model=model, effort=effort))
             elif subtype == "set_model":
+                if request["model"] == "not-in-native-catalog":
+                    record("model_refused", model=request["model"])
+                    emit(type="control_response", response=dict(subtype="error", request_id=frame["request_id"], error="Controlled model not found", error_code="catalog_unknown"))
+                    continue
                 model = request["model"]
                 save_settings()
                 record("set_model", model=model)

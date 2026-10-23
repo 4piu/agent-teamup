@@ -274,7 +274,8 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	expectRefusal("worker.spawn", map[string]any{"harness_id": "claude", "profile_id": "modelonly"}, "unsupported_configuration", 2)
 	expectRefusal("worker.spawn", map[string]any{"harness_id": "claude", "profile_id": "effortonly"}, "unsupported_configuration", 2)
 	expectRefusal("controller.release", map[string]any{"binding_id": binding, "expected_revision": spawned["revision"]}, "revision_conflict", 2)
-	releasedAgain := invoke("controller.release", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"]})
+	current := invoke("worker.inspect", map[string]any{"binding_id": binding})
+	releasedAgain := invoke("controller.release", map[string]any{"binding_id": binding, "expected_revision": current["revision"]})
 	resumed := invoke("controller.acquire", map[string]any{"binding_id": binding, "expected_revision": releasedAgain["revision"]})
 	assertSame := func(state map[string]any) {
 		requested, _ := state["requested_settings"].(map[string]any)
