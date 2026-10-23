@@ -212,9 +212,10 @@ func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 	}
 }
 
-// The real core and hold choose the native route, but only the agent's
-// explicit inbox/ack calls read content and change read state. The extension's
-// actual Pi dispatch is covered separately by its model-free source probe.
+// The real core and hold choose the native route. AT-185 permits complete
+// actionable content on the idle native start; busy follow-up/steer remain
+// exact summaries. Only explicit tool calls change read/ack state. This keeps
+// the existing generic-hold regression; it adds no shipping-harness claim.
 func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -260,8 +261,16 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 				if frame["kind"] == "membership" {
 					continue
 				}
-				if frame["kind"] != "delivery_request" || frame["method"] != route.method || frame["text"] != summary {
-					t.Fatalf("wake = %v, want %s with %q", frame, route.method, summary)
+				if frame["kind"] != "delivery_request" || frame["method"] != route.method {
+					t.Fatalf("wake = %v, want %s", frame, route.method)
+				}
+				text, ok := frame["text"].(string)
+				if route.activity == "idle" && route.method == "pi/start-wake" {
+					if !ok || !strings.HasPrefix(text, summary+"\n") || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) || !strings.Contains(text, "[complete: true]") {
+						t.Fatalf("eligible idle start lacks complete actionable mail: %v", frame)
+					}
+				} else if !ok || text != summary {
+					t.Fatalf("queue/steer wake = %v, want exact summary %q", frame, summary)
 				}
 				wake = frame
 			}

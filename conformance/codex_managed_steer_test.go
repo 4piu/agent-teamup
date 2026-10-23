@@ -114,17 +114,19 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	}
 
 	// The same now-idle managed conversation accepts a new task from the room.
-	// A native start is only a wake: the fixture agent reads but never acks.
+	// AT-185 permits complete content on this idle native start; the fixture
+	// agent still reads and never acks, so explicit read/ack semantics persist.
 	if idleMember := waitOnlineAgentStatus(t, harness, project, "idle"); idleMember != memberID {
 		t.Fatal("idle native identity changed")
 	}
 	started := admittedMessage(t, sendAdmission(t, harness, project, memberID, "normal"), memberID)
 	waitFixtureEventCount(t, codexHome, "turn_accepted", 2)
 	waitFixtureEventCount(t, codexHome, "mailbox_read", 2)
+	waitFixtureEventCount(t, codexHome, "turn_durable", 2)
 	if countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
 		t.Fatalf("managed start wake=%#v", started)
 	}
-	assertManagedWakeContentFree(t, codexHome, "turn_durable", "fixture delivery")
+	assertLatestManagedWakeComplete(t, codexHome, "turn_durable", steered["id"].(string), started["id"].(string), "fixture delivery")
 	// This managed surface has no proven native queue. A busy normal message
 	// stays unread without starting another turn while the worker is busy.
 	if busyMember := waitOnlineAgentStatus(t, harness, project, "busy"); busyMember != memberID {
@@ -143,13 +145,49 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	}
 	// The fixture agent's earlier inbox reads reset the wake bucket. A new
 	// priority hint finishes the busy turn; the retained normal hint then starts
-	// on idle without resubmitting its content or acknowledging any entry.
-	admittedMessage(t, sendAdmission(t, harness, project, memberID, "urgent"), memberID)
+	// on idle with complete content and without acknowledging any entry.
+	priority := admittedMessage(t, sendAdmission(t, harness, project, memberID, "urgent"), memberID)
 	waitFixtureEventCount(t, codexHome, "turn_steered", 2)
 	waitFixtureEventCount(t, codexHome, "turn_accepted", 3)
 	waitFixtureEventCount(t, codexHome, "mailbox_read", 4)
+	waitFixtureEventCount(t, codexHome, "turn_durable", 3)
 	if countFixtureEvents(t, codexHome, "turn_accepted") != 3 || countFixtureEvents(t, codexHome, "queue_accepted") != 0 {
 		t.Fatal("retained normal wake did not start exactly once after idle")
+	}
+	assertManagedWakeContentFree(t, codexHome, "turn_steered", "fixture delivery")
+	assertLatestManagedWakeComplete(t, codexHome, "turn_durable", busy["id"].(string), priority["id"].(string), "fixture delivery")
+}
+
+func assertLatestManagedWakeComplete(t *testing.T, codexHome, kind string, required ...string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		var event struct {
+			Kind  string `json:"kind"`
+			Input []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Kind != kind {
+			continue
+		}
+		for _, input := range event.Input {
+			if strings.HasPrefix(input.Text, "Teamup: ") {
+				latest = input.Text
+			}
+		}
+	}
+	if latest == "" || !strings.Contains(latest, "[complete: true]") {
+		t.Fatalf("eligible idle wake lacks a complete inbox result: %s", latest)
+	}
+	for _, part := range required {
+		if !strings.Contains(latest, part) {
+			t.Fatalf("eligible idle wake lacks %q: %s", part, latest)
+		}
 	}
 }
 

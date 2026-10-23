@@ -30,8 +30,9 @@ type openCodeBridge struct {
 }
 
 type openCodeWake struct {
-	Prompt string `json:"prompt"`
-	Kind   string `json:"kind"`
+	Prompt  string `json:"prompt"`
+	Content string `json:"content"`
+	Kind    string `json:"kind"`
 }
 
 func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, sessionID, roomID string) *openCodeBridge {
@@ -112,14 +113,16 @@ func (bridge *openCodeBridge) frame() copilotBridgeFrame {
 }
 
 // wakeEvent reports whether frame is a mailbox.wake event, failing on a
-// malformed one: only the summary and its kind, nothing to answer.
+// malformed one. Prompt stays the summary; Content is the prepared candidate
+// for an eligible native start. Installed queue/steer privacy is checked at
+// that native boundary by the unchanged AT-185 wrapper acceptance case.
 func (bridge *openCodeBridge) wakeEvent(frame copilotBridgeFrame) (openCodeWake, bool) {
 	bridge.t.Helper()
 	if frame.Kind != "event" || frame.Method != "mailbox.wake" {
 		return openCodeWake{}, false
 	}
 	var payload map[string]any
-	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 2 {
+	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || !validOpenCodeWakeShape(payload) {
 		bridge.t.Fatalf("malformed mailbox wake frame: %+v", frame)
 	}
 	var wake openCodeWake
@@ -127,6 +130,50 @@ func (bridge *openCodeBridge) wakeEvent(frame copilotBridgeFrame) (openCodeWake,
 		bridge.t.Fatalf("malformed mailbox wake payload: %s", frame.Payload)
 	}
 	return wake, true
+}
+
+func validOpenCodeWakeShape(payload map[string]any) bool {
+	if len(payload) != 2 && len(payload) != 3 {
+		return false
+	}
+	for _, key := range []string{"prompt", "kind"} {
+		if _, ok := payload[key].(string); !ok {
+			return false
+		}
+	}
+	content, present := payload["content"]
+	if len(payload) == 3 && !present {
+		return false
+	}
+	if present {
+		_, ok := content.(string)
+		return ok
+	}
+	return true // Current summary fallback omits the optional candidate.
+}
+
+func TestOpenCodeWakePayloadCurrentOptionalContentShape(t *testing.T) {
+	for _, test := range []struct {
+		name, raw string
+		valid     bool
+	}{
+		{"current fallback", `{"prompt":"Teamup: 2 unread. Read inbox.","kind":"normal"}`, true},
+		{"current content candidate", `{"prompt":"Teamup: 1 unread. Read inbox.","kind":"normal","content":"complete candidate"}`, true},
+		{"unknown field", `{"prompt":"summary","kind":"normal","unknown":"x"}`, false},
+		{"wrong content type", `{"prompt":"summary","kind":"normal","content":123}`, false},
+		{"null content", `{"prompt":"summary","kind":"normal","content":null}`, false},
+		{"missing kind", `{"prompt":"summary","content":"body"}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(test.raw), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if actual := validOpenCodeWakeShape(payload); actual != test.valid {
+				t.Fatalf("shape valid=%v, want%v: %s", actual, test.valid, test.raw)
+			}
+		})
+	}
 }
 
 // request returns the response frame for one private request.
@@ -221,7 +268,7 @@ func agentMemberCount(t *testing.T, harness *runtimeHarness, projectPath string)
 
 // The real bridge reports ready unjoined, creates no member until an explicit
 // join, and serves the mailbox: a send is admitted unread, the bridge pushes
-// a content-free wake-up to the plugin and reports nothing back, the inbox
+// its unchanged summary plus a separately prepared content candidate, the inbox
 // tool shows the message, and acknowledge marks exactly it. A joined session
 // reconnects on restart with no tool call and is woken again for mail still
 // unread; a different session never inherits the enrollment.
@@ -277,7 +324,8 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	}
 
 	// A send returns at admission and leaves the entry unread; the bridge
-	// pushes only the unread summary for the plugin to submit natively.
+	// preserves the unread summary. The installed queue/steer wrapper submits
+	// only that summary, irrespective of the separate content candidate.
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)

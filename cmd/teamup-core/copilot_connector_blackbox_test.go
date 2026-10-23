@@ -855,8 +855,14 @@ func copilotWakePrompt(t *testing.T, frame copilotBridgeFrame) (string, bool) {
 		return "", false
 	}
 	var payload map[string]any
-	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 1 {
+	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 2 {
 		t.Fatalf("malformed mailbox wake frame: %+v", frame)
+	}
+	// The private wire also carries a prepared content candidate. The returned
+	// prompt remains summary-only; the installed enqueue acceptance oracle is
+	// unchanged and never consumes Content on that queue-only native route.
+	if _, ok := payload["content"].(string); !ok {
+		t.Fatalf("malformed mailbox content field: %s", frame.Payload)
 	}
 	prompt, ok := payload["prompt"].(string)
 	if !ok || prompt == "" {
