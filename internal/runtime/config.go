@@ -91,9 +91,7 @@ func decodeLifecycleProjection(data []byte) (map[string]any, error) {
 			}
 		}
 	}
-	if raw, ok := fields["on_demand"]; !ok {
-		result["on_demand"] = true
-	} else {
+	if raw, ok := fields["on_demand"]; ok {
 		var value bool
 		if json.Unmarshal(raw, &value) == nil {
 			result["on_demand"] = value

@@ -91,6 +91,57 @@ func TestOfflineStatusDoesNotInventLifecycleValues(t *testing.T) {
 	}
 }
 
+func TestSavedLifecycleProjectionKeepsRequiredAndOptionalSemantics(t *testing.T) {
+	defaults := settings.Defaults()
+	for _, test := range []struct {
+		name        string
+		contents    string
+		wantOn      any
+		wantDormant any
+		wantAgents  any
+	}{
+		{name: "required on demand absent", contents: `{"format_version":1}`, wantDormant: defaults.DormantProbeIntervalMS, wantAgents: string(plugins.DefaultAgentsAfterServerRestart)},
+		{name: "optional fields absent", contents: `{"format_version":1,"on_demand":false}`, wantOn: false, wantDormant: defaults.DormantProbeIntervalMS, wantAgents: string(plugins.DefaultAgentsAfterServerRestart)},
+		{name: "baseline null semantics", contents: `{"format_version":1,"on_demand":null,"dormant_probe_interval_ms":null,"agents_after_server_restart":null}`, wantOn: false},
+		{name: "wrong types stay unknown", contents: `{"format_version":1,"on_demand":"yes","dormant_probe_interval_ms":"fast","agents_after_server_restart":4}`},
+		{name: "invalid optional values stay unknown", contents: `{"format_version":1,"on_demand":true,"dormant_probe_interval_ms":0,"agents_after_server_restart":"sometimes"}`, wantOn: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := decodeLifecycleProjection([]byte(test.contents))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got["on_demand"] != test.wantOn || got["dormant_probe_interval_ms"] != test.wantDormant || got["agents_after_server_restart"] != test.wantAgents {
+				t.Fatalf("projection = %#v, want on=%#v dormant=%#v agents=%#v", got, test.wantOn, test.wantDormant, test.wantAgents)
+			}
+		})
+	}
+}
+
+func TestMissingRequiredOnDemandIsInvalidEverywhere(t *testing.T) {
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readConfig(path); err == nil || err.Error() != "invalid project config version or fields" {
+		t.Fatalf("strict read error = %v", err)
+	}
+	if _, err := GetStatus(context.Background(), selected.Root); err == nil || err.Error() != "invalid project config version or fields" {
+		t.Fatalf("status error = %v", err)
+	}
+	state, err := SavedProjectSettings(context.Background(), selected.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.State != "invalid" || state.Lifecycle["on_demand"] != nil {
+		t.Fatalf("saved projection = %#v", state)
+	}
+}
+
 func stringPointer(value string) *string { return &value }
 
 // The send wait is gone with the mailbox model (P2 M1). A config that still

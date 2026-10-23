@@ -478,7 +478,7 @@ func lifecycleOnDemand(data []byte) (bool, error) {
 	}
 	raw, ok := fields["on_demand"]
 	if !ok {
-		return true, nil
+		return false, errors.New("invalid project config version or fields")
 	}
 	var value bool
 	if err := json.Unmarshal(raw, &value); err != nil {
