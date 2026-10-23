@@ -209,7 +209,14 @@ func (r *room) connector(route string) caller {
 	switch route {
 	case "claude":
 		h := r.join("18800002-0000-4000-8000-000000000002", true)
-		return h.call
+		return func(name string, args map[string]any) string {
+			copy := make(map[string]any, len(args)+1)
+			for k, v := range args {
+				copy[k] = v
+			}
+			copy["session_id"] = h.id
+			return h.call(name, copy)
+		}
 	case "codex":
 		return r.codex()
 	default:
