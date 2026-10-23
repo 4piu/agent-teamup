@@ -178,6 +178,10 @@ func renderReactionsListing(ctx context.Context, room MailboxReactionsRoom, inpu
 			}
 			return RenderedMailbox{}, err
 		}
+		p, err = p.resolved()
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
 		var page reactionsPage
 		if err := decodeRenderDocument(document, &page); err != nil {
 			return RenderedMailbox{}, err

@@ -1,10 +1,13 @@
 package settings
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 )
 
 // RoomValues is the immutable running-room subset of Settings. Lifecycle-only
@@ -34,6 +37,63 @@ type RoomValues struct {
 	ServiceChangeRatePerS    int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst       int64 `json:"service_change_burst"`
 	EventBatchWindowMS       int64 `json:"event_batch_window_ms"`
+}
+
+// UnmarshalJSON rejects partial and null wire snapshots. Several valid fields
+// allow zero, so ordinary struct decoding cannot distinguish zero from absent.
+func (v *RoomValues) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return errors.New("settings values must be an object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] != nil {
+			return errors.New("invalid or duplicate settings value")
+		}
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return err
+		}
+		fields[name] = raw
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	var trailing any
+	if decoder.Decode(&trailing) != io.EOF {
+		return errors.New("trailing settings values data")
+	}
+	names := []string{
+		"watch_inline_observation_ms", "watch_decision_deadline_ms", "jobs_running_per_owner", "jobs_running_per_room",
+		"notice_budget_per_owner", "job_retention_hours", "recovery_backoff_min_ms", "recovery_backoff_max_ms",
+		"wake_retry_min_ms", "wake_retry_max_ms", "operation_queue_capacity", "idle_timeout_ms", "max_message_bytes",
+		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
+		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
+	}
+	if len(fields) != len(names) {
+		return errors.New("settings values must contain exactly 24 fields")
+	}
+	for _, name := range names {
+		raw, ok := fields[name]
+		if !ok || string(raw) == "null" {
+			return fmt.Errorf("settings values omitted %s", name)
+		}
+		var number int64
+		if err := json.Unmarshal(raw, &number); err != nil {
+			return fmt.Errorf("invalid settings value %s: %w", name, err)
+		}
+	}
+	type plain RoomValues
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*v = RoomValues(decoded)
+	return nil
 }
 
 type Snapshot struct {

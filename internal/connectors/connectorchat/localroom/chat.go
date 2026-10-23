@@ -90,7 +90,9 @@ func (room *Room) Leave(ctx context.Context, input connectorchat.LeaveInput) (ma
 	a := room.Attachment()
 	return connectorchat.LeaveOnce(ctx, connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}, input,
 		func(ctx context.Context, body []byte, target *map[string]any) error {
-			return request(ctx, current.client, http.MethodPost, "/v1/session:leave", body, current.handle, nil, target)
+			err := request(ctx, current.client, http.MethodPost, "/v1/session:leave", body, current.handle, nil, target)
+			connectorchat.RecordOperationSettings(ctx, current.settings)
+			return err
 		},
 		func() { room.markFenced(ErrMemberDismissed) })
 }

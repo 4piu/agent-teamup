@@ -896,10 +896,17 @@ func runServerDurationSetting(ctx context.Context, args []string, stdout, stderr
 	idle := args[0] == "idle-timeout"
 	if len(args) == 1 {
 		if !idle {
-			value, err := runtimecore.DormantProbeInterval("")
-			if err != nil {
+			saved, err := runtimecore.SavedProjectSettings(ctx, "")
+			if err != nil || saved.State != "valid" && saved.State != "missing" {
+				if err == nil && saved.Error != nil {
+					err = errors.New(*saved.Error)
+				}
+				if err == nil {
+					err = errors.New("saved project settings are invalid")
+				}
 				return commandError(stderr, "read server settings", err)
 			}
+			value := time.Duration(saved.Lifecycle["dormant_probe_interval_ms"].(int64)) * time.Millisecond
 			_, _ = fmt.Fprintf(stdout, "probe-interval: Saved: %s. Applies to the next wait for a stopped server.\n", value)
 			return ExitOK
 		}

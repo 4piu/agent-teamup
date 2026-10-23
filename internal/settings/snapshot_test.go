@@ -1,6 +1,27 @@
 package settings
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestSnapshotJSONRequiresEveryTypedRoomField(t *testing.T) {
+	value := Defaults()
+	value.NormalDelayMS = 0
+	snapshot, err := NewSnapshot(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(snapshot)
+	for _, replacement := range []string{"", `"normal_delay_ms":null,`} {
+		altered := strings.Replace(string(raw), `"normal_delay_ms":0,`, replacement, 1)
+		var decoded Snapshot
+		if json.Unmarshal([]byte(altered), &decoded) == nil {
+			t.Fatalf("accepted incomplete snapshot: %s", altered)
+		}
+	}
+}
 
 func TestSnapshotRevisionCoversEveryRoomValue(t *testing.T) {
 	base := Defaults()

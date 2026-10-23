@@ -70,8 +70,11 @@ func Probe(ctx context.Context, start string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if status.State != "running" {
+	if status.State == "not_running" {
 		return Status{}, fmt.Errorf("%w: server state is %s", ErrNotRunning, status.State)
+	}
+	if status.State != "running" {
+		return Status{}, fmt.Errorf("teamup server state is %s", status.State)
 	}
 	return status, nil
 }

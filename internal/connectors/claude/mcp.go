@@ -351,6 +351,7 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	}
 	_ = room.EnsureConnected(ctx)
 	attachment := room.Attachment()
+	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	snapshot, snapshotErr := room.Snapshot(ctx)
 	if snapshotErr != nil {
 		return nil, nil, snapshotErr
@@ -364,22 +365,28 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 			}
 		}
 	}
-	return connector.receiptResult(ctx, request, room, statusOutput{
+	return connector.receiptResultWithSettings(ctx, request, room, statusOutput{
 		Attached:       true,
 		Connected:      room.Connected(),
 		MemberID:       attachment.MemberID,
 		AuthorityEpoch: attachment.AuthorityEpoch,
 		NativeSubject:  attachment.NativeSubject,
 		Member:         member,
-	})
+	}, resolveSettings)
 }
 
 // receiptResult presents a structured tool result whole as one text block,
 // with the room's pending instruction changes where they fit. Exactly the
 // changes it presented stop being pending. A nil room adds no changes.
 func (connector *Connector) receiptResult(ctx context.Context, request *mcp.CallToolRequest, room Room, value any) (*mcp.CallToolResult, any, error) {
+	return connector.receiptResultWithSettings(ctx, request, room, value, nil)
+}
+
+func (connector *Connector) receiptResultWithSettings(ctx context.Context, request *mcp.CallToolRequest, room Room, value any, resolve func() (settings.Settings, error)) (*mcp.CallToolResult, any, error) {
 	policy, err := connector.projectSettings(ctx)
-	if source, ok := room.(interface {
+	if resolve != nil {
+		policy, err = resolve()
+	} else if source, ok := room.(interface {
 		PresentationSettings(context.Context) (settings.Settings, error)
 	}); ok {
 		policy, err = source.PresentationSettings(ctx)
@@ -813,11 +820,12 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	value, err := room.Send(ctx, input)
 	if err != nil {
 		return nil, nil, err
 	}
-	return connector.receiptResult(ctx, request, room, value)
+	return connector.receiptResultWithSettings(ctx, request, room, value, resolveSettings)
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
@@ -854,8 +862,6 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
 		return nil, nil, err
 	}
-	// Presentation is settled before the write, so nothing after a committed
-	// change can turn it into a reported failure.
 	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
@@ -880,9 +886,18 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 		}
 		return connectorchat.MailboxMCPText(rendered.Text)
 	}
+	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {
 		return nil, nil, err
+	}
+	if resolveSettings != nil {
+		policy, err = resolveSettings()
+		if err != nil {
+			return nil, nil, err
+		}
+		presentation.MaxBytes = int(policy.MaxToolResultBytes)
+		presentation.ExcerptBytes = int(policy.ExcerptBytes)
 	}
 	rendered, err := connectorchat.RenderMailboxReceipt(receipt, presentation)
 	if err != nil {
