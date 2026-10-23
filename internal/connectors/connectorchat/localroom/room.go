@@ -25,13 +25,14 @@ import (
 const invalidDormantSettingsWarning = "The saved settings file can't be read; waiting for the server at the default interval."
 
 type Room struct {
-	mu          sync.RWMutex
-	attachment  connectorchat.Attachment
-	session     session
-	options     Options
-	cancel      context.CancelFunc
-	group       sync.WaitGroup
-	reconnectMu sync.Mutex
+	mu              sync.RWMutex
+	attachment      connectorchat.Attachment
+	contextSnapshot connectorchat.ContextSnapshot
+	session         session
+	options         Options
+	cancel          context.CancelFunc
+	group           sync.WaitGroup
+	reconnectMu     sync.Mutex
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
@@ -413,6 +414,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		MemberID:       response.Member.ID, NativeSubject: room.options.Subject,
 		ChannelIDs: channels, Instructions: instructions,
 	}
+	room.contextSnapshot = snapshot
 	if !room.cursorSet {
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}

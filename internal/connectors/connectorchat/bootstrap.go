@@ -39,8 +39,12 @@ type BootstrapResponse struct {
 type ContextSnapshot struct {
 	RoomInstructions *RoomInstructions `json:"room_instructions"`
 	Members          []Member          `json:"members"`
-	ThroughSequence  int64             `json:"through_sequence"`
-	Cohorts          []struct {
+	Channels         []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"channels"`
+	ThroughSequence int64 `json:"through_sequence"`
+	Cohorts         []struct {
 		ChannelID string   `json:"channel_id"`
 		MemberIDs []string `json:"member_ids"`
 	} `json:"cohorts"`

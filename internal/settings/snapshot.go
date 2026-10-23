@@ -27,6 +27,7 @@ type RoomValues struct {
 	IdleTimeoutMS            int64 `json:"idle_timeout_ms"`
 	MaxMessageBytes          int64 `json:"max_message_bytes"`
 	MaxToolResultBytes       int64 `json:"max_tool_result_bytes"`
+	WakeInboxBytes           int64 `json:"wake_inbox_bytes"`
 	MaxAttachmentBytes       int64 `json:"max_attachment_bytes"`
 	MaxMessageAttachments    int64 `json:"max_message_attachments"`
 	ExcerptBytes             int64 `json:"excerpt_bytes"`
@@ -71,11 +72,11 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"watch_inline_observation_ms", "watch_decision_deadline_ms", "jobs_running_per_owner", "jobs_running_per_room",
 		"notice_budget_per_owner", "job_retention_hours", "recovery_backoff_min_ms", "recovery_backoff_max_ms",
 		"wake_retry_min_ms", "wake_retry_max_ms", "operation_queue_capacity", "idle_timeout_ms", "max_message_bytes",
-		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
+		"max_tool_result_bytes", "wake_inbox_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 24 fields")
+		return errors.New("settings values must contain exactly 25 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -106,7 +107,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.WatchInlineObservationMS, s.WatchDecisionDeadlineMS, s.JobsRunningPerOwner, s.JobsRunningPerRoom,
 		s.NoticeBudgetPerOwner, s.JobRetentionHours, s.RecoveryBackoffMinMS, s.RecoveryBackoffMaxMS,
 		s.WakeRetryMinMS, s.WakeRetryMaxMS, s.OperationQueueCapacity, s.IdleTimeoutMS,
-		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
+		s.MaxMessageBytes, s.MaxToolResultBytes, s.WakeInboxBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.AmendMS, s.MaxAmendments,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
 	}
@@ -121,7 +122,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		WakeRetryMinMS: v.WakeRetryMinMS, WakeRetryMaxMS: v.WakeRetryMaxMS,
 		OperationQueueCapacity: v.OperationQueueCapacity, IdleTimeoutMS: v.IdleTimeoutMS,
 		DormantProbeIntervalMS: dormantProbeIntervalMS, MaxMessageBytes: v.MaxMessageBytes,
-		MaxToolResultBytes: v.MaxToolResultBytes, MaxAttachmentBytes: v.MaxAttachmentBytes,
+		MaxToolResultBytes: v.MaxToolResultBytes, WakeInboxBytes: v.WakeInboxBytes, MaxAttachmentBytes: v.MaxAttachmentBytes,
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS, AmendMS: v.AmendMS,
 		MaxAmendments: v.MaxAmendments, ServiceChangeRatePerS: v.ServiceChangeRatePerS,

@@ -303,6 +303,8 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.MaxMessageBytes
 	case "max_tool_result_bytes":
 		return &s.MaxToolResultBytes
+	case "wake_inbox_bytes":
+		return &s.WakeInboxBytes
 	case "excerpt_bytes":
 		return &s.ExcerptBytes
 	case "max_attachment_bytes":

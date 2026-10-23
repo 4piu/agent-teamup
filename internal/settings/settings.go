@@ -36,6 +36,9 @@ type Settings struct {
 	// MaxToolResultBytes bounds every model-facing result; reads page by it
 	// and a new message must fit one result as encoded.
 	MaxToolResultBytes int64 `json:"max_tool_result_bytes"`
+	// WakeInboxBytes bounds complete unread content carried by an idle-start
+	// wake. Zero disables content wakes; MaxToolResultBytes remains the ceiling.
+	WakeInboxBytes int64 `json:"wake_inbox_bytes"`
 	// MaxAttachmentBytes bounds one attached file. A send over it fails with
 	// an error naming the limit.
 	MaxAttachmentBytes int64 `json:"max_attachment_bytes"`
@@ -84,7 +87,7 @@ func Defaults() Settings {
 		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000, WakeRetryMinMS: 60000, WakeRetryMaxMS: 900000,
 		OperationQueueCapacity: 8,
 		IdleTimeoutMS:          600000, DormantProbeIntervalMS: 2000,
-		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 2048,
+		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, WakeInboxBytes: 8192, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
@@ -102,6 +105,9 @@ func Resolve(selected *Settings) (Settings, error) {
 }
 
 func (s Settings) Validate() error {
+	if s.WakeInboxBytes < 0 {
+		return fmt.Errorf("wake_inbox_bytes must be at least 0")
+	}
 	for _, field := range []struct {
 		name            string
 		value, min, max int64

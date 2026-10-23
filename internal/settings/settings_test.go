@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 60000, 900000, 8, 600000, 2000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3, 100, 500, 100}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 60000, 900000, 8, 600000, 2000, 16384, 65536, 8192, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3, 100, 500, 100}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -29,6 +29,17 @@ func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
 }
 
 func TestEverySettingRangeAndCrossRule(t *testing.T) {
+	for _, value := range []int64{-1, 0, 8192, 1 << 30} {
+		s := Defaults()
+		s.WakeInboxBytes = value
+		err := s.Validate()
+		if value < 0 && (err == nil || !strings.Contains(err.Error(), "wake_inbox_bytes")) {
+			t.Fatalf("invalid wake_inbox_bytes %d: %v", value, err)
+		}
+		if value >= 0 && err != nil {
+			t.Fatalf("valid wake_inbox_bytes %d: %v", value, err)
+		}
+	}
 	for _, tc := range []struct {
 		field, name string
 		min, max    int64

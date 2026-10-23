@@ -20,6 +20,10 @@ type WakeTarget interface {
 	Wake(context.Context, string) error
 }
 
+type wakePromptTarget interface {
+	WakePrompt(context.Context, connectorchat.WakePrompt) error
+}
+
 type wakeSource interface {
 	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 	IsCurrentSession(uint64) bool
@@ -80,7 +84,7 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 		}
 		// The session can retire during the summary read, so currency is
 		// checked again right before the wake-up enters Claude.
-		text, unread := currentMailboxLine(ctx, source, wake)
+		prompt, unread := currentMailboxPrompt(ctx, source, wake)
 		if !unread {
 			traceWake(wake, "dropped_no_unread", "")
 			continue
@@ -89,7 +93,25 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			traceWake(wake, "dropped_not_current", "")
 			continue
 		}
-		if err := target.Wake(ctx, text); err != nil {
+		if fence, ok := source.(interface {
+			DeliveryFenceState(context.Context) (string, error)
+		}); ok {
+			state, err := fence.DeliveryFenceState(ctx)
+			if err != nil || state != "released" {
+				continue
+			}
+		}
+		if ctx.Err() != nil || !source.IsCurrentSession(wake.Generation) {
+			traceWake(wake, "dropped_not_current", "")
+			continue
+		}
+		var err error
+		if receiver, ok := target.(wakePromptTarget); ok {
+			err = receiver.WakePrompt(ctx, prompt)
+		} else {
+			err = target.Wake(ctx, prompt.Summary)
+		}
+		if err != nil {
 			reportWakeFailure(ctx, wake, err, diagnostics)
 			stage, reason := "uncertain", "native_result_unknown"
 			if definiteWakeFailure(err) {
@@ -161,6 +183,17 @@ func wakeFailure(err error) string {
 // Alternative: trust the admission-time summary. Cost: one passive summary
 // GET per wake-up; it does not mark the inbox read or acknowledge anything.
 func currentMailboxLine(ctx context.Context, source any, wake connectorchat.MailboxWake) (string, bool) {
+	prompt, unread := currentMailboxPrompt(ctx, source, wake)
+	return prompt.Summary, unread
+}
+
+func currentMailboxPrompt(ctx context.Context, source any, wake connectorchat.MailboxWake) (connectorchat.WakePrompt, bool) {
+	if reader, ok := source.(interface {
+		PrepareWakePrompt(context.Context, connectorchat.MailboxWake) connectorchat.WakePrompt
+	}); ok {
+		prompt := reader.PrepareWakePrompt(ctx, wake)
+		return prompt, prompt.Summary != "Teamup: 0 unread."
+	}
 	summary := wake.MailboxSummary
 	if reader, ok := source.(interface {
 		MailboxSummary(context.Context) (connectorchat.MailboxSummary, error)
@@ -170,9 +203,9 @@ func currentMailboxLine(ctx context.Context, source any, wake connectorchat.Mail
 		}
 	}
 	if summary.UnreadTotal == 0 {
-		return "", false
+		return connectorchat.WakePrompt{}, false
 	}
-	return connectorchat.FormatMailboxSummary(summary), true
+	return connectorchat.WakePrompt{Summary: connectorchat.FormatMailboxSummary(summary)}, true
 }
 
 // Wake queues the line in the managed Claude conversation. The driver protocol
@@ -190,6 +223,10 @@ func (client *DriverClient) Wake(ctx context.Context, text string) error {
 		return &wakeRefusedError{outcome: response.Outcome, code: response.Code}
 	}
 	return nil
+}
+
+func (client *DriverClient) WakePrompt(ctx context.Context, prompt connectorchat.WakePrompt) error {
+	return client.Wake(ctx, prompt.Summary)
 }
 
 // wakeRefusedError is a driver answer that did not queue the wake-up.

@@ -50,3 +50,38 @@ func TestOperationSettingsStayBoundToServingGeneration(t *testing.T) {
 		t.Fatalf("render policy came from newer generation: got %d want %d", got.MaxToolResultBytes, oldValues.MaxToolResultBytes)
 	}
 }
+
+func TestWakeMailboxReturnsSettingsFromServingAttempt(t *testing.T) {
+	servedValues := settings.Defaults()
+	servedValues.WakeInboxBytes = 1111
+	servedSnapshot, _ := settings.NewSnapshot(servedValues)
+	latestValues := settings.Defaults()
+	latestValues.WakeInboxBytes = 2222
+	latestSnapshot, _ := settings.NewSnapshot(latestValues)
+
+	var room *Room
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Query().Get("observe") != "false" {
+			t.Fatalf("wake request did not disable observation: %s", request.URL)
+		}
+		room.mu.Lock()
+		replacement := room.session
+		replacement.generation++
+		replacement.settings = latestSnapshot
+		room.session = replacement
+		room.mu.Unlock()
+		return responseWith(http.StatusOK, `{"messages":[],"notices":[],"has_more":false}`), nil
+	})}
+	room = testRoom(client)
+	room.mu.Lock()
+	room.session.settings = servedSnapshot
+	room.mu.Unlock()
+
+	_, policy, err := room.WakeMailbox(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy.WakeInboxBytes != servedValues.WakeInboxBytes {
+		t.Fatalf("wake policy came from latest generation: got %d want %d", policy.WakeInboxBytes, servedValues.WakeInboxBytes)
+	}
+}

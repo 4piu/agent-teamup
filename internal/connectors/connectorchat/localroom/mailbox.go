@@ -7,6 +7,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // Mailbox reads unread entries without acknowledging them. Unlike history,
@@ -24,6 +25,40 @@ func (room *Room) Mailbox(ctx context.Context, input connectorchat.MailboxReques
 	}
 	err = room.readPage(ctx, room.mailboxPath()+"/inbox", values, &page)
 	return page, err
+}
+
+// WakeMailbox makes exactly one non-observing inbox request and returns the
+// immutable settings snapshot from the session generation that served it.
+func (room *Room) WakeMailbox(ctx context.Context) (connectorchat.MailboxPage, settings.Settings, error) {
+	var page connectorchat.MailboxPage
+	ctx, served := connectorchat.WithOperationSettings(connectorchat.Passive(ctx))
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	if err := room.do(ctx, http.MethodGet, room.mailboxPath()+"/inbox?after_sequence=0&limit=100&observe=false", nil, nil, &page); err != nil {
+		return page, settings.Settings{}, err
+	}
+	policy, err := served.Settings()
+	return page, policy, err
+}
+
+// WakePresentationState copies already-observed names and pending-policy state.
+// It performs no request and consumes no instruction presentation.
+func (room *Room) WakePresentationState() (map[string]any, bool) {
+	room.mu.RLock()
+	pending := len(room.pendingInstructions) != 0 || room.pendingRoomInstructions != nil
+	snapshot := map[string]any{"members": append([]connectorchat.Member(nil), room.contextSnapshot.Members...), "channels": append([]struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}(nil), room.contextSnapshot.Channels...)}
+	room.mu.RUnlock()
+	room.attachmentsMu.Lock()
+	snapshot["attachments_dir"] = room.attachments
+	room.attachmentsMu.Unlock()
+	return snapshot, pending
+}
+
+func (room *Room) PrepareWakePrompt(ctx context.Context, wake connectorchat.MailboxWake) connectorchat.WakePrompt {
+	return connectorchat.PrepareWakePrompt(ctx, room, wake)
 }
 
 // MailboxSummary is a background observation for hooks and status rendering.

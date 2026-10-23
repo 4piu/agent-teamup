@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -109,6 +111,53 @@ type inboxPageDocument struct {
 	NextAfterSequence int64             `json:"next_after_sequence"`
 	UnreadTotal       int64             `json:"unread_total"`
 	UnreadNotices     int64             `json:"unread_notices"`
+}
+
+func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	message := admitMailboxMessage(t, f, "observe-false")
+	coverage := func() sql.NullInt64 {
+		var value sql.NullInt64
+		if err := f.api.store.DB().QueryRow(`SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := coverage()
+	response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?limit=100&observe=false", "", f.agentHandle, nil)
+	var raw map[string]json.RawMessage
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &raw) != nil {
+		t.Fatalf("observe=false=%d %s", response.Code, response.Body.String())
+	}
+	if _, present := raw["wake_budget"]; present {
+		t.Fatalf("retired wake_budget returned: %s", response.Body.String())
+	}
+	if coverage() != before {
+		t.Fatalf("non-observing read changed coverage: before=%+v after=%+v", before, coverage())
+	}
+	ordinary := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe=true", "", f.agentHandle, nil)
+	if ordinary.Code != http.StatusOK || !coverage().Valid {
+		t.Fatalf("ordinary observation changed: %d %s coverage=%+v", ordinary.Code, ordinary.Body.String(), coverage())
+	}
+}
+
+func TestInboxObserveValidationHasNoEffect(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	message := admitMailboxMessage(t, f, "observe-invalid")
+	coverage := func() sql.NullInt64 {
+		var value sql.NullInt64
+		if err := f.api.store.DB().QueryRow(`SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := coverage()
+	for _, value := range []string{"0", "TRUE", "false&observe=false"} {
+		response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe="+value, "", f.agentHandle, nil)
+		if response.Code != http.StatusBadRequest || coverage() != before {
+			t.Fatalf("observe=%q status=%d body=%s coverage=%+v", value, response.Code, response.Body.String(), coverage())
+		}
+	}
 }
 
 func TestMailboxHTTPAdmissionInboxSummaryAndAcknowledge(t *testing.T) {

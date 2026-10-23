@@ -72,12 +72,20 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 	if !ok {
 		return
 	}
-	if err := validateQuery(request, "after_sequence", "channel_id", "limit"); err != nil {
+	if err := validateQuery(request, "after_sequence", "channel_id", "limit", "observe"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
 	var filter chat.InboxFilter
 	query := request.URL.Query()
+	observe := true
+	if values, present := query["observe"]; present {
+		if len(values) != 1 || values[0] != "true" && values[0] != "false" {
+			writeError(writer, invalidRequest(errors.New("observe must be true or false")))
+			return
+		}
+		observe = values[0] == "true"
+	}
 	if value := query.Get("after_sequence"); value != "" {
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
@@ -100,19 +108,21 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, mapError(err))
 		return
 	}
-	messageIDs := make([]string, 0, len(page.Messages))
-	for _, message := range page.Messages {
-		messageIDs = append(messageIDs, message.ID)
-	}
-	noticeIDs := make([]string, 0, len(page.Notices))
-	for _, notice := range page.Notices {
-		noticeIDs = append(noticeIDs, notice.ID)
-	}
-	// The current session covers only the messages and notices actually returned.
-	foreground := request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive
-	if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs, noticeIDs, foreground); err != nil {
-		writeError(writer, mapError(err))
-		return
+	if observe {
+		messageIDs := make([]string, 0, len(page.Messages))
+		for _, message := range page.Messages {
+			messageIDs = append(messageIDs, message.ID)
+		}
+		noticeIDs := make([]string, 0, len(page.Notices))
+		for _, notice := range page.Notices {
+			noticeIDs = append(noticeIDs, notice.ID)
+		}
+		// The current session covers only the messages and notices actually returned.
+		foreground := request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive
+		if err := server.repository.NoteInboxRead(request.Context(), memberID, snapshot.ID, messageIDs, noticeIDs, foreground); err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
 	}
 	messages := make([]messageDocument, 0, len(page.Messages))
 	for _, message := range page.Messages {

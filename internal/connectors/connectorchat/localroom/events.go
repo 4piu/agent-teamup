@@ -213,5 +213,6 @@ func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generatio
 	room.recordInstructionChangesLocked(instructions)
 	room.attachment.ChannelIDs = channels
 	room.attachment.Instructions = instructions
+	room.contextSnapshot = snapshot
 	return nil
 }

@@ -43,6 +43,7 @@ func TestSnapshotRevisionCoversEveryRoomValue(t *testing.T) {
 		func(v *RoomValues) { v.WakeRetryMinMS++ }, func(v *RoomValues) { v.WakeRetryMaxMS++ },
 		func(v *RoomValues) { v.OperationQueueCapacity++ }, func(v *RoomValues) { v.IdleTimeoutMS++ },
 		func(v *RoomValues) { v.MaxMessageBytes++ }, func(v *RoomValues) { v.MaxToolResultBytes++ },
+		func(v *RoomValues) { v.WakeInboxBytes++ },
 		func(v *RoomValues) { v.MaxAttachmentBytes++ }, func(v *RoomValues) { v.MaxMessageAttachments++ },
 		func(v *RoomValues) { v.ExcerptBytes++ }, func(v *RoomValues) { v.NormalDelayMS++ },
 		func(v *RoomValues) { v.LowDelayMS++ }, func(v *RoomValues) { v.AmendMS++ },

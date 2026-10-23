@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 type TerminalSubmitter interface {
@@ -82,6 +84,32 @@ func (driver *CompatibilityDriver) Wake(ctx context.Context, text string) error 
 	}
 	if driver.numbered {
 		text = fmt.Sprintf("%s (wake %d)", text, socketWakeSequence.Add(1))
+	}
+	return driver.submitter.Submit(ctx, text)
+}
+
+func (driver *CompatibilityDriver) WakePrompt(ctx context.Context, prompt connectorchat.WakePrompt) error {
+	if driver.waitIdle {
+		if err := driver.waitUntilIdle(ctx); err != nil {
+			return err
+		}
+	}
+	driver.mu.Lock()
+	idle := driver.idle
+	driver.mu.Unlock()
+	text := prompt.Summary
+	if idle && prompt.Content != "" {
+		text = prompt.Content
+	}
+	if text == "" || strings.IndexByte(text, 0) >= 0 {
+		return &DriverError{Operation: "validate", DefiniteNoEffect: true, Cause: errors.New("invalid wake-up text")}
+	}
+	if driver.numbered {
+		suffix := fmt.Sprintf(" (wake %d)", socketWakeSequence.Add(1))
+		if text == prompt.Content && prompt.MaxBytes > 0 && len(text)+len(suffix) > prompt.MaxBytes {
+			text = prompt.Summary
+		}
+		text += suffix
 	}
 	return driver.submitter.Submit(ctx, text)
 }
