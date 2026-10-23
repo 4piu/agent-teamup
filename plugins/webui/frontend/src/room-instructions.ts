@@ -16,7 +16,7 @@ export function validRoomInstructions(value: unknown): value is RoomInstructions
   return typeof v.room_id === "string" && Boolean(v.room_id) && typeof v.text === "string" && !instructionError(v.text) &&
     Number.isSafeInteger(v.revision) && v.revision >= 0 &&
     (v.revision === 0 ? v.text === "" && v.author_role === null && v.author_member_id === null && v.updated_at === null :
-      ["system", "operator"].includes(v.author_role ?? "") && (v.author_member_id === null || typeof v.author_member_id === "string") && typeof v.updated_at === "string");
+      ["system", "operator", "agent"].includes(v.author_role ?? "") && (v.author_member_id === null || typeof v.author_member_id === "string") && typeof v.updated_at === "string");
 }
 interface View {value?: RoomInstructions; error?: string}
 /** Decision: separate current policy from the editor's frozen draft/revision.

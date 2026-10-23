@@ -15,6 +15,7 @@ describe("room instructions",()=>{
  });
  it("accepts explicit revision zero and rejects missing or malformed records",()=>{
   expect(validRoomInstructions(policy(0,""))).toBe(true);
+  expect(validRoomInstructions({...policy(),author_role:"agent",author_member_id:"mem_coordinator"})).toBe(true);
   for(const v of [undefined,{},policy(0,"fallback"),{...policy(),author_member_id:undefined},{...policy(),revision:-1}])expect(validRoomInstructions(v)).toBe(false);
  });
  it("refuses a late stale read after a newer mutation and preserves complete text",async()=>{
