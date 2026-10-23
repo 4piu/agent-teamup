@@ -21,7 +21,7 @@ type retryRig struct {
 	serial                   int
 }
 
-func startRetryRig(t *testing.T, min, max int64) *retryRig {
+func startRetryRig(t *testing.T, min, max int64, recoveryOnboarding int) *retryRig {
 	r := newRoom(t)
 	// Tool IPC only: the manager creates lifecycle/driver Unix sockets below
 	// TMPDIR. The long evidence root cannot fit their unchanged 100-byte bound.
@@ -74,6 +74,10 @@ func startRetryRig(t *testing.T, min, max int64) *retryRig {
 	for i := 0; i < 16; i++ {
 		methods = append(methods, "fail_server_overloaded")
 	}
+	if recoveryOnboarding < 2 || recoveryOnboarding >= len(methods) {
+		t.Fatal("FIXTURE: invalid recovery-onboarding occurrence")
+	}
+	methods[recoveryOnboarding-1] = "complete"
 	scenario, _ := json.Marshal(map[string]any{"version": 1, "methods": map[string]any{"turn/start": methods}})
 	writeFixture(t, filepath.Join(home, "scenario.json"), scenario, 0600)
 	r.restart()
@@ -200,8 +204,47 @@ func (g *retryRig) waitFailure(after time.Time) retryObservation {
 	}
 }
 
+func (g *retryRig) assertRecoveryOnboardingThenFailedWake() {
+	g.r.t.Helper()
+	data, err := os.ReadFile(filepath.Join(g.r.root, "native-home", "ledger.ndjson"))
+	if err != nil {
+		g.r.t.Fatal(err)
+	}
+	resumed, completed := false, false
+	var onboarding, wake string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var event struct {
+			Kind, Status string
+			TurnID       string `json:"turn_id"`
+			Correlation  string `json:"correlation_id"`
+		}
+		decode(g.r.t, line, &event)
+		if event.Kind == "thread_resumed" {
+			resumed = true
+		}
+		if !resumed {
+			continue
+		}
+		if event.Kind == "turn_durable" {
+			if strings.HasPrefix(event.Correlation, "teamup-onboarding:") {
+				onboarding = event.TurnID
+			} else if completed {
+				wake = event.TurnID
+			}
+		}
+		if event.Kind == "turn_completed" && event.TurnID == onboarding && event.Status == "completed" {
+			completed = true
+		}
+		if completed && wake != "" && event.Kind == "turn_completed" && event.TurnID == wake && event.Status == "failed" {
+			g.r.t.Log("real native ledger: resumed thread, completed recovery onboarding, then failed intended wake")
+			return
+		}
+	}
+	g.r.t.Fatal("FIXTURE: native ledger lacks completed recovery onboarding followed by intended failed wake")
+}
+
 func TestWakeRetryMinimumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T) {
-	g := startRetryRig(t, 10000, 60000)
+	g := startRetryRig(t, 10000, 60000, 3)
 	g.r.set(map[string]any{"wake_retry_min_ms": 20000})
 	g.r.send(g.member, "AT188 controlled failed turn", "urgent")
 	old := g.waitFailure(time.Time{})
@@ -211,13 +254,14 @@ func TestWakeRetryMinimumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T)
 	g.r.restart()
 	g.ready()
 	newer := g.waitFailure(old.Observed)
+	g.assertRecoveryOnboardingThenFailedWake()
 	if newer.Delay != 20*time.Second {
 		t.Fatalf("restarted connector ignored new wake retry minimum: %s", newer.Delay)
 	}
 }
 
 func TestWakeRetryMaximumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T) {
-	g := startRetryRig(t, 60000, 60000)
+	g := startRetryRig(t, 60000, 60000, 4)
 	g.r.set(map[string]any{"wake_retry_max_ms": 120000})
 	g.r.send(g.member, "AT188 first controlled failure", "urgent")
 	first := g.waitFailure(time.Time{})
@@ -234,6 +278,7 @@ func TestWakeRetryMaximumIgnoresSavedEditThenUsesRestartedSnapshot(t *testing.T)
 	g.r.restart()
 	g.ready()
 	reset := g.waitFailure(second.Observed)
+	g.assertRecoveryOnboardingThenFailedWake()
 	g.invoke("worker.message", map[string]any{"binding_id": g.binding, "text": "AT188 failure after restart", "idempotency_key": "at188-manual-failure-3"})
 	newer := g.waitFailure(reset.Observed)
 	if newer.Delay != 2*time.Minute {

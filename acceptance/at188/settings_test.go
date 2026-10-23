@@ -395,7 +395,20 @@ func TestBootstrapCarriesExactEffectiveSnapshot(t *testing.T) {
 func TestPassiveInspectionDoesNotStartOrKeepServerAlive(t *testing.T) {
 	r := newRoom(t)
 	r.set(map[string]any{"idle_timeout_ms": 10000})
-	r.restart()
+	r.must("server", "down")
+	r.env = append(r.env, "TEAMUP_TEST_IDLE_GRACE=100ms")
+	r.must("server", "on-demand", "on")
+	var startup struct {
+		ManualHold *bool `json:"manual_hold"`
+		OnDemand   *bool `json:"on_demand"`
+	}
+	decode(t, r.must("server", "ensure", "--json"), &startup)
+	if startup.ManualHold == nil || startup.OnDemand == nil || *startup.ManualHold || !*startup.OnDemand {
+		t.Fatalf("FIXTURE: passive-idle server is not eligible to drain: %+v", startup)
+	}
+	if s := r.inspect(); s.Effective == nil || s.Effective.Values["idle_timeout_ms"] != 10000 {
+		t.Fatalf("FIXTURE: passive-idle server lacks exact effective 10s timeout: %+v", s)
+	}
 	before, e := os.ReadFile(r.configPath())
 	if e != nil {
 		t.Fatal(e)
@@ -495,7 +508,9 @@ func TestDurableAdmissionAndLimitsAcrossRestart(t *testing.T) {
 	}
 	body := "AT188_ADMITTED_BEFORE_RESTART_" + strings.Repeat("z", 1900)
 	first := r.send(member, body, "low")
-	r.set(map[string]any{"max_message_bytes": 1024, "max_attachment_bytes": 4096, "max_message_attachments": 2, "max_tool_result_bytes": 8192})
+	// Keep the original 8192-byte rendering oracle while satisfying the
+	// existing receipt-capacity requirement (1024-byte text, one attachment).
+	r.set(map[string]any{"max_message_bytes": 1024, "max_attachment_bytes": 4096, "max_message_attachments": 1, "max_tool_result_bytes": 8192})
 	if !reflect.DeepEqual(oldLimits, r.api("GET", "/v1/project/limits", nil, handle)) {
 		t.Fatal("saved limit edits applied early")
 	}
@@ -503,7 +518,7 @@ func TestDurableAdmissionAndLimitsAcrossRestart(t *testing.T) {
 	r.restart()
 	handle = r.operator()
 	newLimits := r.api("GET", "/v1/project/limits", nil, handle)
-	if len(newLimits) != 3 || newLimits["max_message_bytes"] != float64(1024) || newLimits["max_attachment_bytes"] != float64(4096) || newLimits["max_message_attachments"] != float64(2) {
+	if len(newLimits) != 3 || newLimits["max_message_bytes"] != float64(1024) || newLimits["max_attachment_bytes"] != float64(4096) || newLimits["max_message_attachments"] != float64(1) {
 		t.Fatalf("new limits not applied together: %v", newLimits)
 	}
 	if out, e := r.run("chat", "send", "--channel", r.channel(), "--to", member, "--text", body, "--priority", "low", "--json"); e == nil || strings.TrimSpace(out) == "" {
