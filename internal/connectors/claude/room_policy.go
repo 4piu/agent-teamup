@@ -26,22 +26,15 @@ func (router *Router) joinResult(ctx context.Context, request *mcp.CallToolReque
 	if err != nil {
 		return nil, nil, err
 	}
+	if router.joinResultReady != nil {
+		router.joinResultReady()
+	}
 	var policy settings.Settings
 	if output.Outcome == "joined_ready" {
-		router.mu.Lock()
-		connector := router.active
-		if router.current != input.SessionID {
-			connector = nil
+		if output.presentation == nil {
+			return nil, nil, errors.New("joined Teamup room did not provide its serving settings")
 		}
-		router.mu.Unlock()
-		if connector == nil {
-			return nil, nil, errors.New("joined Teamup room is no longer attached")
-		}
-		room, roomErr := connector.boundRoom()
-		if roomErr != nil {
-			return nil, nil, roomErr
-		}
-		policy, err = room.PresentationSettings(ctx)
+		policy = *output.presentation
 	} else {
 		policy, err = defaultProjectSettings(ctx)
 	}

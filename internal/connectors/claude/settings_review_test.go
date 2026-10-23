@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -17,6 +18,24 @@ type servingSettingsRoom struct {
 	latest      settings.Settings
 	served      *settings.Settings
 	workerCalls int
+}
+
+type joinRaceSettingsRoom struct {
+	*fakeRoom
+	mu       sync.RWMutex
+	selected settings.Settings
+}
+
+func (r *joinRaceSettingsRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.selected, nil
+}
+
+func (r *joinRaceSettingsRoom) selectSettings(value settings.Settings) {
+	r.mu.Lock()
+	r.selected = value
+	r.mu.Unlock()
 }
 
 func (*servingSettingsRoom) OperationSettingsBound() {}
@@ -125,6 +144,57 @@ func TestJoinResultUsesAttachedRoomSnapshot(t *testing.T) {
 	}
 	if !strings.HasPrefix(toolText(t, result), "[oversized result:") {
 		t.Fatal("join used defaults instead of attached snapshot")
+	}
+}
+
+func TestJoinResultCarriesReadyGenerationSnapshotAcrossReplacement(t *testing.T) {
+	served := settings.Defaults()
+	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
+	replacement := settings.Defaults()
+	policy := claudeTestPolicy(4, strings.Repeat("p", 9000))
+	member := claudeRouterMember(testSessionID)
+	room := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: served}
+	room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+	room.policy = policy
+	joins := 0
+	router, err := NewRouter(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil },
+		func(context.Context, string, string) (localroom.JoinResult, error) {
+			joins++
+			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, Replayed: joins > 1, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+	ready, release := make(chan struct{}), make(chan struct{})
+	router.joinResultReady = func() { close(ready); <-release }
+	type result struct {
+		call *mcp.CallToolResult
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		call, _, callErr := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join-race"})
+		done <- result{call: call, err: callErr}
+	}()
+	<-ready
+	room.selectSettings(replacement)
+	close(release)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if !strings.HasPrefix(toolText(t, got.call), "[oversized result:") {
+		t.Fatal("join result used replacement generation settings")
+	}
+	router.joinResultReady = nil
+	next, _, err := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join-race-next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(toolText(t, next), "[oversized result:") {
+		t.Fatal("next join result did not use replacement generation settings")
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -46,6 +47,9 @@ type Router struct {
 	stopping func(error) bool
 	// joinBackoff is the wait before retry attempt+1 of a stopping join.
 	joinBackoff func(attempt int) time.Duration
+	// joinResultReady is a test barrier after join has assembled its result and
+	// before presentation. Production leaves it nil.
+	joinResultReady func()
 
 	mu      sync.Mutex
 	closed  bool
@@ -530,6 +534,7 @@ type joinOutput struct {
 	AuthorityEpoch     int64                           `json:"authority_epoch,omitempty"`
 	EnrollmentRevision int64                           `json:"enrollment_revision,omitempty"`
 	Reason             string                          `json:"reason,omitempty"`
+	presentation       *settings.Settings              `json:"-"`
 }
 
 func (router *Router) NewServer() *mcp.Server {
@@ -754,10 +759,16 @@ func (router *Router) join(ctx context.Context, _ *mcp.CallToolRequest, input cl
 	if !result.Replayed {
 		connector.clearRefusal()
 	}
-	if _, err := connector.readyBYOC(); err != nil {
+	room, err := connector.readyBYOC()
+	if err != nil {
 		output.Outcome, output.Reason = "joined_offline", err.Error()
 		return nil, output, nil
 	}
+	policy, err := room.PresentationSettings(enrollCtx)
+	if err != nil {
+		return nil, output, err
+	}
+	output.presentation = &policy
 	output.Outcome = "joined_ready"
 	return nil, output, nil
 }
