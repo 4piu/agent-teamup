@@ -68,6 +68,7 @@ func newRoom(t *testing.T) *room {
 	r.env = append(os.Environ(), "GOMODCACHE="+cache[0], "GOCACHE="+cache[1], "HOME="+filepath.Join(root, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "XDG_DATA_HOME="+filepath.Join(root, "data"),
 		"XDG_STATE_HOME="+filepath.Join(root, "state"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"),
+		"TMPDIR="+root,
 		"TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
 		_, _ = r.run("server", "down", "--force")
@@ -89,7 +90,7 @@ func newRoom(t *testing.T) *room {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	config["normal_delay_ms"] = 60000
+	config["normal_delay_ms"] = 0
 	config["low_delay_ms"] = -1
 	data, err = json.Marshal(config)
 	if err != nil {
@@ -291,6 +292,7 @@ type host struct {
 	wakes      chan string
 	errs       chan error
 	calls      []string
+	listener   *net.UnixListener
 }
 
 func (r *room) join(id string, consumeInstructions bool) *host {
@@ -301,7 +303,7 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { _ = listener.Close() })
-	h := &host{t: r.t, r: r, id: id, wakes: make(chan string, 64), errs: make(chan error, 64)}
+	h := &host{t: r.t, r: r, id: id, wakes: make(chan string, 64), errs: make(chan error, 64), listener: listener}
 	go func() {
 		for {
 			conn, err := listener.AcceptUnix()
