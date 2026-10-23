@@ -455,13 +455,23 @@ func TestConnectorsCanStartBeforeServerWithoutInventingSettings(t *testing.T) {
 			switch route {
 			case "claude":
 				h := r.startClaude("18800006-0000-4000-8000-000000000006")
-				// Schema validation must still work before there is any effective snapshot.
+				// Baseline framework type validation precedes the typed router handler;
+				// numeric zero is an accepted omitted/default limit, not this oracle.
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				result, e := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"session_id": h.id, "limit": 0}})
+				result, e := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"session_id": h.id, "limit": "not-an-integer"}})
 				cancel()
-				b, _ := json.Marshal(result)
-				if !strings.Contains(fmt.Sprint(e)+string(b), "limit") {
-					t.Fatalf("invalid arguments were not visibly validated before attach: %v %s", e, b)
+				if e != nil || result == nil || !result.IsError {
+					t.Fatalf("framework type validation did not visibly refuse invalid limit before attach: %v %+v", e, result)
+				}
+				var parts []string
+				for _, part := range result.Content {
+					if part, ok := part.(*mcp.TextContent); ok {
+						parts = append(parts, part.Text)
+					}
+				}
+				text := strings.ToLower(strings.Join(parts, "\n"))
+				if !strings.Contains(text, "limit") || (!strings.Contains(text, "type") && !strings.Contains(text, "integer")) || strings.Contains(text, "attach") || strings.Contains(text, "on-demand") || strings.Contains(text, "disconnected") {
+					t.Fatalf("invalid structural limit did not produce framework type validation: %s", text)
 				}
 				call = func(name string, args map[string]any) string {
 					copy := map[string]any{"session_id": h.id}
