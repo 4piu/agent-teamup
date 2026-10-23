@@ -350,9 +350,21 @@ func TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits(t *testing.T) {
 
 func TestBootstrapCarriesExactEffectiveSnapshot(t *testing.T) {
 	r := newRoom(t)
-	h := r.join("18800005-0000-4000-8000-000000000005", true)
-	body := map[string]any{"adapter_id": "teamup.claude", "adapter_version": "1", "subject_namespace": "claude", "subject_value": h.id, "display_name": "Claude " + h.id[:8], "description": "Claude BYOC conversation"}
+	serial := 0
 	bootstrap := func() effective {
+		// Each inspection models a new independently enrolled conversation, not
+		// a competing bootstrap of an already-current shipping connector.
+		serial++
+		subject := fmt.Sprintf("18800005-0000-4000-8000-%012d", serial)
+		body := map[string]any{"adapter_id": "teamup.claude", "adapter_version": "1", "subject_namespace": "claude", "subject_value": subject, "display_name": "Snapshot fixture", "description": "Independent bootstrap snapshot fixture"}
+		join := make(map[string]any, len(body)+1)
+		for key, value := range body {
+			join[key] = value
+		}
+		join["idempotency_key"] = fmt.Sprintf("at188-snapshot-%d", serial)
+		if enrolled := r.api("POST", "/v1/sessions/agent:join", join, ""); enrolled["outcome"] != "enrolled" {
+			t.Fatalf("FIXTURE: independent snapshot subject not enrolled: %v", enrolled)
+		}
 		wire := r.api("POST", "/v1/sessions/agent", body, "")
 		value, ok := wire["settings"]
 		if !ok {

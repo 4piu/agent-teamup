@@ -23,6 +23,40 @@ type retryRig struct {
 
 func startRetryRig(t *testing.T, min, max int64) *retryRig {
 	r := newRoom(t)
+	// Tool IPC only: the manager creates lifecycle/driver Unix sockets below
+	// TMPDIR. The long evidence root cannot fit their unchanged 100-byte bound.
+	ipc, e := os.MkdirTemp("/tmp", "a188-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		// Registered before manager cleanup, so disable/close runs first (LIFO).
+		// Stop any surviving owned server before removing only our IPC directory.
+		_, _ = r.run("server", "down", "--force")
+		if e := os.RemoveAll(ipc); e != nil {
+			t.Errorf("remove owned tool IPC directory: %v", e)
+		}
+	})
+	info, e := os.Stat(ipc)
+	if e != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("FIXTURE: tool IPC directory must be private: %v, %v", info, e)
+	}
+	// os.MkdirTemp's decimal uint32 suffix is at most 10 bytes; both socket
+	// names carry 32 hex bytes. Check the exact lifecycle and driver prefixes.
+	for _, prefix := range []string{"lifecycle-", "codex-driver-"} {
+		prospective := filepath.Join(ipc, "tu-sm-codex."+strings.Repeat("9", 10), prefix+strings.Repeat("f", 32)+".sock")
+		if len(prospective) > 100 {
+			t.Fatalf("FIXTURE: generated %s socket cannot fit unchanged 100-byte bound: %d", prefix, len(prospective))
+		}
+		t.Logf("tool IPC socket capacity: prefix=%s maximum_path_bytes=%d limit=100", prefix, len(prospective))
+	}
+	var env []string
+	for _, entry := range r.env {
+		if !strings.HasPrefix(entry, "TMPDIR=") {
+			env = append(env, entry)
+		}
+	}
+	r.env = append(env, "TMPDIR="+ipc)
 	r.set(map[string]any{"wake_retry_min_ms": min, "wake_retry_max_ms": max})
 	home, bundle, bin := filepath.Join(r.root, "native-home"), filepath.Join(r.root, "manager-bundle"), filepath.Join(r.root, "native-bin")
 	for _, d := range []string{home, bundle, bin} {
