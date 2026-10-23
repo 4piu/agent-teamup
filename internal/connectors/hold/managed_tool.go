@@ -180,6 +180,7 @@ func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, me
 		if presentation, err = basePresentation(ctx, size); err != nil {
 			return nil, err
 		}
+		ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 		var value map[string]any
 		if method == "status" {
 			value, err = statusResult(ctx, room, raw)

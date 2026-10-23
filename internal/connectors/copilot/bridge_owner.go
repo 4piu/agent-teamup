@@ -489,18 +489,20 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		return nil, err
 	}
 	defer a.operations.Done()
+	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, a.room)
 	if admin {
 		policy, err := a.room.PresentationSettings(ctx)
 		if err != nil {
 			return nil, err
 		}
-		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }}
+		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }, ResolveSettings: resolveSettings}
 	}
 	if err := a.room.closedErr(); err != nil {
 		return nil, copilotEnrollmentHint(err)
 	}
 	if !admin {
 		presentation, err = a.room.resultPresentation(ctx)
+		presentation.ResolveSettings = resolveSettings
 		if err != nil {
 			return nil, err
 		}

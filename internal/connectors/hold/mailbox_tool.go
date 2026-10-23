@@ -131,6 +131,7 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, size func(str
 	if err != nil {
 		return holdResult{}, err
 	}
+	ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, method, raw, presentation)
 	return holdResult{rendered: rendered, presentation: presentation}, err
 }

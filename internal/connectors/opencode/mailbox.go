@@ -189,6 +189,7 @@ func mailboxTool(ctx context.Context, room persistentRoom, policy settings.Setti
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
 	}
+	ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, tool, payload, presentation)
 	return rendered, presentation, err
 }

@@ -582,6 +582,7 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 		return nil, err
 	}
 	defer a.operations.Done()
+	ctx, _ = connectorchat.BindOperationSettings(ctx, a.room)
 	var value map[string]any
 	if method == "status" {
 		value, err = statusResult(ctx, a.room, raw)
@@ -616,9 +617,18 @@ func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, ra
 	if err != nil {
 		return nil, err
 	}
+	var served *connectorchat.OperationSettings
+	if method != "join" {
+		ctx, served = connectorchat.WithOperationSettings(ctx)
+	}
 	value, err := o.tool(ctx, method, raw)
 	if err != nil {
 		return nil, err
+	}
+	if served != nil {
+		if _, settingsErr := served.Settings(); settingsErr == nil {
+			presentation.ResolveSettings = served.Settings
+		}
 	}
 	result, err := receiptResult(value, presentation)
 	if err != nil {

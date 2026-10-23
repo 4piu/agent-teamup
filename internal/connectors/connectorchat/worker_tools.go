@@ -237,11 +237,15 @@ func ExecuteWorkerConversationTool(ctx context.Context, room RoomAdminRoom, raw 
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
-		rendered, err := renderWorkerConversationValue(value, presentation)
+		currentPresentation, err := presentation.resolved()
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
-		if rendered.EncodedBytes <= presentation.MaxBytes {
+		rendered, err := renderWorkerConversationValue(value, currentPresentation)
+		if err != nil {
+			return RenderedMailbox{}, err
+		}
+		if rendered.EncodedBytes <= currentPresentation.MaxBytes {
 			return rendered, nil
 		}
 		if view != "item" && limit > 1 {
@@ -251,12 +255,12 @@ func ExecuteWorkerConversationTool(ctx context.Context, room RoomAdminRoom, raw 
 			}
 			continue
 		}
-		compact := compactWorkerTooLarge(value, view, rendered.EncodedBytes, presentation.MaxBytes)
-		rendered, err = renderWorkerConversationValue(compact, presentation)
+		compact := compactWorkerTooLarge(value, view, rendered.EncodedBytes, currentPresentation.MaxBytes)
+		rendered, err = renderWorkerConversationValue(compact, currentPresentation)
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
-		if rendered.EncodedBytes > presentation.MaxBytes {
+		if rendered.EncodedBytes > currentPresentation.MaxBytes {
 			return RenderedMailbox{}, errors.New("max_tool_result_bytes is too small to report an oversized worker conversation result")
 		}
 		rendered.Oversized = true

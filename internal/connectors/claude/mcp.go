@@ -379,6 +379,11 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 // changes it presented stop being pending. A nil room adds no changes.
 func (connector *Connector) receiptResult(ctx context.Context, request *mcp.CallToolRequest, room Room, value any) (*mcp.CallToolResult, any, error) {
 	policy, err := connector.projectSettings(ctx)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -924,6 +929,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, method, raw, presentation)
 	if err != nil {
 		return nil, nil, err

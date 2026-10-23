@@ -29,10 +29,24 @@ func BindOperationSettings(ctx context.Context, room any) (context.Context, func
 		return ctx, nil
 	}
 	if value, _ := ctx.Value(operationSettingsKey{}).(*OperationSettings); value != nil {
+		seedOperationSettings(ctx, room)
 		return ctx, value.Settings
 	}
 	bound, value := WithOperationSettings(ctx)
+	seedOperationSettings(bound, room)
 	return bound, value.Settings
+}
+
+func seedOperationSettings(ctx context.Context, room any) {
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		if current, err := source.PresentationSettings(ctx); err == nil {
+			if snapshot, snapshotErr := settings.NewSnapshot(current); snapshotErr == nil {
+				RecordOperationSettings(ctx, snapshot)
+			}
+		}
+	}
 }
 
 func RecordOperationSettings(ctx context.Context, snapshot settings.Snapshot) {

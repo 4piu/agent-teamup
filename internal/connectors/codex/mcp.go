@@ -136,12 +136,6 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	}
 
 	var p connectorchat.MailboxPresentation
-	if connector.managed {
-		p, err = connector.receiptPresentation(ctx, request)
-		if err != nil {
-			return nil, attachOutput{}, err
-		}
-	}
 	room, err := connector.bindTrusted(trusted)
 	if err != nil {
 		return nil, attachOutput{}, err
@@ -149,6 +143,10 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	attachment := room.Attachment()
 	value := attachOutput{Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject}
 	if connector.managed {
+		_, p, err = connector.boundReceiptPresentation(ctx, request, room)
+		if err != nil {
+			return nil, value, err
+		}
 		policyRoom, ok := room.(roomPolicyRoom)
 		if !ok {
 			return nil, value, errors.New("managed Codex room does not provide room policy")
@@ -203,11 +201,11 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	if err != nil {
 		return nil, nil, err
 	}
-	presentation, err := connector.receiptPresentation(ctx, request)
+	room, err := connector.bindTrusted(trusted)
 	if err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.bindTrusted(trusted)
+	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -249,11 +247,11 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 	if _, _, err := connectorchat.EncodeSend(input); err != nil {
 		return nil, nil, err
 	}
-	presentation, err := connector.receiptPresentation(ctx, request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.boundChatRoom(request, false)
+	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -270,11 +268,11 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if _, err := connectorchat.EncodeRoomAdmin(tool, raw); err != nil {
 		return nil, nil, err
 	}
-	presentation, err := connector.receiptPresentation(ctx, request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.boundChatRoom(request, false)
+	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
 	}

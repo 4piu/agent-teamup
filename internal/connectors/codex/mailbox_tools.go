@@ -37,6 +37,22 @@ func (connector *Connector) receiptPresentation(ctx context.Context, request *mc
 	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation())}, err
 }
 
+func (connector *Connector) boundReceiptPresentation(ctx context.Context, request *mcp.CallToolRequest, room Room) (context.Context, connectorchat.MailboxPresentation, error) {
+	p, err := connector.receiptPresentation(ctx, request)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, settingsErr := source.PresentationSettings(ctx)
+		if settingsErr != nil {
+			return ctx, connectorchat.MailboxPresentation{}, settingsErr
+		}
+		p.MaxBytes = int(policy.MaxToolResultBytes)
+		err = nil
+	}
+	ctx, p.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
+	return ctx, p, err
+}
+
 func (connector *Connector) projectSettings(ctx context.Context) (settings.Settings, error) {
 	if connector.settings != nil {
 		return connector.settings(ctx)
@@ -140,6 +156,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx, p.ResolveSettings = connectorchat.BindOperationSettings(ctx, mailbox)
 	base, err := connectorchat.ExecuteRenderedTool(ctx, mailbox, method, raw, p)
 	if err != nil {
 		return nil, nil, err

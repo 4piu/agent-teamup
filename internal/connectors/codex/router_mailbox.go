@@ -22,17 +22,21 @@ func (router *byocRouter) receipt(ctx context.Context, request *mcp.CallToolRequ
 		return nil, nil, err
 	}
 	defer finish()
-	policy, err := router.projectSettings(ctx)
-	if err == nil {
-		err = policy.Validate()
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	p := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation())}
+	var p connectorchat.MailboxPresentation
 	var room pushRoom
 	value, err := router.callInSlot(ctx, slot, true, "", func(ctx context.Context, captured pushRoom) (map[string]any, error) {
 		room = captured
+		policy, settingsErr := router.projectSettings(ctx)
+		if source, ok := room.(interface {
+			PresentationSettings(context.Context) (settings.Settings, error)
+		}); ok {
+			policy, settingsErr = source.PresentationSettings(ctx)
+		}
+		if settingsErr != nil {
+			return nil, settingsErr
+		}
+		ctx, resolve := connectorchat.BindOperationSettings(ctx, room)
+		p = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, codexMCPImplementation()), ResolveSettings: resolve}
 		return effect(ctx, captured)
 	})
 	if err != nil {
@@ -95,6 +99,7 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 		if err != nil {
 			return nil, err
 		}
+		ctx, p.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 		base, err = connectorchat.ExecuteRenderedTool(ctx, room, method, raw, p)
 		if err != nil {
 			return nil, err

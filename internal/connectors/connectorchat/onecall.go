@@ -114,6 +114,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	if err != nil {
 		return err
 	}
+	ctx, p.ResolveSettings = BindOperationSettings(ctx, room)
 	var base RenderedMailbox
 	if RenderedToolMethod(method) {
 		base, err = ExecuteRenderedTool(ctx, room, method, raw, p)

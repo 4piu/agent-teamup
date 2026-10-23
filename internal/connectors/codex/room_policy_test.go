@@ -39,6 +39,9 @@ func newPolicyTestRoom(text string) *policyTestRoom {
 	p := codexTestPolicy(1, text)
 	return &policyTestRoom{routerTestRoom: newRouterTestRoom(testThreadID), current: p, pending: p, generation: 1}
 }
+func (*policyTestRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
+}
 func (r *policyTestRoom) edit(p *connectorchat.RoomInstructions) {
 	r.policyMu.Lock()
 	defer r.policyMu.Unlock()
@@ -516,7 +519,7 @@ func TestCodexRoomPolicyRealLocalRoomReadUsesOneGETAndActualOlderVersion(t *test
 	}
 }
 
-func TestCodexRoomPolicyPresentationPreflightHasNoEnrollmentOrBindingEffect(t *testing.T) {
+func TestCodexAttachUsesTheCommittedRoomSnapshot(t *testing.T) {
 	for _, invalid := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unreadable", true: "invalid"}[invalid], func(t *testing.T) {
 			settingsRead := func(context.Context) (settings.Settings, error) {
@@ -540,7 +543,7 @@ func TestCodexRoomPolicyPresentationPreflightHasNoEnrollmentOrBindingEffect(t *t
 			c := newConnector(context.Background(), func(context.Context, string) (Room, error) { effects++; return newPolicyTestRoom("must not bind"), nil })
 			c.managed = true
 			c.settings = settingsRead
-			if _, _, err := c.attach(context.Background(), routerRequest(testThreadID), attachInput{NativeSubject: testThreadID, Source: "startup"}); err == nil || effects != 0 {
+			if _, _, err := c.attach(context.Background(), routerRequest(testThreadID), attachInput{NativeSubject: testThreadID, Source: "startup"}); err != nil || effects != 1 {
 				t.Fatalf("attach effects=%d err=%v", effects, err)
 			}
 		})

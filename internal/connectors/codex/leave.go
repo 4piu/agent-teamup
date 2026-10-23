@@ -11,11 +11,11 @@ func (connector *Connector) leave(ctx context.Context, request *mcp.CallToolRequ
 	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
 		return nil, nil, err
 	}
-	presentation, err := connector.receiptPresentation(ctx, request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.boundChatRoom(request, false)
+	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
 	}

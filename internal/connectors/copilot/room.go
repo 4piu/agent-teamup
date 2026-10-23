@@ -295,6 +295,7 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, err
 	}
+	ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 	return connectorchat.ExecuteRenderedTool(ctx, room, method, payload, presentation)
 }
 
