@@ -54,3 +54,30 @@ func TestProbeGetterCannotLabelDefaultAsSaved(t *testing.T) {
 		t.Fatalf("invalid interval silently defaulted: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestUnknownOnDemandIsOmittedWithWarning(t *testing.T) {
+	status := runtimecore.Status{
+		ProjectID: "prj_test", State: "not_running", Compatibility: "unknown",
+		OnDemand: true, OnDemandUnknown: true, LifecycleWarning: "open project config: permission denied",
+	}
+	var stdout, stderr bytes.Buffer
+	if !writeServerStatus(&stdout, &stderr, status, false) {
+		t.Fatal("status write failed")
+	}
+	writeDownFooter(&stdout, status)
+	if strings.Contains(stdout.String(), "On-demand") || strings.Contains(stdout.String(), "next Teamup use") {
+		t.Fatalf("unknown lifecycle value was presented: %s", stdout.String())
+	}
+	if got := stderr.String(); got != "teamup: warning: open project config: permission denied\n" {
+		t.Fatalf("warning = %q", got)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if !writeServerStatus(&stdout, &stderr, status, true) {
+		t.Fatal("JSON status write failed")
+	}
+	if strings.Contains(stdout.String(), `"on_demand"`) || !strings.Contains(stdout.String(), `"state":"not_running"`) {
+		t.Fatalf("JSON status = %s", stdout.String())
+	}
+}

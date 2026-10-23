@@ -47,6 +47,52 @@ func TestProjectConfigDefaultAndPersistence(t *testing.T) {
 	}
 }
 
+func TestOfflineStatusDoesNotInventLifecycleValues(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		contents *string
+		mode     os.FileMode
+		wantErr  string
+		wantOn   bool
+	}{
+		{name: "missing defaults", wantOn: true},
+		{name: "room field invalid is isolated", contents: stringPointer(`{"format_version":1,"on_demand":false,"max_message_bytes":"bad"}`), mode: 0o600},
+		{name: "on demand invalid", contents: stringPointer(`{"format_version":1,"on_demand":"bad"}`), mode: 0o600, wantErr: "cannot unmarshal string into Go value of type bool"},
+		{name: "other lifecycle field invalid is isolated", contents: stringPointer(`{"format_version":1,"on_demand":false,"agents_after_server_restart":4,"dormant_probe_interval_ms":"bad"}`), mode: 0o600},
+		{name: "malformed", contents: stringPointer(`{"format_version":1,"on_demand":false`), mode: 0o600, wantErr: "unexpected end"},
+		{name: "unreadable", contents: stringPointer(`{"format_version":1,"on_demand":false}`), mode: 0o000, wantErr: "open project config: permission denied"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			selected, err := project.Init(context.Background(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(selected.Root, ".teamup", "config.json")
+			if test.contents != nil {
+				if err := os.WriteFile(path, []byte(*test.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, test.mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+			}
+			status, err := GetStatus(context.Background(), selected.Root)
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("GetStatus error = %v, want %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil || status.OnDemand != test.wantOn {
+				t.Fatalf("GetStatus = %#v, %v; want on_demand=%t", status, err, test.wantOn)
+			}
+		})
+	}
+}
+
+func stringPointer(value string) *string { return &value }
+
 // The send wait is gone with the mailbox model (P2 M1). A config that still
 // names it is refused, so the owner removes the line at the manual cutover.
 func TestProjectConfigRejectsRemovedSendWaitTimeout(t *testing.T) {

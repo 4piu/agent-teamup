@@ -845,11 +845,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			return commandError(stderr, "stop server", err)
 		}
 		writeServerStatus(stdout, stderr, status, false)
-		if status.OnDemand {
-			_, _ = io.WriteString(stdout, "On-demand is on: the next Teamup use starts it again; `teamup server on-demand off` keeps it stopped.\n")
-		} else {
-			_, _ = io.WriteString(stdout, "On-demand is off: only `teamup server up` starts it.\n")
-		}
+		writeDownFooter(stdout, status)
 		return ExitOK
 	case "on-demand":
 		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
@@ -885,6 +881,17 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	default:
 		return usageError(stderr, "unknown server command %q", args[0])
+	}
+}
+
+func writeDownFooter(writer io.Writer, status runtimecore.Status) {
+	if status.OnDemandUnknown {
+		return
+	}
+	if status.OnDemand {
+		_, _ = io.WriteString(writer, "On-demand is on: the next Teamup use starts it again; `teamup server on-demand off` keeps it stopped.\n")
+	} else {
+		_, _ = io.WriteString(writer, "On-demand is off: only `teamup server up` starts it.\n")
 	}
 }
 
@@ -967,13 +974,24 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 	if jsonOutput {
 		encoder := json.NewEncoder(writer)
 		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(status); err != nil {
+		var value any = status
+		if status.OnDemandUnknown {
+			data, _ := json.Marshal(status)
+			var document map[string]any
+			_ = json.Unmarshal(data, &document)
+			delete(document, "on_demand")
+			value = document
+		}
+		if err := encoder.Encode(value); err != nil {
 			_, _ = fmt.Fprintf(stderr, "teamup: write server status: %v\n", err)
 			return false
 		}
 		return true
 	}
-	_, _ = fmt.Fprintf(writer, "Room: %s\nState: %s\nReachable: %t\nProtocol: %s\nOn-demand: %t\n", status.ProjectID, status.State, status.Reachable, status.Compatibility, status.OnDemand)
+	_, _ = fmt.Fprintf(writer, "Room: %s\nState: %s\nReachable: %t\nProtocol: %s\n", status.ProjectID, status.State, status.Reachable, status.Compatibility)
+	if !status.OnDemandUnknown {
+		_, _ = fmt.Fprintf(writer, "On-demand: %t\n", status.OnDemand)
+	}
 	if status.PID != 0 {
 		_, _ = fmt.Fprintf(writer, "PID: %d\nProcess start ticks: %d\nSocket: %s\n", status.PID, status.ProcessStartTicks, status.SocketPath)
 		if status.ProtocolVersion != 0 {
@@ -997,6 +1015,9 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): commands %d, controls %d, manager %d\n",
 				holds.ObservedAt, holds.CommandDispatch, holds.ControlOutbox, holds.ManagerWork)
 		}
+	}
+	if status.LifecycleWarning != "" {
+		_, _ = fmt.Fprintf(stderr, "teamup: warning: %s\n", status.LifecycleWarning)
 	}
 	return true
 }

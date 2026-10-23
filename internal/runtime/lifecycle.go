@@ -42,7 +42,12 @@ type Status struct {
 	Reachable         bool   `json:"reachable"`
 	LiveDataAvailable bool   `json:"live_data_available"`
 	OnDemand          bool   `json:"on_demand"`
-	ManualHold        bool   `json:"manual_hold"`
+	// OnDemandUnknown is local presentation state. It is never serialized;
+	// callers omit OnDemand rather than presenting a value the file did not
+	// provide.
+	OnDemandUnknown  bool   `json:"-"`
+	LifecycleWarning string `json:"-"`
+	ManualHold       bool   `json:"manual_hold"`
 	// Phase is startup_grace, active or held while the server is running,
 	// and null otherwise. Unavailable timestamps and a missing hold
 	// observation are explicit nulls.
@@ -123,9 +128,11 @@ func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
 }
 
 type resolvedProject struct {
-	project project.Project
-	paths   localruntime.Paths
-	config  projectConfig
+	project        project.Project
+	paths          localruntime.Paths
+	config         projectConfig
+	onDemandKnown  bool
+	lifecycleError error
 }
 
 type startOptions struct {
@@ -259,6 +266,9 @@ func GetStatus(ctx context.Context, start string) (Status, error) {
 	}
 	defer lock.Release()
 	status, err := inspectStatusLocked(ctx, resolved)
+	if err == nil && status.State == "not_running" && resolved.lifecycleError != nil {
+		return Status{}, resolved.lifecycleError
+	}
 	if errors.Is(err, localruntime.ErrIncompatibleVersion) {
 		status = statusUnlocked(resolved)
 		status.State = "incompatible"
@@ -291,6 +301,9 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 		return Status{}, err
 	}
 	if descriptor == nil {
+		if resolved.lifecycleError != nil {
+			return Status{}, resolved.lifecycleError
+		}
 		status.State = "not_running"
 		return status, nil
 	}
@@ -429,20 +442,49 @@ func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error
 	}
 	defaults := settings.Defaults()
 	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
-	if data, missing, readErr := readSafeConfigBytes(filepath.Join(paths.ConfigDir, "config.json")); readErr == nil && !missing {
-		if values, _ := decodeLifecycleProjection(data); values != nil {
-			if value, ok := values["on_demand"].(bool); ok {
-				config.OnDemand = value
+	resolved := resolvedProject{project: selected, paths: paths, config: config}
+	data, missing, readErr := readSafeConfigBytes(filepath.Join(paths.ConfigDir, "config.json"))
+	if missing {
+		resolved.onDemandKnown = true
+	} else if readErr != nil {
+		resolved.lifecycleError = readErr
+	} else {
+		values, decodeErr := decodeLifecycleProjection(data)
+		if decodeErr != nil {
+			resolved.lifecycleError = decodeErr
+		} else {
+			value, valueErr := lifecycleOnDemand(data)
+			if valueErr == nil {
+				resolved.config.OnDemand = value
+				resolved.onDemandKnown = true
+			} else {
+				resolved.lifecycleError = valueErr
 			}
 			if value, ok := values["dormant_probe_interval_ms"].(int64); ok {
-				config.Settings.DormantProbeIntervalMS = value
+				resolved.config.Settings.DormantProbeIntervalMS = value
 			}
 			if value, ok := values["agents_after_server_restart"].(string); ok {
-				config.AgentsAfterServerRestart = plugins.AgentsAfterServerRestart(value)
+				resolved.config.AgentsAfterServerRestart = plugins.AgentsAfterServerRestart(value)
 			}
 		}
 	}
-	return resolvedProject{project: selected, paths: paths, config: config}, nil
+	return resolved, nil
+}
+
+func lifecycleOnDemand(data []byte) (bool, error) {
+	fields, err := rawObject(data)
+	if err != nil {
+		return false, err
+	}
+	raw, ok := fields["on_demand"]
+	if !ok {
+		return true, nil
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false, err
+	}
+	return value, nil
 }
 
 func startOrReuse(ctx context.Context, resolved resolvedProject, options startOptions) (Status, *exec.Cmd, error) {
@@ -483,6 +525,8 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	if err != nil {
 		return Status{}, nil, err
 	}
+	resolved.onDemandKnown = true
+	resolved.lifecycleError = nil
 	if options.requireOnDemand && !resolved.config.OnDemand {
 		return Status{}, nil, ErrOnDemandDisabled
 	}
@@ -789,7 +833,7 @@ func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, clea
 }
 
 func statusUnlocked(resolved resolvedProject) Status {
-	return Status{ProjectID: resolved.project.Binding.ProjectID, State: "not_running", OnDemand: resolved.config.OnDemand, Compatibility: "unknown"}
+	return Status{ProjectID: resolved.project.Binding.ProjectID, State: "not_running", OnDemand: resolved.config.OnDemand, OnDemandUnknown: !resolved.onDemandKnown, LifecycleWarning: lifecycleWarning(resolved), Compatibility: "unknown"}
 }
 
 func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, health healthDocument) Status {
@@ -812,12 +856,21 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		Reachable:         true,
 		LiveDataAvailable: true,
 		OnDemand:          resolved.config.OnDemand,
+		OnDemandUnknown:   !resolved.onDemandKnown,
+		LifecycleWarning:  lifecycleWarning(resolved),
 		ManualHold:        health.ManualHold,
 		Phase:             health.Phase,
 		LastUseAt:         health.LastUseAt,
 		IdleDeadlineAt:    health.IdleDeadlineAt,
 		WorkHolds:         health.WorkHolds,
 	}
+}
+
+func lifecycleWarning(resolved resolvedProject) string {
+	if resolved.lifecycleError == nil {
+		return ""
+	}
+	return resolved.lifecycleError.Error()
 }
 
 func getHealth(ctx context.Context, socketPath string) (healthDocument, error) {
