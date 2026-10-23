@@ -39,7 +39,11 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	cachePaths := strings.Fields(string(caches))
-	env := append(os.Environ(), "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "XDG_DATA_HOME="+filepath.Join(root, "data"), "XDG_STATE_HOME="+filepath.Join(root, "state"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"), "TMPDIR="+filepath.Join(root, "tmp"), "TEAMUP_ENABLE_TEST_COMMANDS=1", "AT187_LEDGER="+filepath.Join(root, "native.ndjson"))
+	socketTemporary := os.Getenv("AT187_SOCKET_TMPDIR")
+	if socketTemporary == "" {
+		socketTemporary = filepath.Join(root, "tmp")
+	}
+	env := append(os.Environ(), "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "XDG_DATA_HOME="+filepath.Join(root, "data"), "XDG_STATE_HOME="+filepath.Join(root, "state"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"), "TMPDIR="+socketTemporary, "TEAMUP_ENABLE_TEST_COMMANDS=1", "AT187_LEDGER="+filepath.Join(root, "native.ndjson"))
 	env = append(env, "GOCACHE="+cachePaths[0], "GOMODCACHE="+cachePaths[1], "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
 	for _, name := range []string{"home", "run", "tmp", "bundle"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
@@ -63,7 +67,24 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		}
 		return data
 	}
-	build := func(dir, target, output string) { must(dir, "go", "build", "-o", output, target) }
+	build := func(dir, target, output string) {
+		if prebuilt := os.Getenv("AT187_BIN_ROOT"); prebuilt != "" {
+			relative, err := filepath.Rel(root, output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(prebuilt, relative))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(output, data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("reused exact baseline binary %s", filepath.Join(prebuilt, relative))
+			return
+		}
+		must(dir, "go", "build", "-o", output, target)
+	}
 	core := filepath.Join(root, "teamup-core")
 	installer := filepath.Join(root, "teamup")
 	build(source, "./cmd/teamup-core", core)
@@ -91,7 +112,11 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(root, core, "init", project)
-	must(source, "sh", filepath.Join(source, "scripts/install.sh"), "local", "--project", project, "--binary", core)
+	if localInstaller := os.Getenv("AT187_LOCAL_INSTALLER"); localInstaller != "" {
+		must(source, localInstaller, "local", "--project", project, "--binary", core)
+	} else {
+		must(source, "sh", filepath.Join(source, "scripts/install.sh"), "local", "--project", project, "--binary", core)
+	}
 	core = filepath.Join(project, ".teamup/bin/teamup-core")
 	t.Cleanup(func() {
 		_, err := command(project, core, "server", "down", "--force")
