@@ -588,7 +588,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	}
 }
 
-func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
+func TestGeneratedCopilotExtensionQueueWakeStaysSummaryAtIdleAndBusy(t *testing.T) {
 	runCopilotNativePolicyFixture(t, false)
 }
 
@@ -614,20 +614,20 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		"  const frame = JSON.parse(line);",
 		"  if (frame.kind === 'hello') {",
 		"    event('bridge.ready', { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: frame.payload.session_id, chat_enabled: true });",
-		"    event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.' });",
+		"    event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });",
 		"  } else if (frame.kind === 'request' && frame.method === 'session.signal') {",
 		"    if (frame.payload.kind === 'error') { if (!exact(frame.payload, ['kind', 'error_type']) || frame.payload.error_type !== 'quota') process.exit(34); }",
 		"    else if (!exact(frame.payload, ['kind']) || !['working', 'idle'].includes(frame.payload.kind)) process.exit(35);",
 		"    signals.push(frame.payload); respond(frame.id, { recorded: true });",
 		// A later wake-up is enqueued too; an invalid one retires the bridge.
-		"    if (signals.length === 3) { event('mailbox.wake', { prompt: 'Teamup: 2 unread; from Alice. Read inbox.' }); setTimeout(() => event('mailbox.wake', {}), 100); }",
+		"    if (signals.length === 5) { event('mailbox.wake', { prompt: 'Teamup: 2 unread; from Alice. Read inbox.', content: 'PRIVATE idle queue body' }); setTimeout(() => event('mailbox.wake', {}), 100); }",
 		"  } else if (frame.kind === 'request' && frame.method === 'bridge.ping') respond(frame.id, { ok: true, chat_enabled: true });",
 		"  else if (frame.kind === 'goodbye') { writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ signals })); process.exit(0); }",
 		"  else if (frame.kind === 'request') respond(frame.id, {});",
 		"});",
 	}, "\n") + "\n"
 	if policyHints {
-		bridge = strings.Replace(bridge, "event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.' });", "event('room.instructions.changed', {prompt:'unknown policy hint'}); event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.' });", 1)
+		bridge = strings.Replace(bridge, "event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });", "event('room.instructions.changed', {prompt:'unknown policy hint'}); event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });", 1)
 		bridge = strings.Replace(bridge, "signals.push(frame.payload); respond(frame.id, { recorded: true });", "signals.push(frame.payload); respond(frame.id, { recorded: true }); event('room.instructions.changed', {prompt:'policy hint '+signals.length});", 1)
 	}
 
@@ -657,6 +657,8 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		"        listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', data: {} });",
 		"        listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', agentId: 'subagent-1', data: {} });",
 		"        listeners.get('session.error')?.({ type: 'session.error', data: { errorType: 'quota', message: 'private provider text' } });",
+		"        listeners.get('session.idle')?.({ type: 'session.idle', data: {} });",
+		"        listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', data: {} });",
 		"        listeners.get('session.idle')?.({ type: 'session.idle', data: {} });",
 		"      }, 0);",
 		"      return 'native-message-' + sends.length;",
@@ -724,9 +726,9 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 	if err := json.Unmarshal(bridgeData, &result); err != nil {
 		t.Fatal(err)
 	}
-	wantSignals := 3
+	wantSignals := 5
 	if policyHints {
-		wantSignals = 5
+		wantSignals = 7
 	}
 	if len(result.Signals) != wantSignals || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
 		t.Fatalf("native signals = %s", bridgeData)
