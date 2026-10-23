@@ -308,7 +308,7 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, nil, connector.abandonUnpumped(room, err)
 	}
-	readySettings, err := connector.commitAttachment(ctx, room)
+	readySettings, err := connector.commitReadyAttachment(ctx, room)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1187,23 +1187,23 @@ type readyAttachment struct {
 }
 
 func (connector *Connector) readyBYOC() (Room, error) {
-	ready, err := connector.readyBYOCWithSettings(connector.ctx)
+	ready, err := connector.readyBYOCIntent(connector.ctx, false, false)
 	return ready.room, err
 }
 
 func (connector *Connector) readyBYOCWithSettings(ctx context.Context) (readyAttachment, error) {
-	return connector.readyBYOCIntent(ctx, false)
+	return connector.readyBYOCIntent(ctx, false, true)
 }
 
 // readyBYOCPassive makes the joined member available without a room call. It
 // never starts the server and never enrolls: an unjoined conversation is
 // refused with ErrNotEnrolled.
 func (connector *Connector) readyBYOCPassive() (Room, error) {
-	ready, err := connector.readyBYOCIntent(connector.ctx, true)
+	ready, err := connector.readyBYOCIntent(connector.ctx, true, true)
 	return ready.room, err
 }
 
-func (connector *Connector) readyBYOCIntent(ctx context.Context, passive bool) (readyAttachment, error) {
+func (connector *Connector) readyBYOCIntent(ctx context.Context, passive, captureSettings bool) (readyAttachment, error) {
 	fresh := !connector.hasRoom()
 	room, err := connector.bindIntent(passive)
 	if err != nil {
@@ -1212,7 +1212,12 @@ func (connector *Connector) readyBYOCIntent(ctx context.Context, passive bool) (
 	if err = connector.startDeliveries(room); err != nil {
 		return readyAttachment{}, connector.abandonUnpumped(room, err)
 	}
-	readySettings, err := connector.commitAttachment(ctx, room)
+	var readySettings settings.Settings
+	if captureSettings {
+		readySettings, err = connector.commitReadyAttachment(ctx, room)
+	} else {
+		err = connector.commitAttachment(room)
+	}
 	if err != nil {
 		return readyAttachment{}, err
 	}
@@ -1222,12 +1227,29 @@ func (connector *Connector) readyBYOCIntent(ctx context.Context, passive bool) (
 	return readyAttachment{room: room, settings: readySettings}, nil
 }
 
-// commitAttachment confirms room is still this connector's live room and
-// atomically captures the settings of the room session serving that readiness
-// point. Close, early-bind cleanup and session replacement serialize on the
-// connector and room locks respectively. A managed attach also records its
-// manager-fenced attachment here.
-func (connector *Connector) commitAttachment(ctx context.Context, room Room) (settings.Settings, error) {
+// commitAttachment confirms room is still this connector's live room. The
+// actual foreground operation remains responsible for reconnecting and
+// recording the generation that served it.
+func (connector *Connector) commitAttachment(room Room) error {
+	connector.mu.Lock()
+	if connector.closed || connector.stale || connector.room != room {
+		connector.mu.Unlock()
+		return errors.New("Teamup room was detached before it could be used")
+	}
+	if cause := fenceCause(room); cause != nil {
+		deliver, explained := connector.detachFencedLocked(room, cause)
+		connector.mu.Unlock()
+		connector.finishRetire(room, deliver)
+		return explained
+	}
+	connector.mu.Unlock()
+	return nil
+}
+
+// commitReadyAttachment adds an attempt-bound settings capture for operations
+// whose success itself promises a ready attachment (attach, join and passive
+// reattach). It performs no network request under the connector or room lock.
+func (connector *Connector) commitReadyAttachment(ctx context.Context, room Room) (settings.Settings, error) {
 	connector.mu.Lock()
 	if connector.closed || connector.stale || connector.room != room {
 		connector.mu.Unlock()

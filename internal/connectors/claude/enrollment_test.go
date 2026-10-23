@@ -374,7 +374,7 @@ func TestLateOldRoomCallbackCannotChangeTheCurrentAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A late readiness commit for the old, fenced room.
-	if _, err := connector.commitAttachment(context.Background(), old); err == nil {
+	if err := connector.commitAttachment(old); err == nil {
 		t.Fatal("late commit of the old room succeeded")
 	}
 	connector.mu.Lock()

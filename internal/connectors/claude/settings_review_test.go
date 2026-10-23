@@ -3,12 +3,14 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -18,6 +20,152 @@ type servingSettingsRoom struct {
 	latest      settings.Settings
 	served      *settings.Settings
 	workerCalls int
+}
+
+type reconnectingSettingsRoom struct {
+	*fakeRoom
+	mu            sync.Mutex
+	current       settings.Settings
+	replacement   settings.Settings
+	readyCalls    int
+	snapshotCalls int
+	historyCalls  int
+	servedMax     int64
+	leaveCalls    int
+	ackCalls      int
+}
+
+func (*reconnectingSettingsRoom) OperationSettingsBound() {}
+func (r *reconnectingSettingsRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current, nil
+}
+func (r *reconnectingSettingsRoom) CommitReadySettings(context.Context) (settings.Settings, error) {
+	r.mu.Lock()
+	r.readyCalls++
+	r.mu.Unlock()
+	return settings.Settings{}, errors.New("Teamup agent session is disconnected")
+}
+func (r *reconnectingSettingsRoom) Snapshot(context.Context) (map[string]any, error) {
+	r.mu.Lock()
+	r.snapshotCalls++
+	r.current = r.replacement
+	r.mu.Unlock()
+	return map[string]any{"through_sequence": 1, "members": []any{}}, nil
+}
+func (r *reconnectingSettingsRoom) History(ctx context.Context, _ connectorchat.HistoryRequest, _ bool) (map[string]any, error) {
+	r.mu.Lock()
+	r.historyCalls++
+	served, _ := settings.NewSnapshot(r.current)
+	r.servedMax = r.current.MaxToolResultBytes
+	r.mu.Unlock()
+	connectorchat.RecordOperationSettings(ctx, served)
+	return map[string]any{"messages": []any{}, "has_more": false}, nil
+}
+func (r *reconnectingSettingsRoom) Leave(context.Context, connectorchat.LeaveInput) (map[string]any, error) {
+	r.mu.Lock()
+	r.leaveCalls++
+	r.mu.Unlock()
+	return nil, errors.New("Teamup agent session is disconnected")
+}
+func (r *reconnectingSettingsRoom) AcknowledgeEntries(context.Context, []string) (connectorchat.MailboxAcknowledgment, error) {
+	r.mu.Lock()
+	r.ackCalls++
+	r.mu.Unlock()
+	return connectorchat.MailboxAcknowledgment{}, errors.New("Teamup agent session is disconnected")
+}
+
+func TestForegroundHistoryLetsTheOperationReconnectAndServeReplacementSettings(t *testing.T) {
+	replacement := settings.Defaults()
+	replacement.MaxMessageBytes, replacement.MaxToolResultBytes, replacement.MaxMessageAttachments = 1024, 8192, 1
+	room := &reconnectingSettingsRoom{fakeRoom: byocRoom(), current: settings.Defaults(), replacement: replacement}
+	factoryCalls := 0
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		factoryCalls++
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connector.Close(context.Background()) })
+	result, _, err := connector.history(context.Background(), &mcp.CallToolRequest{}, connectorchat.HistoryRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil {
+		t.Fatal("history returned no result")
+	}
+	room.mu.Lock()
+	readyCalls, snapshotCalls, historyCalls, servedMax := room.readyCalls, room.snapshotCalls, room.historyCalls, room.servedMax
+	room.mu.Unlock()
+	if factoryCalls != 1 || readyCalls != 0 || snapshotCalls != 1 || historyCalls != 1 || servedMax != replacement.MaxToolResultBytes {
+		t.Fatalf("calls: factory=%d premature_readiness=%d snapshot=%d history=%d served_max=%d", factoryCalls, readyCalls, snapshotCalls, historyCalls, servedMax)
+	}
+}
+
+func TestStrictReadinessAndNonReplayExceptionsStayDisconnected(t *testing.T) {
+	newRoom := func() *reconnectingSettingsRoom {
+		return &reconnectingSettingsRoom{fakeRoom: byocRoom(), current: settings.Defaults(), replacement: settings.Defaults()}
+	}
+	t.Run("attach", func(t *testing.T) {
+		room := newRoom()
+		connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = connector.Close(context.Background()) })
+		if _, _, err := connector.attach(context.Background(), &mcp.CallToolRequest{}, attachInput{}); err == nil || !strings.Contains(err.Error(), "disconnected") {
+			t.Fatalf("attach error = %v", err)
+		}
+		if room.readyCalls != 1 || room.snapshotCalls != 0 {
+			t.Fatalf("attach calls: readiness=%d snapshot=%d", room.readyCalls, room.snapshotCalls)
+		}
+	})
+	t.Run("join", func(t *testing.T) {
+		room := newRoom()
+		member := claudeRouterMember(testSessionID)
+		room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+		router, err := NewRouter(context.Background(), testSessionID,
+			func(context.Context, string) (Room, error) { return room, nil },
+			func(context.Context, string, string) (localroom.JoinResult, error) {
+				return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1}, nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = router.Close(context.Background()) })
+		result, _, err := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "strict-disconnected"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(toolText(t, result), "joined_offline") || room.readyCalls != 1 || room.snapshotCalls != 0 {
+			t.Fatalf("join result=%q readiness=%d snapshot=%d", toolText(t, result), room.readyCalls, room.snapshotCalls)
+		}
+	})
+	t.Run("leave", func(t *testing.T) {
+		room := newRoom()
+		connector, _ := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+		t.Cleanup(func() { _ = connector.Close(context.Background()) })
+		if _, _, err := connector.leave(context.Background(), &mcp.CallToolRequest{}, connectorchat.LeaveInput{IdempotencyKey: "leave-disconnected"}); err == nil {
+			t.Fatal("leave succeeded on disconnected session")
+		}
+		if room.readyCalls != 0 || room.leaveCalls != 1 {
+			t.Fatalf("leave calls: readiness=%d operation=%d", room.readyCalls, room.leaveCalls)
+		}
+	})
+	t.Run("acknowledge", func(t *testing.T) {
+		room := newRoom()
+		connector, _ := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+		t.Cleanup(func() { _ = connector.Close(context.Background()) })
+		messageID, _ := identity.Generate("msg")
+		if _, _, err := connector.acknowledge(context.Background(), &mcp.CallToolRequest{}, connectorchat.AcknowledgeEntriesInput{IDs: []string{messageID}}); err == nil {
+			t.Fatal("acknowledge succeeded on disconnected session")
+		}
+		if room.readyCalls != 0 || room.ackCalls != 1 || room.snapshotCalls != 0 {
+			t.Fatalf("ack calls: readiness=%d operation=%d snapshot=%d", room.readyCalls, room.ackCalls, room.snapshotCalls)
+		}
+	})
 }
 
 type joinRaceSettingsRoom struct {
