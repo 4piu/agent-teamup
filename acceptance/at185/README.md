@@ -224,3 +224,54 @@ silently accepted exclusion. Notice/file variants, mention-expanded excerpts,
 empty/incomplete-response faults and the broader concurrent ack/instruction
 matrix also remain pending. A further runtime grant is required for every new
 case; the earlier scoped baseline grant is exhausted and released.
+
+## Remaining content and actual tmux cases
+
+Additional tester-only sources, authored without runtime execution:
+
+- Public multipart admission of attachment-only and text/file messages; a
+  fitting wake preserves message/file identity and usable file bytes. Removing
+  that scratch attachment through the public API produces an explicit 410 and
+  visible removal metadata or summary retrieval, never a silently usable file.
+- A short annotated source expands its member mention beyond the unchanged
+  ordinary excerpt setting. Require summary and an incomplete ordinary inbox
+  entry despite the larger wake allowance. Names are set before connector
+  bootstrap to avoid conflating presentation-cache propagation with excerpts.
+- Generate a real delivery-closed notice by dismissing the scratch recipient of
+  an agent's sent task; check notice-only and mixed inbox presentation, explicit
+  notice acknowledgement and its durable state. No notice is inserted by SQL.
+- Inject an empty or explicitly incomplete real inbox response using only
+  declared public fields. Require summary, exactly one preparation request,
+  unchanged unread state and subsequent complete ordinary retrieval.
+- Withhold the successful inbox response until the existing request bound
+  expires; require summary, one request, unchanged mail and later retrieval.
+- A second authenticated HTTP connection explicitly acknowledges while a read
+  response is held. Later mail keeps its discovery opportunity; stale handling
+  may repeat the old item but cannot undo acknowledgement or consume later mail.
+- Drop the acknowledgement response only after the real upstream operation
+  commits, then retry its named ID. The durable acknowledgement timestamp/session
+  remain unchanged and unrelated later mail remains unread.
+- Change room instructions while a read is held. No instruction may enter the
+  wake, and it must remain available on the next ordinary tool. Because event
+  arrival in connector memory has no public exact oracle, either complete old
+  snapshot or summary is valid in that race; no atomic policy fence is assumed.
+- Enable the public `--compatibility-submit on` installer option and launch the
+  actual connector beneath an actual owned tmux pane. A controlled terminal
+  observes real bracketed paste plus Enter and only then runs the installed
+  UserPromptSubmit hook with that observed prompt. No receipt is fabricated or
+  sent directly to the server. Preserve terminal/hook/ledger evidence. Actual
+  tmux/namespace/hook setup is unexecuted and can still produce a fixture blocker.
+
+Shared managed hold remains a genuine authenticated-setup gap. The authorized
+public CLI and wire declarations identify Copilot's `copilot/execute-prompt`
+start method, but the inspected manager bridge fixtures use a synthetic
+`fixture-service-authority` in `ManagedContext`, with service enablement,
+binding/acquisition and command/epoch ownership. They do not provide a working
+real-server launch recipe. Do not mint those identities or claim that a plain
+unmanaged stdio client exercises the managed route. A real manager/ACP controlled
+host fixture or supported bootstrap/context procedure is needed before that
+case can be committed as executable proof. No Pi/other harness is introduced.
+
+The delivery-closed notice case does not claim coverage of a wake-health notice
+recipient route; supported agent-recipient eligibility/setup for that kind must
+be established separately. No unsupported state is seeded to create it.

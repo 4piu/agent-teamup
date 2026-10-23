@@ -344,7 +344,7 @@ type host struct {
 
 func (r *room) join(id string, consumeInstructions bool) *host {
 	r.t.Helper()
-	socket := filepath.Join(r.root, "native.sock")
+	socket := filepath.Join(r.root, "native-"+id[:8]+".sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		r.t.Fatal(err)

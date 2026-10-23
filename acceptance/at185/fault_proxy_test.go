@@ -37,12 +37,14 @@ type responseGate struct {
 func (g *responseGate) open() { g.once.Do(func() { close(g.release) }) }
 
 type faultProxy struct {
-	mu          sync.Mutex
-	gate        *responseGate
-	reads       atomic.Int32
-	rejectFirst bool
-	agentHandle string // private in-memory credential; never included in traces
-	trace       *os.File
+	mu             sync.Mutex
+	gate           *responseGate
+	reads          atomic.Int32
+	rejectFirst    bool
+	transformInbox func([]byte) ([]byte, error)
+	dropAckReply   bool
+	agentHandle    string // private in-memory credential; never included in traces
+	trace          *os.File
 }
 
 func (p *faultProxy) record(kind, path string, size int) {
@@ -82,6 +84,21 @@ func (p *faultProxy) modify(response *http.Response) error {
 		return nil
 	}
 	path := req.URL.Path
+	if req.Method == "POST" && strings.HasSuffix(path, "/inbox:acknowledge") {
+		p.mu.Lock()
+		drop := p.dropAckReply
+		p.dropAckReply = false
+		p.mu.Unlock()
+		if drop {
+			raw, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if err != nil {
+				return err
+			}
+			p.record("successful_ack_response_dropped", path, len(raw))
+			return fmt.Errorf("controlled loss after real acknowledgement committed")
+		}
+	}
 	if path == "/v1/sessions/agent" {
 		raw, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
@@ -106,6 +123,25 @@ func (p *faultProxy) modify(response *http.Response) error {
 	}
 	if strings.HasSuffix(path, "/inbox") {
 		n := p.reads.Add(1)
+		p.mu.Lock()
+		transform := p.transformInbox
+		p.transformInbox = nil
+		p.mu.Unlock()
+		if transform != nil {
+			raw, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if err != nil {
+				return err
+			}
+			raw, err = transform(raw)
+			if err != nil {
+				return err
+			}
+			response.Body = io.NopCloser(bytes.NewReader(raw))
+			response.ContentLength = int64(len(raw))
+			response.Header.Set("Content-Length", fmt.Sprint(len(raw)))
+			p.record("real_inbox_response_fault_injected", path, len(raw))
+		}
 		if p.rejectFirst && n == 1 {
 			_ = response.Body.Close()
 			raw := []byte(`{"error":{"code":"temporarily_unavailable","message":"controlled AT185 read refusal"}}`)
