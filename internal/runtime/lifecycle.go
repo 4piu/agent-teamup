@@ -61,6 +61,17 @@ type Status struct {
 // one.
 var ErrNotRunning = errors.New("teamup server is not running")
 
+// PassiveServerState classifies a read-only server inspection for callers
+// that must distinguish proven absence from an inspection failure. It is not
+// a lifecycle state and is not exposed on the wire.
+type PassiveServerState string
+
+const (
+	PassiveServerRunning PassiveServerState = "running"
+	PassiveServerAbsent  PassiveServerState = "absent"
+	PassiveServerUnknown PassiveServerState = "unknown"
+)
+
 // Probe reports a running, ready and verified server for the project at start,
 // without starting it, taking the lifecycle lock or cleaning stale files. A
 // connector uses it on every passive path.
@@ -73,15 +84,36 @@ func Probe(ctx context.Context, start string) (Status, error) {
 	// no lock.
 	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
 	if err != nil {
-		return Status{}, err
-	}
-	if status.State == "not_running" {
-		return Status{}, fmt.Errorf("%w: server state is %s", ErrNotRunning, status.State)
+		return Status{}, fmt.Errorf("%w: %v", ErrNotRunning, err)
 	}
 	if status.State != "running" {
-		return Status{}, fmt.Errorf("teamup server state is %s", status.State)
+		return Status{}, fmt.Errorf("%w: server state is %s", ErrNotRunning, status.State)
 	}
 	return status, nil
+}
+
+// InspectPassive classifies the server without starting it, taking the
+// lifecycle lock or cleaning stale files. Missing descriptors and descriptors
+// whose process is confirmed dead prove absence. Malformed descriptors,
+// identity failures and unavailable health remain unknown and return their
+// inspection error.
+func InspectPassive(ctx context.Context, start string) (Status, PassiveServerState, error) {
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return Status{}, PassiveServerUnknown, err
+	}
+	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
+	if err != nil {
+		return Status{}, PassiveServerUnknown, err
+	}
+	switch status.State {
+	case "running":
+		return status, PassiveServerRunning, nil
+	case "not_running", "stale":
+		return status, PassiveServerAbsent, nil
+	default:
+		return Status{}, PassiveServerUnknown, fmt.Errorf("teamup server state is %s", status.State)
+	}
 }
 
 // SavedProjectSettings inspects the saved file without starting or using a

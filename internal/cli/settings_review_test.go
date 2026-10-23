@@ -13,7 +13,7 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-func TestSettingsDoesNotCallStaleDescriptorAbsent(t *testing.T) {
+func TestSettingsDoesNotCallInvalidDescriptorAbsent(t *testing.T) {
 	selected, err := runtimecore.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestSettingsDoesNotCallStaleDescriptorAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor.ProcessStartTicks++
+	descriptor.InstanceNonce = "invalid"
 	data, _ := json.Marshal(descriptor)
 	if err := os.WriteFile(paths.DescriptorPath, data, 0o600); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,33 @@ func TestSettingsDoesNotCallStaleDescriptorAbsent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := runSettings([]string{"--json"}, &stdout, &stderr)
 	if code != ExitFailure || !strings.Contains(stdout.String(), `"server":"unknown"`) {
-		t.Fatalf("stale descriptor reported as absence: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		t.Fatalf("invalid descriptor reported as absence: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestIdleTimeoutDoesNotCallInvalidDescriptorAbsent(t *testing.T) {
+	selected, err := runtimecore.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(selected.Root)
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor.InstanceNonce = "invalid"
+	data, _ := json.Marshal(descriptor)
+	if err := os.WriteFile(paths.DescriptorPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runServer([]string{"idle-timeout"}, &stdout, &stderr)
+	if code != ExitFailure || !strings.Contains(stderr.String(), "Can't reach the running server") || strings.Contains(stdout.String(), "Saved:") {
+		t.Fatalf("invalid descriptor reported as absence: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 }
 

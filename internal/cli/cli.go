@@ -129,8 +129,8 @@ func runSettings(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "usage: teamup settings [--json]")
 	}
 	ctx := context.Background()
-	status, err := runtimecore.Probe(ctx, "")
-	if err == nil {
+	status, serverState, err := runtimecore.InspectPassive(ctx, "")
+	if serverState == runtimecore.PassiveServerRunning {
 		document, requestErr := fetchProjectSettings(ctx, status.SocketPath)
 		if requestErr != nil {
 			return settingsUnknown(stdout, stderr, jsonOutput, requestErr)
@@ -142,7 +142,7 @@ func runSettings(args []string, stdout, stderr io.Writer) int {
 		}
 		return ExitOK
 	}
-	if !errors.Is(err, runtimecore.ErrNotRunning) {
+	if serverState != runtimecore.PassiveServerAbsent {
 		return settingsUnknown(stdout, stderr, jsonOutput, err)
 	}
 	saved, readErr := runtimecore.SavedProjectSettings(ctx, "")
@@ -917,8 +917,8 @@ func runServerDurationSetting(ctx context.Context, args []string, stdout, stderr
 			_, _ = fmt.Fprintf(stdout, "probe-interval: Saved: %s. Applies to the next wait for a stopped server.\n", value)
 			return ExitOK
 		}
-		status, probeErr := runtimecore.Probe(ctx, "")
-		if probeErr == nil {
+		status, serverState, inspectErr := runtimecore.InspectPassive(ctx, "")
+		if serverState == runtimecore.PassiveServerRunning {
 			document, readErr := fetchProjectSettings(ctx, status.SocketPath)
 			if readErr != nil {
 				return settingsUnknown(stdout, stderr, false, readErr)
@@ -931,8 +931,8 @@ func runServerDurationSetting(ctx context.Context, args []string, stdout, stderr
 			_, _ = fmt.Fprintln(stdout)
 			return ExitOK
 		}
-		if !errors.Is(probeErr, runtimecore.ErrNotRunning) {
-			return settingsUnknown(stdout, stderr, false, probeErr)
+		if serverState != runtimecore.PassiveServerAbsent {
+			return settingsUnknown(stdout, stderr, false, inspectErr)
 		}
 		selected, readErr := runtimecore.ProjectSettings(ctx, "")
 		if readErr != nil {
