@@ -13,8 +13,9 @@ import (
 // prompt: the content-free unread summary and the wake kind. The plugin
 // chooses the native delivery for the kind; the bridge reports nothing back.
 type mailboxWakeEvent struct {
-	Prompt string `json:"prompt"`
-	Kind   string `json:"kind"`
+	Prompt  string `json:"prompt"`
+	Content string `json:"content,omitempty"`
+	Kind    string `json:"kind"`
 }
 
 type wakeRoom interface {
@@ -38,7 +39,23 @@ func runMailboxWakes(ctx context.Context, room wakeRoom, submit func(mailboxWake
 		if wake.Kind == "priority" {
 			kind = "priority"
 		}
-		submit(mailboxWakeEvent{Prompt: connectorchat.FormatMailboxSummary(wake.MailboxSummary), Kind: kind})
+		prompt := connectorchat.PrepareWakeFrom(ctx, room, wake)
+		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+			continue
+		}
+		fenceReader, ok := room.(interface {
+			DeliveryFenceState(context.Context) (string, error)
+		})
+		if !ok {
+			continue
+		}
+		if fence, err := fenceReader.DeliveryFenceState(ctx); err != nil || fence != "released" {
+			continue
+		}
+		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+			continue
+		}
+		submit(mailboxWakeEvent{Prompt: prompt.Summary, Content: prompt.Content, Kind: kind})
 	}
 }
 

@@ -200,7 +200,18 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		room.traceWakeDeferred(pending)
 		return false
 	}
-	text, current := room.currentMailboxLine(ctx, wake)
+	prompt := connectorchat.PrepareWakeFrom(ctx, room.Room, wake)
+	text, current := prompt.Summary, prompt.Summary != "Teamup: 0 unread."
+	if prompt.Content != "" {
+		text = prompt.Content
+	}
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		room.traceWake(pending, "dropped_retired", "")
+		return true
+	}
+	if fence, err := room.DeliveryFenceState(ctx); err != nil || fence != "released" {
+		return true
+	}
 	if !current {
 		return true
 	}
@@ -210,6 +221,10 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 	}
 	pending.atIdle = true
 	room.traceWake(pending, "start_attempt", "")
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		room.traceWake(pending, "dropped_retired", "")
+		return true
+	}
 	outcome := runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, inputID, text)
 	room.traceWake(pending, "start_result", outcome.state)
 	room.reportNativeWake(ctx, wake, outcome)

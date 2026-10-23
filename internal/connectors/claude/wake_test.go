@@ -214,6 +214,28 @@ func TestBYOCSessionMessageWakesDuringActiveTurn(t *testing.T) {
 	expectWake(t, submitter.prompts)
 }
 
+func TestSessionMessageSelectsContentOnlyWhenIdle(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 2)}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := connectorchat.WakePrompt{Summary: "short", Content: "complete content"}
+	if err := driver.WakePrompt(context.Background(), prompt); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-submitter.prompts; !strings.HasPrefix(got, "short (wake ") {
+		t.Fatalf("busy wake = %q", got)
+	}
+	driver.SetIdle(true)
+	if err := driver.WakePrompt(context.Background(), prompt); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-submitter.prompts; !strings.HasPrefix(got, "complete content (wake ") {
+		t.Fatalf("idle wake = %q", got)
+	}
+}
+
 // Claude Code drops a peer message identical to the same sender's previous
 // one within 30 s, so two wake-ups for the same mailbox state must differ on
 // the socket route. The terminal route types into Claude and stays plain.
@@ -312,6 +334,26 @@ func TestWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
 	runWakes(context.Background(), &retiringWakeSource{current: true}, driver, nil)
 	if len(driver.texts) != 0 {
 		t.Fatalf("retired session submitted a wake-up: %q", driver.texts)
+	}
+}
+
+type finalFenceRetiringWakeSource struct{ *retiringWakeSource }
+
+func (*finalFenceRetiringWakeSource) MailboxSummary(context.Context) (connectorchat.MailboxSummary, error) {
+	return connectorchat.MailboxSummary{UnreadTotal: 1}, nil
+}
+
+func (source *finalFenceRetiringWakeSource) DeliveryFenceState(context.Context) (string, error) {
+	source.current = false
+	return "released", nil
+}
+
+func TestWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+	driver := &fakeNativeDriver{}
+	source := &finalFenceRetiringWakeSource{retiringWakeSource: &retiringWakeSource{current: true}}
+	runWakes(context.Background(), source, driver, nil)
+	if len(driver.texts) != 0 {
+		t.Fatalf("retired session submitted after final fence read: %q", driver.texts)
 	}
 }
 

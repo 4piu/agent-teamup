@@ -179,17 +179,17 @@ export default {
             if (!hasExactKeys(frame.payload, ["prompt"]) || typeof frame.payload.prompt !== "string" || !frame.payload.prompt) {
               this.stop(new Error("Teamup connector sent an invalid room policy hint")); return;
             }
-            submitWake(this.sessionID, frame.payload.prompt, "policy");
+            submitWake(this.sessionID, frame.payload.prompt, "", "policy");
             continue;
           }
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
               frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
             const wake = frame.payload;
-            if (!hasExactKeys(wake, ["prompt", "kind"]) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
-                (wake.kind !== "normal" && wake.kind !== "priority")) {
+            if (!(hasExactKeys(wake, ["prompt", "kind"]) || hasExactKeys(wake, ["prompt", "content", "kind"])) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
+                (wake.content !== undefined && typeof wake.content !== "string") || (wake.kind !== "normal" && wake.kind !== "priority")) {
               this.stop(new Error("Teamup connector sent an invalid mailbox wake-up")); return;
             }
-            submitWake(this.sessionID, wake.prompt, wake.kind);
+            submitWake(this.sessionID, wake.prompt, wake.content ?? "", wake.kind);
             continue;
           }
 		  if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
@@ -397,14 +397,15 @@ export default {
     // Cost: steering is best effort and submission is fire-and-forget: a failed
     // or uncertain submission is logged, never retried; unread mail stays in
     // the inbox and a later server wake-up repeats the hint.
-    function submitWake(sessionID, prompt, kind) {
+    function submitWake(sessionID, prompt, content, kind) {
       if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
       const delivery = kind === "priority" ? "steer" : "queue";
       const previous = nativeSubmissions.get(sessionID) ?? Promise.resolve();
       const task = previous.then(async () => {
         // A drain fences submissions synchronously, including queued ones.
         if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
-        await ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true });
+        const text = nativeIdleSessions.has(sessionID) && content ? content : prompt;
+        await ctx.session.prompt({ sessionID, text, delivery, resume: true });
       }).catch((error) => {
         if (!closing) console.warn("Teamup: OpenCode wake-up submission failed: " + boundedError(error?.message ?? error));
       });

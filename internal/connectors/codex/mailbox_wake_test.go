@@ -39,6 +39,8 @@ func codexTestWake(generation uint64, kind string) *pendingCodexWake {
 // enters native.
 func setCodexUnread(wire *roomtest.Wire, body string) {
 	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Reply{Status: http.StatusOK, Body: body})
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox", roomtest.Reply{Status: http.StatusOK, Body: `{"messages":[],"notices":[],"has_more":false,"next_after_sequence":0,"unread_total":1,"unread_priority":0,"unread_notices":0}`})
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence", roomtest.Reply{Status: http.StatusOK, Body: `{"fence":{"state":"released"}}`})
 }
 
 const codexOneUnread = `{"unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[{"member_id":"mem_sender","label":"Sender"}],"priority_ids":[],"more":false}`
@@ -115,7 +117,7 @@ func TestCodexManagedMailboxWakeRoutesAndFreshNativeIDs(t *testing.T) {
 		t.Fatal("uncertain steer retained a recovery obligation")
 	}
 	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) || request.Path == "/v1/evidence" {
+		if strings.Contains(request.Path, "deliver") && !strings.HasSuffix(request.Path, "/delivery-fence") || strings.Contains(request.Path, "acknowledge") || strings.Contains(request.Path, "seen") || request.Path == "/v1/evidence" {
 			t.Fatalf("native hint fetched, claimed or acknowledged content: %+v", request)
 		}
 	}
@@ -388,7 +390,7 @@ func TestCodexMailboxWorkerCloseCancelsCallAndJoinsReader(t *testing.T) {
 	}
 }
 
-// A room fenced while the summary read is in flight never enters native.
+// A room fenced while the passive content read is in flight never enters native.
 func TestCodexWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
 	calls := make(chan string, 1)
 	driver := codexWakeDriver{execute: func(_ context.Context, _, _, text string) (ManagedDriverResponse, error) {
@@ -397,19 +399,44 @@ func TestCodexWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
 	}}
 	wire := newCodexWire()
 	gate := wire.Gate()
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Reply{Status: http.StatusOK, Body: codexOneUnread, Gate: gate})
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox", roomtest.Reply{Status: http.StatusOK, Body: `{"messages":[],"notices":[],"has_more":false,"next_after_sequence":0,"unread_total":1,"unread_priority":0,"unread_notices":0}`, Gate: gate})
 	room := testSharedCodexRoom(t, wire, driver)
 	room.nativeActivity.Status = "idle"
 	pending := codexTestWake(room.SessionGeneration(), "normal")
 	done := make(chan struct{})
 	go func() { defer close(done); room.submitMailboxWake(context.Background(), pending) }()
-	roomtest.Await(t, gate.Entered, "summary requested")
+	roomtest.Await(t, gate.Entered, "content requested")
 	room.Fence()
 	gate.Release()
 	roomtest.Await(t, done, "submit returned")
 	select {
 	case text := <-calls:
 		t.Fatalf("retired room submitted a wake-up: %q", text)
+	default:
+	}
+}
+
+func TestCodexWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+	calls := make(chan string, 1)
+	driver := codexWakeDriver{execute: func(_ context.Context, _, _, text string) (ManagedDriverResponse, error) {
+		calls <- text
+		return ManagedDriverResponse{}, nil
+	}}
+	wire := newCodexWire()
+	gate := wire.Gate()
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence", roomtest.Reply{Status: http.StatusOK, Body: `{"fence":{"state":"released"}}`, Gate: gate})
+	room := testSharedCodexRoom(t, wire, driver)
+	room.nativeActivity.Status = "idle"
+	pending := codexTestWake(room.SessionGeneration(), "normal")
+	done := make(chan struct{})
+	go func() { defer close(done); room.submitMailboxWake(context.Background(), pending) }()
+	roomtest.Await(t, gate.Entered, "final fence requested")
+	room.Fence()
+	gate.Release()
+	roomtest.Await(t, done, "submit returned")
+	select {
+	case text := <-calls:
+		t.Fatalf("retired room submitted after final fence read: %q", text)
 	default:
 	}
 }

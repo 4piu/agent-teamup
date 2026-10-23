@@ -361,8 +361,8 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newBridgeOwner(bridgeCtx, hello)
-	owner.onWake = func(prompt string) {
-		payload, err := json.Marshal(map[string]any{"prompt": prompt})
+	owner.onWake = func(prompt connectorchat.WakePrompt) {
+		payload, err := json.Marshal(map[string]any{"prompt": prompt.Summary, "content": prompt.Content})
 		if err == nil {
 			err = encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
 		}

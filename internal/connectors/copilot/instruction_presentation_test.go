@@ -20,6 +20,8 @@ type instructionTransport struct {
 	calls        int
 	policy       *connectorchat.RoomInstructions
 	policyReads  int
+	onInbox      func()
+	onFence      func()
 }
 
 func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -37,6 +39,16 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/room/instructions":
 		transport.policyReads++
 		value = transport.policy
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/members/mem_00000000000000000000000008/delivery-fence":
+		if transport.onFence != nil {
+			transport.onFence()
+		}
+		value = map[string]any{"fence": map[string]string{"state": "released"}}
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/members/mem_00000000000000000000000008/inbox":
+		if transport.onInbox != nil {
+			transport.onInbox()
+		}
+		value = map[string]any{"messages": []any{}, "notices": []any{}, "has_more": false, "next_after_sequence": 0, "unread_total": 1, "unread_priority": 0, "unread_notices": 0}
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if transport.failSend {
 			status, value = http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "test_failure"}}

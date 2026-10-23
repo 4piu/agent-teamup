@@ -22,7 +22,7 @@ type bridgeOwner struct {
 	hello               Hello
 	pins                *connectorchat.PinOwner
 	onPin               func(connectorchat.PinnedMember, bool) error
-	onWake              func(string)
+	onWake              func(connectorchat.WakePrompt)
 	onPolicyHint        func(string)
 	gate                chan struct{}
 	closed              bool
@@ -239,7 +239,17 @@ func (o *bridgeOwner) runWakes(room *copilotRoom) {
 			return
 		}
 		if room.IsCurrentSession(wake.Generation) && o.onWake != nil {
-			o.onWake(connectorchat.FormatMailboxSummary(wake.MailboxSummary))
+			prompt := connectorchat.PrepareWakeFrom(ctx, room, wake)
+			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+				continue
+			}
+			if fence, err := room.DeliveryFenceState(ctx); err != nil || fence != "released" {
+				continue
+			}
+			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+				continue
+			}
+			o.onWake(prompt)
 		}
 	}
 }

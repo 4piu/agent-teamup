@@ -16,6 +16,9 @@ type managedWakeFake struct {
 	wakes      chan connectorchat.MailboxWake
 	generation uint64
 	status     localroom.AgentStatus
+	fence      string
+	prepare    func()
+	afterFence func()
 }
 
 func (store *managedWakeFake) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
@@ -30,6 +33,24 @@ func (store *managedWakeFake) IsCurrentSession(generation uint64) bool {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	return generation == store.generation
+}
+func (store *managedWakeFake) DeliveryFenceState(context.Context) (string, error) {
+	store.mu.Lock()
+	fence, after := store.fence, store.afterFence
+	store.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	return fence, nil
+}
+func (store *managedWakeFake) PrepareWakePrompt(_ context.Context, wake connectorchat.MailboxWake) connectorchat.WakePrompt {
+	prompt := connectorchat.WakePrompt{Summary: connectorchat.FormatMailboxSummary(wake.MailboxSummary)}
+	if store.prepare == nil {
+		return prompt
+	}
+	store.prepare()
+	prompt.Content = "complete private mail"
+	return prompt
 }
 func (store *managedWakeFake) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
 	store.mu.Lock()
@@ -60,7 +81,7 @@ type managedWakeFixture struct {
 
 func newManagedWakeFixture(t *testing.T, activity string, methods ...ManagedMethod) *managedWakeFixture {
 	t.Helper()
-	fixture := &managedWakeFixture{store: &managedWakeFake{wakes: make(chan connectorchat.MailboxWake, 4), generation: 1},
+	fixture := &managedWakeFixture{store: &managedWakeFake{wakes: make(chan connectorchat.MailboxWake, 4), generation: 1, fence: "released"},
 		calls: make(chan managedFrame, 8), outcomes: map[string]string{}}
 	index := map[string]ManagedMethod{}
 	kinds := map[string]string{}
@@ -115,6 +136,27 @@ func (fixture *managedWakeFixture) expectNoCall(t *testing.T) {
 	case frame := <-fixture.calls:
 		t.Fatalf("unexpected native call: %+v", frame)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestManagedWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+	start := ManagedMethod{NativeAction: "start", MethodID: "start", ResponseKind: "terminal_prompt"}
+	fixture := newManagedWakeFixture(t, "idle", start)
+	fixture.store.afterFence = func() {
+		fixture.store.mu.Lock()
+		fixture.store.generation = 2
+		fixture.store.mu.Unlock()
+	}
+	fixture.pump.submit(context.Background(), testMailboxWake("normal", "Sender"))
+	fixture.expectNoCall(t)
+}
+
+func TestManagedWakeUsesCompleteContentOnlyForIdleStart(t *testing.T) {
+	fixture := newManagedWakeFixture(t, "idle", acpStart)
+	fixture.store.prepare = func() {}
+	fixture.store.wakes <- testMailboxWake("normal", "Alice")
+	if call := fixture.expectCall(t, acpStart.MethodID); call.Text != "complete private mail" {
+		t.Fatalf("idle start text = %q", call.Text)
 	}
 }
 

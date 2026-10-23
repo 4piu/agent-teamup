@@ -250,7 +250,7 @@ func (pump *managedWakePump) run(ctx context.Context) {
 // wake-up for an earlier session is dropped: the new session's registration
 // wakes again.
 func (pump *managedWakePump) submit(ctx context.Context, wake connectorchat.MailboxWake) {
-	text := connectorchat.FormatMailboxSummary(wake.MailboxSummary)
+	short := connectorchat.FormatMailboxSummary(wake.MailboxSummary)
 	for {
 		if err := pump.stream.waitSettled(ctx); err != nil || !pump.store.IsCurrentSession(wake.Generation) {
 			return
@@ -259,6 +259,33 @@ func (pump *managedWakePump) submit(ctx context.Context, wake connectorchat.Mail
 		activity, changed := pump.activity, pump.changed
 		pump.mu.Unlock()
 		for _, method := range pump.routes(wake.Kind, activity) {
+			text := short
+			if activity == "idle" && method.NativeAction == "start" {
+				if prompt := connectorchat.PrepareWakeFrom(ctx, pump.store, wake); prompt.Content != "" {
+					text = prompt.Content
+				}
+				if ctx.Err() != nil || !pump.store.IsCurrentSession(wake.Generation) {
+					return
+				}
+				fenceReader, ok := pump.store.(interface {
+					DeliveryFenceState(context.Context) (string, error)
+				})
+				if !ok {
+					return
+				}
+				if fence, err := fenceReader.DeliveryFenceState(ctx); err != nil || fence != "released" {
+					return
+				}
+				if ctx.Err() != nil || !pump.store.IsCurrentSession(wake.Generation) {
+					return
+				}
+				pump.mu.Lock()
+				stillIdle := pump.activity == "idle"
+				pump.mu.Unlock()
+				if !stillIdle {
+					text = short
+				}
+			}
 			inputID, err := identity.Generate("inp")
 			if err != nil {
 				return

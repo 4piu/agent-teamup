@@ -325,8 +325,8 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 // extension as the unread summary, and stops with its room.
 func TestCopilotBridgePassesWakeUpsAsTheUnreadSummary(t *testing.T) {
 	o := ownerFixture(t)
-	prompts := make(chan string, 4)
-	o.onWake = func(prompt string) { prompts <- prompt }
+	prompts := make(chan connectorchat.WakePrompt, 4)
+	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
 	r, _, _ := ownerRoom(t, o.ctx)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	a, err := o.borrow(context.Background())
@@ -337,8 +337,8 @@ func TestCopilotBridgePassesWakeUpsAsTheUnreadSummary(t *testing.T) {
 	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
 	select {
 	case prompt := <-prompts:
-		if !strings.Contains(prompt, "1 unread") || !strings.Contains(prompt, "Alice") {
-			t.Fatalf("wake prompt = %q", prompt)
+		if !strings.Contains(prompt.Summary, "1 unread") || !strings.Contains(prompt.Summary, "Alice") {
+			t.Fatalf("wake prompt = %+v", prompt)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no wake-up reached the extension")
@@ -352,6 +352,54 @@ func TestCopilotBridgePassesWakeUpsAsTheUnreadSummary(t *testing.T) {
 	default:
 		t.Fatal("a retired attachment kept its wake-ups running")
 	}
+}
+
+func TestCopilotBridgeRetiredDuringWakePreparationNeverSubmits(t *testing.T) {
+	o := ownerFixture(t)
+	prompts := make(chan connectorchat.WakePrompt, 1)
+	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
+	r, transport, _ := ownerRoom(t, o.ctx)
+	transport.onInbox = r.Fence
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
+	a, err := o.borrow(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.operations.Done()
+	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
+	select {
+	case prompt := <-prompts:
+		t.Fatalf("retired room submitted after preparation: %+v", prompt)
+	case <-time.After(100 * time.Millisecond):
+	}
+	o.mu.Lock()
+	o.retireLocked(a)
+	o.mu.Unlock()
+	ownerAwait(t, a.done)
+}
+
+func TestCopilotBridgeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+	o := ownerFixture(t)
+	prompts := make(chan connectorchat.WakePrompt, 1)
+	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
+	r, transport, _ := ownerRoom(t, o.ctx)
+	transport.onFence = r.Fence
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
+	a, err := o.borrow(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.operations.Done()
+	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
+	select {
+	case prompt := <-prompts:
+		t.Fatalf("retired room submitted after final fence read: %+v", prompt)
+	case <-time.After(100 * time.Millisecond):
+	}
+	o.mu.Lock()
+	o.retireLocked(a)
+	o.mu.Unlock()
+	ownerAwait(t, a.done)
 }
 
 type ownerRoundTrip func(*http.Request) (*http.Response, error)
