@@ -270,7 +270,7 @@ func (r *room) faultProxy() *faultProxy {
 	if pid <= 1 {
 		t.Fatal("FIXTURE: namespace proxy never published its PID")
 	}
-	r.connectorPrefix = []string{"nsenter", "--preserve-credentials", "--user", "--net", "--ipc", "--mount", "-t", fmt.Sprint(pid), "--"}
+	r.connectorPrefix = []string{"nsenter", "--preserve-credentials", "--user", "--net", "--ipc", "--mount", "-t", fmt.Sprint(pid), "--", "sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", r.path}
 	return p
 }
 
