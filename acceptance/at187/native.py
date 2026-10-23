@@ -82,7 +82,7 @@ try:
             if subtype == "list_models":
                 payload = dict(models=[dict(value="sonnet", resolvedModel="sonnet", displayName="Sonnet")])
             elif subtype == "get_settings":
-                payload = dict(model=model, effort=effort)
+                payload = dict(applied=dict(model=model, effort=effort))
             elif subtype == "set_model":
                 model = request["model"]
                 record("set_model", model=model)

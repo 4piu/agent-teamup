@@ -87,6 +87,9 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := filepath.Join(root, "room")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
 	must(root, core, "init", project)
 	must(source, "sh", filepath.Join(source, "scripts/install.sh"), "local", "--project", project, "--binary", core)
 	core = filepath.Join(project, ".teamup/bin/teamup-core")
