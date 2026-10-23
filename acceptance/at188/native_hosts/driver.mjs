@@ -30,6 +30,9 @@ if (route === 'opencode') {
   unload = await plugin.setup(ctx);
 } else if (route === 'copilot') {
   await import(pathToFileURL(root + '/.github/extensions/teamup/extension.mjs').href);
+  // Native session start waits for the shipping bridge's ready event before
+  // tools may be authorized. Import completion alone is not readiness.
+  await globalThis.at188Copilot.options.hooks.onSessionStart({ sessionId: sessionID });
 } else {
   throw new Error('unknown controlled native host route');
 }
@@ -67,7 +70,8 @@ for await (const line of input) {
       const tool = host.options.tools.find(tool => tool.name === name);
       if (!tool) throw new Error('missing installed tool ' + name);
       const result = await tool.handler(request.args ?? {}, { sessionId: sessionID, toolCallId: 'at188-' + request.id, toolName: name });
-      text = typeof result === 'string' ? result : JSON.stringify(result);
+      if (typeof result?.textResultForLlm !== 'string') throw new Error('controlled Copilot host: shipping tool did not return textResultForLlm');
+      text = result.textResultForLlm;
     }
     output({ kind: 'reply', id: request.id, text });
   } catch (error) {

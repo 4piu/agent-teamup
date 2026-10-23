@@ -274,8 +274,7 @@ func TestExistingConnectorKeepsEffectiveBudgetUntilRestart(t *testing.T) {
 			if len(afterRestart) > 8192 {
 				t.Fatalf("new generation did not apply budget: %d", len(afterRestart))
 			}
-			// Admissions and acknowledgments survive, even when a newly lowered message
-			// admission bound would reject the original body. Existing entries are not replayed.
+			// Durable admissions and acknowledgments survive a lower rendering budget.
 			for _, id := range ids {
 				if state := r.state(id, member); state.State == "acknowledged" {
 					t.Fatalf("restart acknowledged %s", id)
@@ -300,13 +299,15 @@ func TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits(t *testing.T) {
 	original := r.config()
 	for _, key := range roomFields {
 		t.Run(key, func(t *testing.T) {
+			child := *r
+			child.t = t
 			v := initial.Effective.Values[key] + 1
-			r.set(map[string]any{key: v})
-			s := r.inspect()
+			child.set(map[string]any{key: v})
+			s := child.inspect()
 			if !reflect.DeepEqual(s.Effective, initial.Effective) || s.Saved.RoomValues[key] != v || s.RestartNeeded == nil || !*s.RestartNeeded {
 				t.Fatalf("saved/effective disagreement for %s: %+v", key, s)
 			}
-			r.set(original)
+			child.set(original)
 		})
 	}
 	r.set(map[string]any{"excerpt_bytes": 128, "max_tool_result_bytes": 32768})
@@ -315,6 +316,109 @@ func TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits(t *testing.T) {
 	applied := r.inspect()
 	if applied.Effective.Revision != *pending.Saved.Revision || applied.RestartNeeded == nil || *applied.RestartNeeded {
 		t.Fatalf("restart did not apply complete snapshot: %+v", applied)
+	}
+}
+
+func TestDurableAdmissionAndLimitsAcrossRestart(t *testing.T) {
+	r := newRoom(t)
+	r.set(map[string]any{"max_message_bytes": 4096})
+	r.restart()
+	call := r.connector("claude")
+	member := r.onlyMember()
+	handle := r.operator()
+	oldLimits := r.api("GET", "/v1/project/limits", nil, handle)
+	if len(oldLimits) != 3 || oldLimits["max_message_bytes"] != float64(4096) {
+		t.Fatalf("limits shape/values: %v", oldLimits)
+	}
+	body := "AT188_ADMITTED_BEFORE_RESTART_" + strings.Repeat("z", 1900)
+	first := r.send(member, body, "low")
+	r.set(map[string]any{"max_message_bytes": 1024, "max_attachment_bytes": 4096, "max_message_attachments": 2, "max_tool_result_bytes": 8192})
+	if !reflect.DeepEqual(oldLimits, r.api("GET", "/v1/project/limits", nil, handle)) {
+		t.Fatal("saved limit edits applied early")
+	}
+	second := r.send(member, body, "low")
+	r.restart()
+	handle = r.operator()
+	newLimits := r.api("GET", "/v1/project/limits", nil, handle)
+	if len(newLimits) != 3 || newLimits["max_message_bytes"] != float64(1024) || newLimits["max_attachment_bytes"] != float64(4096) || newLimits["max_message_attachments"] != float64(2) {
+		t.Fatalf("new limits not applied together: %v", newLimits)
+	}
+	if out, e := r.run("chat", "send", "--channel", r.channel(), "--to", member, "--text", body, "--priority", "low", "--json"); e == nil || strings.TrimSpace(out) == "" {
+		t.Fatalf("new admission did not visibly reject large body: %v %s", e, out)
+	}
+	page := call("inbox", map[string]any{"limit": 100, "after_sequence": 0})
+	containsAll(t, page, first, second, "AT188_ADMITTED_BEFORE_RESTART_")
+	if len(page) > 8192 {
+		t.Fatalf("durable work ignored new rendering budget: %d", len(page))
+	}
+	call("acknowledge", map[string]any{"ids": []string{first, second}})
+	for _, id := range []string{first, second} {
+		if s := r.state(id, member); s.State != "acknowledged" {
+			t.Fatalf("durable item could not be acknowledged after lower admission bound: %+v", s)
+		}
+	}
+}
+
+func TestReadDuringRestartHasSafeGenerationOutcome(t *testing.T) {
+	r := newRoom(t)
+	h := r.join("18800004-0000-4000-8000-000000000004", true)
+	for i := 0; i < 30; i++ {
+		r.send(h.member, fmt.Sprintf("AT188_RETRY_%02d_%s", i, strings.Repeat("r", 700)), "low")
+		time.Sleep(time.Second)
+	}
+	before := h.inbox()
+	if len(before) <= 8192 {
+		t.Fatalf("FIXTURE: need an old-generation page above new budget; got %d", len(before))
+	}
+	r.set(map[string]any{"max_tool_result_bytes": 8192})
+	var status struct{ PID int }
+	decode(t, r.must("server", "status", "--json"), &status)
+	if status.PID <= 1 {
+		t.Fatalf("FIXTURE: missing server PID: %+v", status)
+	}
+	if e := syscall.Kill(status.PID, syscall.SIGSTOP); e != nil {
+		t.Fatal(e)
+	}
+	resumeNeeded := true
+	defer func() {
+		if resumeNeeded {
+			_ = syscall.Kill(status.PID, syscall.SIGCONT)
+		}
+	}()
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	finished := make(chan outcome, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		result, e := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"session_id": h.id, "limit": 100, "after_sequence": 0}})
+		finished <- outcome{result, e}
+	}()
+	time.Sleep(250 * time.Millisecond) // old server cannot serve the queued request while stopped
+	if e := syscall.Kill(status.PID, syscall.SIGKILL); e != nil {
+		t.Fatal(e)
+	}
+	resumeNeeded = false
+	r.must("server", "up", "-d")
+	select {
+	case out := <-finished:
+		if out.err == nil && out.result != nil && !out.result.IsError {
+			for _, part := range out.result.Content {
+				if part, ok := part.(*mcp.TextContent); ok && len(part.Text) > 8192 {
+					t.Fatalf("retried operation rendered with old generation budget: %d", len(part.Text))
+				}
+			}
+		} else {
+			t.Logf("in-flight read failed visibly under existing transport rules: %v %+v", out.err, out.result)
+		}
+	case <-time.After(25 * time.Second):
+		t.Fatal("in-flight read never resolved after scratch restart")
+	}
+	after := h.inbox()
+	if len(after) > 8192 {
+		t.Fatalf("recovered connector returned stale generation budget: %d", len(after))
 	}
 }
 
