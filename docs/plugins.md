@@ -61,9 +61,9 @@ startup fails, the plugin remains enabled but unavailable, with the
 failure shown by `teamup plugin status <plugin-id>`. Repeating `enable` may
 retry a stopped service; it does not restart an unchanged running service.
 `disable` revokes new access before stopping the owned process. Neither action
-requires a chat-server restart. Changing active settings never silently
-restarts a service; disable and re-enable it explicitly to apply such a
-change. The server attempts to restart an enabled service after an unexpected
+requires a chat-server restart. Changing a plugin's active settings never
+silently restarts a service; disable and re-enable it explicitly to apply such
+a change. The server attempts to restart an enabled service after an unexpected
 exit or lost heartbeat, waiting for the old process to exit first. Recovery uses
 the same pinned bundle and active settings and is cancelled by disable or server
 shutdown. Persistent restart failure remains visible in plugin status.
@@ -109,8 +109,8 @@ is not undone.
 The server keeps running until you press `Ctrl-C`, even if no browser opens
 or you close the tab.
 While a tab is connected, you are using the project, so the Web UI keeps an
-on-demand server awake (for any idle timeout setting) and starts it again if
-it has stopped; with no tab connected, the server can stop as usual.
+on-demand server awake regardless of its idle timeout setting and starts it
+again if it has stopped; with no tab connected, the server can stop as usual.
 On a remote machine (SSH, VS Code Remote), forward the printed port and open
 `127.0.0.1:<port>`; with the default binding, other host names are refused.
 By default its listener chooses an available IPv4 loopback port on first

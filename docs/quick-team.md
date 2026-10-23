@@ -52,17 +52,33 @@ If the server cannot start (for example, its database needs an upgrade), the
 starting command prints the server's own reason. The server's error output from
 its latest start is kept in `.teamup/logs/server.stderr.log`.
 
-Change the timeout with `teamup server idle-timeout 30m`; it applies when the
-server next starts. A server that was started but never used stops after 30
-seconds.
+Inspect project settings with `teamup settings` (`--json` is available for
+scripts). While the server is running, room settings are labelled “In effect”;
+saved room values that differ also show “Saved: {value}. Takes effect when the
+server restarts.” With no server running, the values are labelled “Saved (no
+server running)”; an invalid file is reported as an error without showing
+values. If the server's state can't be determined, the command reports that
+instead of falling back to saved values. While the server is running, it keeps
+using its current settings when the saved file is invalid, but the file must be
+fixed before the next start. You can also edit the project settings file,
+`.teamup/config.json`. Lifecycle settings are shown with when they apply;
+changing the probe interval reports “Saved. Applies to the next wait for a
+stopped server.”
+
+Change the idle timeout with `teamup server idle-timeout 30m`. It applies when
+the server next starts; the command reports when a change is saved. A server
+that was started but never used stops after 30 seconds.
 
 When the server is gone, each connector stays attached to its conversation but
-goes **dormant**. Every `dormant_probe_interval_ms` (2 seconds by default;
-`teamup server probe-interval`) it looks for the server without starting it,
-and reattaches as the same member when one appears. Messages sent meanwhile
-stay in the durable inbox and are pushed after the reattach. A connector stays
-dormant if the room dismissed its member, or another conversation holds the
-member's pin.
+goes **dormant**. The `teamup server probe-interval` setting controls how long
+it waits before its next check for the server; the default wait is 2 seconds.
+The check does not start the server. When one appears, the connector reattaches
+as the same member. Messages sent meanwhile stay in the durable inbox and are
+pushed after the reattach. If the saved file is unreadable or the interval
+can't be decoded, the connector uses the default wait and reports “The saved
+settings file can't be read;
+waiting for the server at the default interval.” A connector stays dormant if
+the room dismissed its member, or another conversation holds the member's pin.
 
 The underlying `teamup init` command alone creates the binding and ignore
 file; it does not install a core or start the server. If you change your mind,
