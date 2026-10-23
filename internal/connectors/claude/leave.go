@@ -15,9 +15,10 @@ func (connector *Connector) leave(ctx context.Context, request *mcp.CallToolRequ
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	value, err := connectorchat.ExecuteLeave(ctx, room, input)
 	if err != nil {
 		return nil, nil, err
 	}
-	return connector.receiptResult(ctx, request, nil, value)
+	return connector.receiptResultWithSettings(ctx, request, room, value, resolveSettings)
 }

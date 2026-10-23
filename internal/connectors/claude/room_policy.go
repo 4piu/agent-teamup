@@ -2,8 +2,10 @@ package claude
 
 import (
 	"context"
+	"errors"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -20,15 +22,33 @@ func claudeRoomInstructionsSchema() *jsonschema.Schema {
 // joinResult returns one whole text receipt, including first-join policy.
 // Unlike optional decoration, required join context is never withheld.
 func (router *Router) joinResult(ctx context.Context, request *mcp.CallToolRequest, input claudeJoinInput) (*mcp.CallToolResult, any, error) {
-	policy, err := defaultProjectSettings(ctx)
+	_, output, err := router.join(ctx, request, input)
+	if err != nil {
+		return nil, nil, err
+	}
+	var policy settings.Settings
+	if output.Outcome == "joined_ready" {
+		router.mu.Lock()
+		connector := router.active
+		if router.current != input.SessionID {
+			connector = nil
+		}
+		router.mu.Unlock()
+		if connector == nil {
+			return nil, nil, errors.New("joined Teamup room is no longer attached")
+		}
+		room, roomErr := connector.boundRoom()
+		if roomErr != nil {
+			return nil, nil, roomErr
+		}
+		policy, err = room.PresentationSettings(ctx)
+	} else {
+		policy, err = defaultProjectSettings(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := policy.Validate(); err != nil {
-		return nil, nil, err
-	}
-	_, output, err := router.join(ctx, request, input)
-	if err != nil {
 		return nil, nil, err
 	}
 	rendered, err := connectorchat.RenderMailboxReceipt(output, connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)})

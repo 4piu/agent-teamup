@@ -45,6 +45,9 @@ type fakeRoom struct {
 }
 
 func (room *fakeRoom) CurrentRoomInstructions() *connectorchat.RoomInstructions { return room.policy }
+func (*fakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
+}
 func (room *fakeRoom) PendingRoomInstructions() *connectorchat.PresentedRoomInstructions {
 	return room.pendingPolicy.Clone()
 }
@@ -663,7 +666,7 @@ func TestRoomAdminToolsCallTheCoreAndReturnCompactReceipts(t *testing.T) {
 	}
 }
 
-func TestRoomAdminSettlesPresentationBeforeAnyWrite(t *testing.T) {
+func TestRoomAdminUsesTheRoomSnapshotInsteadOfProjectFallback(t *testing.T) {
 	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true,
 		adminResponse: map[string]any{"id": "chn_new", "revision": json.Number("1")}}
 	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
@@ -677,9 +680,9 @@ func TestRoomAdminSettlesPresentationBeforeAnyWrite(t *testing.T) {
 	connector.settings = func(context.Context) (settings.Settings, error) {
 		return settings.Settings{}, errors.New("settings unreadable")
 	}
-	// A settings failure refuses the call before the core sees it, so a
-	// committed change is never reported as failed.
-	if result := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "ops"}); !result.IsError || len(room.adminCalls) != 0 {
+	// A successful room-dependent result never consults the project fallback;
+	// its attached room owns the serving snapshot.
+	if result := callTool(t, client, "create_channel", map[string]any{"idempotency_key": "k1", "name": "ops"}); result.IsError || len(room.adminCalls) != 1 {
 		t.Fatalf("result = %+v, writes = %d", result, len(room.adminCalls))
 	}
 }

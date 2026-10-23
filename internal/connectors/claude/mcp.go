@@ -66,6 +66,7 @@ type Room interface {
 	Snapshot(context.Context) (map[string]any, error)
 	History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, connectorchat.SendRequest) (map[string]any, error)
+	PresentationSettings(context.Context) (settings.Settings, error)
 	connectorchat.RoomAdminRoom
 	connectorchat.RenderedToolRoom
 	PendingInstructionUpdates() []connectorchat.Instruction
@@ -386,10 +387,8 @@ func (connector *Connector) receiptResultWithSettings(ctx context.Context, reque
 	policy, err := connector.projectSettings(ctx)
 	if resolve != nil {
 		policy, err = resolve()
-	} else if source, ok := room.(interface {
-		PresentationSettings(context.Context) (settings.Settings, error)
-	}); ok {
-		policy, err = source.PresentationSettings(ctx)
+	} else if room != nil {
+		policy, err = room.PresentationSettings(ctx)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -866,17 +865,13 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if err != nil {
 		return nil, nil, err
 	}
-	policy, err := connector.projectSettings(ctx)
-	if source, ok := room.(interface {
-		PresentationSettings(context.Context) (settings.Settings, error)
-	}); ok {
-		policy, err = source.PresentationSettings(ctx)
-	}
+	policy, err := room.PresentationSettings(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
 	if tool == connectorchat.ToolWorkerConversation {
+		ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 		rendered, renderErr := connectorchat.ExecuteWorkerConversationTool(ctx, room, raw, presentation)
 		if renderErr != nil {
 			return nil, nil, renderErr
@@ -923,12 +918,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	if err != nil {
 		return nil, nil, err
 	}
-	policy, err := connector.projectSettings(ctx)
-	if source, ok := room.(interface {
-		PresentationSettings(context.Context) (settings.Settings, error)
-	}); ok {
-		policy, err = source.PresentationSettings(ctx)
-	}
+	policy, err := room.PresentationSettings(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

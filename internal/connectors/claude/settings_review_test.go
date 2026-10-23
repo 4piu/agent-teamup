@@ -7,13 +7,16 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type servingSettingsRoom struct {
 	*fakeRoom
-	latest settings.Settings
+	latest      settings.Settings
+	served      *settings.Settings
+	workerCalls int
 }
 
 func (*servingSettingsRoom) OperationSettingsBound() {}
@@ -28,11 +31,37 @@ func (r *servingSettingsRoom) Send(ctx context.Context, _ connectorchat.SendRequ
 }
 
 func (r *servingSettingsRoom) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCall) (connectorchat.RoomAdminResponse, error) {
-	served, _ := settings.NewSnapshot(r.latest)
+	value := r.latest
+	if r.served != nil {
+		value = *r.served
+	}
+	served, _ := settings.NewSnapshot(value)
 	connectorchat.RecordOperationSettings(ctx, served)
+	if call.Tool == connectorchat.ToolWorkerConversation {
+		r.workerCalls++
+		if r.workerCalls%2 == 1 {
+			return connectorchat.RoomAdminResponse{Status: 200, Body: map[string]any{"services": []any{map[string]any{
+				"service_id": "svc_manager", "plugin_id": "teamup.session-manager", "availability": "ready",
+				"operations": []any{map[string]any{"id": "worker.conversation", "version": json.Number("1")}},
+			}}}}, nil
+		}
+		result := map[string]any{"binding_id": "bnd_worker", "entries": []any{map[string]any{
+			"source": "worker", "trigger": "message", "at": "2026-10-23T00:00:00Z",
+			"native": map[string]any{"items": []any{map[string]any{"text": strings.Repeat("x", 9000)}}},
+		}}, "history": map[string]any{"available": true}, "next_cursor": nil}
+		return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"command": map[string]any{
+			"command_id": "cmd_worker", "state": "succeeded", "result": result,
+		}}}, nil
+	}
 	r.latest.MaxToolResultBytes *= 2
 	r.adminCalls = append(r.adminCalls, call)
 	return connectorchat.RoomAdminResponse{Status: 201, Body: r.adminResponse}, nil
+}
+
+func (r *servingSettingsRoom) Leave(ctx context.Context, _ connectorchat.LeaveInput) (map[string]any, error) {
+	served, _ := settings.NewSnapshot(r.latest)
+	connectorchat.RecordOperationSettings(ctx, served)
+	return map[string]any{"detail": strings.Repeat("x", 9000)}, nil
 }
 
 func TestSendReceiptUsesServedNotLatestSnapshot(t *testing.T) {
@@ -70,5 +99,68 @@ func TestRoomAdminPresentationUsesServedNotLatestSnapshot(t *testing.T) {
 	}
 	if room.pendingPolicy == nil {
 		t.Fatal("admin receipt consumed policy using a newer generation budget")
+	}
+}
+
+func TestJoinResultUsesAttachedRoomSnapshot(t *testing.T) {
+	chosen := settings.Defaults()
+	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
+	policy := claudeTestPolicy(3, strings.Repeat("p", 9000))
+	member := claudeRouterMember(testSessionID)
+	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: chosen}
+	room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+	room.policy = policy
+	router, err := NewRouter(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil },
+		func(context.Context, string, string) (localroom.JoinResult, error) {
+			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+	result, _, err := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(toolText(t, result), "[oversized result:") {
+		t.Fatal("join used defaults instead of attached snapshot")
+	}
+}
+
+func TestLeaveReceiptUsesServingSnapshot(t *testing.T) {
+	chosen := settings.Defaults()
+	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
+	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: chosen}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connector.Close(context.Background()) })
+	result, _, err := connector.leave(context.Background(), &mcp.CallToolRequest{}, connectorchat.LeaveInput{IdempotencyKey: "leave"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(toolText(t, result), "[oversized result:") {
+		t.Fatal("leave used defaults instead of serving snapshot")
+	}
+}
+
+func TestWorkerConversationUsesLateServingSnapshot(t *testing.T) {
+	initial := settings.Defaults()
+	served := initial
+	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
+	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: initial, served: &served}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connector.Close(context.Background()) })
+	result, _, err := connector.roomAdmin(context.Background(), &mcp.CallToolRequest{}, connectorchat.ToolWorkerConversation, []byte(`{"binding_id":"bnd_worker","limit":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(toolText(t, result), `"too_large"`) {
+		t.Fatal("worker read used pre-operation settings")
 	}
 }
