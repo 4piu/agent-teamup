@@ -30,6 +30,9 @@ var binary string
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
+	if os.Getenv("AT188_PROXY_CHILD") == "1" {
+		os.Exit(m.Run())
+	}
 	binary = os.Getenv("AT188_BINARY")
 	if !filepath.IsAbs(binary) {
 		fmt.Fprintln(os.Stderr, "AT188_BINARY must name the absolute exact build under test")
@@ -43,9 +46,10 @@ func TestMain(m *testing.M) {
 }
 
 type room struct {
-	t          *testing.T
-	root, path string
-	env        []string
+	t               *testing.T
+	root, path      string
+	env             []string
+	connectorPrefix []string // Owned namespace launcher, used only by real-server fault tests.
 }
 
 func newRoom(t *testing.T) *room {
@@ -334,7 +338,8 @@ func (r *room) startClaude(id string) *host {
 		}
 	}()
 	roomID := r.projectID()
-	cmd := exec.Command(r.executable(), "connector", "claude", "mcp")
+	command := append(append([]string{}, r.connectorPrefix...), r.executable(), "connector", "claude", "mcp")
+	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = r.path
 	cmd.Env = append(append([]string{}, r.env...), "CLAUDE_CODE_SESSION_ID="+id, "CLAUDE_PROJECT_DIR="+r.path,
 		"TEAMUP_EXPECTED_ROOM_ID="+roomID, "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=at188-token")

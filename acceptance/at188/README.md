@@ -37,8 +37,8 @@ importing that feature's expected wake content.
 | Know what the whole room uses | `TestInspectionCarriesAllFieldsWithoutApplyingSavedEdits`, `TestBootstrapCarriesExactEffectiveSnapshot`; exact 24-field inventory, canonical revision, CLI/authenticated route/bootstrap agreement and separate lifecycle display |
 | Save now, apply at the stated boundary | `TestExistingConnectorKeepsEffectiveBudgetUntilRestart` on all four families; existing process and 30 admitted durable entries, before edit/pending/restarted budgets; `TestDurableAdmissionAndLimitsAcrossRestart` |
 | Reject invalid/incomplete state as a whole | `TestInvalidMissingAndUnreadableSavedFiles`; running room remains usable, no partial invalid values, missing resolves defaults, refused start versus repaired start |
-| Recover without inventing settings | `TestConnectorsCanStartBeforeServerWithoutInventingSettings`, `TestUnavailableRunningServerNeverFallsBackToSaved`, `TestReadDuringRestartHasSafeGenerationOutcome` |
-| Resolve simultaneous owner work truthfully | `TestConcurrentCLISettersAndLifecycleOwnership`; independent CLI writers, saved/effective separation and lifecycle exclusion from revision |
+| Recover without inventing settings | Startup/unavailable/interrupted-read cases, stronger already-served-response and bootstrap-fault cases in `fault_proxy_test.go`, dormant malformed-field recovery in `behavior_test.go` |
+| Resolve simultaneous owner work truthfully | Different-field CLI writers, `TestSameFieldAndKilledCLIWriterLeaveAWholeSavedVersion`, `TestManualPartialFileFailsStartWithoutResetAndRepairs` |
 | Preserve real work and policy under load | Four-family 30-entry durable backlog with paging-budget change, retained admissions/acknowledgment; admission lowered after restart; interrupted read recovery; `TestPassiveInspectionDoesNotStartOrKeepServerAlive` |
 
 ## Field and ownership map
@@ -54,39 +54,69 @@ displaying a value proves its consumer's timing.
 | `jobs_running_per_owner`, `jobs_running_per_room`, `job_retention_hours` | No current runtime consumer; no invented job/retention behavior |
 | `notice_budget_per_owner` | No current runtime consumer; carry/display/revision only |
 | `recovery_backoff_min_ms`, `recovery_backoff_max_ms`, `operation_queue_capacity` | No current runtime consumer; carry/display/revision only |
-| `wake_retry_min_ms`, `wake_retry_max_ms` | Carry/display/revision; failed-native-turn backoff timing remains an acceptance exclusion, not a fabricated model-free turn |
+| `wake_retry_min_ms`, `wake_retry_max_ms` | `retry_test.go`: real managed connector/core/manager plus existing model-free failed-turn host; published `retry_at - observed_at` proves pending/restarted minimum and maximum without minute-long sleeps |
 | `idle_timeout_ms` | Passive inspection does not prevent real server idle stop; concurrent setter remains pending until start |
 | `max_message_bytes` | Existing admitted large bodies survive lower admission bound; new post-restart admission visibly refuses them |
 | `max_tool_result_bytes` | All four existing connector/plugin processes must retain old budget until restart and acquire new budget after; durable rendering uses new policy |
 | `max_attachment_bytes`, `max_message_attachments` | Existing `/limits` shape and old/pending/new values; actual attachment streaming/count boundary remains excluded |
-| `excerpt_bytes` | Exact pending/committed bootstrap and settings values; separate history excerpt-length timing remains excluded |
+| `excerpt_bytes` | Four-family real connector presentation: a middle marker survives a pending edit, is excerpted after restart, and remains available through whole-message reading |
 | `normal_delay_ms`, `low_delay_ms`, `amend_ms`, `max_amendments` | Snapshot carry/display/revision; fixtures seed low mail without native wake calls; detailed scheduling/batching timing remains excluded |
 | `service_change_rate_per_s`, `service_change_burst`, `event_batch_window_ms` | Snapshot carry/display/revision; service change admission and SSE event timing remain excluded |
 
 Lifecycle ownership is separate: `dormant_probe_interval_ms` has its own saved
 display and concurrent CLI write; `on_demand` is disabled while connectors start
 before the server; `agents_after_server_restart` is written through its existing
-CLI surface. All three are absent from room hash/values. Exact invalid dormant
-interval warning/cadence and actual managed-worker stop policy are not proven.
+CLI surface. All three are absent from room hash/values. Invalid dormant
+warning/cadence/recovery now have a case; actual managed-worker stop policy
+is not newly specified by this card.
 `format_version` is metadata, not a room or lifecycle setting. Manager-plugin
-configuration is not changed by this suite.
+configuration behavior is unchanged. The managed retry fixture supplies only
+disposable native-host profiles in its own scratch bundle/configuration.
 
 ## Limits of this stage
 
 Baseline execution proves only the reached early-application assertions;
 post-restart and other candidate-only assertions are not acceptance passes.
-`TestReadDuringRestartHasSafeGenerationOutcome` forces a transport failure
-while an old request is pending: permitted outcomes are visible failure or a
-successful retry under the new bound. It does not gate an already-served old
-response until after a newer session commits; that stronger deterministic
-immutable-operation-snapshot race still needs a real-server fault-proxy case.
-Malformed/missing/mismatched bootstrap fault injection remains unimplemented.
+The stronger `TestServedOldResponseKeepsItsImmutableSettingsAfterNewCommit`
+buffers a complete successful generation-N body, waits for a new-generation
+live-events request using a freshly bootstrapped handle, then releases N.
+Success must render with N's budget; a clean visible safe failure is permitted.
+The next ordinary read must use N+1. Bootstrap arrival alone is not considered
+proof of a committed session.
 
-Same-field ordering, killed setter, manual-edit races, attachment streaming,
-realistic larger histories, forwarded network fault injection and expired trust
-are not implied by the implemented cases. Actual native apps and model-backed
-wakes, live state, install/migration and live smoke are excluded. UI layouts,
-desktop/phone screen cases do not apply under the frozen no-screen scope;
-15-minute CLI/connector exploratory acceptance remains required on the exact
-reviewed candidate. Any remaining acceptance exclusion needs explicit owner
-acceptance before a final pass; this file does not waive an original oracle.
+`TestFaultedBootstrapNeverSucceedsWithOldOrDefaultSettings` corrupts genuine
+bootstrap responses: missing, malformed, matching-hash/out-of-range values and
+hash mismatch. It requires the exact frozen error, no old-message success,
+no live-events request on a corrupted snapshot's handle, and recovery afterward.
+
+The fault topology places a proxy at the same validated abstract endpoint in
+a network namespace, with a pathname Unix relay to the real upstream core.
+Descriptor, peer UID and health checks stay enabled. There is no product seam
+or product flag. `TestFaultProxyTopologyPreflight` is the bounded fixture check
+for the next execution grant; it has not run. Unsupported namespace/relay
+capability is a fixture blocker, never a skip or acceptance pass.
+
+Same-field writers, complete-old-or-new killed writes and partial manual start
+refusal now have cases. No stronger manual-editor concurrency promise is added.
+Dormant waits are observed through Linux file-open events, with loose tolerance
+around the existing compiled two-second interval, not the prior 250ms value.
+The exact warning must reach the native host through its status result or
+connector stderr; repair/start must recover the same process. Actual native-app
+UI display of that warning is not claimed by this model-free test.
+
+The other PM narrowed server-only scheduling/batching/service-change/SSE and
+attachment-streaming timing out of this follow-up: these already had startup
+ownership. Their rows above describe carry/API coverage; candidate developer
+units and independent source review must confirm ownership. They are not new
+behavior claims or owner exclusions for unrelated timing suites.
+
+Managed retry cases also need exact absolute `AT188_SESSION_MANAGER_BINARY`
+and `AT188_CODEX_FIXTURE_BINARY` artifacts for the candidate's manager and
+existing public native fixture. Only that fixture simulates failed native
+turns; no real model is involved. Its ledger stays under the scratch root.
+
+Follow-up cases are static/compile-checked only, not fixture-validated or
+acceptance-passed. Larger-history/network/trust exploration is not implied.
+Actual native apps/models, live state, installs and migrations remain excluded.
+No screen changed; the required 15-minute CLI/connector exploration still runs
+on the exact reviewed candidate. Original independent case oracles are unchanged.
