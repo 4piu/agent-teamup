@@ -51,7 +51,7 @@ for table,fields in required.items():
  columns={row["name"] for row in schema}
  missing=set(fields)-columns
  if missing: raise RuntimeError("scratch schema missing "+table+":"+str(sorted(missing)))
- rows=[dict(row) for row in db.execute('SELECT * FROM "'+table+'"')]
+ rows=[{key:({"sqlite_blob_hex":value.hex()} if isinstance(value,bytes) else value) for key,value in dict(row).items()} for row in db.execute('SELECT * FROM "'+table+'"')]
  rows.sort(key=lambda row:json.dumps(row,sort_keys=True))
  out[table]={"schema":schema,"rows":rows}
 db.rollback()
