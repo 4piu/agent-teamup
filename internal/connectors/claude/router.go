@@ -759,16 +759,12 @@ func (router *Router) join(ctx context.Context, _ *mcp.CallToolRequest, input cl
 	if !result.Replayed {
 		connector.clearRefusal()
 	}
-	room, err := connector.readyBYOC()
+	ready, err := connector.readyBYOCWithSettings(enrollCtx)
 	if err != nil {
 		output.Outcome, output.Reason = "joined_offline", err.Error()
 		return nil, output, nil
 	}
-	policy, err := room.PresentationSettings(enrollCtx)
-	if err != nil {
-		return nil, output, err
-	}
-	output.presentation = &policy
+	output.presentation = &ready.settings
 	output.Outcome = "joined_ready"
 	return nil, output, nil
 }

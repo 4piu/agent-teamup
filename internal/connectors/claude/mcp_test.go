@@ -48,6 +48,9 @@ func (room *fakeRoom) CurrentRoomInstructions() *connectorchat.RoomInstructions 
 func (*fakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
 	return settings.Defaults(), nil
 }
+func (*fakeRoom) CommitReadySettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
+}
 func (room *fakeRoom) PendingRoomInstructions() *connectorchat.PresentedRoomInstructions {
 	return room.pendingPolicy.Clone()
 }

@@ -67,6 +67,7 @@ type Room interface {
 	History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, connectorchat.SendRequest) (map[string]any, error)
 	PresentationSettings(context.Context) (settings.Settings, error)
+	CommitReadySettings(context.Context) (settings.Settings, error)
 	connectorchat.RoomAdminRoom
 	connectorchat.RenderedToolRoom
 	PendingInstructionUpdates() []connectorchat.Instruction
@@ -307,7 +308,8 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, nil, connector.abandonUnpumped(room, err)
 	}
-	if err = connector.commitAttachment(room); err != nil {
+	readySettings, err := connector.commitAttachment(ctx, room)
+	if err != nil {
 		return nil, nil, err
 	}
 	// Close or a conversation switch may have detached the room meanwhile;
@@ -323,10 +325,10 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	if policy != nil && policy.Revision > 0 {
 		guidance = roomMemoryGuidance
 	}
-	return connector.receiptResult(ctx, request, room, attachOutput{
+	return connector.receiptResultWithSettings(ctx, request, room, attachOutput{
 		RoomInstructions: policy, Guidance: guidance,
 		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
-	})
+	}, func() (settings.Settings, error) { return readySettings, nil })
 }
 
 type statusInput struct{}
@@ -1179,56 +1181,73 @@ func (connector *Connector) onboardedRoom() (Room, error) {
 // startDeliveries reuse an existing room and pump. It does not acknowledge
 // initial instructions: they stay queued, so the first successful room-tool
 // result presents them through decorate.
+type readyAttachment struct {
+	room     Room
+	settings settings.Settings
+}
+
 func (connector *Connector) readyBYOC() (Room, error) {
-	return connector.readyBYOCIntent(false)
+	ready, err := connector.readyBYOCWithSettings(connector.ctx)
+	return ready.room, err
+}
+
+func (connector *Connector) readyBYOCWithSettings(ctx context.Context) (readyAttachment, error) {
+	return connector.readyBYOCIntent(ctx, false)
 }
 
 // readyBYOCPassive makes the joined member available without a room call. It
 // never starts the server and never enrolls: an unjoined conversation is
 // refused with ErrNotEnrolled.
 func (connector *Connector) readyBYOCPassive() (Room, error) {
-	return connector.readyBYOCIntent(true)
+	ready, err := connector.readyBYOCIntent(connector.ctx, true)
+	return ready.room, err
 }
 
-func (connector *Connector) readyBYOCIntent(passive bool) (Room, error) {
+func (connector *Connector) readyBYOCIntent(ctx context.Context, passive bool) (readyAttachment, error) {
 	fresh := !connector.hasRoom()
 	room, err := connector.bindIntent(passive)
 	if err != nil {
-		return nil, err
+		return readyAttachment{}, err
 	}
 	if err = connector.startDeliveries(room); err != nil {
-		return nil, connector.abandonUnpumped(room, err)
+		return readyAttachment{}, connector.abandonUnpumped(room, err)
 	}
-	if err = connector.commitAttachment(room); err != nil {
-		return nil, err
+	readySettings, err := connector.commitAttachment(ctx, room)
+	if err != nil {
+		return readyAttachment{}, err
 	}
 	if fresh {
 		connector.publishRecordsNow()
 	}
-	return room, nil
+	return readyAttachment{room: room, settings: readySettings}, nil
 }
 
-// commitAttachment confirms room is still this connector's live room before a
-// caller uses it; Close, an early-bind cleanup or a mismatched session check
-// can detach it after delivery setup. A managed attach also records its
+// commitAttachment confirms room is still this connector's live room and
+// atomically captures the settings of the room session serving that readiness
+// point. Close, early-bind cleanup and session replacement serialize on the
+// connector and room locks respectively. A managed attach also records its
 // manager-fenced attachment here.
-func (connector *Connector) commitAttachment(room Room) error {
+func (connector *Connector) commitAttachment(ctx context.Context, room Room) (settings.Settings, error) {
 	connector.mu.Lock()
 	if connector.closed || connector.stale || connector.room != room {
 		connector.mu.Unlock()
-		return errors.New("Teamup room was detached before it could be used")
+		return settings.Settings{}, errors.New("Teamup room was detached before it could be used")
 	}
 	if cause := fenceCause(room); cause != nil {
 		deliver, explained := connector.detachFencedLocked(room, cause)
 		connector.mu.Unlock()
 		connector.finishRetire(room, deliver)
-		return explained
+		return settings.Settings{}, explained
 	}
 	defer connector.mu.Unlock()
+	readySettings, err := room.CommitReadySettings(ctx)
+	if err != nil {
+		return settings.Settings{}, err
+	}
 	if !connector.byoc {
 		connector.onboarded = true
 	}
-	return nil
+	return readySettings, nil
 }
 
 // startEarlyBind makes one asynchronous attempt to bind this BYOC process when

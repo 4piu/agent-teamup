@@ -22,8 +22,13 @@ type servingSettingsRoom struct {
 
 type joinRaceSettingsRoom struct {
 	*fakeRoom
-	mu       sync.RWMutex
-	selected settings.Settings
+	mu             sync.RWMutex
+	selected       settings.Settings
+	enterReady     chan struct{}
+	releaseReady   chan struct{}
+	readyCaptured  chan struct{}
+	releaseCapture chan struct{}
+	readyCalls     int
 }
 
 func (r *joinRaceSettingsRoom) PresentationSettings(context.Context) (settings.Settings, error) {
@@ -32,14 +37,42 @@ func (r *joinRaceSettingsRoom) PresentationSettings(context.Context) (settings.S
 	return r.selected, nil
 }
 
+func (r *joinRaceSettingsRoom) CommitReadySettings(context.Context) (settings.Settings, error) {
+	if r.enterReady != nil {
+		close(r.enterReady)
+		<-r.releaseReady
+	}
+	r.mu.RLock()
+	selected := r.selected
+	r.mu.RUnlock()
+	r.mu.Lock()
+	r.readyCalls++
+	r.mu.Unlock()
+	if r.readyCaptured != nil {
+		close(r.readyCaptured)
+		<-r.releaseCapture
+	}
+	return selected, nil
+}
+
 func (r *joinRaceSettingsRoom) selectSettings(value settings.Settings) {
 	r.mu.Lock()
 	r.selected = value
 	r.mu.Unlock()
 }
 
+func (r *joinRaceSettingsRoom) readinessCalls() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.readyCalls
+}
+
 func (*servingSettingsRoom) OperationSettingsBound() {}
 func (r *servingSettingsRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return r.latest, nil
+}
+
+func (r *servingSettingsRoom) CommitReadySettings(context.Context) (settings.Settings, error) {
 	return r.latest, nil
 }
 func (r *servingSettingsRoom) Send(ctx context.Context, _ connectorchat.SendRequest) (map[string]any, error) {
@@ -157,8 +190,9 @@ func TestJoinResultCarriesReadyGenerationSnapshotAcrossReplacement(t *testing.T)
 	room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
 	room.policy = policy
 	joins := 0
+	factoryCalls := 0
 	router, err := NewRouter(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil },
+		func(context.Context, string) (Room, error) { factoryCalls++; return room, nil },
 		func(context.Context, string, string) (localroom.JoinResult, error) {
 			joins++
 			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, Replayed: joins > 1, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
@@ -195,6 +229,148 @@ func TestJoinResultCarriesReadyGenerationSnapshotAcrossReplacement(t *testing.T)
 	}
 	if strings.HasPrefix(toolText(t, next), "[oversized result:") {
 		t.Fatal("next join result did not use replacement generation settings")
+	}
+	if joins != 2 || factoryCalls != 1 || room.readinessCalls() != 2 {
+		t.Fatalf("join side effects changed: enroll=%d factory=%d readiness=%d", joins, factoryCalls, room.readinessCalls())
+	}
+}
+
+func TestJoinResultKeepsSnapshotAcrossActiveRoomReplacement(t *testing.T) {
+	served := settings.Defaults()
+	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
+	policy := claudeTestPolicy(7, strings.Repeat("p", 9000))
+	member := claudeRouterMember(testSessionID)
+	firstRoom := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: served}
+	firstRoom.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+	firstRoom.policy = policy
+	replacementRoom := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: settings.Defaults()}
+	replacementRoom.attachment = firstRoom.attachment
+	router, err := NewRouter(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return firstRoom, nil },
+		func(context.Context, string, string) (localroom.JoinResult, error) {
+			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+	ready, release := make(chan struct{}), make(chan struct{})
+	router.joinResultReady = func() { close(ready); <-release }
+	type result struct {
+		call *mcp.CallToolResult
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		call, _, callErr := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join-active-replacement"})
+		done <- result{call: call, err: callErr}
+	}()
+	<-ready
+	replacement, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return replacementRoom, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = replacement.Close(context.Background()) })
+	if _, err := replacement.readyBYOC(); err != nil {
+		t.Fatal(err)
+	}
+	router.mu.Lock()
+	firstConnector := router.active
+	router.active = replacement
+	router.mu.Unlock()
+	t.Cleanup(func() { _ = firstConnector.Close(context.Background()) })
+	close(release)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if !strings.HasPrefix(toolText(t, got.call), "[oversized result:") {
+		t.Fatal("join result used replacement active room settings")
+	}
+}
+
+func TestJoinResultUsesReplacementCommittedBeforeReadinessPoint(t *testing.T) {
+	served := settings.Defaults()
+	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
+	replacement := settings.Defaults()
+	policy := claudeTestPolicy(5, strings.Repeat("p", 9000))
+	member := claudeRouterMember(testSessionID)
+	room := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: served,
+		enterReady: make(chan struct{}), releaseReady: make(chan struct{})}
+	room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+	room.policy = policy
+	enrollCalls, factoryCalls := 0, 0
+	router, err := NewRouter(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { factoryCalls++; return room, nil },
+		func(context.Context, string, string) (localroom.JoinResult, error) {
+			enrollCalls++
+			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+	type result struct {
+		call *mcp.CallToolResult
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		call, _, callErr := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join-pre-capture"})
+		done <- result{call: call, err: callErr}
+	}()
+	<-room.enterReady
+	room.selectSettings(replacement)
+	close(room.releaseReady)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if strings.HasPrefix(toolText(t, got.call), "[oversized result:") {
+		t.Fatal("join result did not use replacement committed before readiness point")
+	}
+	if enrollCalls != 1 || factoryCalls != 1 || room.readinessCalls() != 1 {
+		t.Fatalf("join side effects changed: enroll=%d factory=%d readiness=%d", enrollCalls, factoryCalls, room.readinessCalls())
+	}
+}
+
+func TestJoinResultKeepsSnapshotAfterReadinessPoint(t *testing.T) {
+	served := settings.Defaults()
+	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
+	replacement := settings.Defaults()
+	policy := claudeTestPolicy(6, strings.Repeat("p", 9000))
+	member := claudeRouterMember(testSessionID)
+	room := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: served,
+		readyCaptured: make(chan struct{}), releaseCapture: make(chan struct{})}
+	room.attachment = connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID}
+	room.policy = policy
+	router, err := NewRouter(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil },
+		func(context.Context, string, string) (localroom.JoinResult, error) {
+			return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: member, AuthorityEpoch: 1, EnrollmentRevision: 1, RoomInstructions: policy}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+	type result struct {
+		call *mcp.CallToolResult
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		call, _, callErr := router.joinResult(context.Background(), &mcp.CallToolRequest{}, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "join-at-capture"})
+		done <- result{call: call, err: callErr}
+	}()
+	<-room.readyCaptured
+	room.selectSettings(replacement)
+	close(room.releaseCapture)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if !strings.HasPrefix(toolText(t, got.call), "[oversized result:") {
+		t.Fatal("join result changed after readiness captured its generation")
 	}
 }
 

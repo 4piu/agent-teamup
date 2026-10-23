@@ -400,7 +400,7 @@ func TestDetachedRoomCannotBecomeReady(t *testing.T) {
 	if err := connector.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := connector.commitAttachment(bound); err == nil {
+	if _, err := connector.commitAttachment(context.Background(), bound); err == nil {
 		t.Fatal("a room detached by Close was confirmed for use")
 	}
 }
