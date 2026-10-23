@@ -259,8 +259,8 @@ func TestDurationSettersPreserveCompleteConfigAndValidate(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"dormant_probe_interval_ms":5}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DormantProbeInterval(selected.Root); err == nil {
-		t.Fatal("an invalid configured interval silently defaulted")
+	if got, err := DormantProbeInterval(selected.Root); err != nil || got != time.Duration(settings.Defaults().DormantProbeIntervalMS)*time.Millisecond {
+		t.Fatalf("invalid dormant interval did not use compiled default: %s, %v", got, err)
 	}
 }
 

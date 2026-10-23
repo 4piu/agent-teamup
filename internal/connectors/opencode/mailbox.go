@@ -118,6 +118,7 @@ func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, too
 // A BYOC caller preflights policy before borrowing an attachment; a managed
 // caller has already attached. Both use the same receipt and frame sizing.
 func executeModelToolWithPolicy(ctx context.Context, room persistentRoom, tool string, payload json.RawMessage, receipt func(map[string]any), policy settings.Settings) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
+	ctx, resolve := connectorchat.BindOperationSettings(ctx, room)
 	if connectorchat.RenderedToolMethod(tool) {
 		return mailboxTool(ctx, room, policy, tool, payload)
 	}
@@ -157,7 +158,7 @@ func executeModelToolWithPolicy(ctx context.Context, room persistentRoom, tool s
 	if receipt != nil {
 		receipt(value)
 	}
-	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize, ResolveSettings: resolve}
 	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
 	return rendered, presentation, err
 }

@@ -123,12 +123,16 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 
 func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *testing.T) {
 	wire := newCodexWire()
+	policy := settings.Defaults()
+	policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
+	snapshot, _ := settings.NewSnapshot(policy)
 	initial := Instruction{ChannelID: codexMailboxChannel, Revision: 3, Text: "keep this pending until actually shown"}
 	wire.Set("room", "POST", "/v1/sessions/agent", codexMailboxReply(t, map[string]any{
 		"room_instructions": connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000"},
 		"session_handle":    "ses_new", "session": map[string]string{"id": "ses_fixture"},
 		"member":      map[string]any{"id": codexFixtureMember, "authority_epoch": 1},
 		"channel_ids": []string{codexMailboxChannel}, "instructions": []Instruction{initial},
+		"settings": snapshot,
 	}))
 	wire.Set("room", "GET", "/v1/snapshot", codexMailboxReply(t, codexMailboxSnapshot()))
 	fullBody := strings.Repeat("<>&\"\\\x01é", 2000)
@@ -137,8 +141,6 @@ func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *test
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	connector.managed = true
 	connector.settings = func(context.Context) (settings.Settings, error) {
-		policy := settings.Defaults()
-		policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
 		return policy, nil
 	}
 	client := connectTestMCP(t, connector)

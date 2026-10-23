@@ -54,6 +54,7 @@ func (r ProjectSettingsReader) ReadProjectSettings(context.Context) httpapi.Save
 		state.State, state.Error = "unreadable", &message
 		return state
 	}
+	state.Lifecycle, _ = decodeLifecycleProjection(data)
 	config, err := decodeConfig(data)
 	if err != nil {
 		message := err.Error()
@@ -69,6 +70,46 @@ func (r ProjectSettingsReader) ReadProjectSettings(context.Context) httpapi.Save
 	state.State, state.Revision, state.RoomValues = "valid", &snapshot.Revision, &snapshot.Values
 	state.Lifecycle["dormant_probe_interval_ms"], state.Lifecycle["on_demand"], state.Lifecycle["agents_after_server_restart"] = config.Settings.DormantProbeIntervalMS, config.OnDemand, string(config.agentsAfterServerRestart())
 	return state
+}
+
+func decodeLifecycleProjection(data []byte) (map[string]any, error) {
+	result := map[string]any{"dormant_probe_interval_ms": nil, "on_demand": nil, "agents_after_server_restart": nil}
+	fields, err := rawObject(data)
+	if err != nil {
+		return result, err
+	}
+	defaults := settings.Defaults()
+	if raw, ok := fields["dormant_probe_interval_ms"]; !ok {
+		result["dormant_probe_interval_ms"] = defaults.DormantProbeIntervalMS
+	} else {
+		var value int64
+		if json.Unmarshal(raw, &value) == nil {
+			candidate := defaults
+			candidate.DormantProbeIntervalMS = value
+			if candidate.Validate() == nil {
+				result["dormant_probe_interval_ms"] = value
+			}
+		}
+	}
+	if raw, ok := fields["on_demand"]; !ok {
+		result["on_demand"] = true
+	} else {
+		var value bool
+		if json.Unmarshal(raw, &value) == nil {
+			result["on_demand"] = value
+		}
+	}
+	if raw, ok := fields["agents_after_server_restart"]; !ok {
+		result["agents_after_server_restart"] = string(plugins.DefaultAgentsAfterServerRestart)
+	} else {
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			if parsed, parseErr := plugins.ParseAgentsAfterServerRestart(value); parseErr == nil {
+				result["agents_after_server_restart"] = string(parsed)
+			}
+		}
+	}
+	return result, nil
 }
 
 func readConfig(path string) (projectConfig, error) {
@@ -194,12 +235,31 @@ func (config projectConfig) agentsAfterServerRestart() plugins.AgentsAfterServer
 // at each call, so a stop is classified by the value in effect then.
 func agentsAfterServerRestartReader(path string) func() (plugins.AgentsAfterServerRestart, error) {
 	return func() (plugins.AgentsAfterServerRestart, error) {
-		config, err := readConfig(path)
-		if err != nil {
-			return "", err
-		}
-		return config.agentsAfterServerRestart(), nil
+		return readAgentsAfterServerRestart(path)
 	}
+}
+
+func readAgentsAfterServerRestart(path string) (plugins.AgentsAfterServerRestart, error) {
+	data, missing, err := readSafeConfigBytes(path)
+	if err != nil || missing {
+		if missing {
+			return plugins.DefaultAgentsAfterServerRestart, nil
+		}
+		return "", err
+	}
+	fields, err := rawObject(data)
+	if err != nil {
+		return "", err
+	}
+	raw, ok := fields["agents_after_server_restart"]
+	if !ok {
+		return plugins.DefaultAgentsAfterServerRestart, nil
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", errors.New("agents_after_server_restart must be off, last_state or on")
+	}
+	return plugins.ParseAgentsAfterServerRestart(value)
 }
 
 // removedSettings names each retired project config key with what replaces

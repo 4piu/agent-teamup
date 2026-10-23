@@ -24,6 +24,17 @@ func WithOperationSettings(ctx context.Context) (context.Context, *OperationSett
 	return context.WithValue(ctx, operationSettingsKey{}, value), value
 }
 
+func BindOperationSettings(ctx context.Context, room any) (context.Context, func() (settings.Settings, error)) {
+	if _, ok := room.(interface{ OperationSettingsBound() }); !ok {
+		return ctx, nil
+	}
+	if value, _ := ctx.Value(operationSettingsKey{}).(*OperationSettings); value != nil {
+		return ctx, value.Settings
+	}
+	bound, value := WithOperationSettings(ctx)
+	return bound, value.Settings
+}
+
 func RecordOperationSettings(ctx context.Context, snapshot settings.Snapshot) {
 	value, _ := ctx.Value(operationSettingsKey{}).(*OperationSettings)
 	if value == nil {

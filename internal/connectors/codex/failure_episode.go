@@ -6,7 +6,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 // A failed turn leaves a managed Codex thread at native systemError until a turn starts, so nothing starts one by
@@ -233,12 +232,14 @@ func (room *localRoom) now() time.Time {
 	return time.Now()
 }
 
-// retryDelay reads the settings each time a delay is computed, so a changed setting applies to the next one.
+// retryDelay uses the snapshot committed with the current room session.
 func (room *localRoom) retryDelay(n int) time.Duration {
 	bounds := room.retryBounds
 	if bounds == nil {
-		root := room.projectRoot
-		bounds = func() (time.Duration, time.Duration, error) { return runtimecore.WakeRetryBounds(root) }
+		bounds = func() (time.Duration, time.Duration, error) {
+			value, err := room.PresentationSettings(context.Background())
+			return time.Duration(value.WakeRetryMinMS) * time.Millisecond, time.Duration(value.WakeRetryMaxMS) * time.Millisecond, err
+		}
 	}
 	minimum, maximum, err := bounds()
 	if err != nil || minimum <= 0 || maximum < minimum {

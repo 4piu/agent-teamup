@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -58,7 +60,7 @@ var ErrNotRunning = errors.New("teamup server is not running")
 // without starting it, taking the lifecycle lock or cleaning stale files. A
 // connector uses it on every passive path.
 func Probe(ctx context.Context, start string) (Status, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
@@ -66,7 +68,7 @@ func Probe(ctx context.Context, start string) (Status, error) {
 	// no lock.
 	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
 	if err != nil {
-		return Status{}, fmt.Errorf("%w: %v", ErrNotRunning, err)
+		return Status{}, err
 	}
 	if status.State != "running" {
 		return Status{}, fmt.Errorf("%w: server state is %s", ErrNotRunning, status.State)
@@ -74,10 +76,20 @@ func Probe(ctx context.Context, start string) (Status, error) {
 	return status, nil
 }
 
+// SavedProjectSettings inspects the saved file without starting or using a
+// server. It is the offline half of the CLI settings display.
+func SavedProjectSettings(ctx context.Context, start string) (httpapi.SavedProjectSettings, error) {
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return httpapi.SavedProjectSettings{}, err
+	}
+	return ProjectSettingsReader{Path: filepath.Join(resolved.paths.ConfigDir, "config.json")}.ReadProjectSettings(ctx), nil
+}
+
 // DormantProbeInterval reads the project's dormant probe interval. A dormant
 // connector reads it each time it becomes dormant.
 func DormantProbeInterval(start string) (time.Duration, error) {
-	resolved, err := resolve(context.Background(), start)
+	resolved, err := resolveLifecycle(context.Background(), start)
 	if err != nil {
 		return 0, err
 	}
@@ -169,7 +181,7 @@ func SetOnDemand(ctx context.Context, start string, enabled bool) (Status, error
 
 // Ensure starts without a manual hold only when on-demand is enabled.
 func Ensure(ctx context.Context, start string) (Status, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
@@ -194,7 +206,7 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 // Up starts or reuses a server with an in-memory manual hold. When foreground
 // is true and this call starts the child, Up waits for that child to exit.
 func Up(ctx context.Context, start string, foreground bool) (Status, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
@@ -211,7 +223,7 @@ func Up(ctx context.Context, start string, foreground bool) (Status, error) {
 
 // GetStatus validates descriptor, process identity, socket, and health.
 func GetStatus(ctx context.Context, start string) (Status, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
@@ -232,7 +244,7 @@ func GetStatus(ctx context.Context, start string) (Status, error) {
 
 // Down stops the current server without changing on-demand configuration.
 func Down(ctx context.Context, start string, force bool) (Status, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
@@ -361,6 +373,19 @@ func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject)
 }
 
 func resolve(ctx context.Context, start string) (resolvedProject, error) {
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return resolvedProject{}, err
+	}
+	config, err := readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	if err != nil {
+		return resolvedProject{}, err
+	}
+	resolved.config = config
+	return resolved, nil
+}
+
+func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error) {
 	if start == "" {
 		var err error
 		start, err = os.Getwd()
@@ -376,9 +401,20 @@ func resolve(ctx context.Context, start string) (resolvedProject, error) {
 	if err != nil {
 		return resolvedProject{}, err
 	}
-	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
-	if err != nil {
-		return resolvedProject{}, err
+	defaults := settings.Defaults()
+	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
+	if data, missing, readErr := readSafeConfigBytes(filepath.Join(paths.ConfigDir, "config.json")); readErr == nil && !missing {
+		if values, _ := decodeLifecycleProjection(data); values != nil {
+			if value, ok := values["on_demand"].(bool); ok {
+				config.OnDemand = value
+			}
+			if value, ok := values["dormant_probe_interval_ms"].(int64); ok {
+				config.Settings.DormantProbeIntervalMS = value
+			}
+			if value, ok := values["agents_after_server_restart"].(string); ok {
+				config.AgentsAfterServerRestart = plugins.AgentsAfterServerRestart(value)
+			}
+		}
 	}
 	return resolvedProject{project: selected, paths: paths, config: config}, nil
 }
@@ -389,14 +425,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	defer lock.Release()
-	executable, err := selectedCoreExecutable(resolved.project.Root)
-	if err != nil {
-		return Status{}, nil, err
-	}
-	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
-	if err != nil {
-		return Status{}, nil, err
-	}
 	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)
 	if err != nil {
 		return Status{}, nil, err
@@ -420,6 +448,14 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 			status.ManualHold = true
 		}
 		return status, nil, nil
+	}
+	executable, err := selectedCoreExecutable(resolved.project.Root)
+	if err != nil {
+		return Status{}, nil, err
+	}
+	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	if err != nil {
+		return Status{}, nil, err
 	}
 	if options.requireOnDemand && !resolved.config.OnDemand {
 		return Status{}, nil, ErrOnDemandDisabled

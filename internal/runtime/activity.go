@@ -115,11 +115,11 @@ func ProjectSettings(ctx context.Context, start string) (settings.Settings, erro
 // AgentsAfterServerRestart reads whether managed agents come back after the
 // server stops and starts again.
 func AgentsAfterServerRestart(ctx context.Context, start string) (plugins.AgentsAfterServerRestart, error) {
-	resolved, err := resolve(ctx, start)
+	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return "", err
 	}
-	return resolved.config.agentsAfterServerRestart(), nil
+	return readAgentsAfterServerRestart(filepath.Join(resolved.paths.ConfigDir, "config.json"))
 }
 
 // SetAgentsAfterServerRestart stores agents_after_server_restart. A running
