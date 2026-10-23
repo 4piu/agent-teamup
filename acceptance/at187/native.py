@@ -20,9 +20,27 @@ def option(name):
 
 
 record("launch", args=args)
+exit_marker = os.path.join(os.path.dirname(ledger), "exit-next-launch")
+if os.path.exists(exit_marker):
+    os.unlink(exit_marker)
+    record("controlled_early_exit")
+    sys.exit(23)
 session = option("--session-id") or option("--resume")
 model = option("--model")
 effort = option("--effort")
+state_path = os.path.join(os.path.dirname(ledger), "native-settings-" + session + ".json")
+if "--resume" in args:
+    with open(state_path) as state_file:
+        saved = json.load(state_file)
+    model, effort = saved["model"], saved["effort"]
+
+
+def save_settings():
+    with open(state_path, "w") as state_file:
+        json.dump(dict(model=model, effort=effort), state_file)
+
+
+save_settings()
 config = json.loads(option("--mcp-config"))["mcpServers"]["teamup"]
 env = dict(os.environ, **config.get("env", {}))
 proxy = subprocess.Popen([config["command"]] + config["args"], stdin=subprocess.PIPE,
@@ -85,6 +103,7 @@ try:
                 payload = dict(applied=dict(model=model, effort=effort))
             elif subtype == "set_model":
                 model = request["model"]
+                save_settings()
                 record("set_model", model=model)
                 payload = {}
             else:

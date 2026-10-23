@@ -168,6 +168,25 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	if spawned["controller_state"] != "ready" {
 		t.Fatalf("default worker not ready: %#v", spawned)
 	}
+	channels := decode(must(project, core, "chat", "channels", "--json"))
+	rows, _ := channels["channels"].([]any)
+	if len(rows) == 0 {
+		t.Fatal("scratch room has no channel")
+	}
+	channel, _ := rows[0].(map[string]any)
+	const historyMarker = "AT187 retained history before model configure and Clear"
+	sent := decode(must(project, core, "chat", "send", "--channel", fmt.Sprint(channel["id"]), "--to", fmt.Sprint(member), "--text", historyMarker, "--json"))
+	message, _ := sent["message"].(map[string]any)
+	messageID, _ := message["id"].(string)
+	if messageID == "" {
+		t.Fatalf("history seed missing message identity: %#v", sent)
+	}
+	assertHistory := func() {
+		shown := must(project, core, "chat", "show", messageID, "--json")
+		if !strings.Contains(string(shown), historyMarker) || !strings.Contains(string(shown), fmt.Sprint(member)) {
+			t.Fatalf("history/member identity lost: %s", shown)
+		}
+	}
 	configured := invoke("worker.configure", map[string]any{"binding_id": binding, "expected_revision": spawned["revision"], "model": "sonnet"})
 	requested, _ := configured["requested_settings"].(map[string]any)
 	if requested["model"] != "sonnet" || requested["reasoning_effort"] != nil {
@@ -220,4 +239,82 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatalf("controlled fresh turn evidence launches=%d completed=%v:\n%s", launches, completed, ledger)
 	}
 	t.Log("PASS: two actual native launches; new conversation, same member, chosen model, no effort, controlled onboarding turn handled")
+	assertHistory()
+	countLaunches := func() int {
+		data, err := os.ReadFile(filepath.Join(root, "native.ndjson"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if decode([]byte(line))["kind"] == "launch" {
+				count++
+			}
+		}
+		return count
+	}
+	expectRefusal := func(operation string, input map[string]any, code string, launches int) {
+		encoded, _ := json.Marshal(input)
+		output, runErr := command(project, core, "service", "invoke", service, operation, "--input", string(encoded), "--idempotency-key", fmt.Sprintf("at187-refusal-%d", time.Now().UnixNano()), "--yes", "--json")
+		envelope := decode(output)
+		result, _ := envelope["command"].(map[string]any)
+		if runErr == nil || result["terminal_code"] != code || result["state"] != "failed" {
+			t.Fatalf("expected honest %s refusal: %s", code, output)
+		}
+		if countLaunches() != launches {
+			t.Fatalf("%s refusal changed launch count: %s", operation, output)
+		}
+	}
+	expectRefusal("worker.configure", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"], "reasoning_effort": "low"}, "unsupported_configuration", 2)
+	expectRefusal("worker.configure", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"], "model": "not-in-native-catalog"}, "unsupported_configuration", 2)
+	expectRefusal("controller.release", map[string]any{"binding_id": binding, "expected_revision": spawned["revision"]}, "revision_conflict", 2)
+	releasedAgain := invoke("controller.release", map[string]any{"binding_id": binding, "expected_revision": fresh["revision"]})
+	resumed := invoke("controller.acquire", map[string]any{"binding_id": binding, "expected_revision": releasedAgain["revision"]})
+	assertSame := func(state map[string]any) {
+		requested, _ := state["requested_settings"].(map[string]any)
+		if state["controller_state"] != "ready" || state["member_id"] != member || state["native_conversation_id"] != fresh["native_conversation_id"] || requested["model"] != "sonnet" || requested["reasoning_effort"] != nil {
+			t.Fatalf("existing conversation/default changed: %#v", state)
+		}
+	}
+	assertSame(resumed)
+	assertHistory()
+	must(project, core, "server", "down", "--force")
+	must(project, core, "server", "up", "-d")
+	deadline := time.Now().Add(35 * time.Second)
+	var recovered map[string]any
+	for time.Now().Before(deadline) {
+		recovered = invoke("worker.inspect", map[string]any{"binding_id": binding})
+		if recovered["controller_state"] == "ready" {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	assertSame(recovered)
+	assertHistory()
+	if countLaunches() != 4 {
+		t.Fatalf("expected initial/fresh/resume/recovery four launches, got %d", countLaunches())
+	}
+	ledger, err = os.ReadFile(filepath.Join(root, "native.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	completedTurns := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(ledger)), "\n") {
+		event := decode([]byte(line))
+		if event["kind"] == "turn_completed" && event["session"] == fresh["native_conversation_id"] {
+			if event["model"] != "sonnet" || event["effort"] != nil {
+				t.Fatalf("resume/recovery invented native defaults: %s", line)
+			}
+			completedTurns++
+		}
+	}
+	if completedTurns < 3 {
+		t.Fatalf("fresh/resumed/recovered conversations did not handle turns: %d", completedTurns)
+	}
+	lastRelease := invoke("controller.release", map[string]any{"binding_id": binding, "expected_revision": recovered["revision"]})
+	if err := os.WriteFile(filepath.Join(root, "exit-next-launch"), []byte("controlled fault"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expectRefusal("controller.acquire", map[string]any{"binding_id": binding, "expected_revision": lastRelease["revision"]}, "provider_unavailable", 5)
+	t.Log("PASS: history/member/default persist across Clear, exact-conversation stop/resume and real server restart; reachable settings/stale-revision refusals do not launch; actual launched early exit stays provider failure")
 }
