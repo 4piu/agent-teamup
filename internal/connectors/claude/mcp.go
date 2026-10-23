@@ -17,7 +17,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -852,15 +851,20 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	}
 	// Presentation is settled before the write, so nothing after a committed
 	// change can turn it into a reported failure.
-	policy, err := connector.projectSettings(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
 	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
+	policy, err := connector.projectSettings(ctx)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(ctx)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
 	if tool == connectorchat.ToolWorkerConversation {
 		rendered, renderErr := connectorchat.ExecuteWorkerConversationTool(ctx, room, raw, presentation)
 		if renderErr != nil {
@@ -900,6 +904,11 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 		return nil, nil, err
 	}
 	policy, err := connector.projectSettings(ctx)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -935,8 +944,8 @@ func (connector *Connector) projectSettings(ctx context.Context) (settings.Setti
 
 // defaultProjectSettings reads the project at the working directory, where
 // Claude starts its MCP server.
-var defaultProjectSettings = func(ctx context.Context) (settings.Settings, error) {
-	return runtime.ProjectSettings(ctx, "")
+var defaultProjectSettings = func(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
 }
 
 // claudeImplementation identifies the Claude MCP servers; result sizing

@@ -52,6 +52,11 @@ func ExecuteRenderedTool(ctx context.Context, room RenderedToolRoom, method stri
 	if room == nil {
 		return RenderedMailbox{}, errors.New("valid Teamup room is required")
 	}
+	if _, ok := room.(interface{ OperationSettingsBound() }); ok {
+		var served *OperationSettings
+		ctx, served = WithOperationSettings(ctx)
+		p.ResolveSettings = served.Settings
+	}
 	switch method {
 	case "history":
 		return ExecuteMailboxHistoryTool(ctx, room, raw, p)

@@ -262,6 +262,11 @@ type QuestionBatchPage struct {
 // continuation is the last presented item's accepted_sequence, never the
 // last fetched one, so a withheld batch is not skipped.
 func RenderQuestionBatchPage(page QuestionBatchPage, query QuestionBatchesRequest, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if p.MaxBytes <= 0 || p.EncodedSize == nil || p.ExcerptBytes <= 0 {
 		return RenderedMailbox{}, errors.New("question batch rendering requires a positive byte budget, an output encoder and an excerpt size")
 	}

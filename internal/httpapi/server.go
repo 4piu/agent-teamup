@@ -86,6 +86,8 @@ type Config struct {
 	AgentBootstrap        AgentBootstrapPolicy
 	PluginAdministration  PluginAdministration
 	LifecycleSettings     LifecycleSettings
+	ProjectSettings       ProjectSettingsReader
+	SettingsSnapshot      settings.Snapshot
 	ServiceDirectory      ServiceDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
@@ -110,6 +112,8 @@ type Server struct {
 	agentBootstrap        AgentBootstrapPolicy
 	pluginAdministration  PluginAdministration
 	lifecycleSettings     LifecycleSettings
+	projectSettings       ProjectSettingsReader
+	settingsSnapshot      settings.Snapshot
 	serviceDirectory      ServiceDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
@@ -137,6 +141,9 @@ type Server struct {
 func New(config Config) (*Server, error) {
 	if config.Repository == nil {
 		return nil, errors.New("HTTP API requires a chat repository")
+	}
+	if err := config.SettingsSnapshot.Validate(); err != nil {
+		config.SettingsSnapshot, _ = settings.NewSnapshot(config.Repository.Settings())
 	}
 	if config.AgentBootstrap == nil {
 		config.AgentBootstrap = DenyAgentBootstrap{}
@@ -169,6 +176,8 @@ func New(config Config) (*Server, error) {
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
 		lifecycleSettings:     config.LifecycleSettings,
+		projectSettings:       config.ProjectSettings,
+		settingsSnapshot:      config.SettingsSnapshot,
 		serviceDirectory:      config.ServiceDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
 		serviceCommands:       config.ServiceCommands,
@@ -298,6 +307,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/project/limits", server.roomReadAuthenticatedNoQuery(server.getProjectLimits))
+	mux.HandleFunc("GET /v1/project/settings", server.roomReadAuthenticatedNoQuery(server.getProjectSettings))
 	mux.HandleFunc("GET /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.getAgentsAfterServerRestart))
 	mux.HandleFunc("PUT /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.putAgentsAfterServerRestart))
 	mux.HandleFunc("GET /v1/attachments", server.authenticated(server.listAttachments))
@@ -676,6 +686,7 @@ type agentBootstrapResponse struct {
 	Member           memberDocument           `json:"member"`
 	ChannelIDs       []string                 `json:"channel_ids"`
 	Instructions     []instructionDocument    `json:"instructions"`
+	Settings         settings.Snapshot        `json:"settings"`
 }
 
 func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *http.Request) {
@@ -801,6 +812,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		Member:           memberToDocument(attachment.Member),
 		ChannelIDs:       nonNilStrings(attachment.ChannelIDs),
 		Instructions:     instructionsToDocuments(attachment.Instructions),
+		Settings:         server.settingsSnapshot,
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)

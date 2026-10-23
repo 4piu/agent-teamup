@@ -26,6 +26,11 @@ type HistoryPage struct {
 // cursor skips its newer withheld rows. Cost: direction-aware selection and
 // a complete filter-preserving continuation in every candidate measurement.
 func RenderHistoryPage(page HistoryPage, query HistoryRequest, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if p.MaxBytes <= 0 || p.EncodedSize == nil || p.ExcerptBytes <= 0 {
 		return RenderedMailbox{}, errors.New("history rendering requires a positive byte budget, an output encoder and an excerpt size")
 	}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -34,6 +35,40 @@ type projectConfig struct {
 	// A non-nil set records file presence independently of resolved defaults.
 	// Nil with explicit Settings means a programmatic full-set selection.
 	explicitSettings map[string]bool
+}
+
+type ProjectSettingsReader struct{ Path string }
+
+func (r ProjectSettingsReader) ReadProjectSettings(context.Context) httpapi.SavedProjectSettings {
+	state := httpapi.SavedProjectSettings{Lifecycle: map[string]any{"dormant_probe_interval_ms": nil, "on_demand": nil, "agents_after_server_restart": nil}}
+	data, missing, err := readSafeConfigBytes(r.Path)
+	if missing {
+		defaults := settings.Defaults()
+		snapshot, _ := settings.NewSnapshot(defaults)
+		state.State, state.Revision, state.RoomValues = "missing", &snapshot.Revision, &snapshot.Values
+		state.Lifecycle["dormant_probe_interval_ms"], state.Lifecycle["on_demand"], state.Lifecycle["agents_after_server_restart"] = defaults.DormantProbeIntervalMS, true, string(plugins.DefaultAgentsAfterServerRestart)
+		return state
+	}
+	if err != nil {
+		message := err.Error()
+		state.State, state.Error = "unreadable", &message
+		return state
+	}
+	config, err := decodeConfig(data)
+	if err != nil {
+		message := err.Error()
+		state.State, state.Error = "invalid", &message
+		return state
+	}
+	snapshot, err := settings.NewSnapshot(*config.Settings)
+	if err != nil {
+		message := err.Error()
+		state.State, state.Error = "invalid", &message
+		return state
+	}
+	state.State, state.Revision, state.RoomValues = "valid", &snapshot.Revision, &snapshot.Values
+	state.Lifecycle["dormant_probe_interval_ms"], state.Lifecycle["on_demand"], state.Lifecycle["agents_after_server_restart"] = config.Settings.DormantProbeIntervalMS, config.OnDemand, string(config.agentsAfterServerRestart())
+	return state
 }
 
 func readConfig(path string) (projectConfig, error) {

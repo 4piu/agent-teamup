@@ -484,18 +484,18 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	}
 	admin := connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat."))
 	var presentation connectorchat.MailboxPresentation
-	if admin {
-		policy, err := copilotProjectSettings(ctx, o.hello.ProjectRoot)
-		if err != nil {
-			return nil, err
-		}
-		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }}
-	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer a.operations.Done()
+	if admin {
+		policy, err := a.room.PresentationSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }}
+	}
 	if err := a.room.closedErr(); err != nil {
 		return nil, copilotEnrollmentHint(err)
 	}

@@ -43,6 +43,11 @@ func WithConnectorBuild(body []byte, build buildinfo.Identity) ([]byte, error) {
 // fits, and says which notice it presented. A source without one, or a result
 // with no room left, is returned unchanged.
 func DecorateBuildNotice(base RenderedMailbox, source any, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	holder, ok := source.(BuildNoticeSource)
 	if !ok || base.PresentedBuildNotice != nil || base.Oversized || p.MaxBytes <= 0 || p.EncodedSize == nil {
 		return base, nil

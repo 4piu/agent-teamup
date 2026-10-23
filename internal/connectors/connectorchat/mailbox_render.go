@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // MailboxPresentation supplies names separately from immutable message
@@ -21,9 +23,25 @@ type MailboxPresentation struct {
 	ExcerptBytes int
 	MaxBytes     int
 	EncodedSize  func(text string) (int, error)
+	// ResolveSettings supplies the snapshot from the session generation that
+	// served the operation, after the request returns and before rendering.
+	ResolveSettings func() (settings.Settings, error)
 	// AttachmentsDir is the absolute directory of attachment files; each
 	// rendered attachment names its file there.
 	AttachmentsDir string
+}
+
+func (p MailboxPresentation) resolved() (MailboxPresentation, error) {
+	if p.ResolveSettings == nil {
+		return p, nil
+	}
+	value, err := p.ResolveSettings()
+	if err != nil {
+		return MailboxPresentation{}, err
+	}
+	p.ExcerptBytes = int(value.ExcerptBytes)
+	p.MaxBytes = int(value.MaxToolResultBytes)
+	return p, nil
 }
 
 // RenderedMailbox keeps selection metadata for the adapter. Only Text is
@@ -122,6 +140,11 @@ type renderNotice struct {
 // and control characters. Alternative: a fixed reserve cannot measure them.
 // Cost: one pure size callback; selection and formatting remain shared.
 func RenderMailboxPage(page MailboxPage, query MailboxRequest, presentation MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	presentation, err = presentation.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	return renderMailbox(page, query, presentation, false)
 }
 
@@ -129,6 +152,11 @@ func RenderMailboxPage(page MailboxPage, query MailboxRequest, presentation Mail
 // lowered. A whole result above that budget is marked oversized and measured
 // so the adapter can derive a transport capacity for it.
 func RenderFullMessage(document map[string]any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	presentation, err = presentation.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	return renderMailbox(MailboxPage{Messages: []map[string]any{document}}, MailboxRequest{}, presentation, true)
 }
 
@@ -136,6 +164,11 @@ func RenderFullMessage(document map[string]any, presentation MailboxPresentation
 // the original message was purged. Its stored excerpt is part of the notice,
 // not a substitute for the original message's full-content read.
 func RenderFullNotice(document map[string]any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	presentation, err = presentation.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	return renderMailbox(MailboxPage{Notices: []map[string]any{document}}, MailboxRequest{}, presentation, true)
 }
 

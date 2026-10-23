@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // C3: a BYOC bridge reports ready before any core session, joins explicitly,
@@ -616,15 +617,20 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	if err := validateModelTool(tool, payload); err != nil {
 		return nil, err
 	}
-	policy, err := opencodeProjectSettings(requestCtx, o.projectRoot)
-	if err != nil {
-		return nil, err
-	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer a.operations.Done()
+	policy, err := opencodeProjectSettings(requestCtx, o.projectRoot)
+	if source, ok := a.room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(requestCtx)
+	}
+	if err != nil {
+		return nil, err
+	}
 	base, presentation, err := executeModelToolWithPolicy(requestCtx, a.room, tool, payload, o.presentCleanup, policy)
 	if err != nil {
 		return nil, err

@@ -50,7 +50,7 @@ func TestOpenCodeRoomAdminPreflightAndFrame(t *testing.T) {
 	}
 }
 
-func TestOpenCodeRoomAdminPolicyFailureDoesNotAttach(t *testing.T) {
+func TestOpenCodeRoomAdminUsesAttachedSnapshot(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
 	saved := opencodeProjectSettings
 	t.Cleanup(func() { opencodeProjectSettings = saved })
@@ -58,7 +58,7 @@ func TestOpenCodeRoomAdminPolicyFailureDoesNotAttach(t *testing.T) {
 		return settings.Settings{}, errors.New("policy unavailable")
 	}
 	_, err := owner.dispatch(context.Background(), "chat.create_channel", json.RawMessage(`{"idempotency_key":"k","name":"work"}`))
-	if err == nil || fixture.buildCount() != 0 {
-		t.Fatalf("policy failure attached: err=%v builds=%d", err, fixture.buildCount())
+	if !errors.Is(err, connectorchat.ErrUnsupportedToolMethod) || fixture.buildCount() != 1 {
+		t.Fatalf("attached snapshot was not used: err=%v builds=%d", err, fixture.buildCount())
 	}
 }

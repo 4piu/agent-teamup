@@ -12,6 +12,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func mailboxWakeRoom() *Room {
@@ -290,6 +291,8 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 	const logicalID = "ses_00000000000000000000000002"
 	policyReady := make(chan struct{})
 	var policyJSON string
+	snapshot, _ := settings.NewSnapshot(settings.Defaults())
+	snapshotJSON, _ := json.Marshal(snapshot)
 	endpoint := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-policyReady
 		if r.Method != http.MethodDelete && r.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive {
@@ -298,7 +301,7 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/sessions/agent":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"room_instructions":`+policyJSON+`,"session_handle":"handle_not_the_session_id","session":{"id":%q},"member":{"id":%q,"authority_epoch":1}}`, logicalID, dormantMember)
+			fmt.Fprintf(w, `{"room_instructions":`+policyJSON+`,"settings":`+string(snapshotJSON)+`,"session_handle":"handle_not_the_session_id","session":{"id":%q},"member":{"id":%q,"authority_epoch":1}}`, logicalID, dormantMember)
 		case "GET /v1/snapshot":
 			fmt.Fprint(w, `{"room_instructions":`+policyJSON+`,"through_sequence":7}`)
 		case "PUT /v1/session/agent-status", "DELETE /v1/session":

@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -21,8 +20,8 @@ type mailboxToolRoom interface {
 
 // holdProjectSettings reads the project at the working directory, the same
 // project the hold's room discovers.
-var holdProjectSettings = func(ctx context.Context) (settings.Settings, error) {
-	return runtime.ProjectSettings(ctx, "")
+var holdProjectSettings = func(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
 }
 
 // encodeHoldJSON encodes like the hold stream: JSON without HTML escaping.
@@ -120,6 +119,11 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, size func(str
 		return holdResult{}, err
 	}
 	policy, err := holdProjectSettings(ctx)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(ctx)
+	}
 	if err != nil {
 		return holdResult{}, err
 	}

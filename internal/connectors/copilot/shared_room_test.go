@@ -16,6 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // sharedRoomOptions describes the bootstrap the fixture server answers with,
@@ -111,11 +112,12 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 				fixture.handle = fmt.Sprintf("fixture-handle-%d", fixture.bootstraps)
 			}
 			fixture.sessionID = fmt.Sprintf("ses_fixture%d", fixture.bootstraps)
+			snapshot, _ := settings.NewSnapshot(settings.Defaults())
 			bootstrap, _ := json.Marshal(map[string]any{
 				"room_instructions": policy(),
 				"session_handle":    fixture.handle, "session": map[string]any{"id": fixture.sessionID},
 				"member":      map[string]any{"id": options.memberID, "authority_epoch": 1},
-				"channel_ids": options.channelIDs, "instructions": options.instructions,
+				"channel_ids": options.channelIDs, "instructions": options.instructions, "settings": snapshot,
 			})
 			fixture.mu.Unlock()
 			w.WriteHeader(http.StatusCreated)

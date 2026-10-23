@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,35 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const maxPublicEventBytes = 64 << 10
+
+type SavedProjectSettings struct {
+	State      string               `json:"state"`
+	Revision   *string              `json:"revision"`
+	RoomValues *settings.RoomValues `json:"room_values"`
+	Lifecycle  map[string]any       `json:"lifecycle"`
+	Error      *string              `json:"error"`
+}
+type ProjectSettingsReader interface {
+	ReadProjectSettings(context.Context) SavedProjectSettings
+}
+type ProjectSettingsDocument struct {
+	Effective     settings.Snapshot    `json:"effective"`
+	Saved         SavedProjectSettings `json:"saved"`
+	RestartNeeded bool                 `json:"restart_needed"`
+}
+
+func (server *Server) getProjectSettings(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+	saved := SavedProjectSettings{State: "unreadable", Lifecycle: map[string]any{"dormant_probe_interval_ms": nil, "on_demand": nil, "agents_after_server_restart": nil}}
+	if server.projectSettings != nil {
+		saved = server.projectSettings.ReadProjectSettings(request.Context())
+	}
+	restart := (saved.State != "valid" && saved.State != "missing") || saved.Revision == nil || *saved.Revision != server.settingsSnapshot.Revision
+	writeJSON(writer, http.StatusOK, ProjectSettingsDocument{Effective: server.settingsSnapshot, Saved: saved, RestartNeeded: restart})
+}
 
 type cohortDocument struct {
 	ChannelID string   `json:"channel_id"`

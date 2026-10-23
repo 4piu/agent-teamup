@@ -23,6 +23,11 @@ const pendingInstructionsHint = "More channel instruction changes are pending; c
 // first miss (starves smaller updates). Cost: per-candidate encoding; a generic
 // read hint may itself have to wait when the base fills the budget.
 func DecorateMailboxInstructions(base RenderedMailbox, pending []Instruction, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if p.MaxBytes <= 0 || p.EncodedSize == nil {
 		return RenderedMailbox{}, errors.New("instruction decoration requires a byte budget and actual encoder")
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -229,8 +228,8 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 }
 
 // copilotProjectSettings reads the bound project's effective settings.
-var copilotProjectSettings = func(ctx context.Context, projectRoot string) (settings.Settings, error) {
-	return runtime.ProjectSettings(ctx, projectRoot)
+var copilotProjectSettings = func(context.Context, string) (settings.Settings, error) {
+	return settings.Defaults(), nil
 }
 
 // longestFrameID is the longest bridge frame ID, so a response measured with
@@ -249,7 +248,7 @@ func bridgeResultSize(result any) (int, error) {
 
 // resultPresentation is the budget and measurement for one bridge result.
 func (room *copilotRoom) resultPresentation(ctx context.Context) (connectorchat.MailboxPresentation, error) {
-	policy, err := copilotProjectSettings(ctx, room.projectRoot)
+	policy, err := room.PresentationSettings(ctx)
 	if err != nil {
 		return connectorchat.MailboxPresentation{}, err
 	}
@@ -276,7 +275,7 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	if err := connectorchat.ValidateRenderedTool(method, payload); err != nil {
 		return connectorchat.RenderedMailbox{}, err
 	}
-	policy, err := copilotProjectSettings(ctx, room.projectRoot)
+	policy, err := room.PresentationSettings(ctx)
 	if err != nil {
 		return connectorchat.RenderedMailbox{}, err
 	}

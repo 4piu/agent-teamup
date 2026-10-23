@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -14,7 +13,7 @@ func (router *byocRouter) projectSettings(ctx context.Context) (settings.Setting
 	if router.settings != nil {
 		return router.settings(ctx)
 	}
-	return runtimecore.ProjectSettings(ctx, "")
+	return settings.Defaults(), nil
 }
 
 func (router *byocRouter) receipt(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error)) (*mcp.CallToolResult, any, error) {
@@ -66,10 +65,6 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 		return nil, nil, err
 	}
 	defer finish()
-	policy, err := router.projectSettings(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	var room pushRoom
 	var base connectorchat.RenderedMailbox
 	var p connectorchat.MailboxPresentation
@@ -77,6 +72,15 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 	var structured any
 	_, err = router.callInSlot(ctx, slot, false, "", func(ctx context.Context, captured pushRoom) (map[string]any, error) {
 		room = captured
+		policy, settingsErr := router.projectSettings(ctx)
+		if source, ok := room.(interface {
+			PresentationSettings(context.Context) (settings.Settings, error)
+		}); ok {
+			policy, settingsErr = source.PresentationSettings(ctx)
+		}
+		if settingsErr != nil {
+			return nil, settingsErr
+		}
 		snapshot := map[string]any{}
 		if method == "acknowledge" {
 			if err := room.ensureConnected(ctx); err != nil {

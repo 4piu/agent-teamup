@@ -186,8 +186,10 @@ func (room *Room) RoomAdmin(ctx context.Context, call connectorchat.RoomAdminCal
 	// The status tells a create replayed by key (200) from a new one (201).
 	answer := &statusResponse{}
 	if err := request(ctx, current.client, call.Method, call.Path, call.Body, current.handle, call.Headers(), answer); err != nil {
+		connectorchat.RecordOperationSettings(ctx, current.settings)
 		return connectorchat.RoomAdminResponse{}, err
 	}
+	connectorchat.RecordOperationSettings(ctx, current.settings)
 	if answer.Body == nil {
 		return connectorchat.RoomAdminResponse{}, errors.New("Teamup API returned an empty response")
 	}

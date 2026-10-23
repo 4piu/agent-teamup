@@ -65,6 +65,11 @@ func validateSnapshotRequest(query SnapshotRequest) error {
 // generic field-offset cursors add another protocol. Cost: a pathological
 // record is returned alone and whole, marked oversized with measured capacity.
 func RenderSnapshotPage(snapshot map[string]any, query SnapshotRequest, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if err := validateSnapshotRequest(query); err != nil {
 		return RenderedMailbox{}, err
 	}

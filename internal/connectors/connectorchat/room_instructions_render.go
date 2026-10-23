@@ -22,6 +22,11 @@ func roomInstructionsModel(policy RoomInstructions) modelRoomInstructions {
 // a later-lowered budget. Selection metadata is committed only after success.
 // It registers no tool and never performs I/O or consumes local state.
 func RenderRoomInstructions(shown PresentedRoomInstructions, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if err := shown.Instructions.Validate(); err != nil {
 		return RenderedMailbox{}, err
 	}
@@ -38,6 +43,11 @@ func RenderRoomInstructions(shown PresentedRoomInstructions, p MailboxPresentati
 // DecorateRoomInstructions preserves the complete base, including all paging
 // and channel bookkeeping. A withheld body produces no presentation claim.
 func DecorateRoomInstructions(base RenderedMailbox, pending *PresentedRoomInstructions, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if p.MaxBytes <= 0 || p.EncodedSize == nil {
 		return RenderedMailbox{}, errors.New("room policy decoration requires a budget and actual encoder")
 	}

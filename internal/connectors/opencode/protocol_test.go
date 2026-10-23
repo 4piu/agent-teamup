@@ -39,6 +39,9 @@ func newPersistentFakeRoom(attachment connectorchat.Attachment) *persistentFakeR
 }
 
 func (*persistentFakeRoom) EnsureConnected(context.Context) error { return nil }
+func (*persistentFakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), nil
+}
 func (r *persistentFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

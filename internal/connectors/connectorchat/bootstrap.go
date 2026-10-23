@@ -3,6 +3,7 @@ package connectorchat
 import (
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 type Profile struct {
@@ -30,8 +31,9 @@ type BootstrapResponse struct {
 		// reported build: same, different or unknown (also absent).
 		ConnectorBuildState string `json:"connector_build_state"`
 	} `json:"member"`
-	ChannelIDs   []string      `json:"channel_ids"`
-	Instructions []Instruction `json:"instructions"`
+	ChannelIDs   []string          `json:"channel_ids"`
+	Instructions []Instruction     `json:"instructions"`
+	Settings     settings.Snapshot `json:"settings"`
 }
 
 type ContextSnapshot struct {

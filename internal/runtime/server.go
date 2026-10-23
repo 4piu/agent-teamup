@@ -25,6 +25,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -97,6 +98,7 @@ type childServer struct {
 	shutdownBudget       time.Duration
 	eventBatchWindow     time.Duration
 	serviceSessionConfig session.Config
+	settingsSnapshot     settings.Snapshot
 	drainOnce            sync.Once
 	drainStarted         time.Time
 	draining             bool
@@ -199,6 +201,8 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration:  server.pluginHost,
 		LifecycleSettings:     LifecycleSettings{ConfigPath: filepath.Join(server.projectRoot, ".teamup", "config.json"), LockPath: server.lockPath},
+		ProjectSettings:       ProjectSettingsReader{Path: filepath.Join(server.projectRoot, ".teamup", "config.json")},
+		SettingsSnapshot:      server.settingsSnapshot,
 		ServiceDirectory:      server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
@@ -414,6 +418,10 @@ func (server *childServer) initializeDomain() error {
 	config, err := readConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("read project config: %w", err)
+	}
+	server.settingsSnapshot, err = settings.NewSnapshot(*config.Settings)
+	if err != nil {
+		return fmt.Errorf("snapshot project settings: %w", err)
 	}
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {

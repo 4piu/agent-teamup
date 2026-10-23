@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -42,7 +41,7 @@ func (connector *Connector) projectSettings(ctx context.Context) (settings.Setti
 	if connector.settings != nil {
 		return connector.settings(ctx)
 	}
-	return runtimecore.ProjectSettings(ctx, "")
+	return settings.Defaults(), nil
 }
 
 func (connector *Connector) receiptResult(room Room, value any, p connectorchat.MailboxPresentation) (*mcp.CallToolResult, any, error) {
@@ -117,6 +116,11 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 		return nil, nil, errors.New("attached Codex room does not provide mailbox tools")
 	}
 	policy, err := connector.projectSettings(ctx)
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		policy, err = source.PresentationSettings(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

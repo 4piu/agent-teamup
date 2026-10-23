@@ -55,6 +55,11 @@ func validateInstructionsRequest(query ReadInstructionsRequest) error {
 // stamp the requested revision or drain before rendering. Cost: explicit states
 // and selective presentation metadata; older reads consume nothing.
 func RenderInstructionsPage(instructions []Instruction, query ReadInstructionsRequest, p MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	p, err = p.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if err := validateInstructionsRequest(query); err != nil {
 		return RenderedMailbox{}, err
 	}

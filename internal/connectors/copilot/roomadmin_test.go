@@ -42,17 +42,13 @@ func TestCopilotRoomAdminPreflightAndReceipt(t *testing.T) {
 		return settings.Settings{}, errors.New("policy unavailable")
 	}
 	const input = `{"idempotency_key":"create-once","name":"Work <&>"}`
-	if _, err := o.dispatch(context.Background(), "chat.create_channel", json.RawMessage(input)); err == nil || calls.Load() != 0 {
-		t.Fatalf("policy preflight: calls=%d err=%v", calls.Load(), err)
-	}
-	if attachments.Load() != 0 {
-		t.Fatal("policy failure attached a room")
-	}
-	copilotProjectSettings = func(context.Context, string) (settings.Settings, error) { return settings.Defaults(), nil }
 	value, err := o.dispatch(context.Background(), "chat.create_channel", json.RawMessage(input))
 	text, ok := value.(string)
 	if err != nil || !ok || calls.Load() != 1 || !strings.Contains(text, `"result":"created"`) || strings.Contains(text, "Work") {
 		t.Fatalf("result=%v calls=%d err=%v", value, calls.Load(), err)
+	}
+	if attachments.Load() != 1 {
+		t.Fatal("room administration did not attach before reading its snapshot")
 	}
 }
 

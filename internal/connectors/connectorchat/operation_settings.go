@@ -1,0 +1,49 @@
+package connectorchat
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// OperationSettings records the immutable snapshot belonging to the session
+// generation that served an operation. It is carried only in process; it does
+// not add a public wire field.
+type OperationSettings struct {
+	mu       sync.RWMutex
+	snapshot settings.Snapshot
+	set      bool
+}
+
+type operationSettingsKey struct{}
+
+func WithOperationSettings(ctx context.Context) (context.Context, *OperationSettings) {
+	value := &OperationSettings{}
+	return context.WithValue(ctx, operationSettingsKey{}, value), value
+}
+
+func RecordOperationSettings(ctx context.Context, snapshot settings.Snapshot) {
+	value, _ := ctx.Value(operationSettingsKey{}).(*OperationSettings)
+	if value == nil {
+		return
+	}
+	value.mu.Lock()
+	value.snapshot = snapshot
+	value.set = true
+	value.mu.Unlock()
+}
+
+func (value *OperationSettings) Settings() (settings.Settings, error) {
+	if value == nil {
+		return settings.Settings{}, errors.New("Teamup operation did not identify its serving settings")
+	}
+	value.mu.RLock()
+	snapshot, set := value.snapshot, value.set
+	value.mu.RUnlock()
+	if !set {
+		return settings.Settings{}, errors.New("Teamup operation did not identify its serving settings")
+	}
+	return snapshot.Values.Settings(settings.Defaults().DormantProbeIntervalMS), nil
+}

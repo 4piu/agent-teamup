@@ -110,6 +110,11 @@ func ExecuteMailboxEntryTool(ctx context.Context, room MailboxEntryRoom, method 
 // the adapter carry it rather than hiding a committed result behind a size
 // error. No receipt field is interpreted as an acknowledgment by the renderer.
 func RenderMailboxReceipt(receipt any, presentation MailboxPresentation) (RenderedMailbox, error) {
+	var err error
+	presentation, err = presentation.resolved()
+	if err != nil {
+		return RenderedMailbox{}, err
+	}
 	if presentation.MaxBytes <= 0 || presentation.EncodedSize == nil {
 		return RenderedMailbox{}, errors.New("mailbox receipt requires a positive byte budget and an output encoder")
 	}
@@ -120,7 +125,6 @@ func RenderMailboxReceipt(receipt any, presentation MailboxPresentation) (Render
 		return RenderedMailbox{}, err
 	}
 	result := RenderedMailbox{Text: strings.TrimSuffix(encoded.String(), "\n")}
-	var err error
 	result.EncodedBytes, err = presentation.EncodedSize(result.Text)
 	if err != nil {
 		return RenderedMailbox{}, err

@@ -9,12 +9,14 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 var recoveryPin = connectorchat.PinnedMember{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 4}
 
 func bootstrapReply(pin connectorchat.PinnedMember) Reply {
-	data, _ := json.Marshal(map[string]any{"session_handle": "ses_new", "member": map[string]any{"id": pin.MemberID, "authority_epoch": pin.AuthorityEpoch}, "channel_ids": []string{}, "instructions": []connectorchat.Instruction{}, "room_instructions": fixtureRoomPolicy()})
+	snapshot, _ := settings.NewSnapshot(settings.Defaults())
+	data, _ := json.Marshal(map[string]any{"session_handle": "ses_new", "member": map[string]any{"id": pin.MemberID, "authority_epoch": pin.AuthorityEpoch}, "channel_ids": []string{}, "instructions": []connectorchat.Instruction{}, "room_instructions": fixtureRoomPolicy(), "settings": snapshot})
 	return Reply{Status: 201, Body: string(data)}
 }
 

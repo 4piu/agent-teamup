@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -60,8 +59,8 @@ func encodePolicyHint(encoder *bridgeEncoder, prompt string) error {
 }
 
 // opencodeProjectSettings reads the bound project's effective settings.
-var opencodeProjectSettings = func(ctx context.Context, projectRoot string) (settings.Settings, error) {
-	return runtime.ProjectSettings(ctx, projectRoot)
+var opencodeProjectSettings = func(context.Context, string) (settings.Settings, error) {
+	return settings.Defaults(), nil
 }
 
 // longestFrameID is the longest bridge frame ID, so a response measured with

@@ -19,6 +19,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 type Room struct {
@@ -94,6 +95,7 @@ type session struct {
 	handle     string
 	id         string
 	generation uint64
+	settings   settings.Snapshot
 }
 
 func New(parent context.Context, options Options) (*Room, error) {
@@ -414,7 +416,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		room.eventsCancel = nil
 		room.eventsWatch++
 	}
-	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
+	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1, settings: response.Settings}
 	room.eventsConnected = false
 	room.eventsGeneration = 0
 	room.pendingBuildNotice = room.options.ManagedContext == nil && response.Member.ConnectorBuildState == "different"
@@ -475,6 +477,10 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		_ = room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+	}
+	if err := response.Settings.Validate(); err != nil {
+		_ = room.closeSession(client, response.SessionHandle)
+		return nil, connectorchat.BootstrapResponse{}, errors.New("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
 	}
 	if response.RoomInstructions == nil {
 		cleanup := room.closeSession(client, response.SessionHandle)
@@ -799,10 +805,12 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 	}
 	err := attempt(current.client, current.handle)
 	if err == nil {
+		connectorchat.RecordOperationSettings(ctx, current.settings)
 		room.setConnected(true)
 		return current.generation, nil
 	}
 	if !reconnectable(err) {
+		connectorchat.RecordOperationSettings(ctx, current.settings)
 		var apiFailure *apiError
 		if errors.As(err, &apiFailure) {
 			room.setConnected(true)
@@ -835,6 +843,7 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 		return current.generation, err
 	}
 	err = attempt(replacement.client, replacement.handle)
+	connectorchat.RecordOperationSettings(ctx, replacement.settings)
 	if err == nil || !reconnectable(err) {
 		room.setConnected(true)
 	} else {

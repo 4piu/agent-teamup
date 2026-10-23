@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // Adapter exposes private room operations only to these shared assertions.
@@ -205,6 +206,9 @@ func (wire *Wire) Client(role string) *http.Client {
 		if fixtureRoomID != "" && reply.Status >= 200 && reply.Status < 300 && (request.URL.Path == "/v1/snapshot" || request.URL.Path == "/v1/sessions/agent") {
 			reply.Body = bindFixtureRoomPolicy(reply.Body, fixtureRoomID)
 		}
+		if reply.Status >= 200 && reply.Status < 300 && request.Method == "POST" && request.URL.Path == "/v1/sessions/agent" {
+			reply.Body = addFixtureSettings(reply.Body)
+		}
 		if reply.Gate != nil {
 			reply.Gate.wait()
 		}
@@ -213,6 +217,17 @@ func (wire *Wire) Client(role string) *http.Client {
 		}
 		return &http.Response{StatusCode: reply.Status, Body: io.NopCloser(strings.NewReader(reply.Body)), Header: make(http.Header)}, nil
 	})}
+}
+
+func addFixtureSettings(body string) string {
+	var document map[string]any
+	if json.Unmarshal([]byte(body), &document) != nil || document["settings"] != nil {
+		return body
+	}
+	snapshot, _ := settings.NewSnapshot(settings.Defaults())
+	document["settings"] = snapshot
+	encoded, _ := json.Marshal(document)
+	return string(encoded)
 }
 
 func Refusal(code string) Reply { return Reply{Status: 409, Body: `{"error":{"code":"` + code + `"}}`} }

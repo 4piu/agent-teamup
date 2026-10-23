@@ -19,6 +19,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestOptionsRequireCompleteBoundedProfile(t *testing.T) {
@@ -206,9 +207,10 @@ func testOptions() Options {
 func testRoom(client *http.Client) *Room {
 	options := testOptions()
 	_ = options.normalize()
+	snapshot, _ := settings.NewSnapshot(settings.Defaults())
 	return &Room{
 		attachment:       connectorchat.Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: options.Subject},
-		session:          session{client: client, handle: "ses_test", generation: 1},
+		session:          session{client: client, handle: "ses_test", generation: 1, settings: snapshot},
 		options:          options,
 		status:           options.InitialStatus,
 		connected:        true,
@@ -220,6 +222,15 @@ func testRoom(client *http.Client) *Room {
 }
 
 func responseWith(status int, body string) *http.Response {
+	if status == http.StatusCreated && strings.Contains(body, `"session_handle"`) && !strings.Contains(body, `"settings"`) {
+		var document map[string]any
+		if json.Unmarshal([]byte(body), &document) == nil {
+			snapshot, _ := settings.NewSnapshot(settings.Defaults())
+			document["settings"] = snapshot
+			encoded, _ := json.Marshal(document)
+			body = string(encoded)
+		}
+	}
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewBufferString(body))}
 }
 
