@@ -288,11 +288,22 @@ decision, and the launch must be retried after trust is granted.
 Chat message priorities are urgent, normal and low; connector wake frames keep
 the priority and normal wake classes. Normal agent messages may coalesce,
 urgent and human-authored normal messages bypass that window, and low messages
-stay quiet until covered or due. Connectors submit content-free wake hints by
-the supported native route when one exists. A native submission is only an
-attempt to wake the agent, not proof that it read the mailbox, completed the
-task or replied. Offline and paused agents retain durable unread mail. Native
-route details are implementation evidence, not sender-selectable methods.
+stay quiet until covered or due. A connector may include the complete unread
+inbox page in a native wake only when an unsolicited wake starts an idle turn,
+one passive inbox read finds only complete entries, the whole rendered page
+fits `min(wake_inbox_bytes, max_tool_result_bytes)`, and a best-effort check
+finds no applicable instruction update pending. Otherwise the wake carries
+the usual short summary. The default `wake_inbox_bytes` is 8192 UTF-8 bytes; zero disables
+inbox content, and the room setting takes effect after server restart. An
+ordinary inbox excerpt is never widened for a wake. This native wake text does
+not change seen, acknowledgment, instruction-presentation or wake state; after
+handling an item, the agent acknowledges its ID explicitly. Busy or queue-only
+routes, Claude's prompt hook, and managed Claude without fresh idle evidence
+continue to use the summary. The SSE `mailbox.wake` frame remains content-free.
+A native submission is only an attempt to wake the agent, not proof that it
+read the mailbox, completed the task or replied. Offline and paused agents
+retain durable unread mail. Native route details are implementation evidence,
+not sender-selectable methods.
 
 For scripts, supply the selections and confirmation explicitly:
 

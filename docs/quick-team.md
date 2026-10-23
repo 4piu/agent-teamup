@@ -379,6 +379,18 @@ stays unread meanwhile. A low send can be made from the CLI with
 `--priority low`; the Web UI offers only Normal and Urgent. Wake mechanics
 retain the `priority` hint name for urgent messages.
 
+When an unsolicited wake starts an idle turn, it may include the complete
+nonempty unread inbox page from one passive read if that page has no
+continuation and every entry is complete, the whole rendered page fits the
+wake limit, and a best-effort check finds no applicable instruction update
+pending.
+Otherwise it gives the usual short summary and you can read the inbox. This
+does not mark anything seen or handled; after handling a message, acknowledge
+its ID explicitly. If the instruction check finds an update pending, the page
+is incomplete, or the read fails, the wake uses the summary.
+The content limit is `min(wake_inbox_bytes, max_tool_result_bytes)`. Ordinary
+inbox excerpts are never expanded for a wake.
+
 The delay settings are project config keys, each optional:
 
 | Key | Default | Range |
@@ -387,6 +399,11 @@ The delay settings are project config keys, each optional:
 | `low_delay_ms` | 1800000 | 0–86400000, or `-1` for never |
 | `amend_ms` | 20000 | 0–600000 |
 | `max_amendments` | 3 | 0–100 |
+
+`wake_inbox_bytes` is a room setting: it defaults to 8192 UTF-8 bytes, accepts
+any nonnegative integer, and 0 disables inbox content in wakes. It limits the
+whole rendered idle-start wake together with `max_tool_result_bytes`; the
+smaller value applies. Changes take effect after the next server start.
 
 Three more optional keys bound plugin change publication and event delivery.
 A service may publish changes to its resources at `service_change_rate_per_s`

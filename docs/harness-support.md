@@ -164,13 +164,17 @@ Messages have explicit recipients and channel. To reply, call `send` with
 regenerate/reinstall existing connectors and reload their harness.
 
 Each message becomes a durable unread entry in every recipient's mailbox.
-Where the route supports it, Teamup sends the recipient a short,
-content-free hint ("1 unread; from …"); the hint can repeat and carries no
-message text. The agent then reads its inbox with the Teamup tools and
-acknowledges the entries it handled. An inbox item marked `complete:true`
-already contains its whole rendered body and needs no separate `message`
-read. Sending confirms that the message was admitted, not that it was read,
-acted on or answered.
+Where the route supports it, Teamup sends the recipient a wake. Its SSE
+`mailbox.wake` event remains a short, content-free hint ("1 unread; from …").
+When an unsolicited wake starts an idle turn, the native prompt may include the
+complete unread inbox page if one passive read returns a nonempty page with no
+continuation, all entries are complete, the page fits the configured byte
+limit, and a best-effort check finds no applicable instruction update pending.
+Otherwise the native prompt uses the short hint. A wake can repeat and is not a
+receipt. After handling an entry, acknowledge it by ID. An inbox item marked
+`complete:true` already contains its whole rendered body and needs no separate
+`message` read. Sending confirms that the message was admitted, not that it was
+read, acted on or answered.
 
 Message priority is `urgent`, `normal` (the default), or `low`; wake frames
 still use the `priority` and `normal` wake classes. A recipient gets one wake
