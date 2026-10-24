@@ -697,6 +697,114 @@ func TestOpenCodePauseDrainsTheExactManagedSessionThenResumesIt(t *testing.T) {
 	}
 }
 
+func TestOpenCodePauseRechecksIdleAfterDrain(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	manager.SetPauseFenceClient(&fakePauseFence{})
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-pause-active-after-drain"),
+		Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	controller := runtime.controllers[0]
+	controller.drainFn = func(context.Context, string) error { controller.active = true; return nil }
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause_active", InputDigest: testDigest("opencode-pause-active"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	manager.reconcilePauses(authorizedContext())
+	current, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil || current.PauseState == "paused" || !reflect.DeepEqual(controller.releaseEvents, []string{"drain"}) {
+		t.Fatalf("post-drain activity was ignored: binding=%+v events=%v err=%v", current, controller.releaseEvents, err)
+	}
+}
+
+func TestOpenCodePauseStopsWhenDrainFails(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	manager.SetPauseFenceClient(&fakePauseFence{})
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-pause-drain-error"),
+		Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	controller := runtime.controllers[0]
+	controller.drainFn = func(context.Context, string) error { return errors.New("drain failed") }
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause_drain_error", InputDigest: testDigest("opencode-pause-drain-error-mutation"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	manager.reconcilePauses(authorizedContext())
+	current, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil || current.PauseState == "paused" || !reflect.DeepEqual(controller.releaseEvents, []string{"drain"}) {
+		t.Fatalf("drain error was ignored: binding=%+v events=%v err=%v", current, controller.releaseEvents, err)
+	}
+}
+
+func TestOpenCodePauseSuccessfulCloseClearsDrainMarker(t *testing.T) {
+	manager, _, runtime := openCodeManagerFixture(t)
+	manager.SetPauseFenceClient(&fakePauseFence{})
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-pause-marker"),
+		Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause_marker", InputDigest: testDigest("opencode-pause-marker-mutation"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	manager.reconcilePauses(authorizedContext())
+	manager.mu.Lock()
+	marker := manager.pauseDrained[spawned.BindingID]
+	manager.mu.Unlock()
+	if marker || !reflect.DeepEqual(runtime.controllers[0].releaseEvents, []string{"drain", "close"}) {
+		t.Fatalf("successful close retained drain marker: marker=%v events=%v", marker, runtime.controllers[0].releaseEvents)
+	}
+}
+
+func TestOpenCodePauseExitAfterDrainDoesNotLeaveMarkerForNextController(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	manager.SetPauseFenceClient(&fakePauseFence{})
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-pause-exit-after-drain"),
+		Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause_exit", InputDigest: testDigest("opencode-pause-exit"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	first := runtime.controllers[0]
+	first.drainFn = func(context.Context, string) error { first.active = true; return nil }
+	manager.reconcilePauses(authorizedContext())
+	_ = first.Close(context.Background())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		manager.mu.Lock()
+		_, present := manager.openCodeControls[spawned.BindingID]
+		manager.mu.Unlock()
+		if !present {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 0; i < 5; i++ {
+		manager.reconcilePauses(authorizedContext())
+	}
+	paused, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil || paused.PauseState != "paused" {
+		t.Fatalf("pause did not recover exited controller: binding=%+v err=%v", paused, err)
+	}
+	first.active = false
+	resumed := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_resume_after_exit", InputDigest: testDigest("opencode-resume-after-exit"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: paused.ID, ExpectedRevision: paused.Revision},
+	}))
+	successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause_again", InputDigest: testDigest("opencode-pause-again"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: resumed.BindingID, ExpectedRevision: resumed.Revision},
+	}))
+	manager.reconcilePauses(authorizedContext())
+	second := runtime.controllers[len(runtime.controllers)-1]
+	if !reflect.DeepEqual(second.releaseEvents, []string{"drain", "close"}) {
+		t.Fatalf("new controller reused stale drain marker: events=%v", second.releaseEvents)
+	}
+}
+
 var _ OpenCodeRuntime = (*fakeOpenCodeRuntime)(nil)
 
 type fakePrompt struct{ session, id, text string }

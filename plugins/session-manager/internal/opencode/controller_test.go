@@ -324,6 +324,41 @@ func TestSwitchModelAcceptsNativeDefaultForAnOmittedVariant(t *testing.T) {
 	}
 }
 
+func TestSwitchModelRejectsDifferentPersistedSelection(t *testing.T) {
+	for name, observed := range map[string]ModelRef{
+		"provider mismatch":                     {ProviderID: "other", ID: "plain"},
+		"arbitrary variant for omitted variant": {ProviderID: "provider", ID: "plain", Variant: "fast"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const sessionID = "ses_0123456789abcdefghijklmnop"
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				switch request.Method {
+				case http.MethodPost:
+					writer.WriteHeader(http.StatusNoContent)
+				case http.MethodGet:
+					_ = json.NewEncoder(writer).Encode(map[string]any{"data": Session{
+						ID: sessionID, ProjectID: "project", Location: Location{Directory: "/tmp/opencode-work"}, Model: &observed,
+					}})
+				default:
+					http.NotFound(writer, request)
+				}
+			}))
+			defer server.Close()
+			parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			controller := &Controller{workspace: "/tmp/opencode-work", baseURL: parsed, password: "secret", client: server.Client()}
+			_, err = controller.SwitchModel(context.Background(), sessionID, ModelRef{ProviderID: "provider", ID: "plain"})
+			var failure *ModelSwitchError
+			if !errors.As(err, &failure) || failure.DefiniteNoEffect {
+				t.Fatalf("different persisted selection was accepted: observed=%+v err=%T %v", observed, err, err)
+			}
+		})
+	}
+}
+
 func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
 	const sessionID = "ses_0123456789abcdefghijklmnop"
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
