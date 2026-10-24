@@ -38,6 +38,7 @@ type RoomValues struct {
 	ServiceChangeRatePerS    int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst       int64 `json:"service_change_burst"`
 	EventBatchWindowMS       int64 `json:"event_batch_window_ms"`
+	ReplyGraceMS             int64 `json:"reply_grace_ms"`
 }
 
 // UnmarshalJSON rejects partial and null wire snapshots. Several valid fields
@@ -73,10 +74,10 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"notice_budget_per_owner", "job_retention_hours", "recovery_backoff_min_ms", "recovery_backoff_max_ms",
 		"wake_retry_min_ms", "wake_retry_max_ms", "operation_queue_capacity", "idle_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "wake_inbox_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
-		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
+		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms", "reply_grace_ms",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 25 fields")
+		return errors.New("settings values must contain exactly 26 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -110,6 +111,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.WakeInboxBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.AmendMS, s.MaxAmendments,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
+		s.ReplyGraceMS,
 	}
 }
 
@@ -127,6 +129,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS, AmendMS: v.AmendMS,
 		MaxAmendments: v.MaxAmendments, ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst: v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
+		ReplyGraceMS: v.ReplyGraceMS,
 	}
 }
 

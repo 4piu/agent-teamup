@@ -48,6 +48,8 @@ type ReadState struct {
 	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
 	ClosedReason   *string `json:"closed_reason,omitempty"`
 	ClosedAt       *string `json:"closed_at,omitempty"`
+	RepliedAt      *string `json:"replied_at"`
+	ReplyState     *string `json:"reply_state"`
 }
 
 type Message struct {
@@ -60,6 +62,7 @@ type Message struct {
 	Priority           string          `json:"priority"`
 	Complete           *bool           `json:"complete,omitempty"`
 	ReplyToMessageID   *string         `json:"reply_to_message_id"`
+	ReplyBy            *string         `json:"reply_by"`
 	SelectorProvenance json.RawMessage `json:"selector_provenance"`
 	CreatedAt          string          `json:"created_at"`
 	Source             *Source         `json:"source"`

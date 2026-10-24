@@ -54,7 +54,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 	}
 	var body messageCreateRequest
 	if err := decodeStrictReader(part.Header.Get("Content-Type"), part, &body, messageRequestBodyBytes); err != nil {
-		writeError(writer, invalidRequest(err))
+		writeError(writer, invalidMessageBody(err))
 		return
 	}
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
@@ -137,6 +137,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
+		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, Attachments: staged, QuestionBatch: batch,
 		Mentions: mentions, AcknowledgeIDs: body.AcknowledgeIDs,
 	})

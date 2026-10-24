@@ -49,10 +49,11 @@ type Repository struct {
 	// wakes is each member's batch timer; pendingBatches are the members
 	// whose batch the current write transaction changed, recomputed after it
 	// commits.
-	wakes           map[string]*wakeState
-	wakeLeaseTimers map[string]LiveTimer
-	wakeLeaseAfter  func(time.Duration, func()) LiveTimer
-	pendingBatches  []string
+	wakes              map[string]*wakeState
+	wakeLeaseTimers    map[string]LiveTimer
+	wakeLeaseAfter     func(time.Duration, func()) LiveTimer
+	replyDeadlineTimer LiveTimer
+	pendingBatches     []string
 	// pendingUnlinks are attachment files a transaction removed or deleted
 	// with its rows; they are unlinked only after it commits.
 	pendingUnlinks []string
@@ -118,6 +119,9 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.seedLiveMembers(ctx); err != nil {
 		return nil, err
 	}
+	repository.mu.Lock()
+	repository.scheduleReplyDeadline()
+	repository.mu.Unlock()
 	return repository, nil
 }
 
@@ -375,7 +379,7 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 		return ErrForbidden
 	}
 	if actor.Role == session.RoleOperator {
-		return nil
+		return r.reconcileReplyDeadlinesTx(ctx, tx)
 	}
 	if operatorOnly || actor.Role != session.RoleAgent || actor.MemberID == "" {
 		return ErrForbidden
@@ -448,7 +452,7 @@ WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
 				return fmt.Errorf("revoke stale session: %w", err)
 			}
 		}
-		return nil
+		return r.reconcileReplyDeadlinesTx(ctx, tx)
 	})
 	if err != nil {
 		return err

@@ -37,6 +37,7 @@ var (
 	ErrCursorBeyondWatermark = errors.New("cursor exceeds the durable event watermark")
 	ErrCursorExpired         = errors.New("cursor is below the retained event floor")
 	ErrInvalidRequest        = errors.New("invalid chat request")
+	ErrInvalidReplyDeadline  = errors.New("invalid reply deadline")
 	ErrResourceLimit         = errors.New("chat resource limit reached")
 	ErrRateLimited           = errors.New("chat command rate limit reached")
 	ErrServerStopping        = errors.New("server is stopping")
@@ -96,6 +97,11 @@ type RateLimitError struct {
 	Scope      string
 	RetryAfter time.Duration
 }
+
+type ReplyDeadlineError struct{ Reason string }
+
+func (e *ReplyDeadlineError) Error() string { return ErrInvalidReplyDeadline.Error() + ": " + e.Reason }
+func (e *ReplyDeadlineError) Unwrap() error { return ErrInvalidReplyDeadline }
 
 func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
 func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
@@ -293,6 +299,8 @@ type SendMessageRequest struct {
 	ContentText        string
 	Priority           string
 	ReplyToMessageID   string
+	ReplyBy            string
+	ReplyWithinMS      *int64
 	AcknowledgeIDs     []string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
@@ -337,6 +345,7 @@ type Message struct {
 	Priority           string
 	Complete           *bool
 	ReplyToMessageID   string
+	ReplyBy            *time.Time
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
 	CreatedAt          time.Time

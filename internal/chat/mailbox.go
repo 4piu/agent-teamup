@@ -41,6 +41,8 @@ type ReadState struct {
 	AcknowledgedAt *time.Time
 	ClosedReason   string
 	ClosedAt       *time.Time
+	RepliedAt      *time.Time
+	ReplyState     string
 }
 
 // Notice is a private, self-contained mailbox item. Notices are never chat.
@@ -66,6 +68,37 @@ type DeliveryClosedNotice struct {
 	ClosedReason      string `json:"closed_reason"`
 	Excerpt           string `json:"excerpt"`
 	ExcerptOfBytes    int    `json:"excerpt_of_bytes"`
+}
+
+type ReplyRequestedNotice struct {
+	Kind           string `json:"kind"`
+	MessageID      string `json:"message_id"`
+	ChannelID      string `json:"channel_id"`
+	ChannelName    string `json:"channel_name"`
+	SenderMemberID string `json:"sender_member_id"`
+	SenderLabel    string `json:"sender_label"`
+	ReplyBy        string `json:"reply_by"`
+	Excerpt        string `json:"excerpt"`
+	TextBytes      int    `json:"text_bytes"`
+}
+
+type ReplyOverdueNotice struct {
+	Kind               string  `json:"kind"`
+	MessageID          string  `json:"message_id"`
+	ChannelID          string  `json:"channel_id"`
+	ChannelName        string  `json:"channel_name"`
+	RecipientMemberID  string  `json:"recipient_member_id"`
+	RecipientLabel     string  `json:"recipient_label"`
+	ReplyBy            string  `json:"reply_by"`
+	Excerpt            string  `json:"excerpt"`
+	TextBytes          int     `json:"text_bytes"`
+	Reminded           bool    `json:"reminded"`
+	ReadState          string  `json:"read_state"`
+	Presence           string  `json:"presence"`
+	Paused             bool    `json:"paused"`
+	ActivityStatus     string  `json:"activity_status"`
+	ActivityReason     *Reason `json:"activity_reason"`
+	ActivityObservedAt *string `json:"activity_observed_at"`
 }
 
 type InboxFilter struct {
@@ -126,7 +159,7 @@ message_id, recipient_member_id, channel_id, sequence, priority, state) VALUES(?
 // loadReadState returns nil for a message admitted before read tracking
 // began: it has no entries ("not tracked").
 func loadReadState(ctx context.Context, database queryer, messageID string) ([]ReadState, error) {
-	rows, err := database.QueryContext(ctx, `SELECT recipient_member_id, state, acknowledged_at_us, closed_reason, closed_at_us, seen_at_us
+	rows, err := database.QueryContext(ctx, `SELECT recipient_member_id, state, acknowledged_at_us, closed_reason, closed_at_us, seen_at_us, replied_at_us, reply_state
 FROM mailbox_entries WHERE message_id = ? ORDER BY recipient_member_id`, messageID)
 	if err != nil {
 		return nil, fmt.Errorf("load read state: %w", err)
@@ -136,14 +169,17 @@ FROM mailbox_entries WHERE message_id = ? ORDER BY recipient_member_id`, message
 	for rows.Next() {
 		var state ReadState
 		var acknowledged, closed, seen sql.NullInt64
-		var reason sql.NullString
-		if err := rows.Scan(&state.MemberID, &state.State, &acknowledged, &reason, &closed, &seen); err != nil {
+		var reason, replyState sql.NullString
+		var replied sql.NullInt64
+		if err := rows.Scan(&state.MemberID, &state.State, &acknowledged, &reason, &closed, &seen, &replied, &replyState); err != nil {
 			return nil, fmt.Errorf("scan read state: %w", err)
 		}
 		state.AcknowledgedAt = optionalMicro(acknowledged)
 		state.SeenAt = optionalMicro(seen)
 		state.ClosedReason = reason.String
 		state.ClosedAt = optionalMicro(closed)
+		state.RepliedAt = optionalMicro(replied)
+		state.ReplyState = replyState.String
 		states = append(states, state)
 	}
 	if err := rows.Err(); err != nil {
@@ -485,6 +521,12 @@ func readStateEventPayload(state ReadState) map[string]any {
 	if state.ClosedAt != nil {
 		payload["closed_at"] = state.ClosedAt.UTC().Format(time.RFC3339Nano)
 	}
+	if state.RepliedAt != nil {
+		payload["replied_at"] = state.RepliedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if state.ReplyState != "" {
+		payload["reply_state"] = state.ReplyState
+	}
 	return payload
 }
 
@@ -579,7 +621,7 @@ WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, reason, 
 	return len(selected), nil
 }
 
-func (r *Repository) createNoticeTx(ctx context.Context, tx *sql.Tx, ownerID, identityKey string, body DeliveryClosedNotice, now int64) error {
+func (r *Repository) createNoticeTx(ctx context.Context, tx *sql.Tx, ownerID, identityKey string, body any, now int64) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mailbox_notices WHERE identity_key = ?)", identityKey).Scan(&exists); err != nil {
 		return fmt.Errorf("check notice identity: %w", err)
@@ -605,9 +647,16 @@ WHERE affected_entity_type = 'notice' AND affected_entity_id = ?`, noticeID).Sca
 	if err != nil {
 		return fmt.Errorf("encode notice: %w", err)
 	}
+	kind := "delivery_closed"
+	if strings.HasPrefix(identityKey, "reply_requested:") {
+		kind = "reply_requested"
+	}
+	if strings.HasPrefix(identityKey, "reply_overdue:") {
+		kind = "reply_overdue"
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO mailbox_notices(
 notice_id, owner_member_id, sequence, kind, identity_key, body_json, state, created_at_us)
-VALUES(?, ?, ?, 'delivery_closed', ?, ?, 'unread', ?)`, noticeID, ownerID, sequence, identityKey, string(encoded), now); err != nil {
+VALUES(?, ?, ?, ?, ?, ?, 'unread', ?)`, noticeID, ownerID, sequence, kind, identityKey, string(encoded), now); err != nil {
 		return fmt.Errorf("insert notice: %w", err)
 	}
 	r.queueBatchLocked(ownerID)

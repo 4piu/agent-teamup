@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -53,6 +54,8 @@ type canonicalMessageRequest struct {
 	ContentText      string          `json:"content_text"`
 	Priority         string          `json:"priority"`
 	ReplyToMessageID string          `json:"reply_to_message_id"`
+	ReplyBy          string          `json:"reply_by,omitempty"`
+	ReplyWithinMS    *int64          `json:"reply_within_ms,omitempty"`
 	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
 	CorrelationID    string          `json:"correlation_id"`
 	// Absent for a send without attachments, so earlier digests still match.
@@ -140,6 +143,9 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 		})
 		return err
 	})
+	if err == nil && !result.Replayed {
+		r.scheduleReplyDeadline()
+	}
 	return result, err
 }
 
@@ -241,6 +247,10 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 		}
 	}
 	now := r.now()
+	replyBy, err := replyDeadline(request, now)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
 	messageID, err := r.generateID("msg")
 	if err != nil {
 		return SendMessageResult{}, err
@@ -250,7 +260,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	var replyID, selector, correlation any
+	var replyID, selector, correlation, replyByUS any
 	if request.ReplyToMessageID != "" {
 		replyID = request.ReplyToMessageID
 	}
@@ -259,6 +269,9 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	}
 	if request.CorrelationID != "" {
 		correlation = request.CorrelationID
+	}
+	if replyBy != nil {
+		replyByUS = replyBy.UnixMicro()
 	}
 	// The authenticated session that sent it, for exact per-turn room-action
 	// attribution. A bridge admission has no logical session and stays null.
@@ -269,9 +282,9 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
 content_text, priority, reply_to_message_id, selector_provenance_json,
-correlation_id, created_at_us, sender_session_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
-		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), senderSession); err != nil {
+		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), senderSession, replyByUS); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	for _, recipientID := range prepared.recipients {
@@ -294,6 +307,11 @@ correlation_id, created_at_us, sender_session_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?,
 	}
 	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
+	}
+	if request.ReplyToMessageID != "" {
+		if err := r.recordReplyTx(ctx, tx, admission.sender.ID, request.ReplyToMessageID, now); err != nil {
+			return SendMessageResult{}, err
+		}
 	}
 	for _, recipientID := range prepared.recipients {
 		r.queueBatchLocked(recipientID)
@@ -359,6 +377,43 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		return SendMessageResult{}, err
 	}
 	return result, nil
+}
+
+func replyDeadline(request SendMessageRequest, now time.Time) (*time.Time, error) {
+	if request.ReplyBy != "" && request.ReplyWithinMS != nil {
+		return nil, &ReplyDeadlineError{Reason: "both_given"}
+	}
+	var value time.Time
+	if request.ReplyBy != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, request.ReplyBy)
+		if err != nil {
+			return nil, &ReplyDeadlineError{Reason: "invalid_time"}
+		}
+		value = parsed.UTC().Truncate(time.Microsecond)
+	} else if request.ReplyWithinMS != nil {
+		if *request.ReplyWithinMS < 1 {
+			return nil, &ReplyDeadlineError{Reason: "invalid_duration"}
+		}
+		if *request.ReplyWithinMS > 1<<53-1 {
+			return nil, &ReplyDeadlineError{Reason: "out_of_range"}
+		}
+		max := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+		seconds := *request.ReplyWithinMS / 1000
+		millis := *request.ReplyWithinMS % 1000
+		if seconds > max.Unix()-now.Unix() {
+			return nil, &ReplyDeadlineError{Reason: "out_of_range"}
+		}
+		value = time.Unix(now.Unix()+seconds, int64(now.Nanosecond())+millis*int64(time.Millisecond)).UTC().Truncate(time.Microsecond)
+	} else {
+		return nil, nil
+	}
+	if !value.After(now) {
+		return nil, &ReplyDeadlineError{Reason: "in_past"}
+	}
+	if value.After(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)) {
+		return nil, &ReplyDeadlineError{Reason: "out_of_range"}
+	}
+	return &value, nil
 }
 
 func recordBridgeEventAttributionForEntity(
@@ -469,7 +524,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	canonical := canonicalMessageRequest{
 		ChannelID: request.ChannelID, RecipientIDs: recipients,
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
-		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
+		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID, ReplyBy: request.ReplyBy, ReplyWithinMS: request.ReplyWithinMS,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
 		QuestionBatch: questionBatch, Mentions: mentions, AcknowledgeIDs: request.AcknowledgeIDs,
 	}

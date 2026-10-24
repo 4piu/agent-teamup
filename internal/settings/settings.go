@@ -62,6 +62,7 @@ type Settings struct {
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
+	ReplyGraceMS          int64 `json:"reply_grace_ms"`
 }
 
 // MaxMessageBytesCeiling is the largest max_message_bytes a configuration
@@ -91,6 +92,7 @@ func Defaults() Settings {
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
+		ReplyGraceMS: 60000,
 	}
 }
 
@@ -144,6 +146,7 @@ func (s Settings) Validate() error {
 		{"amend_ms", s.AmendMS, 0, 600000},
 		{"max_amendments", s.MaxAmendments, 0, 100},
 		{"event_batch_window_ms", s.EventBatchWindowMS, 0, 2000},
+		{"reply_grace_ms", s.ReplyGraceMS, 0, 604800000},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)

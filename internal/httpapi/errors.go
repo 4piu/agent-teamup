@@ -121,6 +121,10 @@ func invalidRequest(err error) apiError {
 }
 
 func mapError(err error) apiError {
+	var deadline *chat.ReplyDeadlineError
+	if errors.As(err, &deadline) {
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_reply_deadline", Message: deadline.Error(), Details: map[string]any{"reason": deadline.Reason}}
+	}
 	switch {
 	case errors.Is(err, chat.ErrBackfillPreviewChanged):
 		return apiError{Status: http.StatusConflict, Code: "backfill_preview_changed", Message: err.Error()}

@@ -483,10 +483,39 @@ type messageCreateRequest struct {
 	Priority           messagePriority                 `json:"priority"`
 	Content            contentRequest                  `json:"content"`
 	ReplyToMessageID   string                          `json:"reply_to_message_id,omitempty"`
+	ReplyBy            string                          `json:"reply_by,omitempty"`
+	ReplyWithinMS      *replyWithinMS                  `json:"reply_within_ms,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Mentions is decoded strictly by chat.ParseMentions.
 	Mentions json.RawMessage `json:"mentions,omitempty"`
+}
+
+type replyWithinMS int64
+
+func (value *replyWithinMS) UnmarshalJSON(data []byte) error {
+	var decoded int64
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return &chat.ReplyDeadlineError{Reason: "invalid_duration"}
+	}
+	*value = replyWithinMS(decoded)
+	return nil
+}
+
+func replyWithin(value *replyWithinMS) *int64 {
+	if value == nil {
+		return nil
+	}
+	converted := int64(*value)
+	return &converted
+}
+
+func invalidMessageBody(err error) apiError {
+	var deadline *chat.ReplyDeadlineError
+	if errors.As(err, &deadline) {
+		return mapError(deadline)
+	}
+	return invalidRequest(err)
 }
 
 type externalActorRequest struct {
@@ -522,7 +551,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	}
 	var body messageCreateRequest
 	if err := decodeStrictLimit(request, &body, messageRequestBodyBytes); err != nil {
-		writeError(writer, invalidRequest(err))
+		writeError(writer, invalidMessageBody(err))
 		return
 	}
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
@@ -542,6 +571,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
+		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch, Mentions: mentions,
 		AcknowledgeIDs: body.AcknowledgeIDs,
 	})

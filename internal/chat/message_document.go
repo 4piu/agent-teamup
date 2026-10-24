@@ -25,7 +25,11 @@ func (value Message) Document() messagewire.Message {
 		for _, state := range value.ReadState {
 			entry := messagewire.ReadState{MemberID: state.MemberID, State: state.State,
 				SeenAt:         documentTime(state.SeenAt),
-				AcknowledgedAt: documentTime(state.AcknowledgedAt), ClosedAt: documentTime(state.ClosedAt)}
+				AcknowledgedAt: documentTime(state.AcknowledgedAt), ClosedAt: documentTime(state.ClosedAt), RepliedAt: documentTime(state.RepliedAt)}
+			if state.ReplyState != "" {
+				value := state.ReplyState
+				entry.ReplyState = &value
+			}
 			if state.ClosedReason != "" {
 				reason := state.ClosedReason
 				entry.ClosedReason = &reason
@@ -61,7 +65,7 @@ func (value Message) Document() messagewire.Message {
 		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority, Complete: value.Complete,
-		ReplyToMessageID: reply, SelectorProvenance: value.SelectorProvenance,
+		ReplyToMessageID: reply, ReplyBy: documentTime(value.ReplyBy), SelectorProvenance: value.SelectorProvenance,
 		CreatedAt: value.CreatedAt.UTC().Format(time.RFC3339Nano), Source: source, ReadState: states}
 }
 
